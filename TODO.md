@@ -1,0 +1,216 @@
+# CedarMAC for ESP32 roadmap
+
+CedarMAC supports continuous reception and modem sleep between delivery
+beacons (DTIMs). **The next step is configurable maximum modem sleep.**
+For battery-powered clients that must stay connected, the main goal is
+automatic light sleep between radio wakeups.
+
+This roadmap covers the original ESP32, including the ESP32-PICO-D4.
+The reference driver is Espressif's Wi-Fi stack in ESP-IDF v6.1.1.
+Checked items describe existing behavior. Open items include missing
+features and remaining work on partially supported features.
+
+## Proposed implementation order
+
+Effort estimates are relative. Keep changes small enough to test and
+commit independently. Compare each new power mode with the reference
+driver on the same board before tuning it.
+
+| Priority | Feature | Effort | How to verify it |
+| --- | --- | --- | --- |
+| 1 | Maximum modem sleep and configurable listen interval | Low | Check the association request and wake times with the interval above and below the AP's DTIM period. |
+| 2 | Disconnected-state sleep and reconnect backoff | Low | Turn the AP off, confirm the radio sleeps between scan attempts, then restore the AP and obtain a lease. |
+| 3 | Dynamic frequency scaling (DFS) | Medium | Confirm lower idle clocks and reliable RX, TX and key renewal during frequency changes. |
+| 4 | Automatic light sleep while associated | High | Confirm actual CPU sleep, buffered traffic delivery and continued operation on one association. |
+| 5 | Clean driver shutdown and restart | Medium | Repeat start, connect, stop and restart. Check heap, tasks, interrupts, timers, keys and ADC2 ownership. |
+| 6 | Deep sleep and fast reconnection | Medium | Wake by timer, rejoin securely and obtain an IP address. Repeat after the AP changes channel. |
+| 7 | Active scanning, hidden SSIDs and AP selection | Medium | Discover a hidden test network and select the strongest compatible AP among several with the same SSID. |
+| 8 | Protected management frames (PMF, 802.11w) | High | Join PMF-optional and PMF-required APs. Test management frame integrity and replay handling in memory. |
+| 9 | WPA3-Personal with SAE | High | Test WPA3-only and transition networks, invalid credentials, PMF negotiation and reconnects. |
+| 10 | SoftAP | High | Associate a client, issue a DHCP lease, exchange traffic and handle a client reconnect. |
+
+## Power management
+
+### What the station does today
+
+`CONFIG_CEDARMAC_MODEM_SLEEP` defaults to off. With it enabled, the
+[public API](main/cedarmac.h) accepts asynchronous requests to switch
+between continuous reception and automatic modem sleep through
+`cedarmac_set_modem_sleep(false)` and `cedarmac_set_modem_sleep(true)`.
+The ESP-IDF mode names below describe equivalent behavior. CedarMAC
+controls its own MAC and PHY transitions.
+
+| Mode or feature | CedarMAC status | Wi-Fi association |
+| --- | --- | --- |
+| Continuous reception (`WIFI_PS_NONE`) | Implemented | Kept |
+| Minimum modem sleep (`WIFI_PS_MIN_MODEM`) | Implemented after DHCP | Kept |
+| Maximum modem sleep (`WIFI_PS_MAX_MODEM`) | Missing | Kept by design |
+| Configurable listen interval | Fixed at ten beacons | Advertised at association |
+| Disconnected-state modem sleep | Missing | No active association |
+| Modem sleep with DFS | Missing | Kept by design |
+| Automatic light sleep | Missing | Kept by design |
+| Manual light sleep with driver stop and restart | Missing | Reconnect on wake |
+| Deep sleep with fast reconnection | Missing | Reconnect after boot |
+| WMM unscheduled automatic power save delivery (U-APSD) | Missing | Kept by design |
+
+The [sleep policy](main/power_save.c) waits for at least 50 ms of
+unicast inactivity after DHCP. The AP must acknowledge a Null Data
+frame requesting buffering. The [radio task](main/cedarmac.c) checks
+for outstanding work, pauses the MAC and turns off the PHY. The CPU
+continues running at the configured frequency (160 MHz in the test
+build). The Wi-Fi power domain stays on, ADC2 remains reserved, and
+keys, DMA buffers, association and IP state survive the nap.
+
+The [association request](main/join.c) advertises a [ten-beacon listen
+interval](main/station.h). The scheduler targets the next delivery
+traffic indication message (DTIM), caps the interval at 512 ms and
+wakes 9 ms early. With 102.4 ms beacons and DTIM 2, the scheduled wake
+is **195.8 ms** after a DTIM. A local transmission can wake the radio
+earlier. Buffered unicast prompts a return to active mode. Group traffic
+extends a 15 ms listening window. Invalid or missed beacons trigger
+recovery. See [sleep timing, counters and hardware tests](docs/sleep.md).
+
+### Remaining power work
+
+- [ ] **Maximum modem sleep.** Configure the listen interval in beacon
+  periods before association. Use the same value in association frames
+  and scheduling. Review the 512 ms cap, wake guard and link timeout
+  together. Preserve the current DTIM policy as a separate option.
+  Skipping DTIMs can delay unicast and lose broadcast or multicast
+  traffic. Test both effects. See [ESP-IDF station power saving](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-driver/wifi-performance-and-power-save.html).
+- [ ] **Disconnected operation.** Sleep between unsuccessful scan passes
+  with bounded backoff. Respect the existing rejection and key failure
+  delays. Keep the receiver awake during each scan window and handshake.
+- [ ] **DFS.** Enable `CONFIG_PM_ENABLE`, configure frequency limits and
+  use power-management locks to protect timing-sensitive radio work.
+  Check that the driver releases locks on every idle and error path.
+- [ ] **Automatic light sleep.** Enable `CONFIG_FREERTOS_USE_TICKLESS_IDLE`
+  and call `esp_pm_configure()` with `light_sleep_enable` set to true.
+  Prevent sleep while the MAC, interrupts or DMA need service. Coordinate
+  timer deadlines, PHY shutdown and wakeup. Check clock drift, missed
+  DTIMs, early TX and key renewal.
+  Verify CPU sleep separately from PHY-off time. See [ESP-IDF power
+  management and locks](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/system/power_management.html).
+- [ ] **Manual light sleep.** Stop the station, select a wake source,
+  resume the application and restart the station cleanly.
+- [ ] **Deep sleep.** Shut down the radio before sleep. On wake, try
+  the last working channel, fall back to the configured scan policy,
+  negotiate fresh session keys and restore network connectivity.
+  See [ESP32 sleep modes and wake sources](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/system/sleep_modes.html).
+- [ ] **WMM U-APSD.** Negotiate delivery per access category, handle
+  trigger frames and service periods, and retain legacy power saving
+  for APs without support.
+
+### Power measurements to collect
+
+[Espressif's ESP32 laboratory measurements](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/low-power-mode/low-power-mode-wifi.html)
+used a shielded box. DTIM 3 applies to the three connected modes only.
+**CedarMAC current consumption remains unmeasured.**
+
+| Mode | Espressif average current | CedarMAC average current |
+| --- | ---: | ---: |
+| Modem sleep | 28.81 mA | Pending |
+| Modem sleep with DFS | 21.89 mA | Pending |
+| Automatic light sleep | 2.33 mA | Pending |
+| Deep sleep | 5 µA (0.005 mA) | Pending |
+
+An [earlier comparison](docs/sleep.md#earlier-hardware-comparison) on
+WPA2-CCMP, HT20 and DTIM 2 recorded 26.22 s of PHY-off time for ESP-IDF
+and 23.55 s for the earlier station in about 30 s. Both answered 10 of
+10 probes. Those software timings predate the standalone CedarMAC driver.
+
+- [ ] Measure current externally on the same board and supply, recording
+  whether the measurement includes the regulator, LEDs and USB adapter.
+  Keep AP, channel, beacon period, security, traffic and logging matched.
+- [ ] Record idle current, wake latency, packet loss, missed beacons and
+  reconnects for each connected mode. For deep sleep, report sleep
+  current separately from time and energy to reconnect.
+
+## Wi-Fi feature inventory
+
+### Security
+
+- [x] Open networks.
+- [x] WPA-Personal and WPA2-Personal with CCMP/AES.
+- [x] Pairwise and group keys, group key renewal and replay checks.
+- [ ] Validate TKIP on hardware. The software tests cover TKIP, including
+  key renewal and integrity failures. The hardware path is experimental.
+- [ ] Implement optional and required PMF (802.11w). The current
+  [supplicant integration](components/cedarmac_wpa/personal.c) rejects
+  APs that require PMF.
+- [ ] Add WPA3-Personal with SAE and mandatory PMF.
+- [ ] Add WPA2/WPA3-Enterprise authentication with 802.1X/EAP.
+- [ ] Add Enhanced Open with Opportunistic Wireless Encryption (OWE).
+- [ ] Support PMKSA caching across reconnects, including expiry and
+  invalidation when credentials change. The current station recreates
+  the supplicant state on each join.
+
+See [ESP-IDF Wi-Fi security features](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-security.html)
+and the [in-memory authenticator tests](tests/personal_test.c).
+
+### Connection management
+
+- [x] Passive scanning on channels 1–11, explicit channel selection
+  through 13 where permitted, and optional channel fallback.
+- [x] Automatic reconnect, DHCP and gateway ping.
+- [ ] Add active scanning and directed probes for hidden SSIDs.
+- [ ] Compare compatible APs by signal strength (RSSI) before joining.
+- [ ] Support multiple saved networks and runtime SSID and credential
+  changes. Today the build selects a single profile.
+- [ ] Expose runtime connect, disconnect, stop and restart operations.
+- [ ] Handle Channel Switch Announcements (CSA) from the connected AP.
+- [ ] Support roaming between APs and measure interruption to traffic.
+  Add 802.11k neighbor reports, 802.11v BSS transition management and
+  802.11r fast transitions.
+
+### MAC and 802.11n
+
+- [x] 802.11b/g/n, single-stream HT20, optional HT40, MCS 0–7,
+  short guard interval, automatic rate adaptation and legacy fallback.
+  HT requires WMM and an open or WPA2-CCMP link.
+- [x] Receive and validate A-MSDUs before delivering their subframes.
+- [ ] Add A-MSDU transmission.
+- [ ] Extend A-MPDU reception beyond the current eight-frame reorder
+  window. Check memory use, gap recovery and sequence wraparound.
+- [ ] Extend optional A-MPDU transmission beyond pairs on TID 0 while
+  preserving selective retries.
+- [ ] Support multiple simultaneous Block ACK agreements per direction.
+  The current driver supports one RX and one TX agreement concurrently.
+- [ ] Extend best-effort WMM to voice, video and background traffic
+  with separate queues and contention parameters.
+- [ ] Implement 802.11 fragmentation and reassembly.
+- [ ] Integrate Wi-Fi and Bluetooth coexistence and test simultaneous use.
+
+See [HT negotiation and aggregation](docs/ht.md) and
+[radio behavior and measurements](docs/radio.md).
+
+### Operating modes and APIs
+
+- [x] Station mode with ESP-NETIF and lwIP.
+- [ ] SoftAP mode.
+- [ ] Simultaneous SoftAP and station mode.
+- [ ] Monitor mode and a promiscuous receive API.
+- [ ] ESP-NOW compatibility.
+- [ ] Channel State Information (CSI) reporting.
+- [ ] An `esp_wifi_*` compatibility layer for applications. Keep the
+  [link check](cmake/verify_wifi.cmake) that excludes stock Wi-Fi MAC
+  and supplicant archives.
+
+## Verification for each change
+
+1. Extend the relevant [host tests](tests/run.sh) and run
+   `./tests/run.sh`. For sleep changes, cover boundary conditions in
+   [the scheduler tests](tests/power_save_test.c) and exercise serial
+   reporting in [the monitor tests](tests/serial_host.py).
+2. Follow the [build instructions](README.md#build-and-run) and run
+   `idf.py build` with the feature enabled and disabled where applicable.
+   Check that the firmware still passes the link check.
+3. For DTIM-based modem sleep on a WPA2 test network, run
+   `python tests/serial_test.py --security wpa2 --expect sleep` from a
+   Linux host with a route to the board. This resets the board and
+   checks DHCP, ten spaced echo replies, buffered traffic and continued
+   sleep on the same association. Add separate checks for modes that
+   intentionally disconnect.
+4. Record the board, firmware revision, build settings, reference result
+   and observed limitations in the relevant document under [docs](docs/).
+   Keep credentials and private build artifacts out of Git.
