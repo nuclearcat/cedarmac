@@ -1,0 +1,353 @@
+# 802.11n on the original ESP32
+
+This station uses one spatial stream on 2.4 GHz. A fresh configuration
+enables HT20, short guard interval and receive aggregation. HT40 and
+transmit aggregation are separate options. The device can operate at
+different rates and guard intervals in each direction.
+
+The performance tables in these notes cover earlier station builds, before
+the standalone CedarMAC driver. They give historical context for the design.
+The test commands use the current tools.
+
+## Comparison with the ESP-IDF driver
+
+Both drivers joined the same WPA2-Personal AP at HT20 and HT40 on an
+ESP32-PICO-D4. The table distinguishes features enabled in the local
+ESP-IDF v6.1.1 reference build from those exercised on the board.
+
+| Feature | ESP-IDF reference | Earlier station |
+| --- | --- | --- |
+| 802.11n | HT20 and HT40 verified on the board | HT20 and optional HT40 verified, MCS 0–7, short or long guard interval |
+| A-MPDU | TX and RX enabled, Block ACK window settings of six in both directions | One agreement per direction, up to eight outstanding frames per window. TX sends pairs on TID 0. Both directions verified. |
+| Power saving | Modem sleep available, disabled for the comparison | [Optional modem sleep](sleep.md), disabled for the comparison |
+| Authentication | WPA2 tested. WPA3-SAE and Enterprise enabled in the reference configuration. | Open, WPA-Personal and WPA2-Personal. HT on open and WPA2-CCMP links. |
+| Role | Station tested, SoftAP support enabled | Station only |
+
+The Block ACK window limits the number of outstanding frames. It does
+not tell us how many frames the sender put in each transmission.
+
+### Matched HT20 check
+
+The ESP-IDF reference ran first, followed by the station at `e1df23f`, on
+the same board and channel. Both used [the same app](../main/main.c)
+and [receiver](../main/benchmark.c), WPA2, 160 MHz, `-O2`, identical
+lwIP receive settings and no power saving. The reference used the
+local IDF's `esp_wifi` station, `WIFI_BW20` and `WIFI_PS_NONE`.
+`esp_wifi_sta_get_negotiated_phymode` confirmed HT20. The station test
+required HT20, a received A-MPDU member and a Block ACK confirming an
+outgoing member.
+
+The laptop and station both used Wi-Fi. Each measurement is the median
+of three six-second laptop-to-board streams in Mbps. UDP used 1,200-byte
+payloads. Loss combines the packet counts across all three runs.
+
+| Firmware | TCP (range) | UDP 8 Mbps / loss | UDP 16 Mbps / loss |
+| --- | ---: | ---: | ---: |
+| ESP-IDF reference | 8.38 (7.18–9.43) | 8.00 / 0.17% | 15.74 / 1.03% |
+| Station at `e1df23f`, RX and TX | 9.50 (7.16–10.33) | 8.00 / 0.01% | 15.70 / 1.44% |
+
+UDP throughput was close and the TCP ranges overlapped. Both builds
+obtained DHCP leases and received three gateway ping replies.
+The application images occupied 765,552 bytes for the reference and
+425,968 bytes for the earlier station. These sizes include differences in enabled
+features. The short sequential runs on a shared channel cannot
+establish a general speed advantage.
+
+To run the same test on CedarMAC with both aggregation options enabled, use
+
+```sh
+python tools/benchmark.py --seconds 6 --repeat 3 --udp-size 1200 --udp-mbps 8 16 --require both-ampdu --require-width 20
+```
+
+## Association and fallback
+
+[HT parsing](../main/ht.c) checks HT Capabilities, HT Operation and WMM
+Parameters in both the beacon and association response. The AP's receive
+MCS mask constrains local transmissions. Best-effort uses TID 0 and the
+AP's AIFSN and contention window. Management and EAPOL use a basic rate.
+The HT path requires an open network or WPA2 with pairwise CCMP.
+
+Initial unprotected EAPOL-Key replies use their own MAC retry counter.
+The radio keeps the control slot ahead of DHCP and reuses the identical
+key payload and sequence number for up to three retries. A later EAPOL
+exchange or disconnection invalidates the retry. Protected rekey messages
+remain under the supplicant's control. The periodic `key retries` counter
+is included in the total retry count.
+
+An association starts on the primary channel. HT40 also requires a
+permitted secondary channel four channel numbers above or below it.
+The ESP32 PHY uses the center channel and a sideband code. With an
+explicitly configured primary, the software range is 1–13. On any
+primary found through automatic or fallback scanning, both channels
+must be in 1–11. Check local rules before enabling 40 MHz.
+If a beacon withdraws the negotiated width, guard interval or MCS set,
+the station rejoins on the primary. A failed wide association or a lost
+wide link holds the next attempt at 20 MHz for a minute. Failure of an
+HT20 association gives b/g a chance for a minute. The security profile
+stays the same.
+
+[Rate selection](../main/tx_control.c) initially targets MCS 3. It steps
+through the supported MCS set based on first-attempt ACKs in groups of
+32 frames, and reduces the rate early after two exhausted frames.
+Short GI applies to the first attempt when both ends support it for
+the selected width. Retries use long GI or a legacy rate. Data that
+starts at an HT rate gets up to four retries. If the second and third
+retries would use 6 and 1 Mbps, frames of at least 1,024 bytes repeat
+6 Mbps on the third retry. The fourth always uses the AP's basic rate.
+Legacy data keeps its three retries. The `data rate` log shows the
+current first-attempt PHY rate in Mbps.
+The laptop measures application payload delivered per second.
+
+## Receive path
+
+* [DMA collection](../main/rx_dma.c) follows the original ESP32's EOF bit
+  across descriptors. A burst can span three 3,936-byte buffers. The first
+  24 bytes of metadata are common. Each member has a separate length and
+  status word. The parser validates all boundaries against the actual DMA
+  length before delivery. It skips members with receive errors.
+* [Block ACK](../components/cedarmac_hw/wmac.c) uses one hardware receive agreement.
+  [The station](../main/station.c) negotiates an immediate agreement with
+  up to eight outstanding MPDUs. Its [reorder window](../main/rx_window.c)
+  copies only frames received ahead of a gap, handles sequence wrap and
+  advances on a Block ACK Request or a 30 ms gap timeout.
+* The [CCMP path](../components/cedarmac_wpa/protect.c) checks integrity
+  before buffering and commits replay counters per TID on ordered release.
+  A new key exchange invalidates buffered plaintext and pending retries.
+  The receiver validates every A-MSDU subframe before handing the first
+  one to lwIP. A-MSDU receive tests use generated frames up to 3,839 bytes.
+
+## Transmit path
+
+An optional, independent ADDBA exchange requests immediate Block ACKs for
+TID 0. An explicit refusal keeps individual transmissions. An unanswered
+request can be retried twice, with a fresh dialog token and current
+starting sequence. The [radio task](../main/cedarmac.c) submits a pair only
+when both packets are already queued. It processes missing members in
+sequence order before admitting new data. Each retry retains the original
+sequence and CCMP packet number. Three consecutive pairs with no confirmed
+members reduce the rate. Eight close the agreement.
+
+The following hardware details were checked against ESP-IDF v6.1.1
+(`051e4c4eb20`) on an ESP32-PICO-D4, using a separate reference build.
+CedarMAC programs the [transmit descriptors and PHY fields](../main/tx_dma.c)
+directly. The [link check](../cmake/verify_wifi.cmake) verifies the station
+functions and excludes the reference Wi-Fi MAC libraries. Both builds use
+Espressif's PHY and RTC libraries.
+
+| ESP32 observation | How the station uses it |
+| --- | --- |
+| A four-byte prefix precedes each TX member in DMA. | Encode the MPDU length including FCS, any extra delimiter count and the low sequence byte. Bit 29 marks each member's first descriptor. Bit 30 ends the entire chain. |
+| PLCP0 requests a Block ACK with bit 25. HT-SIG bit 27 marks an aggregate. | Count delimiters, required spacing and alignment padding between MPDUs. The final MPDU has no trailing padding. |
+| The block acknowledgement contains a TID, a 12-bit starting sequence and two bitmap words. | Read all three registers before clearing TX completion. Accept bitmap bits only for a successful exchange and the matching TID and sequence. |
+
+Further reading includes [Espressif's MAC protocol guide](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-guides/wifi-driver/wifi-mac-protocols.html)
+and the [mac80211 aggregation interface](https://docs.kernel.org/driver-api/80211/mac80211-advanced.html).
+
+## Earlier laptop-to-station measurements
+
+The laptop and the ESP32-PICO-D4 both used Wi-Fi on the same WPA2-CCMP
+test AP. The ESP32 ran at 160 MHz and stayed awake. The comparison used
+the iPerf 2 receiver from `90be7c6`, a 23,040-byte TCP window and 1,200-byte
+UDP payloads. The TCP/IP input queue held 64 packets, the UDP socket 32
+and the TCP socket 18. Each row used three trials per stream at five seconds
+each. The stock reference used HT40, the same socket receiver and a small
+instrumentation hook to read TX configuration. Its firmware is separate
+from this project.
+
+TCP entries give median received Mbps and the range. UDP entries give
+median received Mbps and pooled packet loss at the indicated offered
+rate. RX and TX refer to aggregation at the ESP32.
+
+| Configuration | TCP | UDP 8 Mbps | UDP 12 Mbps | UDP 16 Mbps |
+| --- | ---: | ---: | ---: | ---: |
+| Earlier station, b/g | 6.50 (6.32–7.31) | 7.97 / 0.00% | 9.53 / 10.95% | 10.80 / 30.97% |
+| HT20, RX | 6.82 (6.65–8.54) | 7.96 / 0.02% | 11.93 / 0.63% | 15.52 / 2.23% |
+| HT20, RX and TX | 8.32 (4.47–8.52) | 7.85 / 1.34% | 11.29 / 4.93% | 15.00 / 3.76% |
+| HT40, RX | 6.93 (6.89–8.15) | 7.90 / 0.61% | 11.56 / 4.00% | 15.39 / 3.79% |
+| HT40, RX and TX | 8.24 (7.88–8.50) | 7.84 / 3.40% | 11.00 / 10.47% | 12.16 / 23.14% |
+| ESP-IDF reference | 6.79 (6.68–7.85) | 7.80 / 2.85% | 11.15 / 6.64% | 14.37 / 8.03% |
+
+The builds ran sequentially in a shared channel. Rates varied considerably
+even within a row. The RX-only rows predate the change to reserve HT ACK
+airtime. A separate three-trial HT20 TCP test with TX aggregation and
+ten-second streams measured 7.10–7.67 Mbps, median 7.63. These runs
+demonstrate interoperability on this AP. They cannot establish a general
+throughput ranking or isolate the effect of each radio setting.
+
+The receiver itself mattered. Before the lwIP and UDP read changes,
+the previous b/g firmware at `9a3ef17` measured 4.47 Mbps TCP and lost
+27.64% at 8 Mbps UDP. The first HT20 build reached 4.27 Mbps TCP and lost
+27.46% at that same UDP target. Changing the receive queues and draining
+multiple datagrams per wakeup improved both modes.
+
+To repeat a station test, select the width and aggregation options and
+enable the benchmark receiver. Rebuild, flash and close the serial monitor.
+
+```sh
+python tools/benchmark.py --seconds 5 --repeat 3 --udp-size 1200 --udp-mbps 8 12 16 --require both-ampdu
+```
+
+Use `--require ampdu` for RX-only runs and omit `--require` for b/g.
+Add `--require-width 40` for a wide-channel comparison. The summary and
+JSON show the width and guard interval of the first acknowledged HT
+transmission and first delivered HT frame. The radio counters are periodic
+snapshots. Socket byte counts and UDP loss are measured for each stream.
+
+## Where UDP packets went
+
+The HT20 tests with bidirectional aggregation sometimes showed almost
+every packet reaching the network interface while iPerf reported loss.
+A separate diagnostic image counted failed lwIP mailbox posts and buffer
+allocations. In an 18-second run at 16 Mbps, iPerf received 24,950 of
+30,002 packets. All 5,052 missing packets matched failed posts to the
+32-entry UDP receive queue. The TCP/IP input queue and allocation counters
+showed zero failures. The normal firmware has no lwIP instrumentation.
+
+The next runs alternated receiver priorities in the same boot. With the
+original nonblocking reads, putting the receiver above lwIP filled the
+TCP/IP input queue and dropped throughput to a median 6.76 Mbps. With
+the usual priority, four eight-second streams at 16 Mbps gave a median
+14.39 Mbps with 9.71% pooled loss. The corresponding timed-read trials
+gave 15.53 Mbps with 2.56% loss. The [receiver](../main/benchmark.c) now
+waits up to 20 ms for another datagram between reads. It checks the TCP
+listener after a final datagram, a timeout or 32 reads.
+
+The next HT20 tests varied the ESP-IDF settings with timed reads enabled.
+Each row covers four eight-second streams of 1,200-byte datagrams at
+16 Mbps on a 160 MHz CPU. The test firmware alternated priorities within
+each boot. Only the runs at the original receiver task priority are
+included here.
+
+| Build and scheduling | UDP queue | Median RX Mbps | Lost / sent | Loss |
+| --- | ---: | ---: | ---: | ---: |
+| `-Og`, no CPU affinity | 32 | 15.53 | 1,364 / 53,341 | 2.56% |
+| `-Og`, no CPU affinity | 64 | 15.94 | 198 / 53,343 | 0.37% |
+| `-Og`, lwIP pinned to core 0 | 32 | 15.84 | 80 / 53,341 | 0.15% |
+| `-O2`, no CPU affinity | 32 | 15.92 | 24 / 53,342 | 0.045% |
+
+The larger queue left as little as 34,324 bytes of free heap in that
+boot. Pinning lwIP to the radio core shifted drops to the TCP/IP input
+queue. The [project defaults](../sdkconfig.defaults) use `-O2` with
+the original task scheduling and 32-entry UDP queue. The optimized
+diagnostic build kept at least 115,032 bytes of free heap through all
+trials, including the higher load at 24 Mbps.
+
+These are separate runs on a shared channel. The 24 Mbps tests were
+less reliable. In one optimized run at the original priority, the socket
+missed 6,898 of 20,002 packets and only 405 of those matched failed
+UDP queue posts. Socket loss alone cannot identify a radio problem.
+
+## Checking bursts in both directions
+
+The iPerf listener receives data. During TCP it also transmits small TCP
+acknowledgements. To check larger outbound frames, the Linux
+[echo test](../tests/ht_echo.py) sends random payloads of eight sizes up
+to 1,472 bytes. A correct ICMP reply brings the same bytes back through
+the AP. The test requires received A-MPDU traffic and additional outgoing
+members confirmed by a Block ACK.
+
+```sh
+python tests/ht_echo.py
+python tests/ht_echo.py --burst 12
+python tests/ht_echo.py --burst 24
+python tests/ht_echo.py --burst 24 --count 7200 --require-width 20
+```
+
+Each invocation resets the board. The default is 360 requests at an
+average of 60 per second. The final example sends 7,200 requests over
+two minutes and requires HT20. The test reads serial status between
+bursts and waits for a final counter report. Loss, duplicates and altered
+payloads are reported separately. The default loss allowance is zero.
+
+These tests exposed a queue limit. With an immediate return on a full
+eight-entry queue, three runs lost 15, 33 and 21 replies respectively.
+The lwIP handoff drop counter matched each loss count. A 20 ms wait
+helped, but one measured radio completion took 20.6 ms. The current
+driver waits up to 50 ms for room only when the queue is already full.
+It never waits for itself on the radio task. This bounds the extra
+latency at the cost of occasionally pausing the lwIP sender.
+
+The serial `handoff drops` value includes allocation and enqueue failures.
+`waits` counts cases where an immediate enqueue failed. `unconfirmed`
+includes transmissions for which the station received no confirmation,
+even if the peer received the data. These counters accumulate over a
+boot. HT and aggregate frame counters reset at association. The reorder
+window's delayed, duplicate, skipped and allocation failure counts apply
+to its current Block ACK agreement.
+
+After the queue change in `52de402`, the same board and AP gave these
+results with receive and transmit aggregation enabled. The receive
+counts cover three independent boots per configuration. Every received
+reply matched its entire random payload, with no duplicates.
+
+| Width | Burst of 6 | Burst of 12 | Burst of 24 | Queue waits | Queue drops |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| HT20 | 360 / 360 | 360 / 360 | 360 / 360 | 121 | 0 |
+| HT40 | 359 / 360 | 360 / 360 | 360 / 360 | 107 | 0 |
+
+The first HT40 run failed the strict zero-loss test. The counters did
+not establish where the single missing packet was lost. With the bounded
+wait, three eight-second TCP streams gave medians of 8.21 Mbps on HT20
+and 6.35 Mbps on HT40. In the HT20 test, pooled UDP loss varied from
+5.10% at 8 Mbps to 16.52% at 16 Mbps. Use the numbers for this test setup
+only. Even the same AP and board showed substantial variation over time.
+
+Five more HT20 boots with the EAPOL retry change in `d42f8be` each
+installed WPA2 keys, sent and received HT frames, acquired a DHCP lease,
+and obtained three gateway ping replies. Four of the five needed a
+second authentication round after a quick reset. One boot used a key
+retry. All five completed without a handshake timeout.
+
+### Timing the transmit queue
+
+On a loaded link the driver can spend much of its 50 ms queue wait
+on an earlier frame. At 115200 baud, printing one periodic report
+occupied the radio task for 33–37 ms. One queue timeout coincided with
+printing and another happened between reports. Since `208fc52` the
+radio task hands a copy of its counters to the ESP-IDF event loop without
+waiting. This took 40–209 microseconds over 13 measured reports. The
+driver skips a report if the event queue is full.
+
+The AP changed primary channels during the first retry experiment. The
+station lost its link at 84 seconds on the old channel. That run is
+excluded. In three subsequent boots with channel fallback enabled, the
+station started on the configured channel, found the AP on its new
+channel, completed WPA2 and DHCP, and obtained nine of nine gateway
+ping replies.
+
+A separate HT40 test image alternated the third retry of large data
+frames between 1 and 6 Mbps when both were in the AP's rate set. The
+laptop sent 7,200 mixed-size requests in bursts of 24 and received
+7,173 replies. Time below includes contention, transmission and waiting
+for completion. The third retry was the last in that build.
+
+| Third retry | Attempts | No confirmation | Mean time | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| 1 Mbps | 42 | 7 | 15.49 ms | 25.86 ms |
+| 6 Mbps | 42 | 5 | 4.60 ms | 12.31 ms |
+
+The shorter wait motivated the change for large frames. These samples
+are too small to establish a reliable difference in delivery probability.
+
+The transmit queue now holds 16 frames, enough for two receive windows.
+The extra eight slots cost 64 bytes on the ESP32 for pointers and lengths.
+Each queued Ethernet frame also occupies heap until the radio takes it.
+In consecutive 7,200-request HT40 tests, increasing the queue from eight
+to 16 entries reduced waits from 1,768 to 713. Handoff drops went from
+four to three and missing replies rose from 32 to 40. These trials show
+fewer waits, with no clear improvement in delivery.
+
+A diagnostic build then tried a fourth retry at the basic rate. The AP
+confirmed 22 of 28 such attempts, including 12 of 16 large frames. Four
+out of 7,200 echo replies were missing. The driver now allows that retry
+for HT data, increasing the contention window up to the AP's WMM limit.
+This adds latency for a frame that already missed four confirmations.
+
+## Scope
+
+This is a station experiment on one ESP32 revision and one live AP.
+The hardware tests used WPA2-Personal with CCMP. The open-network and
+A-MSDU paths have host coverage. The AP sent A-MPDUs in the tests and
+no A-MSDUs were observed. The station has one RX agreement and one TX
+agreement, no TX A-MSDU, no multi-stream operation and no background
+20/40 MHz coexistence scans. Use HT20 unless testing a known channel pair.

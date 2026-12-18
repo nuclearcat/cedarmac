@@ -1,0 +1,199 @@
+# CedarMAC notices and acknowledgments
+
+## Acknowledgments
+
+CedarMAC was inspired by [ESP32 OpenMAC](https://github.com/esp32-open-mac/esp32-open-mac),
+the work of [Jasper Devreker](https://github.com/redfast00) and
+[Simon Neuenhausen](https://github.com/Frostie314159).
+[Nicolas Sauzede](https://github.com/nsauzede) contributed a
+[correction to the register map](https://github.com/esp32-open-mac/esp32-open-mac/commit/6c15555418231c5d2cc0e5a8d3107e6faac2fb81).
+The [project notes](https://esp32-open-mac.be/), the
+[ESP32 peripheral register map](https://github.com/esp-rs/esp-pacs/blob/main/esp32/src/wifi.rs)
+and measurements with Espressif's driver informed the hardware work.
+
+<details>
+<summary>Original project copyright and MIT license</summary>
+
+```text
+MIT License
+
+Copyright (c) 2023 "The esp32-open-mac project"
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+</details>
+
+## ESP-IDF
+
+The build uses [ESP-IDF v6.1.1](https://github.com/espressif/esp-idf/tree/v6.1.1)
+as an external SDK. It supplies the system services, networking stack and
+the ESP32 PHY and RTC libraries. The [Apache License 2.0](LICENSE-ESP-IDF.txt)
+is reproduced from the SDK's `LICENSE`. The PHY and Wi-Fi library distributions
+carry the same license text. CedarMAC excludes the stock Wi-Fi MAC and
+supplicant archives from the firmware.
+
+- ESP-IDF and ESP32 PHY support © 2015–2026 Espressif Systems (Shanghai) CO LTD.
+- FreeRTOS Kernel and its Xtensa port include changes by Espressif.
+- [lwIP](https://savannah.nongnu.org/projects/lwip/) provides the TCP/IP stack.
+- The TLSF allocator © 2006–2016 Matthew Conte uses the
+  [BSD 3-Clause license](https://spdx.org/licenses/BSD-3-Clause.html).
+- [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) and
+  [TF-PSA-Crypto](https://github.com/Mbed-TLS/TF-PSA-Crypto) offer Apache 2.0
+  as a license option.
+
+<details>
+<summary>FreeRTOS Kernel and Xtensa port</summary>
+
+```text
+Copyright (C) 2015-2019 Cadence Design Systems, Inc.
+Copyright (C) 2021 Amazon.com, Inc. or its affiliates.  All Rights Reserved.
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+</details>
+
+<details>
+<summary>lwIP copyright and license</summary>
+
+```text
+Copyright (c) 2001, 2002 Swedish Institute of Computer Science.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+3. The name of the author may not be used to endorse or promote products
+   derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS OR IMPLIED
+WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT
+SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT
+OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING
+IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY
+OF SUCH DAMAGE.
+```
+
+</details>
+
+## Hostap and test data
+
+The [Hostap project](https://w1.fi/) supplies the source-built WPA supplicant,
+hostapd authenticator and cryptographic routines. The build uses the
+[pinned release](tools/prepare_wpa.py) and [selected sources](components/cedarmac_wpa/sources.txt).
+The [FreeBSD test vectors](tests/vectors.h) retain their own notice and are
+used only in host tests.
+
+<details>
+<summary>wpa_supplicant and hostapd copyright and license</summary>
+
+```text
+wpa_supplicant and hostapd
+--------------------------
+
+Copyright (c) 2002-2026, Jouni Malinen <j@w1.fi> and contributors
+All Rights Reserved.
+
+These programs are licensed under the BSD license (the one with
+advertisement clause removed).
+
+If you are submitting changes to the project, please see CONTRIBUTIONS
+file for more instructions.
+
+
+This package may include either wpa_supplicant, hostapd, or both. See
+README file respective subdirectories (wpa_supplicant/README or
+hostapd/README) for more details.
+
+Source code files were moved around in v0.6.x releases and compared to
+earlier releases, the programs are now built by first going to a
+subdirectory (wpa_supplicant or hostapd) and creating build
+configuration (.config) and running 'make' there (for Linux/BSD/cygwin
+builds).
+
+
+License
+-------
+
+This software may be distributed, used, and modified under the terms of
+BSD license:
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+
+3. Neither the name(s) of the above-listed copyright holder(s) nor the
+   names of its contributors may be used to endorse or promote products
+   derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+</details>
+
+## Trademarks
+
+ESP32 identifies the supported chip family. It is a
+[registered trademark of Espressif Systems (Shanghai) Co., Ltd. in Canada](https://ised-isde.canada.ca/cipo/trademark-search/2034854).
+CedarMAC is an independent project.

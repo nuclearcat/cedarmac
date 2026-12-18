@@ -1,0 +1,1005 @@
+// SPDX-License-Identifier: MIT
+#include <inttypes.h>
+#include <stdatomic.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+#include "esp_attr.h"
+#include "esp_check.h"
+#include "esp_event.h"
+#include "esp_intr_alloc.h"
+#include "esp_log.h"
+#include "esp_mac.h"
+#include "esp_netif.h"
+#include "esp_random.h"
+#include "esp_timer.h"
+#include "soc/interrupts.h"
+
+#include "cedarmac.h"
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+#include "esp_phy_init.h"
+#include "power_save.h"
+#endif
+#include "esp32_radio.h"
+#include "station.h"
+#include "tx_dma.h"
+
+static station_t sta;
+static uint8_t tuned_secondary;
+
+#ifdef CEDARMAC_PRIVATE_PROFILE
+#include "../wifi.local.h"
+#define NETWORK_MODE (TEST_SECURITY == PERSONAL_WPA2 ? "WPA2" : "WPA")
+#else
+#define TEST_SSID CONFIG_CEDARMAC_SSID
+#define TEST_CHANNEL CONFIG_CEDARMAC_CHANNEL
+#define NETWORK_MODE "open"
+#endif
+
+#define CLIENT_TAG "cedarmac"
+#define DMA_BUFFER_SIZE 1600
+// Let lwIP enqueue two Block ACK windows of replies while the MAC
+// finishes a pair or retries an earlier MPDU. Queue entries own pointers.
+#define TX_DEPTH (2 * RX_WINDOW)
+#define TX_WAIT_MS 50
+
+extern void tx_pwctrl_background(int enable, int update);
+extern void bb_wdt_int_enable(uint8_t enable);
+extern void bb_wdt_timeout_clear(void);
+extern void noise_check_loop(int enable, int update);
+extern int read_hw_noisefloor(void);
+
+_Static_assert(STA_MAX_TX + TX_TAILROOM <= DMA_BUFFER_SIZE, "TX descriptor needs 32 bytes of tailroom");
+_Static_assert(RX_PREFIX + 4 + 26 + CEDARMAC_MAX_AMSDU + 16 + 3 <= RX_BUFFER_SIZE &&
+               RX_BUFFER_SIZE <= 4095 && RX_BUFFER_SIZE % 4 == 0, "RX descriptor must fit one A-MSDU");
+_Static_assert(sizeof(TEST_SSID) > 1 && sizeof(TEST_SSID) <= STA_MAX_SSID + 1,
+               "CedarMAC test SSID must be 1 to 32 bytes");
+
+// DMA buffers and their descriptors must remain in internal, word-aligned RAM.
+static DMA_ATTR rx_queue_t rx_queue;
+static DMA_ATTR uint8_t rx_buf[RX_POOL][RX_BUFFER_SIZE];
+static DMA_ATTR tx_dma_t tx;
+static DMA_ATTR uint8_t control_buf[DMA_BUFFER_SIZE];
+static DMA_ATTR uint8_t data_buf[TX_DELIMITER + DMA_BUFFER_SIZE];
+#ifdef CONFIG_CEDARMAC_TX_AMPDU
+static DMA_ATTR uint8_t second_buf[TX_DELIMITER + DMA_BUFFER_SIZE];
+static DMA_ATTR mac_desc_t second_desc;
+static tx_frame_t second_frame;
+static tx_pairs_t pair;
+#endif
+static tx_frame_t control_frame, data_frame;
+static tx_rates_t data_rates;
+static tx_feedback_t feedback;
+static uint32_t data_epoch, noise_us;
+static unsigned data_attempt;
+static uint32_t control_epoch;
+static unsigned control_attempt, key_retries;
+static bool initial_key_reply;
+static int64_t next_noise_us;
+static TaskHandle_t worker;
+static QueueHandle_t outbound;
+static esp_netif_t *netif;
+static bool link_up;
+static uint8_t tuned_channel;
+static int64_t next_scan_log;
+static int64_t next_protected_log;
+static int64_t next_dhcp_check;
+static unsigned rx_frames, rx_beacons, tx_frames, tx_failed;
+static unsigned rx_protected, rx_delivered, rx_netif_drops;
+static unsigned tx_retries, tx_collisions, tx_timeouts, power_checks;
+// Written by the lwIP task, read by the radio task for diagnostics.
+static atomic_uint tx_handoff_drops, tx_handoff_waits;
+static unsigned ht_acked, ht_rx, ht_missed, ht_rx_mcs, ht_tx_mcs;
+static unsigned rx_ampdu, rx_amsdu, rx_chains, rx_invalid;
+static intr_handle_t mac_interrupt;
+
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+static atomic_bool has_ip;
+static atomic_bool sleep_allowed = true;
+static power_save_t ps;
+static esp_timer_handle_t wake_timer;
+static int64_t sleep_until, ps_since, next_ps_log, off_us;
+static unsigned cycles, local_wakes;
+static uint8_t dtim_period;
+static bool null_pending;
+
+static void ip_status(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    if (id == IP_EVENT_STA_GOT_IP && ((ip_event_got_ip_t *)data)->esp_netif == netif) {
+        atomic_store(&has_ip, true);
+    } else if (id == IP_EVENT_STA_LOST_IP) {
+        atomic_store(&has_ip, false);
+        xTaskNotify(worker, 0, eNoAction);
+    }
+}
+
+static void delivery_beacon(sta_tim_t tim)
+{
+    dtim_period = tim.period;
+    ps_beacon(&ps, tim, esp_timer_get_time());
+}
+
+static void wake_radio(void *arg)
+{
+    xTaskNotify(worker, 0, eNoAction);
+}
+#endif
+
+static int64_t now_ms(void)
+{
+    return esp_timer_get_time() / 1000;
+}
+
+static esp_err_t transmit(void *handle, void *buffer, size_t len)
+{
+    if (len < 14 || len > STA_MAX_ETHERNET) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    // lwIP may release its pbuf as soon as the callback returns.
+    sta_ethernet_t packet = {.bytes = malloc(len), .len = len};
+    if (!packet.bytes) {
+        atomic_fetch_add_explicit(&tx_handoff_drops, 1, memory_order_relaxed);
+        return ESP_ERR_NO_MEM;
+    }
+    memcpy(packet.bytes, buffer, len);
+    if (xQueueSend(outbound, &packet, 0) != pdTRUE) {
+        // A receive burst can generate more immediate replies than fit
+        // in the TX queue. Give the radio a bounded chance to drain it.
+        // Never wait for space from within the radio task itself.
+        atomic_fetch_add_explicit(&tx_handoff_waits, 1, memory_order_relaxed);
+        if (xTaskGetCurrentTaskHandle() == worker ||
+            xQueueSend(outbound, &packet, pdMS_TO_TICKS(TX_WAIT_MS)) != pdTRUE) {
+            atomic_fetch_add_explicit(&tx_handoff_drops, 1, memory_order_relaxed);
+            free(packet.bytes);
+            return ESP_ERR_NO_MEM;
+        }
+    }
+    xTaskNotify(worker, 0, eNoAction);
+    return ESP_OK;
+}
+
+static esp_err_t transmit_wrap(void *handle, void *buffer, size_t len, void *pbuf)
+{
+    return transmit(handle, buffer, len);
+}
+
+static void free_rx(void *handle, void *buffer)
+{
+    free(buffer);
+}
+
+// Coalesce interrupts instead of losing RX/TX completions to a full ISR queue.
+static void IRAM_ATTR mac_isr(void *arg)
+{
+    uint32_t cause = WMAC_REG(ESP32_WMAC, WMAC_IRQ_STATUS);
+    if (cause) {
+        WMAC_REG(ESP32_WMAC, WMAC_IRQ_CLEAR) = cause;
+        BaseType_t wake = pdFALSE;
+        xTaskNotifyFromISR(worker, cause, eSetBits, &wake);
+        if (wake) {
+            portYIELD_FROM_ISR();
+        }
+    }
+}
+
+static void prepare_rx(void)
+{
+    rx_queue_init(&rx_queue, rx_buf);
+    WMAC_REG(ESP32_WMAC, WMAC_RX_BASE) = (uintptr_t)rx_queue.head;
+}
+
+#ifdef CONFIG_CEDARMAC_RX_AMPDU
+static bool configure_ba(const uint8_t *peer, uint8_t tid, uint16_t start)
+{
+    return wmac_block_ack(ESP32_WMAC, peer, tid, start);
+}
+#endif
+
+static bool start_tx(tx_queue_t queue, const tx_frame_t *frame, unsigned attempt)
+{
+    return tx_dma_start(ESP32_WMAC, &tx, queue, frame, &sta.ht, attempt, esp_random());
+}
+
+static void update_rate(unsigned attempt, bool acked)
+{
+    uint8_t current = data_rates.rate[0] & 7;
+    uint8_t next = tx_feedback(&feedback, sta.ht.mcs, current, attempt, acked);
+    if (next != current) {
+        data_rates = tx_link_rates(&sta.ht, next, tx_select_rates(sta.supported_rates, sta.rate));
+    }
+}
+
+#ifdef CONFIG_CEDARMAC_TX_AMPDU
+static void finish_pair(tx_result_t result, uint32_t info, uint32_t low, uint32_t high)
+{
+    if (data_epoch != sta.tx_epoch || !link_up) {
+        result = TX_FAILED;
+    }
+    unsigned acked = tx_pair_complete(&pair, result, info, low, high);
+    if (result == TX_FAILED) {
+        tx_failed += 2;
+        return;
+    }
+    ht_acked += acked;
+    ht_missed += 2 - acked;
+    if (acked) {
+        if (pair.acked == acked) {
+            ESP_LOGI(CLIENT_TAG, "TX A-MPDU Block ACK received for %u of 2 members", acked);
+        }
+        ht_tx_mcs |= 1u << (data_frame.rate & 7);
+        for (unsigned i = 0; i < acked; ++i) {
+            update_rate(0, true);
+        }
+    } else if (pair.misses == TX_PAIR_SLOW_DOWN) {
+        // A brief run of lost Block ACKs is common at the top MCS.
+        // Try the lowest supported MCS before closing the agreement.
+        feedback = (tx_feedback_t){0};
+        data_rates = tx_link_rates(&sta.ht, 0, tx_select_rates(sta.supported_rates, sta.rate));
+    }
+}
+#endif
+
+// A completion only means DMA finished. Read the per-queue status before
+// clearing it to tell a received ACK from a timeout.
+static void finish_tx(void)
+{
+    static unsigned batches;
+    tx_events_t events = tx_dma_events(ESP32_WMAC);
+    if (!events.done && !events.errors) {
+        return;
+    }
+    if (events.done && ++batches == 5) {
+        batches = 0;
+        tx_pwctrl_background(1, 0);
+        ++power_checks;
+    }
+    for (tx_queue_t queue = TXQ_CTRL; queue < TXQ_COUNT; ++queue) {
+        tx_completion_t status;
+        if (!tx_dma_finish(ESP32_WMAC, &tx, queue, events, &status)) {
+            continue;
+        }
+        tx_collisions += status.collision;
+        tx_timeouts += status.timeout;
+        bool failed = status.collision || status.timeout;
+        if (queue == TXQ_CTRL) {
+            tx_result_t result = tx_result(status.pmd, failed, control_attempt, TX_RETRY_LIMIT,
+                                           control_epoch, sta.tx_epoch);
+            // Keep initial key replies ahead of DHCP. Null Data also
+            // needs confirmation before the next power transition.
+            bool retry = initial_key_reply;
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+            retry |= null_pending;
+#endif
+            if (retry && result == TX_RETRY &&
+                start_tx(TXQ_CTRL, &control_frame, ++control_attempt)) {
+                ++tx_retries;
+                key_retries += initial_key_reply;
+                continue;
+            }
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+            if (null_pending) {
+                null_pending = false;
+                ps_complete(&ps, result == TX_ACKED && control_epoch == sta.tx_epoch,
+                            esp_timer_get_time());
+            }
+#endif
+            tx_failed += result != TX_ACKED;
+            continue;
+        }
+        unsigned retry_limit = tx_retry_limit(data_rates);
+        tx_result_t result = tx_result(status.pmd, failed, data_attempt, retry_limit,
+                                       data_epoch, sta.tx_epoch);
+#ifdef CONFIG_CEDARMAC_TX_AMPDU
+        if (pair.in_flight) {
+            finish_pair(result, status.ba_info, status.ba_low, status.ba_high);
+            continue;
+        }
+#endif
+        if (data_frame.rate >= TX_HT && data_epoch == sta.tx_epoch) {
+            if (result == TX_ACKED) {
+                ht_tx_mcs |= 1u << (data_frame.rate & 7);
+                if (!ht_acked++) {
+                    ESP_LOGI(CLIENT_TAG, "HT TX acknowledged MCS%u, %u MHz, %s GI",
+                             data_frame.rate & 7, tuned_secondary ? 40 : 20,
+                             (data_frame.rate & 8) ? "short" : "long");
+                }
+            } else {
+                ++ht_missed;
+            }
+        }
+        if (result == TX_RETRY && link_up && sta.phase == STA_ASSOCIATED) {
+            // Reuse the same DMA buffer. Re-encapsulating would allocate
+            // another sequence number and advance the CCMP/TKIP counter.
+            ++data_attempt;
+            data_frame.rate = tx_attempt_rate(data_rates, data_attempt, data_frame.len);
+            if (start_tx(TXQ_DATA, &data_frame, data_attempt)) {
+                ++tx_retries;
+                continue;
+            }
+        }
+        if (result != TX_ACKED) {
+            ++tx_failed;
+        }
+        if (data_epoch == sta.tx_epoch && link_up && sta.ht.mcs &&
+            (result == TX_ACKED || data_attempt == retry_limit)) {
+            update_rate(data_attempt, result == TX_ACKED);
+        }
+    }
+}
+
+// Management, EAPOL and power management use a separate slot at a basic rate.
+static bool submit_control(size_t len)
+{
+    initial_key_reply = sta.phase == STA_SECURING && tx_clear_key_reply(control_buf, len);
+    control_epoch = sta.tx_epoch;
+    control_attempt = 0;
+    control_frame = (tx_frame_t){.payload = control_buf, .len = len, .rate = sta.rate};
+    if (!len || !start_tx(TXQ_CTRL, &control_frame, 0)) {
+        return false;
+    }
+    ++tx_frames;
+    return true;
+}
+
+static bool submit_protocol(const uint8_t *frame, size_t len)
+{
+    finish_tx();
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+    ps_activity(&ps, esp_timer_get_time());
+#endif
+    if (tx.busy[TXQ_CTRL] || len > STA_MAX_TX) {
+        return false;
+    }
+    memcpy(control_buf, frame, len);
+    return submit_control(len);
+}
+
+static bool next_data(tx_frame_t *frame, uint8_t *buf)
+{
+    sta_ethernet_t eth;
+    while (xQueueReceive(outbound, &eth, 0)) {
+        size_t len = sta_encapsulate(&sta, eth.bytes, eth.len, buf + TX_DELIMITER);
+        free(eth.bytes);
+        if (len) {
+            *frame = (tx_frame_t){
+                .payload = buf + TX_DELIMITER, .len = len,
+                .rate = data_rates.rate[0],
+            };
+            return true;
+        }
+    }
+    return false;
+}
+
+#ifdef CONFIG_CEDARMAC_TX_AMPDU
+static void send_pair(void)
+{
+    pair.first_seq = tx.seq.qos[0];
+    if (tx_dma_pair(ESP32_WMAC, &tx, &second_desc, &data_frame, &second_frame,
+                    &sta.ht, esp_random())) {
+        sta.tx_ba.last_ms = now_ms();
+        pair.in_flight = true;
+        ++pair.sent;
+        tx_frames += 2;
+    } else {
+        tx_failed += 2;
+    }
+}
+
+static bool recover_pair(void)
+{
+    // Drain holes in sequence order, before allocating any new CCMP PN.
+    // Neither member is re-encapsulated. Drop stale copies after EAPOL.
+    unsigned member;
+    while ((member = tx_pair_retry(&pair, data_epoch, sta.tx_epoch))) {
+        if (member == 2) {
+            data_frame = second_frame;
+        }
+        data_attempt = 1;
+        data_frame.rate = tx_attempt_rate(data_rates, data_attempt, data_frame.len);
+        if (start_tx(TXQ_DATA, &data_frame, data_attempt)) {
+            ++tx_retries;
+            return true;
+        }
+        ++tx_failed;
+    }
+    return false;
+}
+#endif
+
+// One best-effort queue preserves packet number order. Other packets remain
+// in the lwIP handoff queue until the completion interrupt wakes this task.
+static void queue_data(void)
+{
+    if (tx.busy[TXQ_DATA] || tx.busy[TXQ_CTRL]) {
+        return;
+    }
+#ifdef CONFIG_CEDARMAC_TX_AMPDU
+    if (recover_pair() || sta.tx_ba.state == BA_WAIT) {
+        return;
+    }
+    if (pair.misses >= TX_PAIR_STOP && sta.tx_ba.state == BA_ACTIVE) {
+        ESP_LOGW(CLIENT_TAG, "TX Block ACK missing, reverting to individual data frames");
+        sta_stop_tx_ba(&sta);
+        return;
+    }
+    // Negotiate during an idle gap. A lost response should not leave a
+    // burst of already queued packets waiting behind the ADDBA timer.
+    if (ht_acked && sta.tx_ba.state == BA_IDLE && !uxQueueMessagesWaiting(outbound) &&
+        sta_start_tx_ba(&sta, tx.seq.qos[0], now_ms())) {
+        ESP_LOGI(CLIENT_TAG, "TX Block ACK requested for TID 0");
+        return;
+    }
+#endif
+    if (next_data(&data_frame, data_buf)) {
+        data_epoch = sta.tx_epoch;
+        data_attempt = 0;
+#ifdef CONFIG_CEDARMAC_TX_AMPDU
+        if (sta.tx_ba.state == BA_ACTIVE && next_data(&second_frame, second_buf)) {
+            send_pair();
+            return;
+        }
+#endif
+        if (start_tx(TXQ_DATA, &data_frame, 0)) {
+            ++tx_frames;
+        } else {
+            ++tx_failed;
+        }
+    }
+}
+
+#ifdef CONFIG_CEDARMAC_BENCHMARK
+// A periodic report takes about 37 ms on the 115200 baud console. Copy
+// values once on the radio task and let the lower priority event loop
+// print them. No callback can follow pointers into the live reorder queue.
+static ESP_EVENT_DEFINE_BASE(CEDARMAC_REPORT);
+typedef struct {
+    int noise;
+    unsigned checks, power, rate;
+    unsigned frames, retries, failed, collisions, timeouts, drops, waits, key_retries;
+    bool ht;
+    unsigned acked, missed, rx, rx_mcs, tx_mcs;
+    unsigned ampdu, amsdu, window, delayed, duplicate, skipped, no_memory;
+    unsigned chains, invalid, netif_drops;
+#ifdef CONFIG_CEDARMAC_TX_AMPDU
+    tx_pairs_t pair;
+#endif
+} radio_report_t;
+
+static void print_report(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    const radio_report_t *r = data;
+    ESP_LOGI(CLIENT_TAG, "PHY noise %d dBm, noise checks %u, power checks %u, "
+             "data rate %u.%u Mbps, TX %u, retries %u, unconfirmed %u, "
+             "collisions %u, queue timeouts %u, handoff drops %u, waits %u, key retries %u",
+             r->noise, r->checks, r->power, r->rate / 10, r->rate % 10,
+             r->frames, r->retries, r->failed, r->collisions, r->timeouts,
+             r->drops, r->waits, r->key_retries);
+    if (!r->ht) {
+        return;
+    }
+    ESP_LOGI(CLIENT_TAG, "HT TX ACK %u, missed %u, HT RX data %u, RX MCS mask 0x%02x, "
+             "TX MCS mask 0x%02x", r->acked, r->missed, r->rx, r->rx_mcs, r->tx_mcs);
+    ESP_LOGI(CLIENT_TAG, "RX A-MPDU members %u, A-MSDUs %u, BA window %u, "
+             "delayed %u, duplicate %u, skipped %u, no memory %u, chains %u, invalid %u, "
+             "netif drops %u", r->ampdu, r->amsdu, r->window, r->delayed, r->duplicate,
+             r->skipped, r->no_memory, r->chains, r->invalid, r->netif_drops);
+#ifdef CONFIG_CEDARMAC_TX_AMPDU
+    ESP_LOGI(CLIENT_TAG, "TX A-MPDU pairs %u, members acknowledged %u, partial %u, missed %u",
+             r->pair.sent, r->pair.acked, r->pair.partial, r->pair.missed);
+#endif
+}
+#endif
+
+static void maintain_phy(void)
+{
+    int64_t now = esp_timer_get_time();
+    if (now < next_noise_us) {
+        return;
+    }
+    noise_check_loop(1, 1);
+    int noise_dbm = (read_hw_noisefloor() + 2) >> 2;
+    next_noise_us += noise_us;
+    if (next_noise_us <= now) {
+        next_noise_us = now + noise_us;
+    }
+#ifdef CONFIG_CEDARMAC_BENCHMARK
+    static int64_t next_stats;
+    static unsigned noise_checks;
+    ++noise_checks;
+    if (now >= next_stats) {
+        const rx_window_t *w = &sta.ba.window;
+        radio_report_t report = {
+            .noise = noise_dbm, .checks = noise_checks, .power = power_checks,
+            .rate = tx_tenths_mbps(data_rates.rate[0], tuned_secondary != 0),
+            .frames = tx_frames, .retries = tx_retries, .failed = tx_failed,
+            .collisions = tx_collisions, .timeouts = tx_timeouts, .key_retries = key_retries,
+            .drops = atomic_load_explicit(&tx_handoff_drops, memory_order_relaxed),
+            .waits = atomic_load_explicit(&tx_handoff_waits, memory_order_relaxed),
+            .ht = sta.ht.mcs != 0, .acked = ht_acked, .missed = ht_missed, .rx = ht_rx,
+            .rx_mcs = ht_rx_mcs, .tx_mcs = ht_tx_mcs, .ampdu = rx_ampdu, .amsdu = rx_amsdu,
+            .window = w->size, .delayed = w->delayed, .duplicate = w->duplicate,
+            .skipped = w->skipped, .no_memory = w->no_memory, .chains = rx_chains,
+            .invalid = rx_invalid, .netif_drops = rx_netif_drops,
+#ifdef CONFIG_CEDARMAC_TX_AMPDU
+            .pair = pair,
+#endif
+        };
+        // Skip this snapshot if the event loop is full.
+        (void)esp_event_post(CEDARMAC_REPORT, 0, &report, sizeof(report), 0);
+        next_stats = now + 10000000;
+    }
+#else
+    (void)noise_dbm;
+#endif
+}
+
+static void resume_scan(void)
+{
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+    atomic_store(&has_ip, false);
+    ps = (power_save_t){0};
+    sleep_until = 0;
+    null_pending = false;
+#endif
+    if (link_up) {
+        link_up = false;
+        esp_netif_action_disconnected(netif, NULL, 0, NULL);
+        sta_ethernet_t packet;
+        while (xQueueReceive(outbound, &packet, 0)) {
+            free(packet.bytes);
+        }
+    }
+    wmac_filter(ESP32_WMAC, sta.mac, NULL);
+    next_scan_log = 0;
+}
+
+static void tune(uint8_t secondary)
+{
+    if (tuned_channel != sta.channel || tuned_secondary != secondary) {
+        ESP_ERROR_CHECK(esp32_radio_tune(sta.channel, secondary));
+        tuned_secondary = secondary;
+        tuned_channel = sta.channel;
+    }
+}
+
+static void handle_event(sta_event_t event)
+{
+    switch (event) {
+    case STA_TUNE:
+        tune(0);
+        if (now_ms() >= next_scan_log) {
+            ESP_LOGI(CLIENT_TAG, "Listening for %s SSID \"%s\" on channel %u%s, RX %u, beacons %u",
+                     NETWORK_MODE, TEST_SSID, sta.channel,
+                     sta.configured_channel && !sta.scan_fallback ? "" : " (scanning)",
+                     rx_frames, rx_beacons);
+            next_scan_log = now_ms() + 10000;
+        }
+        break;
+    case STA_PROTECTED:
+        if (now_ms() >= next_protected_log) {
+            ESP_LOGW(CLIENT_TAG, "Ignoring protected AP, this client needs an open network");
+            next_protected_log = now_ms() + 10000;
+        }
+        break;
+    case STA_INCOMPATIBLE:
+        if (now_ms() >= next_protected_log) {
+            ESP_LOGW(CLIENT_TAG, "Ignoring incompatible AP, configured for %s-Personal", NETWORK_MODE);
+            next_protected_log = now_ms() + 10000;
+        }
+        break;
+    case STA_FOUND:
+        wmac_filter(ESP32_WMAC, sta.mac, sta.bssid);
+        ESP_LOGI(CLIENT_TAG, "Found " MACSTR " on channel %u", MAC2STR(sta.bssid), sta.channel);
+        ESP_LOGI(CLIENT_TAG, "Requesting %s", sta.ht.secondary ? "HT40 + WMM" :
+                 sta.ht.mcs ? "HT20 + WMM" : "legacy b/g");
+        break;
+    case STA_SEND_REQUEST:
+        ESP_LOGI(CLIENT_TAG, "%s attempt %u",
+                 sta.phase == STA_AUTHENTICATING ? "Authentication" : "Association", sta.attempts);
+        if (tx.busy[TXQ_CTRL] || !submit_control(sta_request(&sta, control_buf))) {
+            ESP_LOGW(CLIENT_TAG, "Management queue busy, request deferred");
+        }
+        break;
+    case STA_HANDSHAKE:
+        tune(sta.ht.secondary);
+        ESP_LOGI(CLIENT_TAG, "%s handshake, pairwise %s, group %s", NETWORK_MODE,
+                 personal_cipher(sta.security, false), personal_cipher(sta.security, true));
+        break;
+    case STA_KEY_FAILED:
+        ESP_LOGW(CLIENT_TAG, "Key negotiation failed or timed out. RX %u, TX %u, failed %u",
+                 rx_frames, tx_frames, tx_failed);
+        resume_scan();
+        break;
+    case STA_CONNECTED:
+        tune(sta.ht.secondary);
+        if (sta.security) {
+            ESP_LOGI(CLIENT_TAG, "%s keys installed", NETWORK_MODE);
+        }
+        ESP_LOGI(CLIENT_TAG, "Associated, requesting DHCP");
+        data_rates = tx_select_rates(sta.supported_rates, sta.rate);
+        ht_acked = ht_missed = ht_rx = ht_rx_mcs = ht_tx_mcs = 0;
+        feedback = (tx_feedback_t){0};
+#ifdef CONFIG_CEDARMAC_TX_AMPDU
+        memset(&pair, 0, sizeof(pair));
+#endif
+        rx_ampdu = rx_amsdu = rx_chains = rx_invalid = rx_netif_drops = 0;
+        if (sta.ht.mcs) {
+            data_rates = tx_link_rates(&sta.ht, 3, data_rates);
+            ESP_LOGI(CLIENT_TAG, "HT%u negotiated, AP MCS mask 0x%02x, WMM BE AIFSN %u CW %u-%u",
+                     sta.ht.secondary ? 40 : 20, sta.ht.mcs, sta.ht.aifsn, sta.ht.cw_min, sta.ht.cw_max);
+        }
+        noise_us = noise_period_us(sta.beacon_interval_tu);
+        next_noise_us = esp_timer_get_time() + noise_us;
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+        ps = (power_save_t){0};
+        ps_since = esp_timer_get_time();
+        next_ps_log = ps_since + 5000000;
+        cycles = local_wakes = dtim_period = 0;
+        off_us = 0;
+        ESP_LOGI(CLIENT_TAG, "Modem sleep %s, beacon interval %u TU",
+                 atomic_load(&sleep_allowed) ? "enabled after DHCP" : "disabled", sta.beacon_interval_tu);
+#endif
+        link_up = true;
+        next_dhcp_check = now_ms() + 15000;
+        esp_netif_action_connected(netif, NULL, 0, NULL);
+        break;
+    case STA_REJECTED:
+    case STA_DISCONNECTED:
+    case STA_NO_RESPONSE:
+        ESP_LOGW(CLIENT_TAG, "%s (code %u), resuming scan. TX %u, failed %u",
+                 event == STA_REJECTED ? "AP rejected request" :
+                 event == STA_NO_RESPONSE ? "No reply" : "Link lost", sta.reason,
+                 tx_frames, tx_failed);
+        resume_scan();
+        break;
+    default:
+        break;
+    }
+}
+
+static void deliver(sta_ethernet_t eth)
+{
+    // wlanif_input releases the buffer through free_rx even on failure.
+    if (esp_netif_receive(netif, eth.bytes, eth.len, eth.bytes) == ESP_OK) {
+        ++rx_delivered;
+    } else {
+        ++rx_netif_drops;
+    }
+}
+
+static void observe_data(const uint8_t *payload, rx_phy_t phy)
+{
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+    if (payload[4] & 1) {
+        ps_group(&ps, esp_timer_get_time());
+    } else {
+        ps_activity(&ps, esp_timer_get_time());
+    }
+#endif
+    if (payload[0] == 0x88 && (payload[24] & 0x80)) {
+        ++rx_amsdu;
+    }
+    if (sta.ht.mcs && phy.ht && phy.mcs < 8 && !(payload[4] & 1)) {
+        if (phy.aggregate && !rx_ampdu++) {
+            ESP_LOGI(CLIENT_TAG, "RX A-MPDU member delivered at MCS%u", phy.mcs);
+        }
+        ht_rx_mcs |= 1u << phy.mcs;
+        if (!ht_rx++) {
+            ESP_LOGI(CLIENT_TAG, "HT RX delivered MCS%u, %u MHz, %s GI",
+                     phy.mcs, phy.wide ? 40 : 20, phy.short_gi ? "short" : "long");
+        }
+    }
+}
+
+static void receive_mpdu(rx_phy_t phy, const uint8_t *payload,
+                         size_t len, size_t stripped)
+{
+    ++rx_frames;
+    if (payload[1] & 0x40) {
+        ++rx_protected;
+    }
+    if (len >= 36 + STA_FCS && payload[0] == 0x80) {
+        ++rx_beacons;
+    }
+    unsigned window = sta.ba.window.size;
+    unsigned tx_window = sta.tx_ba.window;
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+    uint32_t epoch = sta.tx_epoch;
+#endif
+    sta_event_t event = sta_receive_hw(&sta, payload, len, now_ms(), stripped, phy);
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+    if (epoch != sta.tx_epoch) {
+        ps_activity(&ps, esp_timer_get_time());
+    }
+#endif
+    if (window != sta.ba.window.size) {
+        ESP_LOGI(CLIENT_TAG, "RX Block ACK TID %u, window %u", sta.ba.tid, sta.ba.window.size);
+    }
+    if (tx_window != sta.tx_ba.window) {
+        ESP_LOGI(CLIENT_TAG, "TX Block ACK TID 0, window %u, spacing code %u",
+                 sta.tx_ba.window, sta.ht.ampdu_params >> 2);
+    }
+    if (event != STA_IDLE && event != STA_DATA) {
+        handle_event(event);
+    }
+}
+
+// A burst can occupy several descriptors. Recycle the whole completion in
+// order, even if the packet was malformed. Leave partial DMA writes alone.
+static void drain_rx(void)
+{
+    static uint8_t scratch[RX_MAX_PPDU];
+    unsigned drained = 0;
+    while (drained < RX_POOL) {
+        const uint8_t *bytes;
+        size_t len;
+        unsigned count = rx_collect(rx_queue.head, scratch, &bytes, &len);
+        if (!count) {
+            return;
+        }
+        rx_chains += count > 1;
+        if (!rx_unpack(bytes, len, receive_mpdu)) {
+            ++rx_invalid;
+        }
+        drained += count;
+        ESP_ERROR_CHECK(esp32_radio_recycle(&rx_queue, count));
+    }
+    // Let TX and protocol timers run between batches, even at high RX load.
+    xTaskNotify(worker, 0, eNoAction);
+}
+
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+static ESP_EVENT_DEFINE_BASE(PS_REPORT);
+typedef struct {
+    int64_t elapsed_ms, off_ms;
+    unsigned cycles, buffered, local, missed, failures;
+    uint8_t dtim;
+    bool enabled;
+} ps_report_t;
+
+static void print_ps(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    const ps_report_t *r = data;
+    ESP_LOGI(CLIENT_TAG, "PS status cycles %u, off %" PRId64 " ms of %" PRId64
+             " ms, buffered %u, local %u, missed %u, failed %u, DTIM %u, policy %s",
+             r->cycles, r->off_ms, r->elapsed_ms, r->buffered, r->local, r->missed, r->failures,
+             r->dtim, r->enabled ? "on" : "off");
+}
+
+// Return true while a power transition owns the control slot or the
+// AP is buffering our traffic. Run after RX, TX completion and key timers.
+static bool power_management(void)
+{
+    int64_t now = esp_timer_get_time();
+    bool enabled = atomic_load(&sleep_allowed);
+    if (now >= next_ps_log) {
+        ps_report_t report = {
+            .elapsed_ms = (now - ps_since) / 1000, .off_ms = off_us / 1000,
+            .cycles = cycles, .buffered = ps.buffered, .local = local_wakes,
+            .missed = ps.missed, .failures = ps.failures,
+            .dtim = dtim_period, .enabled = enabled,
+        };
+        (void)esp_event_post(PS_REPORT, 0, &report, sizeof(report), 0);
+        next_ps_log = now + 10000000;
+    }
+    bool pending = uxQueueMessagesWaiting(outbound) || sta.ba.window.queued ||
+                   sta.tx_ba.state == BA_WAIT || tx.busy[TXQ_DATA];
+#ifdef CONFIG_CEDARMAC_TX_AMPDU
+    pending |= pair.retry_mask != 0;
+#endif
+    if (pending || !enabled || !atomic_load(&has_ip) || (tx.busy[TXQ_CTRL] && !null_pending)) {
+        ps_activity(&ps, now);
+    }
+    if (tx.busy[TXQ_CTRL] || tx.busy[TXQ_DATA]) {
+        return true;
+    }
+    ps_action_t action = ps_poll(&ps, now, &sleep_until);
+    if (action == PS_SEND_SLEEP || action == PS_SEND_WAKE) {
+        size_t len = sta_null_data(&sta, control_buf, action == PS_SEND_SLEEP);
+        null_pending = submit_control(len);
+        if (!null_pending) {
+            ps_complete(&ps, false, now);
+        }
+        return true;
+    }
+    // Permit ordinary PM=0 traffic while recovering from a missed wake ACK.
+    return action == PS_DOZE || (ps.mode != PS_ACTIVE && !pending);
+}
+
+static void modem_wait(uint32_t *cause)
+{
+    int64_t until = sleep_until;
+    sleep_until = 0;
+    // No handler may touch the MAC while its shared PHY clock is gated.
+    // Quiesce it first and look for work that raced the last queue check.
+    ESP_ERROR_CHECK(esp_intr_disable(mac_interrupt));
+    if (!esp32_radio_pause()) {
+        // A busy MAC can skip this nap without resetting the connection.
+        esp32_radio_resume();
+        ESP_ERROR_CHECK(esp_intr_enable(mac_interrupt));
+        ps_activity(&ps, esp_timer_get_time());
+        return;
+    }
+    const mac_desc_t *head = rx_queue.head;
+    int64_t delay = until - esp_timer_get_time();
+    if (delay >= 4000 && atomic_load(&sleep_allowed) && head && dma_idle(head) &&
+        !(WMAC_REG(ESP32_WMAC, WMAC_IRQ_STATUS) & WMAC_IRQ_MASK) && !uxQueueMessagesWaiting(outbound) &&
+        !xTaskNotifyWait(0, UINT32_MAX, cause, 0) &&
+        esp_timer_start_once(wake_timer, delay) == ESP_OK) {
+        // Follow the ESP32 adapter's order. Keep the MAC power domain,
+        // DMA descriptors, keys and sequence state intact.
+        phy_wifi_enable_set(0);
+        esp_phy_disable(PHY_MODEM_WIFI);
+        int64_t off = esp_timer_get_time();
+        // A queued outbound frame notifies the same task as the alarm.
+        // A tick timeout bounds the wait even if timer dispatch is late.
+        xTaskNotifyWait(0, UINT32_MAX, cause, pdMS_TO_TICKS(delay / 1000) + 1);
+        int64_t on = esp_timer_get_time();
+        esp_phy_enable(PHY_MODEM_WIFI);
+        phy_wifi_enable_set(1);
+        (void)esp_timer_stop(wake_timer);
+        off_us += on - off;
+        ++cycles;
+        local_wakes += uxQueueMessagesWaiting(outbound) != 0;
+    }
+    esp32_radio_resume();
+    ESP_ERROR_CHECK(esp_intr_enable(mac_interrupt));
+}
+#endif
+
+static void radio_task(void *arg)
+{
+    esp_netif_action_start(netif, NULL, 0, NULL);
+    ESP_ERROR_CHECK(esp32_radio_init());
+    prepare_rx();
+    resume_scan();
+    handle_event(sta_tick(&sta, now_ms()));
+    ESP_ERROR_CHECK(esp_intr_alloc(ETS_WIFI_MAC_INTR_SOURCE, ESP_INTR_FLAG_LEVEL1 | ESP_INTR_FLAG_IRAM,
+                                   mac_isr, NULL, &mac_interrupt));
+    WMAC_REG(ESP32_WMAC, WMAC_IRQ_CLEAR) = UINT32_MAX;
+    WMAC_REG(ESP32_WMAC, WMAC_IRQ_ENABLE) = WMAC_IRQ_MASK;
+    bb_wdt_int_enable(1);
+    WMAC_REG(ESP32_WMAC, WMAC_RX_CONTROL) |= WMAC_RX_ENABLE;
+
+    for (;;) {
+        uint32_t cause = 0;
+        TickType_t wait = pdMS_TO_TICKS(sta.ba.window.queued ? 10 : 50);
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+        if (ps.mode != PS_ACTIVE) {
+            wait = 1; // Check DTIM group delivery and missed beacon deadlines.
+        }
+        if (sleep_until) {
+            modem_wait(&cause);
+        } else
+#endif
+        {
+            xTaskNotifyWait(0, UINT32_MAX, &cause, wait);
+        }
+        if (cause & 0x800) {
+            bb_wdt_timeout_clear();
+        }
+        if (cause & 0x600000) {
+            ESP_LOGW(CLIENT_TAG, "DMA error flags %08" PRIx32, cause);
+        }
+        finish_tx();
+        drain_rx();
+        handle_event(sta_tick(&sta, now_ms()));
+        if (link_up) {
+            maintain_phy();
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+            if (power_management()) {
+                continue;
+            }
+#endif
+            queue_data();
+            if (next_dhcp_check && now_ms() >= next_dhcp_check) {
+                esp_netif_ip_info_t ip = {0};
+                esp_netif_get_ip_info(netif, &ip);
+                if (!ip.ip.addr) {
+                    ESP_LOGW(CLIENT_TAG, "Still waiting for DHCP. RX %u, beacons %u, "
+                             "protected %u, delivered %u, TX %u, failed %u",
+                             rx_frames, rx_beacons, rx_protected, rx_delivered, tx_frames, tx_failed);
+                    next_dhcp_check = now_ms() + 30000;
+                } else {
+                    next_dhcp_check = 0;
+                }
+            }
+        }
+    }
+}
+
+esp_err_t cedarmac_set_modem_sleep(bool enabled)
+{
+    if (!worker) {
+        return ESP_ERR_INVALID_STATE;
+    }
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+    // The radio task owns the PHY and the AP-facing PM state. A disable
+    // request also wakes an ongoing nap, just like a queued transmission.
+    if (atomic_exchange(&sleep_allowed, enabled) != enabled) {
+        xTaskNotify(worker, 0, eNoAction);
+    }
+    return ESP_OK;
+#else
+    return enabled ? ESP_ERR_NOT_SUPPORTED : ESP_OK;
+#endif
+}
+
+esp_err_t cedarmac_start(void)
+{
+    if (worker) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    uint8_t factory[6];
+    ESP_RETURN_ON_ERROR(esp_read_mac(factory, ESP_MAC_WIFI_STA), CLIENT_TAG, "Read MAC");
+    if (!sta_init(&sta, factory, TEST_SSID, TEST_CHANNEL)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+#ifdef CONFIG_CEDARMAC_SCAN_FALLBACK
+    sta.scan_fallback = sta.configured_channel != 0;
+#endif
+    sta.submit = submit_protocol;
+    sta.deliver = deliver;
+    sta.observe = observe_data;
+#ifdef CONFIG_CEDARMAC_HT
+    sta.ht_enabled = true;
+#endif
+#ifdef CONFIG_CEDARMAC_HT40
+    sta.allow_ht40 = true;
+#endif
+#ifdef CONFIG_CEDARMAC_SHORT_GI
+    sta.allow_sgi = true;
+#endif
+#ifdef CONFIG_CEDARMAC_RX_AMPDU
+    sta.configure_ba = configure_ba;
+#endif
+#ifdef CEDARMAC_PRIVATE_PROFILE
+    if (!sta_secure(&sta, TEST_SECURITY, network_pmk, submit_protocol)) {
+        return ESP_ERR_NO_MEM;
+    }
+#endif
+    outbound = xQueueCreate(TX_DEPTH, sizeof(sta_ethernet_t));
+    if (!outbound) {
+        return ESP_ERR_NO_MEM;
+    }
+
+    esp_netif_inherent_config_t base = ESP_NETIF_INHERENT_DEFAULT_WIFI_STA();
+    base.if_desc = "cedarmac";
+    const esp_netif_driver_ifconfig_t driver = {
+        .handle = &sta,
+        .transmit = transmit,
+        .transmit_wrap = transmit_wrap,
+        .driver_free_rx_buffer = free_rx,
+    };
+    const esp_netif_config_t config = {
+        .base = &base, .driver = &driver, .stack = ESP_NETIF_NETSTACK_DEFAULT_WIFI_STA,
+    };
+    netif = esp_netif_new(&config);
+    if (!netif) {
+        return ESP_ERR_NO_MEM;
+    }
+    ESP_RETURN_ON_ERROR(esp_netif_set_mac(netif, sta.mac), CLIENT_TAG, "Set MAC");
+    ESP_RETURN_ON_ERROR(esp_netif_set_hostname(netif, "cedarmac"), CLIENT_TAG, "Set hostname");
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+    sta.on_beacon = delivery_beacon;
+    const esp_timer_create_args_t alarm = {.callback = wake_radio, .name = "cedarmac"};
+    ESP_RETURN_ON_ERROR(esp_timer_create(&alarm, &wake_timer), CLIENT_TAG, "Create wake timer");
+    ESP_RETURN_ON_ERROR(esp_event_handler_register(IP_EVENT, ESP_EVENT_ANY_ID, ip_status, NULL),
+                        CLIENT_TAG, "Register station IP status");
+    ESP_RETURN_ON_ERROR(esp_event_handler_register(PS_REPORT, 0, print_ps, NULL),
+                        CLIENT_TAG, "Register modem sleep reporting");
+#endif
+#ifdef CONFIG_CEDARMAC_BENCHMARK
+    ESP_RETURN_ON_ERROR(esp_event_handler_register(CEDARMAC_REPORT, 0, print_report, NULL),
+                        CLIENT_TAG, "Register radio reporting");
+#endif
+    ESP_LOGI(CLIENT_TAG, "ESP32 station " MACSTR, MAC2STR(sta.mac));
+    if (xTaskCreatePinnedToCore(radio_task, "cedarmac", 16384, NULL, 22, &worker, 0) != pdPASS) {
+        return ESP_ERR_NO_MEM;
+    }
+    return ESP_OK;
+}

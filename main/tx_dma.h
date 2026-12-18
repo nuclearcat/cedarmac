@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include "mac_dma.h"
+#include "tx_control.h"
+#include "wmac.h"
+
+typedef enum { TXQ_CTRL, TXQ_DATA, TXQ_COUNT } tx_queue_t;
+
+// Payloads are word aligned and include four bytes for hardware FCS.
+// Reserve 32 spare bytes at the end, and four bytes before each A-MPDU member.
+enum { TX_TAILROOM = 32, TX_DELIMITER = 4 };
+typedef struct {
+    uint8_t *payload;
+    size_t len;
+    uint8_t rate;
+} tx_frame_t;
+
+typedef struct {
+    mac_desc_t head[TXQ_COUNT];
+    bool busy[TXQ_COUNT];
+    tx_sequences_t seq;
+} tx_dma_t;
+
+typedef struct {
+    uint32_t done, errors;
+} tx_events_t;
+
+typedef struct {
+    uint32_t pmd;
+    bool collision, timeout;
+    uint32_t ba_info, ba_low, ba_high;
+} tx_completion_t;
+
+// The radio task owns all state. A retry reuses the original payload,
+// sequence and packet number, including retries of individual pair members.
+bool tx_dma_start(wmac_t *mac, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *frame,
+                  const ht_link_t *link, unsigned attempt, uint32_t random);
+bool tx_dma_pair(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_frame_t *first,
+                 const tx_frame_t *last, const ht_link_t *link, uint32_t random);
+tx_events_t tx_dma_events(wmac_t *mac);
+// Consume each queue's bits once per snapshot, including stale interrupts.
+// Returns true only for a queue that actually had a transmission in flight.
+bool tx_dma_finish(wmac_t *mac, tx_dma_t *tx, tx_queue_t q, tx_events_t events,
+                   tx_completion_t *result);

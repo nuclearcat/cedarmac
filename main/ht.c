@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: MIT
+#include "ht.h"
+#include "ie.h"
+
+#include <stdbool.h>
+#include <string.h>
+
+enum { HT_CAP = 45, HT_OPERATION = 61, VENDOR = 221 };
+
+static bool best_effort(ht_link_t *link, const uint8_t *wmm)
+{
+    // WMM Parameter element. The AP may order the four ACs arbitrarily.
+    unsigned seen = 0;
+    for (unsigned i = 8; i < 24; i += 4) {
+        unsigned ac = (wmm[i] >> 5) & 3;
+        seen |= 1u << ac;
+        if (ac == 0) {
+            link->aifsn = wmm[i] & 15;
+            link->cw_min = wmm[i + 1] & 15;
+            link->cw_max = wmm[i + 1] >> 4;
+            // No admission control or backoff beyond the 10-bit MAC field.
+            if ((wmm[i] & 0x10) || link->aifsn < 2 ||
+                link->cw_min > link->cw_max || link->cw_max > 10) {
+                return false;
+            }
+        }
+    }
+    return seen == 15;
+}
+
+ht_link_t ht_parse(const uint8_t *ies, size_t len, uint8_t channel)
+{
+    const ht_link_t legacy = {0};
+    ht_link_t link = {0};
+    bool wide = false;
+    bool cap = false, operation = false, wmm = false;
+    ie_reader_t reader = {ies, len};
+    const uint8_t *ie;
+    while ((ie = ie_next(&reader))) {
+        const uint8_t *v = ie + 2;
+        unsigned n = ie[1];
+        if (ie[0] == HT_CAP) {
+            if (cap || n != 26) {
+                return legacy;
+            }
+            cap = true;
+            link.mcs = v[3]; // AP receive MCS 0-7
+            wide = v[0] & 2;
+            link.short20 = v[0] & 0x20;
+            link.short40 = v[0] & 0x40;
+            link.ampdu_params = v[2] & 0x1f;
+        } else if (ie[0] == HT_OPERATION) {
+            if (operation || n != 22 || v[0] != channel) {
+                return legacy;
+            }
+            // Basic MCS indices beyond 7 require capabilities we lack.
+            for (unsigned i = 7; i < 16; ++i) {
+                if (v[i]) {
+                    return legacy;
+                }
+            }
+            operation = true;
+            // Require both the offset and permission to use 40 MHz.
+            if ((v[1] & 7) == 5 && channel >= 1 && channel <= 9) {
+                link.secondary = 1;
+            } else if ((v[1] & 7) == 7 && channel >= 5 && channel <= 13) {
+                link.secondary = 3;
+            }
+        } else if (ie[0] == VENDOR && n >= 5 && !memcmp(v, "\x00\x50\xf2\x02\x01", 5)) {
+            if (wmm || n != 24 || v[5] != 1 || !best_effort(&link, v)) {
+                return legacy;
+            }
+            wmm = true;
+        }
+    }
+    if (!wide) {
+        link.secondary = 0;
+    }
+    return !reader.left && cap && operation && wmm && link.mcs ? link : legacy;
+}
+
+uint8_t ht_center(uint8_t primary, uint8_t secondary)
+{
+    return secondary == 1 ? primary + 2 : secondary == 3 ? primary - 2 : primary;
+}
+
+uint8_t ht_phy_mode(uint8_t secondary)
+{
+    // PHY codes used by ESP32 chm_set_current_channel. The PHY takes
+    // the center channel, not the primary reported in the beacon.
+    return secondary == 1 ? 2 : secondary == 3 ? 3 : 0;
+}
+
+size_t ht_request(uint8_t out[HT_REQUEST_LEN], const ht_link_t *link)
+{
+    // Mixed format, SM power save disabled. Minimum A-MPDU
+    // limit (8191 bytes), 16 us spacing. ADDBA is negotiated separately.
+    static const uint8_t request[HT_REQUEST_LEN] = {
+        HT_CAP, 26, 0x0c, 0, 7 << 2, 0xff, // one RX stream, MCS 0-7
+        [2 + 3 + 12] = 1, // TX MCS set defined, same as RX
+        [28] = VENDOR, 7, 0, 0x50, 0xf2, 2, 0, 1, 0, // WMM Information, no U-APSD
+    };
+    memcpy(out, request, sizeof(request));
+    if (link->short20) {
+        out[2] |= 0x20;
+    }
+    if (link->secondary) {
+        out[2] |= 2;
+        if (link->short40) {
+            out[2] |= 0x40;
+        }
+    }
+    return sizeof(request);
+}

@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: MIT
+#include "dot11.h"
+
+#include <stdlib.h>
+
+enum { ETH_HEADER = 14, LLC_HEADER = 8, EAPOL = 0x888e };
+static const uint8_t rfc1042[] = {0xaa, 0xaa, 0x03, 0, 0, 0};
+
+static uint16_t be16(const uint8_t *p)
+{
+    return (p[0] << 8) | p[1];
+}
+
+uint8_t *dot11_start(const station_t *s, uint8_t *out, uint8_t type, uint8_t flags,
+                     const uint8_t address3[6])
+{
+    out[0] = type;
+    out[1] = flags;
+    put16(out + 2, 0); // Duration and sequence are assigned by the transmit path.
+    memcpy(out + RA, s->bssid, 6);
+    memcpy(out + TA, s->mac, 6);
+    memcpy(out + ADDR3, address3, 6);
+    put16(out + SEQUENCE, 0);
+    if (type == FC_QOS_DATA) {
+        put16(out + HEADER, 0); // TID 0, normal ACK, one MSDU
+        return out + QOS_HEADER;
+    }
+    return out + HEADER;
+}
+
+size_t dot11_end(uint8_t *out, uint8_t *end)
+{
+    // Reserve the FCS. Hardware computes the CRC after encryption.
+    memset(end, 0, STA_FCS);
+    return (size_t)(end - out) + STA_FCS;
+}
+
+size_t sta_null_data(const station_t *s, uint8_t out[STA_MAX_TX], bool power_save)
+{
+    if (s->phase != STA_ASSOCIATED) {
+        return 0;
+    }
+    uint8_t flags = TO_DS | (power_save ? POWER_MGMT : 0);
+    return dot11_end(out, dot11_start(s, out, FC_NULL, flags, s->bssid));
+}
+
+// Ethernet and EAPOL share framing. EAPOL always uses the non-QoS sequence
+// space and can be sent before a pairwise key has been installed.
+static size_t encode(const station_t *s, uint8_t *out, const uint8_t *dest, uint16_t protocol,
+                     const uint8_t *payload, size_t n, bool control)
+{
+    if (n > STA_MAX_ETHERNET - ETH_HEADER) {
+        return 0;
+    }
+    uint8_t type = !control && s->ht.mcs ? FC_QOS_DATA : FC_DATA;
+    uint8_t *body = dot11_start(s, out, type, TO_DS, dest);
+    memcpy(body, rfc1042, sizeof(rfc1042));
+    body[6] = protocol >> 8;
+    body[7] = protocol;
+    memcpy(body + LLC_HEADER, payload, n);
+    size_t used = (body - out) + LLC_HEADER + n;
+    if (s->security && (!control || personal_has_ptk(s->security))) {
+        used = personal_encrypt(s->security, out, used, STA_MAX_TX - STA_FCS);
+        if (!used) {
+            return 0;
+        }
+    }
+    return dot11_end(out, out + used);
+}
+
+size_t sta_encapsulate(const station_t *s, const uint8_t *eth, size_t len, uint8_t out[STA_MAX_TX])
+{
+    if (s->phase != STA_ASSOCIATED || len < ETH_HEADER || len > STA_MAX_ETHERNET ||
+        !same(eth + 6, s->mac) || be16(eth + 12) == EAPOL) {
+        return 0;
+    }
+    return encode(s, out, eth, be16(eth + 12), eth + ETH_HEADER, len - ETH_HEADER, false);
+}
+
+bool dot11_eapol(void *ctx, const uint8_t *payload, size_t len)
+{
+    station_t *s = ctx;
+    uint8_t *frame = malloc(STA_MAX_TX);
+    if (!frame) {
+        return false;
+    }
+    size_t n = encode(s, frame, s->bssid, EAPOL, payload, len, true);
+    // Invalidate queued retries even if the driver cannot submit a key
+    // reply. Encryption may already have consumed a fresh packet number.
+    ++s->tx_epoch;
+    bool sent = n && s->submit(frame, n);
+    free(frame);
+    return sent;
+}
+
+typedef struct {
+    const uint8_t *dest, *src, *llc;
+    size_t len;
+} msdu_t;
+
+static bool acceptable(const station_t *s, const msdu_t *m)
+{
+    return m->len >= LLC_HEADER && m->len - LLC_HEADER <= STA_MAX_ETHERNET - ETH_HEADER &&
+           ((m->dest[0] & 1) || same(m->dest, s->mac)) && !(m->src[0] & 1) &&
+           !memcmp(m->llc, rfc1042, sizeof(rfc1042));
+}
+
+// Hand off one contiguous, independently owned packet to the network stack.
+static bool deliver(const station_t *s, const msdu_t *m)
+{
+    size_t n = ETH_HEADER + m->len - LLC_HEADER;
+    uint8_t *eth = malloc(n);
+    if (!eth) {
+        return false;
+    }
+    memcpy(eth, m->dest, 6);
+    memcpy(eth + 6, m->src, 6);
+    memcpy(eth + 12, m->llc + sizeof(rfc1042), n - 12);
+    s->deliver((sta_ethernet_t){eth, n});
+    return true;
+}
+
+static bool aggregate(const station_t *s, const uint8_t *body, size_t len)
+{
+    // CCMP does not authenticate the A-MSDU bit. Never reinterpret an
+    // ordinary LLC header as the first subframe destination.
+    if (!s->ht.mcs || len < ETH_HEADER + LLC_HEADER || len > CEDARMAC_MAX_AMSDU ||
+        !memcmp(body, rfc1042, sizeof(rfc1042))) {
+        return false;
+    }
+    bool sent = false;
+    // Validate the entire aggregate, including its last subframe, before
+    // delivering anything. Padding is legal only between subframes.
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        const uint8_t *p = body;
+        size_t left = len;
+        for (;;) {
+            if (left < ETH_HEADER) {
+                return false;
+            }
+            msdu_t m = {p, p + 6, p + ETH_HEADER, be16(p + 12)};
+            size_t span = ETH_HEADER + m.len;
+            if (span > left || !acceptable(s, &m) || be16(m.llc + 6) == EAPOL) {
+                return false;
+            }
+            if (pass) {
+                sent |= deliver(s, &m);
+            }
+            if (span == left) {
+                break;
+            }
+            span = (span + 3) & ~(size_t)3;
+            if (span >= left) {
+                return false;
+            }
+            p += span;
+            left -= span;
+        }
+    }
+    return sent;
+}
+
+static sta_event_t key_message(station_t *s, const msdu_t *m, bool encrypted)
+{
+    if (!s->security || !same(m->dest, s->mac) || !same(m->src, s->bssid)) {
+        return STA_IDLE;
+    }
+    ++s->tx_epoch;
+    personal_eapol(s->security, m->llc + LLC_HEADER, m->len - LLC_HEADER, encrypted);
+    return s->phase == STA_SECURING && personal_ready(s->security) ? STA_CONNECTED : STA_IDLE;
+}
+
+sta_event_t dot11_data(station_t *s, const uint8_t *f, size_t len, int64_t now, size_t stripped)
+{
+    if (s->phase != STA_ASSOCIATED && s->phase != STA_SECURING) {
+        return STA_IDLE;
+    }
+    bool qos = f[0] == FC_QOS_DATA;
+    size_t header = qos ? QOS_HEADER : HEADER;
+    if (len < header + LLC_HEADER || (f[1] & (FROM_DS | TO_DS)) != FROM_DS ||
+        !same(f + TA, s->bssid) || (!(f[RA] & 1) && !same(f + RA, s->mac))) {
+        return STA_IDLE;
+    }
+
+    msdu_t m = {f + RA, f + ADDR3, f + header, len - header};
+    bool encrypted = f[1] & PROTECTED;
+    if (encrypted) {
+        if (!s->security) {
+            return STA_IDLE;
+        }
+        m.len = len;
+        m.llc = personal_decrypt(s->security, f, header, &m.len, now, stripped);
+        if (!m.llc) {
+            return STA_IDLE;
+        }
+    }
+
+    bool bundled = qos && (f[HEADER] & 0x80);
+    if (!bundled) {
+        if (!acceptable(s, &m)) {
+            return STA_IDLE;
+        }
+        if (be16(m.llc + 6) == EAPOL) {
+            return key_message(s, &m, encrypted);
+        }
+    }
+    if (!s->deliver || s->phase != STA_ASSOCIATED || (s->security && !encrypted)) {
+        return STA_IDLE;
+    }
+    unsigned stream = qos ? (f[HEADER] & 15) : 16;
+    uint16_t seq = le16(f + SEQUENCE);
+    if ((f[1] & RETRY) && s->last_seq[stream] == seq) {
+        return STA_IDLE;
+    }
+    bool sent = bundled ? !(f[RA] & 1) && aggregate(s, m.llc, m.len) : deliver(s, &m);
+    if (!sent) {
+        return STA_IDLE;
+    }
+    s->last_seq[stream] = seq;
+    return STA_DATA;
+}

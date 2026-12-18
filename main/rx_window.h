@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+// Keep one best-effort agreement small enough for the ESP32's internal RAM.
+enum { RX_WINDOW = 8, RX_GAP_MS = 30 };
+
+typedef struct {
+    uint8_t mcs;
+    bool ht, wide, short_gi, aggregate;
+} rx_phy_t;
+
+typedef struct {
+    const uint8_t *bytes;
+    uint32_t epoch;
+    uint16_t len;
+    uint8_t stripped;
+    rx_phy_t phy;
+} rx_mpdu_t;
+
+typedef bool (*rx_release_t)(void *ctx, const rx_mpdu_t *frame, int64_t now);
+
+typedef struct {
+    uint16_t head;
+    uint8_t size, queued;
+    struct {
+        rx_mpdu_t frame;
+        int64_t time;
+    } slots[RX_WINDOW];
+    rx_release_t release;
+    void *ctx;
+    unsigned delayed, duplicate, skipped, no_memory;
+} rx_window_t;
+
+// Start only on a zeroed or cleared window. A zero size denotes no session.
+void rx_window_start(rx_window_t *w, uint16_t start, unsigned size, rx_release_t release, void *ctx);
+void rx_window_clear(rx_window_t *w);
+// MPDUs must have passed integrity checks first. The caller always retains
+// ownership of the input. Only out-of-order frames need to be copied.
+bool rx_window_push(rx_window_t *w, uint16_t seq, const rx_mpdu_t *frame, int64_t now);
+void rx_window_bar(rx_window_t *w, uint16_t start, int64_t now);
+void rx_window_poll(rx_window_t *w, int64_t now);

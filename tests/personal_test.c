@@ -1,0 +1,506 @@
+// SPDX-License-Identifier: MIT
+// Local hostapd authenticator and CedarMAC station. No sockets or radio here.
+#include "includes.h"
+#include "common.h"
+#include "eloop.h"
+#include "ap/wpa_auth.h"
+#include "station.h"
+#include "tx_control.h"
+#include "private.h"
+#include "vectors.h"
+#include "ht_ies.h"
+#include <assert.h>
+#include <time.h>
+
+static const uint8_t ap[] = {2, 10, 11, 12, 13, 14};
+static const uint8_t client[] = {2, 1, 2, 3, 4, 5};
+static const uint8_t group[] = {255, 255, 255, 255, 255, 255};
+static const uint8_t pmk[32] = {3, 5, 7, 11, 13, 17};
+static struct wpa_state_machine *peer;
+static personal_t authenticator;
+static unsigned current_gtk;
+static uint8_t from_ap[STA_MAX_TX], from_client[STA_MAX_TX];
+static size_t from_ap_len, from_client_len;
+static bool authorized, ap_encrypt;
+static unsigned sent;
+
+int os_get_time(struct os_time *t)
+{
+    t->sec = time(NULL);
+    t->usec = 0;
+    return 0;
+}
+
+// The test AP never enables strict group rekeying on disconnect.
+int eloop_deplete_timeout(unsigned int sec, unsigned int usec, eloop_timeout_handler handler,
+                          void *ctx, void *data)
+{
+    abort();
+}
+
+static void auth_event(void *arg, const uint8_t *addr, wpa_eapol_variable var, int value)
+{
+    if (var == WPA_EAPOL_authorized) {
+        authorized = value;
+    }
+}
+
+static const uint8_t *get_psk(void *arg, const uint8_t *addr, const uint8_t *p2p,
+                              const uint8_t *prev, size_t *len, int *vlan)
+{
+    assert(!memcmp(addr, client, 6));
+    if (len) {
+        *len = sizeof(pmk);
+    }
+    return prev ? NULL : pmk;
+}
+
+static int install(void *arg, int vlan, enum wpa_alg alg, const uint8_t *addr, int idx,
+                   uint8_t *key, size_t len, enum key_flag flags)
+{
+    if (flags == KEY_FLAG_PAIRWISE_NEXT) {
+        return -1; // Defer installation until the handshake completes.
+    }
+    if (alg == WPA_ALG_NONE) {
+        return 0;
+    }
+    struct temporal_key *slot;
+    if (flags == KEY_FLAG_PAIRWISE_RX_TX) {
+        assert(idx == 0 && !memcmp(addr, client, 6));
+        slot = &authenticator.ptk;
+    } else {
+        assert(flags == KEY_FLAG_GROUP_TX_DEFAULT && !memcmp(addr, group, 6));
+        assert(idx >= 0 && idx < WMAC_GROUP_KEYS);
+        current_gtk = idx;
+        slot = &authenticator.gtk[idx];
+    }
+    assert((alg == WPA_ALG_TKIP && len == 32) || (alg == WPA_ALG_CCMP && len == 16));
+    *slot = (struct temporal_key){.alg = alg};
+    memcpy(slot->material, key, len);
+    return 0;
+}
+
+static int send_to_client(void *arg, const uint8_t *addr, const uint8_t *data, size_t len,
+                          int encrypt)
+{
+    assert(!memcmp(addr, client, 6));
+    assert(!from_ap_len && len < sizeof(from_ap));
+    memcpy(from_ap, data, len);
+    from_ap_len = len;
+    ap_encrypt = encrypt;
+    return 0;
+}
+
+static int each_sta(void *arg, int (*visit)(struct wpa_state_machine *, void *), void *ctx)
+{
+    return peer ? visit(peer, ctx) : 0;
+}
+
+static bool send_to_ap(const uint8_t *data, size_t len)
+{
+    assert(!from_client_len && len <= sizeof(from_client));
+    memcpy(from_client, data, len);
+    from_client_len = len;
+    ++sent;
+    return true;
+}
+
+static void header(uint8_t *f, uint8_t type, const uint8_t *ra)
+{
+    f[0] = type;
+    memcpy(f + 4, ra, 6);
+    memcpy(f + 10, ap, 6);
+    memcpy(f + 16, ap, 6);
+}
+
+static int64_t now;
+static sta_ethernet_t delivered;
+static void capture(sta_ethernet_t packet)
+{
+    assert(!delivered.bytes);
+    delivered = packet;
+}
+
+static sta_event_t receive(station_t *sta, uint8_t *frame, size_t length)
+{
+    sta_event_t event = sta_receive(sta, frame, length + STA_FCS, ++now);
+    if (event == STA_DATA) {
+        assert(delivered.len >= 14);
+        free(delivered.bytes);
+        delivered.bytes = NULL;
+    }
+    return event;
+}
+
+static void join(station_t *sta, struct wpa_authenticator *auth, personal_mode_t mode,
+                 const uint8_t station_key[32])
+{
+    assert(sta_init(sta, client, "lab", 13));
+    sta->ht_enabled = true;
+    sta->deliver = capture;
+    assert(sta_secure(sta, mode, station_key, send_to_ap));
+    assert(sta_tick(sta, now) == STA_TUNE && sta->channel == 13);
+    uint8_t beacon[512] = {0};
+    header(beacon, 0x80, group);
+    beacon[34] = 1;
+    memcpy(beacon + 36, "\0\x03lab\x03\x01\x0d", 8);
+    assert(receive(sta, beacon, 44) == STA_INCOMPATIBLE);
+    beacon[34] |= 0x10;
+    size_t n;
+    const uint8_t *ie = wpa_auth_get_wpa_ie(auth, &n);
+    assert(ie && n <= sizeof(beacon) - 44);
+    memcpy(beacon + 44, ie, n);
+    station_t other;
+    assert(sta_init(&other, client, "lab", 13));
+    assert(sta_secure(&other, mode == PERSONAL_WPA ? PERSONAL_WPA2 : PERSONAL_WPA,
+                      pmk, send_to_ap));
+    assert(sta_tick(&other, now) == STA_TUNE);
+    assert(receive(&other, beacon, 44 + n) == STA_INCOMPATIBLE);
+    assert(other.phase == STA_SCANNING);
+    sta_deinit(&other);
+    assert(receive(sta, beacon, 44 + n - 1) == STA_IDLE);
+    assert(44 + n + sizeof(ht_ies) <= sizeof(beacon));
+    memcpy(beacon + 44 + n, ht_ies, sizeof(ht_ies));
+    assert(receive(sta, beacon, 44 + n + sizeof(ht_ies)) == STA_FOUND);
+    bool ht = mode == PERSONAL_WPA2 && sta->security->pairwise == WPA_CIPHER_CCMP;
+    assert(!!sta->ht.mcs == ht);
+    uint8_t frame[STA_MAX_TX] = {0};
+    header(frame, 0xb0, client);
+    frame[26] = 2;
+    assert(sta_tick(sta, now) == STA_SEND_REQUEST);
+    assert(receive(sta, frame, 30) == STA_IDLE);
+    assert(sta_tick(sta, now) == STA_SEND_REQUEST);
+    size_t request = sta_request(sta, frame);
+    assert(request > 49 + STA_FCS && (frame[24] & 0x10));
+    size_t security_len = request - 49 - STA_FCS - (ht ? HT_REQUEST_LEN : 0);
+    assert(security_len == 2u + frame[50]);
+    uint8_t copy[256] = {0};
+    assert(security_len <= sizeof(copy));
+    assert(!personal_assoc_ie(sta->security, copy, security_len - 1));
+    assert(!copy[0]);
+    assert(personal_assoc_ie(sta->security, copy, security_len) == security_len);
+    assert(!memcmp(copy, frame + 49, security_len));
+    assert(wpa_validate_wpa_ie(auth, peer, 2472, frame + 49, security_len,
+                               NULL, 0, NULL, 0, NULL, 0, NULL, false) == WPA_IE_OK);
+    memset(frame, 0, sizeof(frame));
+    header(frame, 0x10, client);
+    memcpy(frame + 30, ht_ies, sizeof(ht_ies));
+    assert(receive(sta, frame, 30 + sizeof(ht_ies)) == STA_HANDSHAKE);
+    assert(!!sta->ht.mcs == ht);
+    assert(!personal_ready(sta->security));
+    uint8_t eth[64] = {0};
+    memcpy(eth + 6, client, 6);
+    assert(!sta_encapsulate(sta, eth, sizeof(eth), frame));
+    assert(wpa_auth_sta_associated(auth, peer) == 0);
+}
+
+// Both authenticator and supplicant run synchronously. Only a single
+// EAPOL-Key request or response is pending per turn in this test.
+static void exchange(station_t *sta, struct wpa_authenticator *auth)
+{
+    unsigned turns = 0;
+    do {
+        personal_poll();
+        assert(++turns < 8);
+        if (from_ap_len) {
+            uint8_t frame[STA_MAX_TX] = {0};
+            header(frame, 8, client);
+            frame[1] = 2;
+            memcpy(frame + 24, "\xaa\xaa\x03\x00\x00\x00\x88\x8e", 8);
+            memcpy(frame + 32, from_ap, from_ap_len);
+            size_t n = 32 + from_ap_len;
+            from_ap_len = 0;
+            if (ap_encrypt) {
+                n = personal_encrypt(&authenticator, frame, n, sizeof(frame) - STA_FCS);
+                assert(n && frame[1] == 0x42);
+            } else if (sent == 1) {
+                // A damaged message 3 cannot install keys. Its authentic
+                // retransmission must still be able to finish the handshake.
+                frame[n - 1] ^= 1;
+                assert(receive(sta, frame, n) == STA_IDLE);
+                assert(!from_client_len && !personal_has_ptk(sta->security));
+                assert(sta->phase == STA_SECURING && !personal_ready(sta->security));
+                frame[n - 1] ^= 1;
+            }
+            sta_event_t event = receive(sta, frame, n);
+            assert(event == STA_IDLE || event == STA_CONNECTED);
+        }
+        if (from_client_len) {
+            assert(from_client[0] == 8); // EAPOL uses legacy framing even on HT links
+            assert(from_client_len > 36);
+            assert(!memcmp(from_client + 4, ap, 6) && !memcmp(from_client + 10, client, 6));
+            uint8_t data[STA_MAX_TX];
+            size_t n = from_client_len - STA_FCS;
+            from_client_len = 0;
+            if (from_client[1] == 0x41) {
+                assert(!tx_clear_key_reply(from_client, n + STA_FCS));
+                const uint8_t *llc = personal_decrypt(&authenticator, from_client, 24, &n, now, 0);
+                assert(llc && n > 8 && llc[6] == 0x88 && llc[7] == 0x8e);
+                n -= 8;
+                memcpy(data, llc + 8, n);
+            } else {
+                assert(from_client[1] == 1 && from_client[30] == 0x88 && from_client[31] == 0x8e);
+                assert(tx_clear_key_reply(from_client, n + STA_FCS));
+                // Lose the first transmission. Only the MAC retry, with
+                // its original sequence and key payload, reaches hostapd.
+                tx_sequences_t seq = {.legacy = 1023};
+                tx_sequence(from_client, &seq, 0);
+                uint8_t original[STA_MAX_TX];
+                memcpy(original, from_client, n);
+                assert(tx_result(0x5000, false, 0, TX_RETRY_LIMIT,
+                                 sta->tx_epoch, sta->tx_epoch) == TX_RETRY);
+                tx_sequence(from_client, &seq, 1);
+                original[1] |= 8;
+                assert(seq.legacy == 1024 && !memcmp(from_client, original, n));
+                n -= 32;
+                memcpy(data, from_client + 32, n);
+            }
+            wpa_receive(auth, peer, data, n);
+        }
+        personal_poll();
+    } while (from_client_len || from_ap_len);
+}
+
+static void check_key(const struct temporal_key *ap_key, const struct temporal_key *sta_key)
+{
+    assert(ap_key->alg != WPA_ALG_NONE && ap_key->alg == sta_key->alg);
+    assert(!memcmp(ap_key->material, sta_key->material, 16));
+    if (ap_key->alg == WPA_ALG_TKIP) {
+        assert(!memcmp(ap_key->material + 16, sta_key->material + 24, 8));
+        assert(!memcmp(ap_key->material + 24, sta_key->material + 16, 8));
+    }
+}
+
+static void protected_data(station_t *sta)
+{
+    uint8_t frame[STA_MAX_TX] = {0};
+    header(frame, 8, client);
+    frame[1] = 2;
+    memcpy(frame + 24, "\xaa\xaa\x03\x00\x00\x00\x08\x00", 8);
+    for (size_t i = 0; i < 1500; ++i) {
+        frame[32 + i] = i;
+    }
+    assert(receive(sta, frame, 1532) == STA_IDLE); // clear data
+    size_t n = personal_encrypt(&authenticator, frame, 1532, sizeof(frame) - STA_FCS);
+    assert(n && (frame[1] & 0x40));
+    frame[n - 1] ^= 1;
+    assert(receive(sta, frame, n) == STA_IDLE);
+    frame[n - 1] ^= 1;
+    assert(sta_receive(sta, frame, n + STA_FCS, ++now) == STA_DATA);
+    sta_ethernet_t eth = delivered;
+    delivered.bytes = NULL;
+    assert(eth.len == STA_MAX_ETHERNET && !memcmp(eth.bytes, client, 6));
+    assert(!memcmp(eth.bytes + 6, ap, 6) && eth.bytes[12] == 8 && !eth.bytes[13]);
+    assert(receive(sta, frame, n) == STA_IDLE); // same PN, no retry bit
+    for (size_t i = 0; i < 1500; ++i) {
+        assert(eth.bytes[14 + i] == (uint8_t)i);
+    }
+    memcpy(eth.bytes, ap, 6);
+    memcpy(eth.bytes + 6, client, 6);
+    n = sta_encapsulate(sta, eth.bytes, eth.len, frame);
+    assert(n && n <= STA_MAX_TX && frame[1] == 0x41);
+    size_t hdr = sta->ht.mcs ? 26 : 24;
+    assert(frame[0] == (sta->ht.mcs ? 0x88 : 0x08));
+    // Simulate a missed ACK. The authenticator must accept the retried
+    // protected MPDU once, with its original sequence and packet numbers.
+    tx_sequences_t sequence = {.legacy = 123};
+    sequence.qos[0] = 123;
+    uint64_t pn = sta->security->ptk.tx_pn;
+    tx_sequence(frame, &sequence, 0);
+    tx_sequence(frame, &sequence, 1);
+    assert((sta->ht.mcs ? sequence.qos[0] : sequence.legacy) == 124);
+    assert(frame[1] == 0x49 && sta->security->ptk.tx_pn == pn);
+    n -= STA_FCS;
+    size_t retry_len = n;
+    const uint8_t *llc = personal_decrypt(&authenticator, frame, hdr, &n, now, 0);
+    assert(llc && n == MAX_LLC && !memcmp(llc + 6, eth.bytes + 12, eth.len - 12));
+    assert(!personal_decrypt(&authenticator, frame, hdr, &retry_len, now, 0));
+    free(eth.bytes);
+}
+
+static void tkip_countermeasures(station_t *sta)
+{
+    // Mismatched Michael keys yield valid ICVs but invalid MSDU MICs.
+    // Only the second failure within a minute should stop the connection.
+    authenticator.ptk.material[16] ^= 1;
+    for (unsigned i = 0; i < 2; ++i) {
+        uint8_t frame[STA_MAX_TX] = {0};
+        header(frame, 8, client);
+        frame[1] = 2;
+        memcpy(frame + 24, "\xaa\xaa\x03\x00\x00\x00\x08\x00", 8);
+        size_t n = personal_encrypt(&authenticator, frame, 64, sizeof(frame) - STA_FCS);
+        assert(n && receive(sta, frame, n) == STA_IDLE);
+        assert(from_client_len && from_client[1] == 0x41); // encrypted error report
+        from_client_len = 0;
+        assert(personal_failed(sta->security) == (i == 1));
+    }
+    assert(sta_tick(sta, now) == STA_KEY_FAILED && sta->phase == STA_SCANNING);
+    assert(sta->retry_after_ms == now + 60000);
+    puts("PASS  TKIP Michael failure reports and reconnect delay");
+}
+
+static void handshake(personal_mode_t mode, int cipher, int group_cipher)
+{
+    station_t sta;
+    struct wpa_auth_config conf = {
+        .wpa = mode == PERSONAL_WPA2 ? WPA_PROTO_RSN : WPA_PROTO_WPA,
+        .wpa_key_mgmt = WPA_KEY_MGMT_PSK, .wpa_group = group_cipher,
+        .wpa_pairwise = cipher, .rsn_pairwise = cipher, .eapol_version = 2,
+        .wpa_group_update_count = 4, .wpa_pairwise_update_count = 4,
+    };
+    const struct wpa_auth_callbacks callbacks = {
+        .set_eapol = auth_event, .get_psk = get_psk, .set_key = install,
+        .send_eapol = send_to_client, .for_each_sta = each_sta,
+    };
+    sent = 0;
+    authorized = false;
+    memset(&authenticator, 0, sizeof(authenticator));
+    struct wpa_authenticator *auth = wpa_init(ap, &conf, &callbacks, NULL);
+    assert(auth && wpa_init_keys(auth) == 0);
+    peer = wpa_auth_sta_init(auth, client, NULL);
+    assert(peer);
+    join(&sta, auth, mode, (const uint8_t[32]){1});
+    exchange(&sta, auth);
+    assert(!authorized && !personal_ready(sta.security) && !personal_has_ptk(sta.security));
+    assert(sta_tick(&sta, now + 12001) == STA_KEY_FAILED && sta.phase == STA_SCANNING);
+    assert(sta.retry_after_ms > now + 12001);
+    sta_deinit(&sta);
+    wpa_auth_sta_deinit(peer);
+    peer = wpa_auth_sta_init(auth, client, NULL);
+    assert(peer);
+    sent = 0;
+    join(&sta, auth, mode, pmk);
+    exchange(&sta, auth);
+    assert(authorized && personal_ready(sta.security) && sta.phase == STA_ASSOCIATED);
+    assert(sent == (mode == PERSONAL_WPA2 ? 2 : 3));
+    check_key(&authenticator.ptk, &sta.security->ptk);
+    check_key(&authenticator.gtk[current_gtk], &sta.security->gtk[current_gtk]);
+    protected_data(&sta);
+    unsigned old_gtk = current_gtk, before = sent;
+    uint64_t tx_pn = sta.security->ptk.tx_pn;
+    uint32_t pending = sta.tx_epoch;
+    assert(wpa_auth_rekey_gtk(auth) == 0);
+    exchange(&sta, auth);
+    assert(tx_result(0x5000, false, 0, TX_RETRY_LIMIT, pending, sta.tx_epoch) == TX_FAILED);
+    assert(sent == before + 1 && current_gtk != old_gtk);
+    assert(authorized && personal_ready(sta.security) && sta.security->ptk.tx_pn == tx_pn + 1);
+    check_key(&authenticator.gtk[current_gtk], &sta.security->gtk[current_gtk]);
+    uint8_t old_key[16];
+    memcpy(old_key, sta.security->ptk.material, sizeof(old_key));
+    pending = sta.tx_epoch;
+    assert(wpa_auth_rekey_ptk(auth, peer) == 0);
+    exchange(&sta, auth);
+    assert(tx_result(0x5000, false, 0, TX_RETRY_LIMIT, pending, sta.tx_epoch) == TX_FAILED);
+    assert(authorized && personal_ready(sta.security));
+    check_key(&authenticator.ptk, &sta.security->ptk);
+    assert(memcmp(old_key, sta.security->ptk.material, sizeof(old_key)));
+    protected_data(&sta);
+    printf("PASS  hostapd %s-PSK %s, group %s, handshake and key renewal\n",
+           mode == PERSONAL_WPA2 ? "WPA2" : "WPA",
+           personal_cipher(sta.security, false), personal_cipher(sta.security, true));
+    if (cipher == WPA_CIPHER_TKIP) {
+        tkip_countermeasures(&sta);
+    } else {
+        assert(sta_tick(&sta, now + 10001) == STA_DISCONNECTED);
+    }
+    assert(!personal_ready(sta.security) && !personal_has_ptk(sta.security));
+    sta_deinit(&sta);
+    wpa_auth_sta_deinit(peer);
+    peer = NULL;
+    wpa_deinit(auth);
+}
+
+static void protected_vectors(void)
+{
+    personal_t p = {0};
+    p.ptk.alg = WPA_ALG_TKIP;
+    memcpy(p.ptk.material, tkip_key, sizeof(tkip_key));
+    p.gtk[2].alg = WPA_ALG_CCMP;
+    memcpy(p.gtk[2].material, ccmp_key, sizeof(ccmp_key));
+    uint8_t frame[STA_MAX_TX];
+    for (int tkip = 0; tkip <= 1; ++tkip) {
+        const uint8_t *wire = tkip ? tkip_encrypted : ccmp_encrypted;
+        const uint8_t *plain = tkip ? tkip_plaintext : ccmp_plaintext;
+        size_t hdr = tkip ? 24 : 26;
+        size_t len = tkip ? sizeof(tkip_encrypted) : sizeof(ccmp_encrypted);
+        size_t expected = (tkip ? sizeof(tkip_plaintext) : sizeof(ccmp_plaintext)) - hdr;
+        memcpy(frame, wire, len);
+        frame[len - 1] ^= 1;
+        size_t n = len;
+        assert(!personal_decrypt(&p, frame, hdr, &n, now, 0));
+        n = len;
+        const uint8_t *decoded = personal_decrypt(&p, wire, hdr, &n, now, 0);
+        assert(decoded && n == expected && !memcmp(decoded, plain + hdr, n));
+        n = len;
+        assert(!personal_decrypt(&p, wire, hdr, &n, now, 0)); // replay
+
+        // Hardware returns the IV and cleartext, with Michael still present for TKIP.
+        size_t stripped = tkip ? 4 : 8;
+        memcpy(frame, wire, hdr + 8);
+        memcpy(frame + hdr + 8, decoded, expected + (tkip ? 8 : 0));
+        struct temporal_key *key = tkip ? &p.ptk : &p.gtk[2];
+        memset(key->rx_pn, 0, sizeof(key->rx_pn));
+        n = len - stripped;
+        assert(!personal_decrypt(&p, frame, hdr, &n, now, 12 - stripped));
+        n = len - stripped;
+        decoded = personal_decrypt(&p, frame, hdr, &n, now, stripped);
+        assert(decoded && n == expected && !memcmp(decoded, plain + hdr, n));
+        n = len - stripped;
+        assert(!personal_decrypt(&p, frame, hdr, &n, now, stripped));
+    }
+    // Translate FromDS to ToDS, retaining the vector's transmitter, DA and SA.
+    memcpy(frame, tkip_plaintext, sizeof(tkip_plaintext));
+    frame[1] = 1;
+    memcpy(frame + 16, tkip_plaintext + 4, 6);
+    assert(personal_encrypt(&p, frame, sizeof(tkip_plaintext), sizeof(frame)) == sizeof(tkip_encrypted));
+    assert(!memcmp(frame + 24, tkip_encrypted + 24, sizeof(tkip_encrypted) - 24));
+    puts("PASS  IEEE CCMP and TKIP vectors, integrity, replay and DMA lengths");
+}
+
+static void qos_ccmp(void)
+{
+    personal_t p = {0};
+    p.ptk.alg = WPA_ALG_CCMP;
+    for (unsigned i = 0; i < 16; ++i) {
+        p.ptk.material[i] = i;
+    }
+    uint8_t f[STA_MAX_TX] = {0x88, 1};
+    memcpy(f + 4, ap, 6);
+    memcpy(f + 10, client, 6);
+    memcpy(f + 16, ap, 6);
+    f[24] = 5;
+    memcpy(f + 26, "\xaa\xaa\x03\0\0\0\x08\0\1\2\3\4", 12);
+    assert(!personal_encrypt(&p, f, 33, sizeof(f)));
+    assert(!personal_encrypt(&p, f, 38, 53));
+    f[24] |= 0x80;
+    assert(!personal_encrypt(&p, f, 38, sizeof(f)));
+    f[24] = 5;
+    assert(!p.ptk.tx_pn);
+    size_t n = personal_encrypt(&p, f, 38, sizeof(f));
+    // Independent AES-CCM reference (Python cryptography AESCCM, tag length 8,
+    // nonce 05 || client || 000000000001, 24-byte AAD ending 00000500).
+    static const uint8_t expected[] = {
+        1, 0, 0, 0x20, 0, 0, 0, 0,
+        0xc5, 0x2a, 0xa8, 0x13, 0x9b, 0x8d, 0xcd, 0x2d, 0x53, 0x16, 0x13, 0x9f,
+        0x2c, 0xec, 0xe3, 0xb8, 0x81, 0xd9, 0x33, 0x6d,
+    };
+    assert(n == 54 && !memcmp(f + 26, expected, sizeof(expected)));
+    f[24] = 4;
+    assert(!personal_decrypt(&p, f, 26, &n, now, 0));
+    f[24] = 5;
+    f[1] |= 8;
+    assert(personal_decrypt(&p, f, 26, &n, now, 0) && n == 12);
+    assert(!p.ptk.rx_pn[4] && p.ptk.rx_pn[5] == 1 && !p.ptk.rx_pn[16]);
+    puts("PASS  QoS CCMP nonce, header, integrity and per-TID replay counters");
+}
+
+int main(void)
+{
+    protected_vectors();
+    qos_ccmp();
+    handshake(PERSONAL_WPA2, WPA_CIPHER_CCMP, WPA_CIPHER_CCMP);
+    handshake(PERSONAL_WPA2, WPA_CIPHER_CCMP, WPA_CIPHER_TKIP);
+    handshake(PERSONAL_WPA2, WPA_CIPHER_TKIP, WPA_CIPHER_TKIP);
+    handshake(PERSONAL_WPA, WPA_CIPHER_CCMP, WPA_CIPHER_CCMP);
+    handshake(PERSONAL_WPA, WPA_CIPHER_TKIP, WPA_CIPHER_TKIP);
+}

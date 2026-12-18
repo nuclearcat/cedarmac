@@ -1,0 +1,89 @@
+menu "CedarMAC Wi-Fi test"
+    config CEDARMAC_SSID
+        string "SSID of open test network"
+        default "meshtest"
+        help
+            A visible 2.4 GHz network without a password. Use 1 to 32 bytes.
+            Use tools/configure.py for WPA or WPA2. A local profile
+            overrides both the open SSID and channel below.
+
+    config CEDARMAC_CHANNEL
+        int "Channel (0 scans 1 through 11)"
+        range 0 13
+        default 0
+        help
+            Set this to the test access point's channel for a faster join.
+            Select 0 to scan 1 through 11. Only select 12 or 13 where allowed.
+
+    config CEDARMAC_SCAN_FALLBACK
+        bool "Scan channels 1 through 11 if the configured channel is quiet"
+        default n
+        help
+            Try a nonzero channel first, then cycle through 1-11 and
+            that channel for the configured SSID and security profile.
+            This also applies to a private WPA profile. Leave disabled
+            to stay on a fixed channel. Channel 0 always scans 1-11.
+
+    config CEDARMAC_HT
+        bool "Enable 802.11n on compatible access points"
+        default y
+        help
+            Negotiate single-stream HT and best-effort WMM on open or
+            WPA2-CCMP links. Disable for a legacy b/g comparison.
+
+    config CEDARMAC_SHORT_GI
+        bool "Allow a short guard interval"
+        depends on CEDARMAC_HT
+        default y
+        help
+            Use 400 ns instead of 800 ns when supported by the AP.
+            Retries use the long guard interval.
+
+    config CEDARMAC_HT40
+        bool "Allow 40 MHz operation when advertised by the AP"
+        depends on CEDARMAC_HT
+        default n
+        help
+            Use only on a test network where both channels are permitted.
+            The AP must advertise a secondary channel and allow 40 MHz.
+            Leave disabled to stay on the 20 MHz primary.
+
+    config CEDARMAC_TX_AMPDU
+        bool "Aggregate pairs of queued data frames for transmission"
+        depends on CEDARMAC_HT
+        default n
+        help
+            Request an immediate Block ACK agreement for TID 0 after
+            an acknowledged HT transmission. Send queued pairs together
+            and retry missing members individually. Uses one additional
+            1600 byte DMA buffer. Disable to send individual MPDUs.
+
+    config CEDARMAC_RX_AMPDU
+        bool "Receive A-MPDUs with immediate Block ACK"
+        depends on CEDARMAC_HT
+        default y
+        help
+            Allow one receive agreement at a time with up to eight frames
+            in the reorder window. Disable to decline ADDBA requests.
+
+    config CEDARMAC_MODEM_SLEEP
+        bool "Sleep the Wi-Fi modem between delivery beacons"
+        default n
+        help
+            After DHCP, let the AP buffer traffic while the Wi-Fi PHY
+            sleeps. Wake early for local transmissions or the next DTIM.
+            The CPU keeps running. Incoming packets may be delayed by a
+            delivery interval. Leave disabled for latency-sensitive tests.
+
+    config CEDARMAC_PING_GATEWAY
+        bool "Ping the gateway three times after DHCP"
+        default y
+
+    config CEDARMAC_BENCHMARK
+        bool "Receive iPerf 2 benchmarks for 180 seconds after DHCP"
+        default n
+        help
+            Allow one laptop on the local IPv4 subnet to send ordinary TCP
+            or UDP tests to port 5001. The listeners require no password.
+            Enable only on a trusted test network. Reset to start a new window.
+endmenu

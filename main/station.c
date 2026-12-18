@@ -1,0 +1,539 @@
+// SPDX-License-Identifier: MIT
+#include "station.h"
+#include "dot11.h"
+#include "join.h"
+#include "tx_control.h"
+
+#include <string.h>
+
+enum {
+    CHANNEL_MS = 350, RESPONSE_MS = 500, REQUEST_LIMIT = 4,
+    LINK_MS = 10000, KEY_MS = 12000, REJECT_MS = 2000, KEY_RETRY_MS = 5000,
+    HT_COOLDOWN_MS = 60000,
+    ADDBA_WAIT_MS = 200, ADDBA_RETRY_MS = 1000, ADDBA_ATTEMPTS = 3, TX_BA_LIMIT = 8,
+};
+
+static bool release_mpdu(void *ctx, const rx_mpdu_t *frame, int64_t now);
+
+bool sta_init(station_t *s, const uint8_t mac[6], const char *ssid, unsigned channel)
+{
+    if (!s || !mac || !ssid || !ssid[0] || channel > STA_MAX_CHANNEL ||
+        (mac[0] & 1) || same(mac, (const uint8_t[6]){0})) {
+        return false;
+    }
+    size_t n = strnlen(ssid, STA_MAX_SSID + 1);
+    if (n > STA_MAX_SSID) {
+        return false;
+    }
+    memset(s, 0, sizeof(*s));
+    memcpy(s->mac, mac, sizeof(s->mac));
+    memcpy(s->ssid, ssid, n);
+    s->ssid_len = n;
+    s->configured_channel = channel;
+    s->next_channel = channel ? channel : 1;
+    s->phase = STA_SCANNING;
+    return true;
+}
+
+bool sta_secure(station_t *s, personal_mode_t mode, const uint8_t pmk[32], sta_submit_t submit)
+{
+    if (!s || !pmk || !submit || s->phase != STA_SCANNING || s->security ||
+        (mode != PERSONAL_WPA2 && mode != PERSONAL_WPA)) {
+        return false;
+    }
+    personal_t *session = personal_create(mode, pmk, dot11_eapol, s);
+    if (!session) {
+        return false;
+    }
+    s->security = session;
+    s->submit = submit;
+    return true;
+}
+
+static void stop_ba(station_t *sta)
+{
+    if (sta->ba.window.size) {
+        sta->configure_ba(NULL, sta->ba.tid, 0);
+        rx_window_clear(&sta->ba.window);
+    }
+}
+
+static void delba(station_t *sta, uint8_t tid, bool initiator, uint8_t reason)
+{
+    uint8_t del[HEADER + 6 + STA_FCS] = {0};
+    dot11_start(sta, del, FC_ACTION, 0, sta->bssid);
+    del[24] = 3;
+    del[25] = 2;
+    del[27] = (tid << 4) | (initiator ? 8 : 0);
+    del[28] = reason;
+    sta->submit(del, sizeof(del));
+}
+
+bool sta_start_tx_ba(station_t *sta, uint16_t seq, int64_t now)
+{
+    sta_tx_ba_t *tx = &sta->tx_ba;
+    if (!sta->submit || sta->phase != STA_ASSOCIATED || !sta->ht.mcs || tx->state != BA_IDLE) {
+        return false;
+    }
+    uint8_t req[HEADER + 9 + STA_FCS] = {0};
+    dot11_start(sta, req, FC_ACTION, 0, sta->bssid);
+    req[24] = 3;
+    req[25] = 0; // ADDBA request. Immediate block ACK, TID 0, no A-MSDU.
+    req[26] = tx->token == 255 ? 1 : tx->token + 1;
+    uint16_t params = (TX_BA_LIMIT << 6) | 2;
+    req[27] = params;
+    req[28] = params >> 8;
+    req[31] = seq << 4;
+    req[32] = seq >> 4;
+    if (!sta->submit(req, sizeof(req))) {
+        return false;
+    }
+    *tx = (sta_tx_ba_t){.state = BA_WAIT, .token = req[26],
+                        .attempts = tx->attempts + 1, .last_ms = now};
+    return true;
+}
+
+static void end_tx_ba(station_t *sta, uint8_t reason)
+{
+    sta_tx_ba_t *tx = &sta->tx_ba;
+    if (tx->state == BA_WAIT || tx->state == BA_ACTIVE) {
+        *tx = (sta_tx_ba_t){.state = BA_STOPPED, .token = tx->token};
+        if (reason) {
+            delba(sta, 0, true, reason);
+        }
+    }
+}
+
+void sta_stop_tx_ba(station_t *sta)
+{
+    end_tx_ba(sta, 37); // STA leaving the agreement
+}
+
+void sta_deinit(station_t *sta)
+{
+    stop_ba(sta);
+    personal_destroy(sta->security);
+    *sta = (station_t){0};
+}
+
+static void poll_agreements(station_t *sta, int64_t now)
+{
+    sta_tx_ba_t *tx = &sta->tx_ba;
+    if (tx->state == BA_WAIT && now - tx->last_ms >= ADDBA_WAIT_MS) {
+        // A request or response may have been lost. Ordinary traffic can
+        // resume immediately. Retry only on silence, never on refusal.
+        uint8_t attempts = tx->attempts;
+        end_tx_ba(sta, 39);
+        if (attempts < ADDBA_ATTEMPTS) {
+            tx->state = BA_BACKOFF;
+            tx->attempts = attempts;
+            tx->last_ms = now;
+        }
+    } else if (tx->state == BA_BACKOFF && now - tx->last_ms >= ADDBA_RETRY_MS) {
+        tx->state = BA_IDLE;
+    } else if (tx->state == BA_ACTIVE && tx->timeout_tu &&
+               now - tx->last_ms >= (tx->timeout_tu * 1024u + 999) / 1000u) {
+        end_tx_ba(sta, 39);
+    }
+    sta_ba_t *ba = &sta->ba;
+    if (ba->window.size) {
+        rx_window_poll(&ba->window, now);
+        if (ba->timeout_tu && now - ba->last_ms >= (ba->timeout_tu * 1024u + 999) / 1000u) {
+            stop_ba(sta);
+            delba(sta, ba->tid, false, 39);
+        }
+    }
+}
+
+// Disconnects, refusals and timeouts all retire the same link state. Only
+// the cause determines how long to wait before accepting another offer.
+static sta_event_t leave(station_t *s, sta_event_t cause, uint16_t reason, int64_t now)
+{
+    int64_t retry = now;
+    if (cause == STA_KEY_FAILED) {
+        retry += KEY_RETRY_MS;
+        if (s->security && personal_blocked_until(s->security) > retry) {
+            retry = personal_blocked_until(s->security);
+        }
+    } else if (cause == STA_REJECTED) {
+        retry += REJECT_MS;
+    }
+
+    // A failed wide link first falls back to its primary. A failed HT20
+    // association can retry at legacy rates with the same security policy.
+    if (s->ht.secondary && s->phase != STA_AUTHENTICATING) {
+        s->ht20_until_ms = now + HT_COOLDOWN_MS;
+    } else if (s->ht.mcs && s->phase == STA_ASSOCIATING) {
+        s->legacy_until_ms = now + HT_COOLDOWN_MS;
+    }
+    if (s->scan_fallback && s->channel) {
+        s->next_channel = s->channel;
+    }
+    ++s->tx_epoch;
+    stop_ba(s);
+    s->tx_ba = (sta_tx_ba_t){.token = s->tx_ba.token};
+    personal_reset(s->security);
+    s->ht = (ht_link_t){0};
+    s->aid = 0;
+    s->beacon_interval_tu = 0;
+    s->supported_rates = 0;
+    s->rate = 0;
+    memset(s->bssid, 0, sizeof(s->bssid));
+    s->phase = STA_SCANNING;
+    s->reason = reason;
+    s->attempts = 0;
+    s->retry_after_ms = retry;
+    s->deadline_ms = now;
+    return cause;
+}
+
+static sta_event_t connected(station_t *s, int64_t now)
+{
+    memset(s->last_seq, 0xff, sizeof(s->last_seq));
+    s->phase = STA_ASSOCIATED;
+    s->deadline_ms = now + LINK_MS;
+    return STA_CONNECTED;
+}
+
+static uint8_t following_channel(const station_t *s)
+{
+    if (s->configured_channel && !s->scan_fallback) {
+        return s->configured_channel;
+    }
+    // Channels 12 and 13 are eligible individually, by explicit selection.
+    if (s->channel < STA_SCAN_CHANNELS) {
+        return s->channel + 1;
+    }
+    return s->channel == STA_SCAN_CHANNELS && s->configured_channel > STA_SCAN_CHANNELS
+           ? s->configured_channel : 1;
+}
+
+sta_event_t sta_tick(station_t *s, int64_t now)
+{
+    if (s->phase == STA_ASSOCIATED) {
+        poll_agreements(s, now);
+    }
+    if (s->security) {
+        personal_poll();
+        if (personal_failed(s->security)) {
+            return leave(s, STA_KEY_FAILED, 0, now);
+        }
+    }
+    if (now < s->deadline_ms) {
+        return STA_IDLE;
+    }
+    switch (s->phase) {
+    case STA_SCANNING:
+        s->channel = s->next_channel;
+        s->next_channel = following_channel(s);
+        s->deadline_ms = now + CHANNEL_MS;
+        return STA_TUNE;
+    case STA_AUTHENTICATING:
+    case STA_ASSOCIATING:
+        if (s->attempts >= REQUEST_LIMIT) {
+            return leave(s, STA_NO_RESPONSE, 0, now);
+        }
+        ++s->attempts;
+        s->deadline_ms = now + RESPONSE_MS;
+        return STA_SEND_REQUEST;
+    case STA_SECURING:
+        return leave(s, STA_KEY_FAILED, 0, now);
+    case STA_ASSOCIATED:
+        return leave(s, STA_DISCONNECTED, 0, now);
+    }
+    return STA_IDLE;
+}
+
+static void request_phase(station_t *s, sta_phase_t phase, int64_t now)
+{
+    s->phase = phase;
+    s->deadline_ms = now;
+    s->attempts = 0;
+    s->reason = 0;
+}
+
+static sta_event_t accept_offer(station_t *s, const join_offer_t *ap, int64_t now)
+{
+    if (s->security) {
+        if (!ap->privacy || !personal_prepare(s->security, &ap->security, s->mac,
+                                               ap->peer, s->ssid, s->ssid_len)) {
+            return STA_INCOMPATIBLE;
+        }
+    } else if (ap->privacy || ap->security.rsn || ap->security.wpa) {
+        return STA_PROTECTED;
+    }
+
+    memcpy(s->bssid, ap->peer, sizeof(s->bssid));
+    s->beacon_interval_tu = ap->interval;
+    s->supported_rates = ap->rates;
+    s->rate = tx_basic_rate(ap->basic ? ap->basic : ap->rates);
+    bool eligible = s->ht_enabled && now >= s->legacy_until_ms &&
+                    (!s->security || personal_allows_ht(s->security));
+    s->ht = eligible ? ap->ht : (ht_link_t){0};
+    if (now < s->ht20_until_ms) {
+        s->ht.secondary = 0;
+        s->ht.short40 = false;
+    }
+    request_phase(s, STA_AUTHENTICATING, now);
+    return STA_FOUND;
+}
+
+static sta_event_t refresh_link(station_t *s, const join_offer_t *ap, int64_t now)
+{
+    const ht_link_t *ht = &ap->ht;
+    bool secure = ap->privacy || ap->security.rsn || ap->security.wpa;
+    if (secure != (s->security != NULL) || (s->ht.mcs & ~ht->mcs) ||
+        (s->ht.secondary && ht->secondary != s->ht.secondary) ||
+        (s->ht.short20 && !ht->short20) || (s->ht.short40 && !ht->short40)) {
+        // A changed mode must be negotiated before we use it.
+        return leave(s, STA_DISCONNECTED, 0, now);
+    }
+    if (s->ht.mcs) {
+        s->ht.aifsn = ht->aifsn;
+        s->ht.cw_min = ht->cw_min;
+        s->ht.cw_max = ht->cw_max;
+        s->ht.ampdu_params = ht->ampdu_params;
+    }
+    s->deadline_ms = now + LINK_MS;
+    s->beacon_interval_tu = ap->interval;
+    if (s->on_beacon) {
+        s->on_beacon(ap->tim);
+    }
+    return STA_IDLE;
+}
+
+static sta_event_t handle_beacon(station_t *s, const uint8_t *f, size_t len, int64_t now)
+{
+    bool scanning = s->phase == STA_SCANNING;
+    if (scanning ? now < s->retry_after_ms
+                 : s->phase != STA_ASSOCIATED || !same(f + TA, s->bssid)) {
+        return STA_IDLE;
+    }
+    join_offer_t ap;
+    if (!join_offer(s, f, len, &ap)) {
+        return STA_IDLE;
+    }
+    return scanning ? accept_offer(s, &ap, now) : refresh_link(s, &ap, now);
+}
+
+static sta_event_t handle_reply(station_t *s, const uint8_t *f, size_t len, int64_t now)
+{
+    join_reply_t reply;
+    if (!join_reply(s, f, len, &reply)) {
+        return STA_IDLE;
+    }
+    if (reply.status) {
+        return leave(s, STA_REJECTED, reply.status, now);
+    }
+    if (s->phase == STA_AUTHENTICATING) {
+        request_phase(s, STA_ASSOCIATING, now);
+        return STA_IDLE;
+    }
+
+    s->aid = reply.aid;
+    s->ht = reply.ht;
+    s->attempts = 0;
+    if (!s->security) {
+        return connected(s, now);
+    }
+    s->phase = STA_SECURING;
+    s->deadline_ms = now + KEY_MS;
+    personal_associated(s->security);
+    return STA_HANDSHAKE;
+}
+
+static sta_event_t deliver_frame(station_t *s, const rx_mpdu_t *mpdu, int64_t now)
+{
+    // A buffered copy may already have its MIC removed under an older key.
+    if (mpdu->epoch != s->tx_epoch) {
+        return STA_IDLE;
+    }
+    sta_event_t result = dot11_data(s, mpdu->bytes, mpdu->len, now, mpdu->stripped);
+    if (result == STA_CONNECTED) {
+        return connected(s, now);
+    }
+    if (result == STA_DATA) {
+        s->deadline_ms = now + LINK_MS;
+        if (s->observe) {
+            s->observe(mpdu->bytes, mpdu->phy);
+        }
+    }
+    return result;
+}
+
+static bool release_mpdu(void *ctx, const rx_mpdu_t *frame, int64_t now)
+{
+    return deliver_frame(ctx, frame, now) == STA_DATA;
+}
+
+static void block_ack(station_t *sta, const uint8_t *f, size_t len, int64_t now)
+{
+    sta_ba_t *ba = &sta->ba;
+    sta_tx_ba_t *tx = &sta->tx_ba;
+    if (f[25] == 2 && len >= HEADER + 6) {
+        // Only the originator can end our receive agreement.
+        if (ba->window.size && (f[27] & 8) && f[27] >> 4 == ba->tid) {
+            rx_window_bar(&ba->window, ba->window.head + ba->window.size, now);
+            stop_ba(sta);
+        } else if (!(f[27] & 0xf8)) { // AP as recipient, TID 0
+            end_tx_ba(sta, 0);
+        }
+        return;
+    }
+    if (f[25] == 1 && len >= HEADER + 9 && tx->state == BA_WAIT && f[26] == tx->token) {
+        uint16_t params = le16(f + 29);
+        unsigned window = params >> 6;
+        if (params & 0x3c) { // Different TID
+            return;
+        }
+        if (le16(f + 27)) {
+            end_tx_ba(sta, 0); // Declined
+        } else if (!(params & 2) || window < 2 || now - tx->last_ms >= ADDBA_WAIT_MS) {
+            sta_stop_tx_ba(sta);
+        } else {
+            tx->state = BA_ACTIVE;
+            tx->window = window < TX_BA_LIMIT ? window : TX_BA_LIMIT;
+            tx->timeout_tu = le16(f + 31);
+            tx->last_ms = now;
+        }
+        return;
+    }
+    if (f[25] != 0 || len < HEADER + 9) {
+        return;
+    }
+    uint16_t params = le16(f + 27), start = le16(f + 31) >> 4;
+    uint8_t tid = (params >> 2) & 15;
+    uint16_t timeout = le16(f + 29);
+    // One immediate, compressed Block ACK agreement. Repeat the response
+    // to a retried ADDBA without rewinding the sequence window.
+    bool accepted = false, created = false;
+    if (sta->configure_ba && (params & 2) && tid < 8 && !(f[31] & 15) &&
+        (!ba->window.size || ba->tid == tid)) {
+        if (ba->window.size && ba->token == f[26] && ba->start == start) {
+            accepted = true;
+        } else {
+            stop_ba(sta);
+            if (sta->configure_ba(sta->bssid, tid, start)) {
+                *ba = (sta_ba_t){.tid = tid, .token = f[26], .start = start,
+                                 .timeout_tu = timeout, .last_ms = now};
+                rx_window_start(&ba->window, start, params >> 6, release_mpdu, sta);
+                accepted = created = true;
+            }
+        }
+    }
+    uint8_t reply[HEADER + 9 + STA_FCS] = {0};
+    dot11_start(sta, reply, FC_ACTION, 0, sta->bssid);
+    reply[24] = 3;
+    reply[25] = 1; // ADDBA response
+    reply[26] = f[26];
+    reply[27] = accepted ? 0 : 37;
+    uint16_t result = params & 0x3e; // TID and policy, no A-MSDU within A-MPDU
+    if (accepted) {
+        result |= ba->window.size << 6;
+        reply[31] = ba->timeout_tu;
+        reply[32] = ba->timeout_tu >> 8;
+    }
+    reply[29] = result;
+    reply[30] = result >> 8;
+    if (!sta->submit(reply, sizeof(reply)) && created) {
+        stop_ba(sta);
+    }
+}
+
+static void handle_bar(station_t *s, const uint8_t *f, size_t len, int64_t now)
+{
+    sta_ba_t *ba = &s->ba;
+    if (!ba->window.size || len != 20 || (f[1] & (TO_DS | FROM_DS | PROTECTED)) ||
+        !same(f + RA, s->mac) || !same(f + TA, s->bssid)) {
+        return;
+    }
+    // Accept only a single-TID compressed Block ACK request.
+    uint16_t control = le16(f + 16), start = le16(f + 18);
+    if ((control & 0xfffe) == ((ba->tid << 12) | 4) && !(start & 15)) {
+        ba->last_ms = now;
+        rx_window_bar(&ba->window, start >> 4, now);
+    }
+}
+
+static sta_event_t handle_data(station_t *s, const uint8_t *f, size_t len,
+                               int64_t now, size_t stripped, rx_phy_t phy)
+{
+    if (len > QOS_HEADER + CEDARMAC_MAX_AMSDU + 16) {
+        return STA_IDLE;
+    }
+    rx_mpdu_t frame = {
+        .bytes = f, .epoch = s->tx_epoch, .len = len, .stripped = stripped, .phy = phy,
+    };
+    sta_ba_t *ba = &s->ba;
+    bool reorder = ba->window.size && f[0] == FC_QOS_DATA && len >= QOS_HEADER + 8 &&
+                   (f[1] & (TO_DS | FROM_DS)) == FROM_DS && (f[HEADER] & 15) == ba->tid &&
+                   same(f + RA, s->mac) && same(f + TA, s->bssid);
+    if (!reorder) {
+        return deliver_frame(s, &frame, now);
+    }
+    // Authentication must precede queue insertion. Commit replay counters
+    // only after the reorder window has released the frame in sequence.
+    if (s->security ? !personal_check_qos(s->security, f, len, stripped) : (f[1] & PROTECTED)) {
+        return STA_IDLE;
+    }
+    ba->last_ms = now;
+    uint16_t seq = le16(f + SEQUENCE) >> 4;
+    return rx_window_push(&ba->window, seq, &frame, now) ? STA_DATA : STA_IDLE;
+}
+
+static sta_event_t management(station_t *s, const uint8_t *f, size_t len, int64_t now)
+{
+    if (f[1] & (TO_DS | FROM_DS | PROTECTED)) {
+        return STA_IDLE;
+    }
+    switch (f[0]) {
+    case FC_BEACON:
+        return handle_beacon(s, f, len, now);
+    case FC_AUTH:
+    case FC_ASSOC_RESP:
+        return handle_reply(s, f, len, now);
+    case FC_DISASSOC:
+    case FC_DEAUTH:
+    case FC_ACTION:
+        if (s->phase == STA_SCANNING || len < HEADER + 2 ||
+            !same(f + TA, s->bssid) || !same(f + ADDR3, s->bssid)) {
+            return STA_IDLE;
+        }
+        bool ours = same(f + RA, s->mac);
+        if (f[0] == FC_ACTION) {
+            if (ours && s->phase == STA_ASSOCIATED && s->ht.mcs && s->submit && f[HEADER] == 3) {
+                block_ack(s, f, len, now);
+            }
+        } else if (ours || is_broadcast(f + RA)) {
+            return leave(s, STA_DISCONNECTED, le16(f + HEADER), now);
+        }
+        break;
+    }
+    return STA_IDLE;
+}
+
+sta_event_t sta_receive_hw(station_t *s, const uint8_t *f, size_t len,
+                           int64_t now, size_t stripped, rx_phy_t phy)
+{
+    if (!f || len < 2 + STA_FCS || (f[1] & (MORE_FRAG | ORDER)) ||
+        (stripped && (!(f[1] & PROTECTED) || (stripped != 4 && stripped != 8)))) {
+        return STA_IDLE;
+    }
+    len -= STA_FCS;
+    if (f[0] == FC_BAR) {
+        handle_bar(s, f, len, now);
+        return STA_IDLE;
+    }
+    if (len < HEADER || (f[SEQUENCE] & 15)) {
+        return STA_IDLE;
+    }
+    if (f[0] == FC_DATA || f[0] == FC_QOS_DATA) {
+        return handle_data(s, f, len, now, stripped, phy);
+    }
+    return management(s, f, len, now);
+}
+
+sta_event_t sta_receive(station_t *sta, const uint8_t *f, size_t len, int64_t now)
+{
+    return sta_receive_hw(sta, f, len, now, 0, (rx_phy_t){0});
+}

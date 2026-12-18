@@ -1,0 +1,347 @@
+# CedarMAC for ESP32
+
+This client joins a visible 2.4 GHz network, obtains an IPv4 address over
+DHCP and pings the gateway three times. It reconnects after link loss or a
+reset. It runs on the **original ESP32**, including the ESP32-PICO-D4.
+
+The station supports 802.11b/g/n, open networks, WPA2-Personal and legacy
+WPA-Personal. See [802.11n](#80211n) for the HT20 and HT40 options.
+The MAC and WPA handshake are built from source. The ESP32 still needs
+Espressif's binary PHY and RTC libraries for the radio and clock.
+
+## Build and run
+
+The examples assume `esp-idf` and `esp32-wifi-test` are siblings. You can
+also source the ESP-IDF environment from another directory. CedarMAC ships
+its own C driver. The build uses ESP-IDF, the ESP32 Xtensa toolchain and
+the [supplicant sources](#source-dependency). It was tested with ESP-IDF
+v6.1.1 and a 4 MB board. Use a 2.4 GHz test network you control.
+
+When upgrading a local checkout, keep `wifi.local.h` and update the driver
+options in `sdkconfig` to use the `CONFIG_CEDARMAC_` prefix before running
+`idf.py reconfigure`. Check **CedarMAC Wi-Fi test** in `idf.py menuconfig`
+to confirm your settings. The application filename remains
+`build/esp32-wifi-test.bin`.
+
+### WPA2-Personal
+
+```sh
+cd ~/Documents/ESP32/esp32-wifi-test
+. ../esp-idf/export.sh
+umask 077
+python3 tools/configure.py 'Example network' --security wpa2 --channel 6
+idf.py build
+python -m serial.tools.list_ports -v
+idf.py -p /dev/ttyUSB0 -b 115200 flash monitor
+```
+
+Replace the example SSID, channel and serial port. The SSID is 1–32 UTF-8
+bytes. Channel `0` (the default) scans channels 1–11. Set a fixed channel for
+faster association or to use channel 12 or 13 where permitted. Flashing writes
+the bootloader, partition table and application. Use 115200 baud with the M5
+Serial Converter. Exit the monitor with **Ctrl+]**.
+
+If the AP changes channel automatically, enable **Scan channels 1 through 11
+if the configured channel is quiet** in **CedarMAC Wi-Fi test**. The station
+tries the configured channel first. It then cycles through 1–11 and that
+channel using the same SSID and security settings. For example, a profile
+set to channel 13 also checks 1–11 and skips 12. A link loss retries the
+last working channel first. This option is off by default.
+
+The tool prompts privately for an 8–63 character printable ASCII passphrase
+or a 64-digit hexadecimal PSK. It derives the 32-byte network key on the host
+with PBKDF2-HMAC-SHA1, the SSID and 4096 iterations, or uses the supplied PSK
+directly. A configured build reconnects without a serial prompt.
+
+**Keep the derived key private.** Someone with the key can join the network.
+The local profile `wifi.local.h` is owner-readable and ignored by Git. The
+profile contains the SSID and key. The key is also present in the build
+directory, flashed application and any copies of those files. Anyone who
+can read unencrypted flash can recover it. Avoid sharing private builds or
+build caches. The serial log shows the SSID and device addresses.
+
+WPA2 is the default. For a legacy test AP, rerun the configuration command
+with `--security wpa` and rebuild. The client uses only the selected protocol.
+It prefers CCMP and supports TKIP for compatibility. Use WPA2 with CCMP when
+available. Legacy WPA and TKIP have weaker security.
+
+### Open network
+
+Without a local profile, the default target is an open AP named `meshtest`.
+Use `idf.py menuconfig` under **CedarMAC Wi-Fi test** to set its SSID or
+channel. A private profile overrides those two options. To switch an existing
+checkout back to open mode, save the profile locally and rebuild.
+
+```sh
+mv -i wifi.local.h wifi.local.h.saved
+idf.py build
+```
+
+The saved file is also ignored by Git. Move it back to `wifi.local.h` and
+rebuild to restore the private profile. Flash after changing modes. Open
+networks provide no traffic encryption or authentication of the AP.
+
+### Source dependency
+
+The first build or host test downloads
+[wpa_supplicant 2.12.2](https://w1.fi/releases/wpa_supplicant-2.12.2.tar.gz).
+[prepare_wpa.py](tools/prepare_wpa.py) verifies its pinned SHA-256 digest
+before extracting source files into `.deps/`. Later builds reuse the cache.
+For an offline first build, set `CEDARMAC_WPA_ARCHIVE` to the absolute path
+of the same release tarball.
+
+## Check the connection
+
+Watch for `Found`, `Authentication` and `Association`. A protected connection
+then logs the selected pairwise and group ciphers followed by `keys installed`.
+After `Associated, requesting DHCP`, look for `DHCP address` and
+`Gateway ping received`. The station uses its factory Wi-Fi address and
+the hostname `cedarmac`.
+
+- Increasing beacon counts indicate radio reception. Check the visible
+  network name, channel and security mode if scanning continues.
+- `Ignoring protected AP` means an open profile matched a protected network.
+  `Ignoring incompatible AP` means the requested Personal mode was unavailable.
+- A key negotiation timeout can indicate an incorrect passphrase. Reconfigure
+  the exact SSID and key, rebuild and flash.
+- If DHCP stalls, check that the AP has a DHCP server. A gateway can block
+  ICMP even after assigning an address.
+
+Close the serial monitor before using these checks. Each resets the board
+via RTS. The ping check needs at least one reply. Omit `--security` to accept
+any mode, or use `open` or `wpa` for another profile.
+
+```sh
+python tests/serial_test.py -p /dev/ttyUSB0 --expect beacons
+python tests/serial_test.py -p /dev/ttyUSB0 --security wpa2 --expect keys
+python tests/serial_test.py -p /dev/ttyUSB0 --security wpa2 --expect ping --timeout 60
+```
+
+Use `--expect dhcp` if gateway ping is disabled in menuconfig.
+
+### 802.11n
+
+See the [implementation notes and measurements](docs/ht.md) for the
+ESP32 DMA layout, rate selection, Block ACK handling and test results.
+
+The default build requests HT20 on open and WPA2-CCMP networks advertising
+HT and WMM. It uses one spatial stream, MCS 0–7 and a short guard interval
+when supported. HT data gets up to four retries using a long guard
+interval or a legacy rate. Legacy data gets up to three retries.
+The station sends ordinary data as best-effort QoS (TID 0). Management
+and EAPOL still use a basic rate. Disable **Enable 802.11n** in
+menuconfig for a b/g comparison. WPA, pairwise TKIP and APs without the
+required capabilities use b/g automatically.
+
+**Allow 40 MHz operation** is off by default. Enable it only where both
+channels are permitted. The station checks the secondary channel in the
+beacon and association response, then switches to the negotiated width.
+After a failed 40 MHz association or loss of a wide link, the station
+retries on the primary at 20 MHz for one minute. A rejected or unanswered
+HT20 association triggers a one-minute b/g fallback with the same security.
+The serial log reports the width and guard interval independently for
+the first acknowledged transmission and the first delivered HT frame.
+
+```sh
+python tests/serial_test.py --security wpa2 --expect ht --timeout 60
+```
+
+This resets the board and requires a DHCP lease, an acknowledged HT data
+transmission and a delivered unicast HT data frame on the same connection.
+The AP chooses the receive rate. An AP that uses legacy rates for all
+startup packets may need some additional traffic for this check to pass.
+
+The receiver accepts one immediate Block ACK agreement. It advertises
+space for up to eight MPDUs, checks their integrity and releases them to
+the network stack in sequence. Disable **Receive A-MPDUs with immediate
+Block ACK** to run HT without receive aggregation.
+
+**Aggregate pairs of queued data frames for transmission** is optional.
+The station negotiates a separate Block ACK agreement for TID 0 in an idle
+gap. It groups two packets only when both are already queued. Missing
+members are retried individually. After repeated missed Block ACKs it
+reduces the rate, then returns to individual frames for this association.
+
+The [project defaults](sdkconfig.defaults) select **Optimize for performance**
+(`-O2`), increase the lwIP TCP receive window to 23,040 bytes and allow
+bursts to queue for the receiver. These queues can hold more packet memory
+under load. Existing `sdkconfig` files retain their own values. For
+comparable runs, check the compiler and lwIP settings in both builds.
+
+### Wi-Fi modem sleep
+
+Enable **CedarMAC Wi-Fi test → Sleep the Wi-Fi modem between delivery
+beacons** in `idf.py menuconfig`, then rebuild and flash. This option is
+off by default. After DHCP the station lets the AP buffer traffic, powers
+down the PHY while idle and wakes for delivery beacons or local traffic.
+The CPU stays running and the station keeps its IP address and keys.
+Incoming traffic can wait for the next delivery beacon.
+
+With the option built in, an application can call
+`cedarmac_set_modem_sleep(false)` to stay awake and
+`cedarmac_set_modem_sleep(true)` to resume automatic sleep. Both calls
+post a request to the radio task after `cedarmac_start()`.
+
+To verify sleep on Linux, close the serial monitor and run
+
+```sh
+python tests/serial_test.py --security wpa2 --expect sleep
+```
+
+The test sends ten spaced ICMP requests to the station, checks the AP's
+buffered-traffic indication and verifies further sleep cycles on the
+same connection. It needs a Linux ping socket and no benchmark listener.
+See the [modem sleep notes](docs/sleep.md) for timing, counters and
+the comparison with Espressif's driver.
+
+## Benchmark laptop-to-ESP32 throughput
+
+Use [iPerf 2](https://iperf2.sourceforge.io/iperf-manpage.html) on a laptop
+that can reach the station on the same IPv4 subnet. The receiver supports
+one ordinary TCP or UDP stream at a time. It was tested with iPerf 2.2.1.
+iPerf 3 uses a different protocol.
+
+For a fresh build, enable **CedarMAC Wi-Fi test → Receive iPerf 2 benchmarks**
+in `idf.py menuconfig`, then build and flash as above. The option is off by
+default. It opens **TCP and UDP port 5001** on the station address for 180
+seconds after the first DHCP lease of each boot. Any local subnet peer can
+send data during this window. Use a trusted test network. The receiver
+discards payloads, reports counters and never initiates a reverse test.
+
+Close the serial monitor, source the ESP-IDF environment and run the laptop
+script from this directory. On Debian or Ubuntu the client package is `iperf`.
+
+```sh
+. ../esp-idf/export.sh
+python tools/benchmark.py -p /dev/ttyUSB0
+python tools/benchmark.py --only tcp --seconds 10
+python tools/benchmark.py --require ampdu --seconds 5 --repeat 3 --udp-mbps 4 8
+python tools/benchmark.py --require both-ampdu --only tcp --seconds 10 --repeat 3
+python tools/benchmark.py --only udp --udp-mbps 0.5 1 2 --udp-size 1200
+python tools/benchmark.py --seconds 6 --repeat 3 --udp-mbps 1 2 4 6 8 --json > build/benchmark.json
+```
+
+Each invocation resets the board via RTS, reads the new DHCP address, waits
+for the startup ping test, then launches the iPerf client. The script matches
+the ESP32's serial reports to the laptop's source ports. Keep the results
+local if the IP and channel are private. `--json` sends the human-readable
+table to stderr so stdout can be saved as JSON.
+
+Use `--require ht` for evidence of HT data in both directions. Use
+`--require ampdu` to also require at least one delivered A-MPDU member
+since association. `--require both-ampdu` additionally checks for a Block
+ACK confirming an outgoing member. Enable both aggregation options for
+that test. TCP acknowledgements usually produce pairs while a UDP-only
+run may send too few replies. Add `--require-width 20` or `--require-width 40`
+to fail a comparison if the station negotiated another width. This checks
+the association. Individual frames can still use a narrower channel.
+These tests include startup traffic. The last serial
+snapshot in `receiver.radio` covers the association and may precede the
+last stream by several seconds. The per-stream socket results are separate.
+
+- **RX Mbps** measures bytes delivered to the ESP32 socket in decimal
+  megabits per second. TCP runs without a target rate and checks that sender
+  and receiver byte counts agree. Its timer runs from first read to EOF.
+- **UDP** defaults to 1,200-byte payloads at 1, 2, 4 and 8 Mbps. The board
+  measures from the first received datagram through iPerf's final datagram.
+  Its sequence window counts unique packets, including the final packet,
+  and accepts reordering up to 63 positions. Later arrivals count as lost.
+  The script cross-checks packet counts against iPerf's transmitted bytes
+  so retries of the final control packet do not inflate the loss figure.
+  Jitter is the receiver's smoothed change in transit time at the end of
+  the run. Repeats report median throughput and total lost divided by total
+  expected packets.
+- Results cover the whole path through the AP, radio, CedarMAC and lwIP.
+  They depend on signal strength, interference, AP load and packet size.
+  If the laptop also uses Wi-Fi, both wireless hops share airtime.
+
+To use iPerf directly, reset the board and replace the example address with
+the IP from `BENCH READY`. The board logs TCP bytes and time over serial.
+For UDP, use the client’s **Server Report** for receive rate and loss. The
+serial output also provides jitter in microseconds.
+
+```sh
+iperf -c 192.0.2.42 -p 5001 -t 6 -l 8192 -w 32K -i 1
+iperf -c 192.0.2.42 -p 5001 -u -b 1m -l 1200 -t 6 -i 1
+```
+
+See the [radio investigation and measurements](docs/radio.md) for the
+comparison with Espressif's MAC, the PHY maintenance schedule and the
+meaning of the serial TX and retry counters.
+
+## Tests and limits
+
+With **Receive iPerf 2 benchmarks** and both aggregation options enabled,
+`python tests/ht_echo.py` resets the board and sends 360 ICMP echo requests
+in bursts to its DHCP address. This Linux test uses a datagram ping socket
+and requires permission to open one. It checks random payloads up to the
+IPv4 MTU, rejects duplicates and verifies bidirectional aggregation. It
+reports missing replies and fails on any loss unless you pass an explicit
+allowance, for example `--allow-loss 2`. Use `--burst 12` or `--burst 24`
+to increase queue pressure from the default six requests per burst while
+keeping the same average of 60 requests per second. For a two-minute
+test use `python tests/ht_echo.py --burst 24 --count 7200`. The count
+must be a multiple of the burst size. The test reads serial status
+between bursts and stops if the station disconnects.
+
+Run `./tests/run.sh` on Linux with a C compiler and Python 3. The host tests
+use lwIP from `IDF_PATH` or `../esp-idf` for DHCP, ARP and ICMP. Another test
+runs the real hostapd authenticator and the station in memory, including
+wrong keys, missed key replies, the four-way handshake, key renewal,
+damaged packets, replays and full-size data frames. FreeBSD's
+[IEEE packet vectors](tests/vectors.h) check CCMP and TKIP. The aggregation
+tests exercise encrypted A-MSDUs up to 3,839 bytes, split DMA transfers,
+Block ACK negotiation, sequence wrap and gap recovery. The benchmark test
+runs the receiver on loopback with known packet gaps, reordering, duplicates
+and a retried final packet. The TX tests cover HT rates, per-member
+acknowledgements, legacy rates, contention windows, retries across key
+changes and beacon-based noise check timing. A memory-backed register bank
+exercises ESP32 setup, filtering, key replacement and erasure, transmit
+descriptors and completion flags. Management tests cover truncated replies,
+duplicate tags and reconnects. The data tests exercise every Ethernet length
+from 14 to 1,514 bytes in both legacy and QoS frames.
+No live AP, private profile or iPerf installation is needed.
+
+Earlier hardware tests on an ESP32-PICO-D4 covered WPA2-Personal and WPA-Personal
+on channel 13 with CCMP for both unicast and group traffic. Both modes
+obtained a lease and received three of three gateway replies. TKIP was
+tested in software only. The TKIP hardware path remains experimental.
+
+This is a station-only prototype. WPA3, Enterprise authentication, required
+protected management frames, hidden SSIDs, fragmented frames and A-MSDU
+transmission are unsupported. The receiver checks the complete A-MSDU
+before handing any subframes to lwIP.
+
+## What runs on the board
+
+- [CedarMAC](main/cedarmac.c) runs the radio task and connects it to
+  ESP-NETIF and lwIP. The [public header](main/cedarmac.h) exposes startup
+  and runtime modem sleep control.
+- [ESP32 radio setup](main/esp32_radio.c) powers the PHY, tunes channels
+  and bounds hardware waits. The [hardware component](components/cedarmac_hw)
+  owns the register layout, filters, Block ACK responder and key slots.
+- [Receive DMA](main/rx_dma.c) decodes packet metadata from bytes and
+  returns complete batches of descriptors to the radio. The
+  [reorder window](main/rx_window.c) releases data in sequence.
+  [Transmit DMA](main/tx_dma.c) uses separate control and data queues.
+  [Transmit control](main/tx_control.c) handles rates, retries and ACKs.
+- The [station](main/station.c) manages connection state and Block ACK
+  sessions. [Join processing](main/join.c) checks beacons and responses,
+  [HT negotiation](main/ht.c) handles 802.11n and WMM, and
+  [frame handling](main/dot11.c) bridges Ethernet and 802.11.
+- [cedarmac_wpa](components/cedarmac_wpa) builds the
+  [upstream supplicant](https://w1.fi/wpa_supplicant/) and cryptographic
+  routines from [selected sources](components/cedarmac_wpa/sources.txt).
+  The client exchanges EAPOL frames, installs the negotiated keys and
+  checks integrity and replay counters before delivering data.
+- [components/esp_wifi](components/esp_wifi/CMakeLists.txt) exposes the
+  ESP-IDF declarations needed by the PHY. The [link check](cmake/verify_wifi.cmake)
+  verifies local driver functions and rejects stock Wi-Fi libraries including
+  `libnet80211.a`, `libpp.a`, `libesp_wifi.a` and `libwpa_supplicant.a`.
+  Run it separately with
+  `cmake -DMAP=build/esp32-wifi-test.map -P cmake/verify_wifi.cmake`.
+- ESP-IDF's `esp_phy` uses `libphy.a` and `librtc.a` for radio and clock
+  functions. Full PHY calibration runs at boot by default, without saving
+  calibration data in NVS.
+
+See [NOTICE.md](NOTICE.md) for acknowledgments and third-party licenses.

@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: MIT
+#include "tx_dma.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+// Use literal byte offsets here to catch mistakes in driver register names.
+static wmac_t r;
+#define REG(off) WMAC_REG(&r, off)
+
+static void setup(void)
+{
+    memset(&r, 0xff, sizeof(r));
+    wmac_configure(&r);
+    assert(!REG(0xc40) && REG(0xc4c) == UINT32_MAX);
+    assert(!(REG(0xd8) & 0x930) && (REG(0xd8) & 0x45) == 0x45);
+    assert(!(REG(0x24) & 0x10000) && !(REG(0x2c) & 0x10000));
+    assert(!(REG(0x64) & 0x10000) && !(REG(0x6c) & 0x10000));
+    assert(REG(0xf8) == 0x0500ffff && REG(0x104) == 0xffff);
+    assert(!REG(0x88) && REG(0x118) == 0x400a0000 && REG(0x124) == 0x3ffae000);
+    assert(!REG(0x400) && REG(0x408) == 0x07060500 && REG(0x41c) == 0x090b0b0b);
+    assert(REG(0xc54) == 0xffff0404 && REG(0x800) == 0x30000 && !REG(0x810));
+    assert(REG(0x205c) == UINT32_MAX && !REG(0x2060) && !REG(0x2064));
+    const uint8_t local[] = {2, 0x11, 0x22, 0xff, 0x44, 0x55};
+    const uint8_t peer[] = {0xfe, 0xaa, 0xbb, 0xcc, 0xdd, 0xee};
+    wmac_filter(&r, local, NULL);
+    assert(REG(0) == 0xff221102 && REG(4) == 0x5544 && REG(0x40) == REG(0));
+    assert((REG(0xd8) & 0x110) == 0x110);
+    wmac_filter(&r, local, peer);
+    assert(REG(0) == 0xccbbaafe && REG(4) == 0xeedd && REG(0x40) == 0xff221102);
+    assert(REG(0x44) == 0x5544 && !(REG(0xd8) & 0x110));
+    assert(REG(0x20) == UINT32_MAX && REG(0x60) == UINT32_MAX);
+    assert((REG(0x24) & 0x1ffff) == 0x1ffff && (REG(0x64) & 0x1ffff) == 0x1ffff);
+    assert(!(REG(0x2c) & 0x10000) && !(REG(0x6c) & 0x10000));
+
+    assert(wmac_block_ack(&r, peer, 5, 4095));
+    assert(REG(0x250) == 0xc0005005 && REG(0x254) == REG(4) && REG(0x258) == REG(0));
+    assert(REG(0x25c) == 0x80fff && !REG(0x260) && !REG(0x264));
+    assert(!wmac_block_ack(&r, peer, 16, 0) && !wmac_block_ack(&r, peer, 1, 4096));
+    assert(REG(0x250) == 0xc0005005);
+    REG(0x260) = REG(0x264) = 1;
+    assert(wmac_block_ack(&r, NULL, 0, 0));
+    assert(!REG(0x250) && !REG(0x260) && !REG(0x264));
+    puts("PASS  ESP32 defaults, station filters, scan policy and receive Block ACK registers");
+}
+
+static void keys(void)
+{
+    const uint8_t ap[] = {2, 3, 4, 0xfe, 6, 7};
+    uint8_t material[17];
+    for (unsigned i = 0; i < sizeof(material); ++i) {
+        material[i] = i;
+    }
+    memset(&r, 0xff, sizeof(r));
+    wmac_configure(&r);
+    assert(!wmac_has_pairwise_key(&r) && REG(0x814) == 0xffffffe0);
+    for (unsigned i = 0; i < 50; ++i) {
+        assert(!REG(0x1400 + i * 4));
+    }
+    assert(!wmac_set_key(&r, 5, ap, WMAC_CCMP, material));
+    assert(!wmac_set_key(&r, 4, ap, (wmac_cipher_t)0, material));
+    assert(!wmac_set_key(&r, 4, ap, WMAC_CCMP, NULL));
+    assert(REG(0x814) == 0xffffffe0 && REG(0x800) == 0x30000);
+    for (unsigned slot = 0; slot < 5; ++slot) {
+        unsigned start = 0x1400 + slot * 40;
+        assert(wmac_set_key(&r, slot, ap, WMAC_CCMP, material + 1));
+        assert(REG(start) == 0xfe040302);
+        uint32_t mode = slot < 4 ? 0x00cc0706u | (slot << 30) : 0x004c0706u;
+        assert(REG(start + 4) == mode);
+        assert(REG(start + 8) == 0x04030201 && REG(start + 20) == 0x100f0e0d);
+        assert(wmac_has_pairwise_key(&r) == (slot == 4));
+    }
+    assert(REG(0x814) == UINT32_MAX && REG(0x800) == 0x30103);
+    REG(0x14b8) = REG(0x14c4) = UINT32_MAX;
+    assert(wmac_set_key(&r, 4, ap, WMAC_TKIP, material));
+    assert(REG(0x14a4) == 0x00480706 && REG(0x14a8) == 0x03020100);
+    assert(!REG(0x14b8) && !REG(0x14c4) && REG(0x1408) == 0x04030201);
+    wmac_clear_keys(&r);
+    assert(!wmac_has_pairwise_key(&r) && REG(0x814) == 0xffffffe0);
+    for (unsigned i = 0; i < 50; ++i) {
+        assert(!REG(0x1400 + i * 4));
+    }
+    assert(REG(0x14c8) == UINT32_MAX && REG(0x800) == 0x30000);
+    puts("PASS  ESP32 group and pairwise slots, cipher fields, rekey and selective erasure");
+}
+
+static void single(void)
+{
+    memset(&r, 0, sizeof(r));
+    _Alignas(4) uint8_t ctrl[80] = {0xb0}, packet[160] = {0x88, 0x41};
+    tx_dma_t tx = {0};
+    tx_frame_t f = {ctrl, 34, 0}, data = {packet, 128, 0x1f};
+    ht_link_t link = {.mcs = 0xff, .aifsn = 3, .cw_min = 4, .cw_max = 10, .short20 = true};
+    assert(!tx_dma_start(&r, &tx, TXQ_COUNT, &f, &link, 0, 0));
+    f.len = 27;
+    assert(!tx_dma_start(&r, &tx, TXQ_CTRL, &f, &link, 0, 0));
+    f.len = 4095;
+    assert(!tx_dma_start(&r, &tx, TXQ_CTRL, &f, &link, 0, 0));
+    f.len = 34;
+    f.payload++;
+    assert(!tx_dma_start(&r, &tx, TXQ_CTRL, &f, &link, 0, 0));
+    f.payload--;
+    assert(!tx.busy[TXQ_CTRL] && !tx.seq.legacy && !REG(0xd20));
+    REG(0xd1c) = 0xf0ffffff;
+    assert(tx_dma_start(&r, &tx, TXQ_CTRL, &f, &link, 0, 6));
+    const mac_desc_t *d = &tx.head[TXQ_CTRL];
+    assert(d->buffer == ctrl && !d->next && d->control == 0xc0022042);
+    assert(REG(0xd1c) == 0xf2c023ff && (REG(0xd20) & 0xfff00000) == 0xc1600000);
+    assert((REG(0xd20) & 0xfffff) == ((uintptr_t)d & 0xfffff));
+    assert(REG(0x1258) == 34 && REG(0x125c) == 32 && !REG(0x1268));
+    assert(!tx_dma_start(&r, &tx, TXQ_CTRL, &f, &link, 0, 0));
+    assert(tx.seq.legacy == 1);
+
+    assert(tx_dma_start(&r, &tx, TXQ_DATA, &data, &link, 0, 9));
+    assert(REG(0xd0c) == 0x030093ff && (REG(0xd10) & 0xfff00000) == 0xc1200000);
+    assert(REG(0x11e0) == 0x0209f080 && REG(0x11e8) == 0x87008007);
+    assert(REG(0x11ec) == 0x50080 && REG(0x11f0) == tx_ht_duration(0x1f, false));
+    assert(tx.seq.qos[0] == 1 && tx.busy[TXQ_CTRL] && tx.busy[TXQ_DATA]);
+
+    REG(0xcc8) = 3; // Other slots' interrupts do not belong to us.
+    REG(0xcc0) = 0x60004;
+    REG(0x1270) = 0x5000;
+    tx_events_t e = tx_dma_events(&r);
+    assert(e.done == 1 && e.errors == 0x40004);
+    tx_completion_t c;
+    assert(tx_dma_finish(&r, &tx, TXQ_CTRL, e, &c));
+    assert(c.pmd == 0x5000 && !c.collision && !c.timeout && REG(0xcc4) == 1);
+    assert(tx_dma_finish(&r, &tx, TXQ_DATA, e, &c));
+    assert(!c.pmd && c.collision && c.timeout && REG(0xcbc) == 0x40004);
+    assert(!(REG(0xd10) & 0xc0000000) && !tx_dma_finish(&r, &tx, TXQ_DATA, e, &c));
+    assert(tx_dma_start(&r, &tx, TXQ_DATA, &data, &link, 1, 9));
+    assert(tx.seq.qos[0] == 1 && packet[1] == 0x49);
+    puts("PASS  Control and data slots, HT20 SGI, status snapshots, error clearing and retries");
+}
+
+static void pair(void)
+{
+    memset(&r, 0, sizeof(r));
+    _Alignas(4) uint8_t a[160] = { [4] = 0x88, [5] = 0x41 }, b[160] = { [4] = 0x88, [5] = 0x41 };
+    tx_frame_t first = {a + 4, 101, 31}, second = {b + 4, 99, 31};
+    ht_link_t link = {.mcs = 255, .secondary = 1, .short40 = true};
+    tx_dma_t tx = {0};
+    tx.seq.qos[0] = 4095;
+    mac_desc_t tail;
+    b[28] = 2;
+    assert(!tx_dma_pair(&r, &tx, &tail, &first, &second, &link, 0));
+    assert(tx.seq.qos[0] == 4095 && !REG(0xd10));
+    b[28] = 0;
+    assert(tx_dma_pair(&r, &tx, &tail, &first, &second, &link, 0));
+    const mac_desc_t *head = &tx.head[TXQ_DATA];
+    assert(head->control == 0xa0069089 && head->buffer == a && head->next == &tail);
+    assert(tail.control == 0xe0067087 && tail.buffer == b && !tail.next);
+    assert(a[0] == 101 && a[3] == 0xff && b[0] == 99 && b[3] == 0);
+    assert(a[26] == 0xf0 && a[27] == 0xff && b[26] == 0 && b[27] == 0);
+    assert(tx.seq.qos[0] == 1);
+    assert((REG(0xd10) & 0xfff00000) == 0xc2200000 && REG(0x11e8) == 0x8f00d387);
+    assert(REG(0x11ec) == 0x500d3 && REG(0x11f0) == tx_ht_duration(31, true));
+    REG(0xcc8) = 4;
+    REG(0x11f8) = 0x123;
+    REG(0x120c) = 4095;
+    REG(0x1200) = 1;
+    REG(0x11fc) = 2;
+    tx_completion_t c;
+    assert(tx_dma_finish(&r, &tx, TXQ_DATA, tx_dma_events(&r), &c));
+    assert(c.pmd == 0x123 && c.ba_info == 4095 && c.ba_low == 1 && c.ba_high == 2);
+    assert(REG(0xcc4) == 4);
+    assert(tx_dma_start(&r, &tx, TXQ_DATA, &first, &link, 1, 0));
+    assert(head->buffer == first.payload && !head->next && head->control == 0xc0065085);
+    assert(tx.seq.qos[0] == 1 && a[5] == 0x49 && a[26] == 0xf0 && a[27] == 0xff);
+    puts("PASS  HT40 pair DMA, wrapped sequence, Block ACK snapshot and isolated member retry");
+}
+
+int main(void)
+{
+    setup();
+    keys();
+    single();
+    pair();
+}

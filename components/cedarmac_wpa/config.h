@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#define CONFIG_NO_STDOUT_DEBUG
+#define CONFIG_NO_WPA_MSG
+#define CONFIG_NO_HOSTAPD_LOGGER
+#define CONFIG_NO_RANDOM_POOL
+#define CONFIG_CRYPTO_INTERNAL
+#define CONFIG_SHA256
+
+#ifdef ESP_PLATFORM
+#include <sys/param.h>
+#include <endian.h>
+#include <byteswap.h>
+#ifndef __BYTE_ORDER
+#define __BYTE_ORDER __BYTE_ORDER__
+#endif
+#ifndef __LITTLE_ENDIAN
+#define __LITTLE_ENDIAN __ORDER_LITTLE_ENDIAN__
+#endif
+#ifndef __BIG_ENDIAN
+#define __BIG_ENDIAN __ORDER_BIG_ENDIAN__
+#endif
+// FreeRTOS also provides a list.h. Always select hostap's list type here.
+#include "utils/includes.h"
+#include "utils/common.h"
+#undef LIST_H
+#include "utils/list.h"
+#endif

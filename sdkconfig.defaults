@@ -1,0 +1,13 @@
+CONFIG_IDF_TARGET="esp32"
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_ESP_PHY_CALIBRATION_AND_DATA_STORAGE=n
+
+# Keep the socket receiver and lwIP responsive during HT bursts at 160 MHz.
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+
+# Allow bursts from the eight-frame Block ACK window to drain to sockets.
+# 16 x 1440-byte TCP segments and two extra receive mailbox entries.
+CONFIG_LWIP_TCP_WND_DEFAULT=23040
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=18
+CONFIG_LWIP_UDP_RECVMBOX_SIZE=32
+CONFIG_LWIP_TCPIP_RECVMBOX_SIZE=64

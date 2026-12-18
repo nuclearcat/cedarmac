@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "ht.h"
+
+// The ESP32 encodes PHY rates out of order. Masks use the hardware codes.
+enum { TX_RETRY_LIMIT = 3, TX_HT_RETRY_LIMIT = TX_RETRY_LIMIT + 1, TX_HT = 0x10 };
+typedef struct {
+    // The extra HT data attempt reuses the basic rate in the last slot.
+    uint8_t rate[TX_RETRY_LIMIT + 1];
+} tx_rates_t;
+
+uint16_t tx_rate_mask(uint8_t half_mbps);
+uint8_t tx_half_mbps(uint8_t code);
+unsigned tx_tenths_mbps(uint8_t code, bool wide);
+uint8_t tx_basic_rate(uint16_t mask);
+tx_rates_t tx_select_rates(uint16_t supported, uint8_t basic);
+tx_rates_t tx_ht_rates(uint8_t mcs, uint8_t target, tx_rates_t legacy);
+tx_rates_t tx_link_rates(const ht_link_t *link, uint8_t target, tx_rates_t legacy);
+unsigned tx_retry_limit(tx_rates_t rates);
+uint8_t tx_attempt_rate(tx_rates_t rates, unsigned attempt, size_t wire_len);
+typedef struct {
+    uint8_t frames, first_acks, exhausted;
+} tx_feedback_t;
+// Returns the desired MCS for the next original frame.
+uint8_t tx_feedback(tx_feedback_t *f, uint8_t mask, uint8_t current,
+                    unsigned retries, bool acked);
+uint32_t tx_plcp0_flags(uint8_t code, bool unicast);
+// Decode the ESP32 compressed Block ACK registers for a TID 0 MPDU.
+bool tx_ba_acked(uint16_t seq, uint32_t info, uint32_t low, uint32_t high);
+typedef struct {
+    uint32_t prefix[2]; // ESP32 DMA metadata, replaced by delimiters on air
+    uint16_t length;    // PPDU payload including delimiters and any padding
+} tx_pair_t;
+tx_pair_t tx_pair_layout(uint16_t first, uint16_t last, uint16_t seq,
+                         uint8_t code, const ht_link_t *link);
+uint32_t tx_ht_duration(uint8_t code, bool block_ack);
+
+typedef enum { TX_ACKED, TX_RETRY, TX_FAILED } tx_result_t;
+tx_result_t tx_result(uint32_t pmd, bool queue_error, unsigned attempt, unsigned retry_limit,
+                      uint32_t frame_epoch, uint32_t link_epoch);
+bool tx_clear_key_reply(const uint8_t *frame, size_t len);
+enum { TX_PAIR_SLOW_DOWN = 3, TX_PAIR_STOP = 8 };
+typedef struct {
+    bool in_flight;
+    uint8_t retry_mask, misses;
+    uint16_t first_seq;
+    unsigned sent, acked, partial, missed;
+} tx_pairs_t;
+unsigned tx_pair_complete(tx_pairs_t *pair, tx_result_t result, uint32_t info,
+                          uint32_t low, uint32_t high);
+// Return 1 or 2 for the oldest unacknowledged member, 0 if none is pending.
+unsigned tx_pair_retry(tx_pairs_t *pair, uint32_t frame_epoch, uint32_t link_epoch);
+typedef struct {
+    uint16_t legacy, qos[16];
+} tx_sequences_t;
+void tx_sequence(uint8_t *frame, tx_sequences_t *sequences, unsigned attempt);
+uint32_t tx_access(const ht_link_t *data, unsigned attempt, uint32_t random);
+uint32_t noise_period_us(uint16_t beacon_tu);

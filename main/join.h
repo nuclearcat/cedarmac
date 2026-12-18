@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include "station.h"
+
+// Pointers borrow data from the received beacon until the caller returns.
+typedef struct {
+    const uint8_t *peer;
+    personal_ies_t security;
+    uint16_t rates, basic, interval;
+    bool privacy;
+    ht_link_t ht;
+    sta_tim_t tim;
+} join_offer_t;
+
+typedef struct {
+    uint16_t status, aid;
+    ht_link_t ht;
+} join_reply_t;
+
+// Parse complete management frames excluding FCS. Neither function changes
+// the station or the supplicant. Use the result only after a true return.
+bool join_offer(const station_t *s, const uint8_t *f, size_t len, join_offer_t *out);
+bool join_reply(const station_t *s, const uint8_t *f, size_t len, join_reply_t *out);

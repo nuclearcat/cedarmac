@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+typedef enum { PERSONAL_WPA2, PERSONAL_WPA } personal_mode_t;
+enum { CEDARMAC_MAX_AMSDU = 3839 };
+typedef struct personal personal_t;
+typedef bool (*personal_send_t)(void *ctx, const uint8_t *eapol, size_t length);
+
+// Each non-NULL element includes its ID, checked length byte and complete value.
+typedef struct {
+    const uint8_t *wpa, *rsn, *rsnxe;
+} personal_ies_t;
+
+personal_t *personal_create(personal_mode_t mode, const uint8_t pmk[32],
+                            personal_send_t send, void *ctx);
+void personal_reset(personal_t *p);
+void personal_destroy(personal_t *p);
+bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t mac[6],
+                      const uint8_t bssid[6], const uint8_t *ssid, size_t ssid_len);
+size_t personal_assoc_ie(const personal_t *p, uint8_t *dest, size_t capacity);
+void personal_associated(personal_t *p);
+void personal_eapol(personal_t *p, const uint8_t *buf, size_t length, bool encrypted);
+bool personal_ready(const personal_t *p);
+bool personal_failed(const personal_t *p);
+bool personal_has_ptk(const personal_t *p);
+bool personal_allows_ht(const personal_t *p);
+const char *personal_cipher(const personal_t *p, bool group);
+int64_t personal_blocked_until(const personal_t *p);
+void personal_poll(void);
+
+// TX accepts one three-address data frame without FCS and returns the new
+// length, or 0. On ESP32, transmit the result using the MAC pairwise slot.
+// RX returns the authenticated LLC packet, valid until the next RX or reset.
+size_t personal_encrypt(personal_t *p, uint8_t *frame, size_t len, size_t capacity);
+const uint8_t *personal_decrypt(personal_t *p, const uint8_t *frame, size_t header,
+                                size_t *length, int64_t now_ms, size_t stripped);
+// Authenticate a unicast QoS MPDU before moving the receive window. The
+// replay counter advances only when personal_decrypt releases it in order.
+bool personal_check_qos(personal_t *p, const uint8_t *frame, size_t length, size_t stripped);

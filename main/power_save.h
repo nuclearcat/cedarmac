@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include "station.h"
+
+// The AP can still be buffering packets while our PHY is on for a beacon.
+// Only the radio task changes this state. All deadlines use monotonic us.
+typedef enum { PS_ACTIVE, PS_ENTERING, PS_BUFFERED, PS_LEAVING } ps_mode_t;
+typedef enum { PS_WAIT, PS_SEND_SLEEP, PS_SEND_WAKE, PS_DOZE } ps_action_t;
+typedef struct {
+    ps_mode_t mode;
+    bool wake_requested;
+    int64_t idle_until, group_until, retry_at, keepalive_at;
+    int64_t wake_at, beacon_deadline;
+    unsigned missed, failures, buffered;
+} power_save_t;
+
+void ps_activity(power_save_t *ps, int64_t now);
+void ps_group(power_save_t *ps, int64_t now);
+void ps_beacon(power_save_t *ps, sta_tim_t tim, int64_t now);
+// Call only after draining the MAC. A send action reserves one transition
+// until ps_complete. A doze consumes the current beacon's sleep opportunity.
+ps_action_t ps_poll(power_save_t *ps, int64_t now, int64_t *wake_at);
+void ps_complete(power_save_t *ps, bool acknowledged, int64_t now);

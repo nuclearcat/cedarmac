@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: MIT
+#include "tx_dma.h"
+
+#include <stdatomic.h>
+#include <string.h>
+
+enum {
+    TX_ERROR_CLEAR = 0xcbc, TX_ERROR = 0xcc0,
+    TX_DONE_CLEAR = 0xcc4, TX_DONE = 0xcc8,
+    ACCESS = 0xd1c, COMMAND = 0xd20, PHY = 0x1258,
+    RATE = 0, ANTENNA = 4, HT_SIG = 8, HT_LENGTH = 12, DURATION = 16,
+    PMD = 24, BA_HIGH = 28, BA_LOW = 32, BA_INFO = 44,
+};
+
+// Only two physical queues are used. Each has an 8-byte command block
+// and a 60-byte PHY block. Both arrays run downwards in address order.
+static const unsigned slot[TXQ_COUNT] = {[TXQ_CTRL] = 0, [TXQ_DATA] = 2};
+static const uint32_t start_bits = 0xc0000000u;
+
+static bool valid(const tx_frame_t *f)
+{
+    return f->payload && !((uintptr_t)f->payload & 3) && f->rate < 32 &&
+           f->len >= 28 && f->len <= DMA_CAPACITY_MASK - TX_TAILROOM &&
+           (f->payload[0] != 0x88 || f->len >= 30);
+}
+
+static void describe(mac_desc_t *desc, const tx_frame_t *frame, mac_desc_t *next, uint32_t prefix)
+{
+    unsigned length = frame->len;
+    uint8_t *data = frame->payload;
+    uint32_t flags = DMA_OWNED | (next ? 0 : DMA_END);
+    if (prefix) {
+        flags |= DMA_MEMBER_START;
+        data -= TX_DELIMITER;
+        length += TX_DELIMITER;
+        memcpy(data, &prefix, TX_DELIMITER);
+    }
+    desc->buffer = data;
+    desc->next = next;
+    desc->control = flags | dma_counts(length + TX_TAILROOM, length);
+}
+
+static void launch(wmac_t *r, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *f,
+                   uint32_t access, bool wide, uint32_t length)
+{
+    const mac_desc_t *desc = &tx->head[q];
+    bool aggregate = desc->next != NULL;
+    uint32_t rate = f->rate;
+    bool ht = rate >= TX_HT;
+    unsigned command = COMMAND - 8 * slot[q];
+    unsigned cfg = ACCESS - 8 * slot[q];
+    unsigned phy = PHY - 60 * slot[q];
+
+    // The first address is the wireless receiver. A multicast Ethernet
+    // destination still needs the AP's ACK on a To-DS transmission.
+    uint32_t ack = aggregate ? 0x02200000u : tx_plcp0_flags(rate, !(f->payload[4] & 1));
+    uint32_t pointer = (uintptr_t)desc & 0xfffffu;
+    uint32_t key = (f->payload[1] & 0x40) ? WMAC_PAIRWISE_SLOT : 0;
+    uint32_t settings = length | (rate << 12) | (key << 17);
+    if (ht) {
+        settings |= 1u << 25;
+    }
+
+    WMAC_REG(r, cfg) = (WMAC_REG(r, cfg) & ~0x0f3fffffu) | access;
+    WMAC_REG(r, command) = pointer | ack;
+    WMAC_REG(r, phy + RATE) = settings;
+    WMAC_REG(r, phy + ANTENNA) = 0x20;
+    WMAC_REG(r, phy + DURATION) = ht ? tx_ht_duration(rate, aggregate) : 0;
+    if (ht) {
+        // One stream, mixed format, no sounding. SGI is encoded in rate bit 3.
+        uint32_t sig = 0x07000000u | (length << 8) | (rate & 7);
+        sig |= (uint32_t)wide << 7;
+        sig |= (uint32_t)aggregate << 27;
+        sig |= (rate & 8) << 28;
+        WMAC_REG(r, phy + HT_SIG) = sig;
+        WMAC_REG(r, phy + HT_LENGTH) = 0x50000u | length;
+    }
+    tx->busy[q] = true;
+    atomic_thread_fence(memory_order_release);
+    WMAC_REG(r, command) = pointer | ack | start_bits;
+}
+
+bool tx_dma_start(wmac_t *mac, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *frame,
+                  const ht_link_t *link, unsigned attempt, uint32_t random)
+{
+    if ((unsigned)q >= TXQ_COUNT || tx->busy[q] || !valid(frame)) {
+        return false;
+    }
+    tx_sequence(frame->payload, &tx->seq, attempt);
+    describe(&tx->head[q], frame, NULL, 0);
+    uint32_t access = tx_access(q == TXQ_DATA ? link : NULL, attempt, random);
+    launch(mac, tx, q, frame, access, link->secondary != 0, frame->len);
+    return true;
+}
+
+bool tx_dma_pair(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_frame_t *first,
+                 const tx_frame_t *last, const ht_link_t *link, uint32_t random)
+{
+    if (tx->busy[TXQ_DATA] || !valid(first) || !valid(last) || first->rate != last->rate ||
+        first->payload[0] != 0x88 || last->payload[0] != 0x88 ||
+        (first->payload[24] & 15) || (last->payload[24] & 15) ||
+        ((first->payload[1] ^ last->payload[1]) & 0x40)) {
+        return false;
+    }
+    tx_pair_t layout = tx_pair_layout(first->len, last->len, tx->seq.qos[0], first->rate, link);
+    if (!layout.length || layout.length > DMA_CAPACITY_MASK) {
+        return false;
+    }
+    // Do not consume either sequence until the whole pair is valid.
+    tx_sequence(first->payload, &tx->seq, 0);
+    tx_sequence(last->payload, &tx->seq, 0);
+    describe(tail, last, NULL, layout.prefix[1]);
+    describe(&tx->head[TXQ_DATA], first, tail, layout.prefix[0]);
+    launch(mac, tx, TXQ_DATA, first, tx_access(link, 0, random), link->secondary != 0, layout.length);
+    return true;
+}
+
+tx_events_t tx_dma_events(wmac_t *mac)
+{
+    uint32_t mask = (1u << slot[TXQ_CTRL]) | (1u << slot[TXQ_DATA]);
+    tx_events_t e;
+    e.done = WMAC_REG(mac, TX_DONE) & mask;
+    e.errors = WMAC_REG(mac, TX_ERROR) & (mask | (mask << 16));
+    return e;
+}
+
+bool tx_dma_finish(wmac_t *r, tx_dma_t *tx, tx_queue_t q, tx_events_t e, tx_completion_t *out)
+{
+    if ((unsigned)q >= TXQ_COUNT) {
+        return false;
+    }
+    uint32_t bit = 1u << slot[q];
+    uint32_t errors = e.errors & (bit | (bit << 16));
+    if (!(e.done & bit) && !errors) {
+        return false;
+    }
+    *out = (tx_completion_t){.collision = errors & bit, .timeout = errors & (bit << 16)};
+    if (e.done & bit) {
+        unsigned phy = PHY - 60 * slot[q];
+        if (tx->head[q].next) {
+            out->ba_info = WMAC_REG(r, phy + BA_INFO);
+            out->ba_low = WMAC_REG(r, phy + BA_LOW);
+            out->ba_high = WMAC_REG(r, phy + BA_HIGH);
+        }
+        out->pmd = WMAC_REG(r, phy + PMD);
+        WMAC_REG(r, TX_DONE_CLEAR) = bit;
+    }
+    if (errors) {
+        WMAC_REG(r, TX_ERROR_CLEAR) = errors;
+        WMAC_REG(r, COMMAND - 8 * slot[q]) &= ~start_bits;
+    }
+    bool pending = tx->busy[q];
+    tx->busy[q] = false;
+    return pending;
+}

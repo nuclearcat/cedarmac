@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+// Original ESP32 only. All offsets are in bytes from the Wi-Fi MAC base.
+// The caller supplies the register bank so the same C code can run on a host.
+typedef struct {
+    volatile uint32_t words[0x2068 / 4];
+} wmac_t;
+
+#define ESP32_WMAC ((wmac_t *)0x3ff73000u)
+#define WMAC_REG(r, offset) ((r)->words[(offset) / 4u])
+
+enum {
+    WMAC_RX_CONTROL = 0x084,
+    WMAC_RX_BASE    = 0x088,
+    WMAC_RX_NEXT    = 0x08c,
+    WMAC_RX_LAST    = 0x090,
+    WMAC_IRQ_ENABLE = 0xc40,
+    WMAC_IRQ_STATUS = 0xc48,
+    WMAC_IRQ_CLEAR  = 0xc4c,
+    WMAC_CONTROL    = 0xcb8,
+    WMAC_READY      = 0xd24,
+
+    WMAC_RX_REFRESH = 1,
+    WMAC_QUIESCE    = 0x17ff,
+    WMAC_BUSY       = 0x2000,
+    WMAC_IRQ_MASK   = 0x01e839e0,
+    WMAC_NO_NEXT    = 0x3ff00000,
+};
+#define WMAC_RX_ENABLE (1u << 31)
+
+void wmac_configure(wmac_t *mac);
+// A NULL peer selects passive scanning. Interface 1 stays disabled.
+void wmac_filter(wmac_t *mac, const uint8_t station[6], const uint8_t *peer);
+// A NULL peer invalidates the single receive agreement.
+bool wmac_block_ack(wmac_t *mac, const uint8_t *peer, uint8_t tid, uint16_t start);
+
+// Interface zero has four group slots and one pairwise transmit slot.
+enum { WMAC_GROUP_KEYS = 4, WMAC_PAIRWISE_SLOT = WMAC_GROUP_KEYS };
+typedef enum { WMAC_TKIP = 2, WMAC_CCMP = 3 } wmac_cipher_t;
+bool wmac_set_key(wmac_t *mac, unsigned index, const uint8_t peer[6],
+                  wmac_cipher_t cipher, const uint8_t temporal[16]);
+bool wmac_has_pairwise_key(const wmac_t *mac);
+void wmac_clear_keys(wmac_t *mac);

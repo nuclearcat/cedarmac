@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Reset a flashed ESP32 over RTS, display its log and check the requested milestone."""
+
+import argparse
+import ipaddress
+import re
+import socket
+import sys
+import time
+
+
+def probe_sleep(address):
+    from ht_echo import echo
+
+    target = ipaddress.IPv4Address(address)
+    if target.is_unspecified or target.is_multicast or target.is_loopback:
+        raise RuntimeError("Expected a unicast DHCP address")
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_ICMP) as sock:
+        sock.connect((str(target), 0))
+        lost = echo(sock, burst_size=1, count=10, interval=1.15)
+        if lost:
+            raise RuntimeError(f"Missing {lost} replies during modem sleep")
+
+
+def monitor(port, expect, timeout, security=None):
+    port.reset_input_buffer()
+    port.rts = True
+    time.sleep(0.12)
+    port.rts = False
+
+    end = time.monotonic() + timeout
+    last = 'waiting for firmware startup'
+    started = False
+    installed = None
+    associated = leased = False
+    ht = tx = rx = False
+    before = after = None
+    address = None
+    while time.monotonic() < end:
+        line = port.readline().decode('utf-8', errors='replace').rstrip()
+        if not line:
+            continue
+        print(line, flush=True)
+        if any(marker in line for marker in (
+            'Guru Meditation', 'abort() was called', 'assert failed', 'Brownout',
+            'ESP_ERROR_CHECK failed', 'Task watchdog got triggered', 'Rebooting...', 'DMA error flags',
+        )):
+            raise RuntimeError(f'board reported a fault while {last}')
+        if 'cedarmac: ESP32 station ' in line:
+            if started:
+                raise RuntimeError('unexpected restart')
+            started = True
+            last = 'waiting for beacons'
+        if not started:
+            continue
+        if before and ('resuming scan' in line or 'cedarmac: Found ' in line):
+            raise RuntimeError('station rejoined during the sleep check')
+        if re.search(r'cedarmac: Listening .*beacons [1-9]', line) or 'cedarmac: Found ' in line:
+            if expect == 'beacons':
+                return
+            last = 'receiving beacons, waiting for the configured network'
+        if 'cedarmac: Found ' in line:
+            installed = None
+            associated = leased = False
+            ht = tx = rx = False
+            last = 'waiting for association'
+        elif 'cedarmac: Ignoring protected AP' in line:
+            last = 'waiting for an open AP with this SSID'
+        elif 'cedarmac: Ignoring incompatible AP' in line:
+            last = 'waiting for an AP with the configured security mode'
+        elif ' handshake, pairwise ' in line:
+            last = 'waiting for key negotiation'
+        elif 'cedarmac: Key negotiation failed' in line:
+            last = 'retrying after a failed handshake'
+            installed = None
+        elif match := re.search(r'cedarmac: (WPA2?) keys installed', line):
+            installed = match.group(1).lower()
+            if security and installed != security:
+                raise RuntimeError(f'expected {security}, got {installed}')
+            if expect == 'keys':
+                return
+            last = 'waiting for a DHCP lease'
+        elif 'cedarmac: Associated, requesting DHCP' in line:
+            if security and (installed or 'open') != security:
+                raise RuntimeError(f'expected {security}, got {installed or "open"}')
+            if expect == 'keys':
+                raise RuntimeError('association did not install WPA keys')
+            associated = True
+            last = 'waiting for a DHCP lease'
+        elif associated and re.search(r'cedarmac: HT(20|40) negotiated,', line):
+            ht = True
+        elif ht and 'cedarmac: HT TX acknowledged MCS' in line:
+            tx = True
+        elif ht and 'cedarmac: HT RX delivered MCS' in line:
+            rx = True
+        elif 'resuming scan' in line and 'cedarmac:' in line:
+            installed = None
+            associated = leased = False
+            ht = tx = rx = False
+            last = 'waiting for the next association attempt'
+        elif 'wifi-test: DHCP address ' in line:
+            if not associated:
+                raise RuntimeError('missing association before DHCP')
+            leased = True
+            if expect == 'dhcp':
+                return
+            address = line.split('DHCP address ', 1)[1].split(',', 1)[0]
+            last = {'ht': 'waiting for bidirectional HT data',
+                    'sleep': 'waiting for modem sleep after DHCP'}.get(expect, 'waiting for ping replies')
+        elif expect == 'sleep' and leased and 'cedarmac: PS status' in line:
+            m = re.search(r'cycles (\d+), off (\d+) ms of (\d+) ms, buffered (\d+)', line)
+            if not m:
+                raise RuntimeError('invalid modem sleep report')
+            cycles, off, elapsed, buffered = map(int, m.groups())
+            if off > elapsed or (off and not cycles):
+                raise RuntimeError('inconsistent modem sleep counters')
+            if not before and cycles >= 2 and off:
+                before = (elapsed, buffered)
+                probe_sleep(address)
+                last = 'waiting for a buffered wake and a return to sleep'
+            elif before and elapsed >= before[0] + 13000 and buffered > before[1]:
+                # Exclude snapshots queued while sending the spaced probes.
+                if after and cycles > after[0] and off > after[1]:
+                    return
+                after = (cycles, off)
+        elif expect == 'ping' and 'wifi-test: Gateway ping received ' in line:
+            if not leased or expect != 'ping':
+                raise RuntimeError(f'unexpected ping result while {last}')
+            if re.search(r'received [1-3] of 3 replies', line):
+                return
+            raise RuntimeError('DHCP succeeded but the gateway did not answer ICMP')
+        elif expect == 'ping' and ('wifi-test: DHCP supplied no gateway' in line or
+                                   'wifi-test: Gateway ping failed' in line):
+            raise RuntimeError('DHCP succeeded but the ping test could not run')
+        if expect == 'ht' and leased and ht and tx and rx:
+            return
+    raise RuntimeError(f'timed out while {last}')
+
+
+def main():
+    import serial
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('-p', '--port', default='/dev/ttyUSB0')
+    parser.add_argument('--expect', choices=('beacons', 'keys', 'dhcp', 'ping', 'ht', 'sleep'),
+                        default='ping', help='sleep sends 10 spaced ICMP probes to the DHCP address')
+    parser.add_argument('--security', choices=('open', 'wpa', 'wpa2'),
+                        help='require this security mode at association')
+    parser.add_argument('--timeout', type=float, help='seconds, default 70 for sleep and 45 otherwise')
+    options = parser.parse_args()
+    if options.timeout is None:
+        options.timeout = 70 if options.expect == 'sleep' else 45
+    if options.timeout <= 0:
+        parser.error('timeout must be positive')
+    if options.security and options.expect == 'beacons':
+        parser.error('checking security requires at least association')
+    if options.security == 'open' and options.expect == 'keys':
+        parser.error('open networks have no WPA keys')
+    try:
+        with serial.Serial(options.port, 115200, timeout=0.5, exclusive=True) as port:
+            port.dtr = False
+            monitor(port, options.expect, options.timeout, options.security)
+    except (RuntimeError, OSError, ValueError) as error:
+        sys.exit(f'FAIL  {error}')
+    print(f'PASS  CedarMAC {options.expect}')
+
+
+if __name__ == '__main__':
+    main()

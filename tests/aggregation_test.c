@@ -1,0 +1,364 @@
+// SPDX-License-Identifier: MIT
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "private.h"
+#include "crypto/aes_wrap.h"
+#include "station.h"
+
+static const uint8_t ap[] = {2, 10, 11, 12, 13, 14};
+static const uint8_t mac[] = {2, 1, 2, 3, 4, 5};
+static const uint8_t snap[] = {0xaa, 0xaa, 3, 0, 0, 0, 8, 0};
+static const unsigned sizes[] = {1500, 1499, 769};
+static unsigned count;
+
+static void check_subframe(sta_ethernet_t packet)
+{
+    assert(count < 3 && packet.len == sizes[count] + 14);
+    assert(!memcmp(packet.bytes, mac, 6) && !memcmp(packet.bytes + 6, ap, 6));
+    assert(packet.bytes[12] == 8 && !packet.bytes[13]);
+    for (unsigned i = 14; i < packet.len; ++i) {
+        assert(packet.bytes[i] == count + 1);
+    }
+    ++count;
+    free(packet.bytes);
+}
+
+static void amsdu(void)
+{
+    station_t sta;
+    assert(sta_init(&sta, mac, "lab", 13));
+    memcpy(sta.bssid, ap, 6);
+    sta.phase = STA_ASSOCIATED;
+    sta.ht.mcs = 255;
+    sta.deliver = check_subframe;
+    enum { HDR = 26, LEN = CEDARMAC_MAX_AMSDU };
+    uint8_t frame[HDR + LEN + 16 + STA_FCS] = {0x88, 2};
+    memcpy(frame + 4, mac, 6);
+    memcpy(frame + 10, ap, 6);
+    memcpy(frame + 16, ap, 6);
+    frame[24] = 0x85;
+    uint8_t *body = frame + HDR;
+    size_t end = 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        end = (end + 3) & ~(size_t)3;
+        uint8_t *sub = body + end;
+        memcpy(sub, mac, 6);
+        memcpy(sub + 6, ap, 6);
+        sub[12] = (sizes[i] + 8) >> 8;
+        sub[13] = sizes[i] + 8;
+        memcpy(sub + 14, snap, 8);
+        memset(sub + 22, i + 1, sizes[i]);
+        end += sizes[i] + 22;
+    }
+    assert(end == LEN);
+    for (size_t i = 0; i <= LEN + 1; ++i) {
+        count = 0;
+        sta_event_t event = sta_receive(&sta, frame, HDR + i + STA_FCS, 1);
+        unsigned complete = i == 1522 ? 1 : i == 3045 ? 2 : i == LEN ? 3 : 0;
+        assert(count == complete && event == (complete ? STA_DATA : STA_IDLE));
+    }
+    // Corrupt only the last subframe. No earlier packet may escape.
+    uint8_t *last = body + 3048;
+    const unsigned invalid[] = {1, 6, 12, 14};
+    for (unsigned i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        last[invalid[i]] ^= 1;
+        assert(sta_receive(&sta, frame, HDR + LEN + STA_FCS, 1) == STA_IDLE && !count);
+        last[invalid[i]] ^= 1;
+    }
+    last[20] = 0x88;
+    last[21] = 0x8e;
+    assert(sta_receive(&sta, frame, HDR + LEN + STA_FCS, 1) == STA_IDLE && !count);
+    last[20] = 8;
+    last[21] = 0;
+    frame[1] |= 8; // retry
+    assert(sta_receive(&sta, frame, HDR + LEN + STA_FCS, 1) == STA_IDLE && !count);
+    frame[1] = 2;
+    memcpy(body, snap, 6); // ordinary SNAP payload with the A-MSDU bit flipped
+    assert(sta_receive(&sta, frame, HDR + LEN + STA_FCS, 1) == STA_IDLE && !count);
+    memcpy(body, mac, 6);
+
+    personal_t security = {.ptk.alg = WPA_ALG_CCMP};
+    sta.security = &security;
+    assert(sta_receive(&sta, frame, HDR + LEN + STA_FCS, 1) == STA_IDLE && !count);
+    frame[1] |= 0x40;
+    // Construct a protected AP aggregate with PN 1 and TID 5.
+    uint8_t nonce[13] = {5, [12] = 1}, aad[24] = {0x88, 0x42, [22] = 5};
+    memcpy(nonce + 1, ap, 6);
+    memcpy(aad + 2, frame + 4, 18);
+    memcpy(security.plain, body, LEN);
+    memcpy(body, "\1\0\0\x20\0\0\0\0", 8);
+    assert(!aes_ccm_ae(security.ptk.material, 16, nonce, 8, security.plain, LEN, aad, 24,
+                       security.crypt, body + 8 + LEN));
+    memcpy(body + 8, security.crypt, LEN);
+    body[34] ^= 4;
+    assert(sta_receive(&sta, frame, sizeof(frame), 2) == STA_IDLE && !count);
+    body[34] ^= 4;
+    assert(sta_receive(&sta, frame, sizeof(frame), 2) == STA_DATA && count == 3);
+    assert(sta_receive(&sta, frame, sizeof(frame), 2) == STA_IDLE);
+    count = 0;
+    body[0] = 2;
+    memcpy(body + 8, security.plain, LEN);
+    rx_phy_t phy = {.ht = true};
+    assert(sta_receive_hw(&sta, frame, sizeof(frame) - 8, 3, 8, phy) == STA_DATA && count == 3);
+    assert(sta_receive_hw(&sta, frame, sizeof(frame) - 8, 3, 8, phy) == STA_IDLE);
+    puts("PASS  A-MSDU padding, bounds, subframe addresses, CCMP integrity and replay");
+}
+
+static uint8_t response[37], packets[64];
+static bool radio_ready, queue_free;
+static unsigned starts, stops;
+static unsigned observed;
+
+static void observe(const uint8_t *frame, rx_phy_t phy)
+{
+    assert(phy.ht && phy.aggregate && phy.mcs == (frame[26] & 7));
+    assert(phy.wide == !!(frame[26] & 1) && phy.short_gi == !!(frame[26] & 2));
+    ++observed;
+}
+
+static bool configure(const uint8_t *peer, uint8_t tid, uint16_t start)
+{
+    assert(tid == 5);
+    if (!peer) {
+        ++stops;
+        return true;
+    }
+    assert(!memcmp(ap, peer, 6) && start == 4094);
+    ++starts;
+    return radio_ready;
+}
+
+static bool submit(const uint8_t *frame, size_t len)
+{
+    assert(len <= sizeof(response) && frame[0] == 0xd0 && frame[24] == 3);
+    assert(!memcmp(frame + 4, ap, 6) && !memcmp(frame + 10, mac, 6));
+    memcpy(response, frame, len);
+    return queue_free;
+}
+
+static void receive(sta_ethernet_t packet)
+{
+    assert(packet.len == 15 && count < sizeof(packets));
+    packets[count++] = packet.bytes[14];
+    free(packet.bytes);
+}
+
+// Simulate hardware-verified CCMP with eight bytes of MIC stripped.
+static sta_event_t data(station_t *sta, int64_t now, unsigned seq, uint8_t pn)
+{
+    uint8_t frame[26 + 8 + 9 + STA_FCS] = {0x88, 0x42};
+    memcpy(frame + 4, mac, 6);
+    memcpy(frame + 10, ap, 6);
+    memcpy(frame + 16, ap, 6);
+    frame[22] = seq << 4;
+    frame[23] = seq >> 4;
+    frame[24] = 5;
+    frame[26] = pn;
+    frame[29] = 0x20;
+    memcpy(frame + 34, snap, 8);
+    frame[42] = pn;
+    rx_phy_t phy = {.ht = true, .aggregate = true, .mcs = pn & 7, .wide = pn & 1, .short_gi = pn & 2};
+    return sta_receive_hw(sta, frame, sizeof(frame), now, 8, phy);
+}
+
+static void block_ack(void)
+{
+    station_t sta;
+    count = 0;
+    assert(sta_init(&sta, mac, "lab", 13));
+    memcpy(sta.bssid, ap, 6);
+    sta.phase = STA_ASSOCIATED;
+    sta.deadline_ms = 10000;
+    sta.ht.mcs = 255;
+    sta.submit = submit;
+    sta.deliver = receive;
+    sta.observe = observe;
+    sta.configure_ba = configure;
+    personal_t security = {.ptk.alg = WPA_ALG_CCMP};
+    sta.security = &security;
+
+    uint8_t action[37] = {0xd0};
+    memcpy(action + 4, mac, 6);
+    memcpy(action + 10, ap, 6);
+    memcpy(action + 16, ap, 6);
+    // TID 5, immediate BA, buffer 64, timeout 500 TU, SSN 4094
+    memcpy(action + 24, "\3\0\x55\x17\x10\xf4\1\xe0\xff", 9);
+    action[10] ^= 1;
+    sta_receive(&sta, action, sizeof(action), 0);
+    assert(!response[0]);
+    action[10] ^= 1;
+    action[27] &= ~2;
+    sta_receive(&sta, action, sizeof(action), 0);
+    assert(!starts && response[27] == 37);
+    action[27] |= 2;
+    sta_receive(&sta, action, sizeof(action), 0);
+    assert(starts == 1 && !stops && response[27] == 37);
+    radio_ready = true;
+    sta_receive(&sta, action, sizeof(action), 0);
+    assert(starts == 2 && stops == 1 && !sta.ba.window.size); // submit failed
+    queue_free = true;
+    sta_receive(&sta, action, sizeof(action), 1);
+    assert(starts == 3 && stops == 1);
+    assert(!memcmp(response + 24, "\3\1\x55\0\0\x16\2\xf4\1", 9));
+    assert(sta.ba.window.size == RX_WINDOW && sta.ba.window.head == 4094);
+
+    assert(data(&sta, 2, 0, 3) == STA_IDLE);
+    assert(data(&sta, 3, 0, 3) == STA_IDLE);
+    assert(sta.ba.window.queued == 1 && !security.ptk.rx_pn[5]);
+    assert(data(&sta, 4, 4094, 1) == STA_DATA);
+    sta_receive(&sta, action, sizeof(action), 5); // repeated request
+    assert(starts == 3 && sta.ba.window.head == 4095 && sta.ba.window.queued == 1);
+    assert(data(&sta, 6, 4095, 2) == STA_DATA);
+    assert(count == 3 && !memcmp(packets, "\1\2\3", 3) && security.ptk.rx_pn[5] == 3);
+    assert(observed == 3);
+    assert(data(&sta, 7, 4095, 4) == STA_IDLE); // old sequence
+    assert(data(&sta, 8, 1000, 3) == STA_IDLE); // stale PN cannot move the window
+    assert(sta.ba.window.head == 1 && sta.ba.window.duplicate == 2);
+    uint8_t corrupt[64] = {0x88, 0x42, [23] = 42, [24] = 5, [26] = 48, [29] = 0x20};
+    memcpy(corrupt + 4, mac, 6);
+    memcpy(corrupt + 10, ap, 6);
+    assert(sta_receive(&sta, corrupt, sizeof(corrupt), 9) == STA_IDLE);
+    assert(sta.ba.window.head == 1 && security.ptk.rx_pn[5] == 3);
+    assert(data(&sta, 10, 3, 6) == STA_IDLE);
+    assert(data(&sta, 20, 2, 5) == STA_IDLE);
+    sta_tick(&sta, 10 + RX_GAP_MS - 1);
+    assert(count == 3);
+    sta_tick(&sta, 10 + RX_GAP_MS);
+    assert(count == 5 && packets[3] == 5 && packets[4] == 6 && sta.ba.window.skipped == 1);
+    assert(observed == 5);
+    assert(data(&sta, 50, 6, 9) == STA_IDLE);
+    uint8_t bar[24] = {0x84, [16] = 4, [17] = 0x40, [18] = 0x60};
+    memcpy(bar + 4, mac, 6);
+    memcpy(bar + 10, ap, 6);
+    sta_receive(&sta, bar, sizeof(bar), 51);
+    assert(count == 5); // different TID
+    bar[17] = 0x50;
+    sta_receive(&sta, bar, sizeof(bar), 52);
+    assert(count == 6 && packets[5] == 9 && sta.ba.window.head == 7);
+    assert(data(&sta, 53, 10, 13) == STA_IDLE);
+    ++sta.tx_epoch; // do not deliver old DMA copies across a key change
+    assert(data(&sta, 54, 22, 25) == STA_IDLE);
+    assert(count == 6 && sta.ba.window.head == 15 && sta.ba.window.queued == 1);
+    assert(sta.ba.window.skipped == 10 && security.ptk.rx_pn[5] == 9);
+    sta_tick(&sta, 565);
+    assert(count == 7 && packets[6] == 25 && sta.ba.window.size);
+    sta_tick(&sta, 566);
+    assert(!sta.ba.window.size && response[25] == 2 && response[28] == 39 && stops == 2);
+    action[27] = 0xd6;
+    action[28] = 0;
+    sta_receive(&sta, action, sizeof(action), 567);
+    assert(sta.ba.window.size == 3);
+    action[25] = 2;
+    action[27] = 0x50;
+    sta_receive(&sta, action, 34, 568);
+    assert(sta.ba.window.size); // recipient DELBA
+    action[27] |= 8;
+    sta_receive(&sta, action, 34, 569);
+    assert(!sta.ba.window.size && stops == 3);
+    action[25] = 0;
+    action[27] = 0x16;
+    sta_receive(&sta, action, sizeof(action), 570);
+    assert(data(&sta, 571, 0, 30) == STA_IDLE && sta.ba.window.queued == 1);
+    sta.security = NULL;
+    sta_deinit(&sta);
+    assert(stops == 4);
+    puts("PASS  Block ACK negotiation, sequence wrap, gap timeout, BAR, replay and teardown");
+}
+
+static void transmit_block_ack(void)
+{
+    station_t sta;
+    assert(sta_init(&sta, mac, "lab", 13));
+    memcpy(sta.bssid, ap, 6);
+    sta.submit = submit;
+    assert(!sta_start_tx_ba(&sta, 0, 1));
+    sta.phase = STA_ASSOCIATED;
+    sta.deadline_ms = 10000;
+    assert(!sta_start_tx_ba(&sta, 0, 1));
+    sta.ht.mcs = 255;
+    queue_free = false;
+    assert(!sta_start_tx_ba(&sta, 4095, 1) && sta.tx_ba.state == BA_IDLE);
+    queue_free = true;
+    assert(sta_start_tx_ba(&sta, 4095, 1) && sta.tx_ba.state == BA_WAIT);
+    assert(!memcmp(response + 24, "\3\0\1\2\2\0\0\xf0\xff", 9));
+    assert(!sta_start_tx_ba(&sta, 4095, 2));
+    uint8_t action[37] = {0xd0};
+    memcpy(action + 4, mac, 6);
+    memcpy(action + 10, ap, 6);
+    memcpy(action + 16, ap, 6);
+    memcpy(action + 24, "\3\1\1\0\0\2\x10\x64\0", 9);
+    for (size_t len = 0; len < sizeof(action); ++len) {
+        sta_receive(&sta, action, len, 2);
+        assert(sta.tx_ba.state == BA_WAIT);
+    }
+    const unsigned mismatch[] = {4, 10, 16, 24, 26, 29};
+    for (unsigned i = 0; i < sizeof(mismatch) / sizeof(*mismatch); ++i) {
+        action[mismatch[i]] ^= 4;
+        sta_receive(&sta, action, sizeof(action), 3);
+        action[mismatch[i]] ^= 4;
+        assert(sta.tx_ba.state == BA_WAIT);
+    }
+    station_t pending = sta;
+    sta_receive(&sta, action, sizeof(action), 4);
+    assert(sta.tx_ba.state == BA_ACTIVE && sta.tx_ba.window == 8 && sta.tx_ba.timeout_tu == 100);
+    assert(!sta_start_tx_ba(&sta, 0, 5));
+    station_t expire = sta;
+    sta_tick(&expire, 106);
+    assert(expire.tx_ba.state == BA_ACTIVE);
+    sta_tick(&expire, 107);
+    assert(expire.tx_ba.state == BA_STOPPED && !expire.tx_ba.window);
+    assert(!memcmp(response + 24, "\3\2\0\x08\x27\0", 6));
+    action[27] = 37;
+    sta_receive(&sta, action, sizeof(action), 5); // stale rejection
+    assert(sta.tx_ba.state == BA_ACTIVE);
+    station_t denied = pending;
+    sta_receive(&denied, action, sizeof(action), 5);
+    assert(denied.tx_ba.state == BA_STOPPED && !sta_start_tx_ba(&denied, 0, 6));
+    action[27] = 0;
+    action[30] = 0;
+    for (unsigned param = 0; param < 256; ++param) {
+        station_t test = pending;
+        action[29] = param & 0xc3;
+        sta_receive(&test, action, sizeof(action), 7);
+        bool valid = (param & 2) && param >= 128;
+        assert(test.tx_ba.state == (valid ? BA_ACTIVE : BA_STOPPED));
+        assert(test.tx_ba.window == (valid ? param >> 6 : 0));
+    }
+    sta_tick(&pending, 201);
+    assert(pending.tx_ba.state == BA_BACKOFF);
+    sta_receive(&pending, action, sizeof(action), 202);
+    assert(pending.tx_ba.state == BA_BACKOFF && !sta_start_tx_ba(&pending, 1, 500));
+    sta_tick(&pending, 1201);
+    assert(sta_start_tx_ba(&pending, 1, 1201));
+    assert(response[26] == 2 && response[31] == 0x10 && !response[32]);
+    sta_receive(&pending, action, sizeof(action), 1202); // stale dialog token
+    assert(pending.tx_ba.state == BA_WAIT);
+    sta_tick(&pending, 1401);
+    sta_tick(&pending, 2401);
+    assert(sta_start_tx_ba(&pending, 2, 2401));
+    sta_tick(&pending, 2601);
+    sta_tick(&pending, 3601);
+    assert(pending.tx_ba.state == BA_STOPPED && !sta_start_tx_ba(&pending, 3, 3601));
+    action[25] = 2;
+    action[27] = 8;
+    sta_receive(&sta, action, 34, 8); // AP is the originator
+    assert(sta.tx_ba.state == BA_ACTIVE);
+    action[27] = 16;
+    sta_receive(&sta, action, 34, 9); // different TID
+    assert(sta.tx_ba.state == BA_ACTIVE);
+    action[27] = 0;
+    sta_receive(&sta, action, 34, 10);
+    assert(sta.tx_ba.state == BA_STOPPED && !sta.tx_ba.window);
+    assert(sta_tick(&sta, sta.deadline_ms) == STA_DISCONNECTED);
+    assert(sta.tx_ba.state == BA_IDLE && sta.tx_ba.token == 1);
+    puts("PASS  TX Block ACK start, peer, token, policy, window, timeout, directional DELBA and reset");
+}
+
+int main(void)
+{
+    amsdu();
+    block_ack();
+    transmit_block_ack();
+}

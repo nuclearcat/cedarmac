@@ -1,0 +1,13 @@
+cmake_minimum_required(VERSION 3.22)
+
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+idf_build_set_property(MINIMAL_BUILD ON)
+project(esp32-wifi-test)
+
+idf_build_get_property(firmware EXECUTABLE)
+set(verify_map "${CMAKE_CURRENT_LIST_DIR}/cmake/verify_wifi.cmake")
+set_property(TARGET ${firmware} APPEND PROPERTY LINK_DEPENDS "${verify_map}")
+add_custom_command(TARGET ${firmware} POST_BUILD
+                   COMMAND "${CMAKE_COMMAND}" "-DMAP=${CMAKE_BINARY_DIR}/${CMAKE_PROJECT_NAME}.map"
+                           -P "${verify_map}"
+                   VERBATIM)

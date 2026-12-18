@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "personal.h"
+#include "ht.h"
+#include "rx_window.h"
+
+enum {
+    STA_MAX_SSID = 32,
+    STA_SCAN_CHANNELS = 11,
+    STA_MAX_CHANNEL = 13,
+    STA_LISTEN_INTERVAL = 10, // Beacon periods, advertised at association.
+    STA_MAX_AID = 2007,
+    STA_MAX_ETHERNET = 1514, // Ethernet II header + 1500-byte MTU
+    STA_MAX_TX = 1536 + 20,  // header, LLC/SNAP, MTU, FCS and maximum TKIP overhead
+    STA_FCS = 4,
+};
+
+typedef enum {
+    STA_SCANNING,
+    STA_AUTHENTICATING,
+    STA_ASSOCIATING,
+    STA_SECURING,
+    STA_ASSOCIATED,
+} sta_phase_t;
+
+typedef enum {
+    STA_IDLE,
+    STA_TUNE,
+    STA_PROTECTED,
+    STA_INCOMPATIBLE,
+    STA_FOUND,
+    STA_SEND_REQUEST,
+    STA_HANDSHAKE,
+    STA_KEY_FAILED,
+    STA_REJECTED,
+    STA_NO_RESPONSE,
+    STA_CONNECTED,
+    STA_DISCONNECTED,
+    STA_DATA,
+} sta_event_t;
+
+typedef bool (*sta_submit_t)(const uint8_t *frame, size_t len);
+typedef struct {
+    uint8_t *bytes;
+    size_t len;
+} sta_ethernet_t;
+// One MPDU may carry several packets. The consumer owns each allocation.
+typedef void (*sta_deliver_t)(sta_ethernet_t packet);
+// Called once per accepted MPDU, including delayed releases and A-MSDUs.
+typedef void (*sta_observe_t)(const uint8_t *frame, rx_phy_t phy);
+// A NULL peer clears the hardware's receive Block ACK agreement.
+typedef bool (*sta_ba_config_t)(const uint8_t *peer, uint8_t tid, uint16_t start);
+
+// Only delivered for a validated beacon from the current AP. A zero
+// period means the TIM is missing or cannot be used to schedule sleep.
+typedef struct {
+    uint16_t interval_tu;
+    uint8_t count, period;
+    bool unicast, group;
+} sta_tim_t;
+
+typedef struct {
+    rx_window_t window;
+    uint8_t tid, token;
+    uint16_t start, timeout_tu;
+    int64_t last_ms;
+} sta_ba_t;
+
+// Outbound data uses TID 0. Its agreement is independent of the AP's
+// receive-side ADDBA request, even when both use the same TID.
+typedef enum { BA_IDLE, BA_WAIT, BA_BACKOFF, BA_ACTIVE, BA_STOPPED } sta_tx_ba_state_t;
+typedef struct {
+    sta_tx_ba_state_t state;
+    uint8_t token, window, attempts;
+    uint16_t timeout_tu;
+    int64_t last_ms;
+} sta_tx_ba_t;
+
+typedef struct {
+    uint8_t mac[6], bssid[6];
+    uint8_t ssid[STA_MAX_SSID];
+    uint8_t ssid_len, configured_channel, channel, next_channel, rate;
+    uint8_t attempts;
+    uint16_t reason;
+    uint16_t supported_rates; // One bit per ESP32 legacy PHY code
+    bool scan_fallback, ht_enabled, allow_ht40, allow_sgi;
+    ht_link_t ht; // AP offer while joining, confirmed settings after association
+    int64_t legacy_until_ms, ht20_until_ms;
+    uint16_t beacon_interval_tu, aid;
+    uint32_t tx_epoch; // Invalidate pending retries across EAPOL and link loss
+    uint16_t last_seq[17]; // sixteen QoS TIDs and one non-QoS stream
+    int64_t deadline_ms, retry_after_ms;
+    personal_t *security;
+    sta_submit_t submit;
+    sta_deliver_t deliver;
+    sta_observe_t observe;
+    void (*on_beacon)(sta_tim_t tim);
+    sta_ba_config_t configure_ba;
+    sta_ba_t ba;
+    sta_tx_ba_t tx_ba;
+    sta_phase_t phase;
+} station_t;
+
+bool sta_init(station_t *sta, const uint8_t mac[6], const char *ssid, unsigned channel);
+bool sta_secure(station_t *sta, personal_mode_t mode, const uint8_t pmk[32], sta_submit_t submit);
+void sta_deinit(station_t *sta);
+sta_event_t sta_tick(station_t *sta, int64_t now_ms);
+// Start when TID 0 is idle. Hold new data until the response or timeout.
+bool sta_start_tx_ba(station_t *sta, uint16_t next_seq, int64_t now_ms);
+void sta_stop_tx_ba(station_t *sta);
+
+// RX and TX lengths include four FCS bytes. Hardware supplies the CRC.
+// STA_DATA means at least one frame was passed to the delivery callback.
+sta_event_t sta_receive(station_t *sta, const uint8_t *frame, size_t len, int64_t now_ms);
+// RX hardware may have already verified and removed the CCMP MIC or TKIP ICV.
+// Only call after a successful MAC integrity check and exact DMA length check.
+sta_event_t sta_receive_hw(station_t *sta, const uint8_t *frame, size_t len,
+                           int64_t now_ms, size_t stripped, rx_phy_t phy);
+size_t sta_request(const station_t *sta, uint8_t out[STA_MAX_TX]);
+size_t sta_null_data(const station_t *sta, uint8_t out[STA_MAX_TX], bool power_save);
+size_t sta_encapsulate(const station_t *sta, const uint8_t *ethernet, size_t len,
+                       uint8_t out[STA_MAX_TX]);

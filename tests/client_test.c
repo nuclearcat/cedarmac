@@ -1,0 +1,691 @@
+// SPDX-License-Identifier: MIT
+// Client-only tests. All simulated AP traffic stays in memory.
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "station.h"
+#include "ht_ies.h"
+#include "lwip/acd.h"
+#include "lwip/dhcp.h"
+#include "lwip/etharp.h"
+#include "lwip/inet_chksum.h"
+#include "lwip/init.h"
+#include "lwip/prot/dhcp.h"
+#include "lwip/prot/icmp.h"
+#include "lwip/raw.h"
+#include "netif/ethernet.h"
+
+static const uint8_t mac[] = {2, 1, 2, 3, 4, 5};
+static const uint8_t ap[] = {2, 6, 7, 8, 9, 10};
+static const uint8_t router[] = {2, 10, 11, 12, 13, 14};
+static const uint8_t all[] = {255, 255, 255, 255, 255, 255};
+
+static station_t sta;
+static uint8_t tx[STA_MAX_TX];
+static size_t tx_len;
+static sta_ethernet_t eth;
+static void capture(sta_ethernet_t packet)
+{
+    eth = packet;
+}
+static int64_t now = 0;
+
+unsigned lwip_port_rand(void) { return 23; }
+
+static void header(uint8_t *f, uint8_t type, const uint8_t *dest)
+{
+    f[0] = type;
+    memcpy(f + 4, dest, 6);
+    memcpy(f + 10, ap, 6);
+    memcpy(f + 16, ap, 6);
+}
+
+static void scan_fallback(void)
+{
+    station_t s;
+    for (unsigned channel = 1; channel <= STA_MAX_CHANNEL; ++channel) {
+        assert(sta_init(&s, mac, "lab", channel));
+        for (unsigned i = 0; i < 15; ++i) {
+            assert(sta_tick(&s, s.deadline_ms) == STA_TUNE && s.channel == channel);
+        }
+        assert(sta_init(&s, mac, "lab", channel));
+        s.scan_fallback = true;
+        unsigned cycle = STA_SCAN_CHANNELS + (channel > STA_SCAN_CHANNELS);
+        for (unsigned pass = 0; pass < 2; ++pass) {
+            unsigned seen = 0;
+            for (unsigned i = 0; i < cycle; ++i) {
+                assert(sta_tick(&s, s.deadline_ms) == STA_TUNE);
+                assert(i || s.channel == channel);
+                assert(s.channel && (s.channel <= STA_SCAN_CHANNELS || s.channel == channel));
+                assert(!(seen & (1u << s.channel)));
+                seen |= 1u << s.channel;
+            }
+        }
+    }
+
+    // The AP moved from 13 to 11. Its beacon leaks onto other channels
+    // and has HT Operation but no DS parameter set.
+    assert(sta_init(&s, mac, "lab", 13));
+    s.scan_fallback = s.ht_enabled = s.allow_ht40 = true;
+    uint8_t beacon[41 + sizeof(ht_ies) + STA_FCS] = {0};
+    header(beacon, 0x80, all);
+    beacon[34] = 1;
+    memcpy(beacon + 36, "\0\3lab", 5);
+    memcpy(beacon + 41, ht_ies, sizeof(ht_ies));
+    beacon[41 + 30] = 11;
+    for (unsigned i = 0; i < 12; ++i) {
+        assert(sta_tick(&s, s.deadline_ms) == STA_TUNE);
+        if (s.channel == 9) {
+            // A fallback channel may not use an unscanned upper half.
+            station_t other = s;
+            beacon[41 + 30] = 9;
+            beacon[41 + 31] = 5;
+            assert(sta_receive(&other, beacon, sizeof(beacon), s.deadline_ms) == STA_FOUND);
+            assert(other.ht.mcs && !other.ht.secondary);
+            beacon[41 + 30] = 11;
+            beacon[41 + 31] = 7;
+        }
+        if (s.channel == 11) {
+            break;
+        }
+        assert(sta_receive(&s, beacon, sizeof(beacon), s.deadline_ms) == STA_IDLE);
+    }
+    assert(s.channel == 11);
+    assert(sta_receive(&s, beacon, sizeof(beacon), s.deadline_ms) == STA_FOUND);
+    assert(s.ht.secondary == 3);
+    s.phase = STA_ASSOCIATED;
+    assert(sta_tick(&s, s.deadline_ms) == STA_DISCONNECTED);
+    assert(sta_tick(&s, s.deadline_ms) == STA_TUNE && s.channel == 11);
+    assert(sta_receive(&s, beacon, sizeof(beacon), s.deadline_ms) == STA_FOUND);
+    assert(s.ht.mcs && !s.ht.secondary); // HT20 cooldown
+    puts("PASS  Fixed and preferred channels, AP channel change and HT40 fallback bounds");
+}
+
+static void join(void)
+{
+    assert(!sta_init(&sta, mac, "", 0));
+    assert(!sta_init(&sta, mac, "beyond thirty-two bytes of SSID length", 0));
+    assert(sta_init(&sta, mac, "0123456789abcdef0123456789abcdef", STA_MAX_CHANNEL));
+    assert(sta.ssid_len == STA_MAX_SSID);
+    assert(!sta_init(&sta, mac, "lab", 14));
+    assert(sta_init(&sta, mac, "lab", 0));
+    for (unsigned i = 0; i <= STA_SCAN_CHANNELS; ++i) {
+        assert(sta_tick(&sta, now) == STA_TUNE);
+        assert(sta.channel == 1 + i % STA_SCAN_CHANNELS);
+        now = sta.deadline_ms;
+    }
+
+    assert(sta_init(&sta, mac, "lab", 6));
+    assert(sta_tick(&sta, now) == STA_TUNE && sta.channel == 6);
+    uint8_t beacon[64] = {0};
+    const uint8_t tags[] = {0, 3, 'l', 'a', 'b', 1, 2, 0x8c, 24, 3, 1, 6};
+    const size_t n = 36 + sizeof(tags) + STA_FCS;
+    header(beacon, 0x80, all);
+    beacon[32] = 100;
+    beacon[34] = 1;
+    memcpy(beacon + 36, tags, sizeof(tags));
+
+    for (size_t i = 0; i < n; ++i) {
+        // Ignore truncated headers and tags. A complete SSID by itself is valid.
+        station_t copy = sta;
+        sta_receive(&copy, beacon, i, now);
+        if (i < 36 + 5 + STA_FCS) {
+            assert(copy.phase == STA_SCANNING);
+        }
+    }
+    beacon[38] = 'x';
+    assert(sta_receive(&sta, beacon, n, now) == STA_IDLE);
+    beacon[38] = 'l';
+    beacon[47] = 1;
+    assert(sta_receive(&sta, beacon, n, now) == STA_IDLE);
+    beacon[47] = 6;
+    beacon[34] |= 0x10;
+    assert(sta_receive(&sta, beacon, n, now) == STA_PROTECTED);
+    beacon[34] = 1;
+    beacon[48] = 48; // RSN
+    assert(sta_receive(&sta, beacon, n + 2, now) == STA_PROTECTED);
+    memcpy(beacon + 48, "\xdd\x04\x00\x50\xf2\x01", 6);
+    assert(sta_receive(&sta, beacon, n + 6, now) == STA_PROTECTED);
+    assert(sta_receive(&sta, beacon, n, now) == STA_FOUND);
+    assert(sta.phase == STA_AUTHENTICATING && sta.rate == 11);
+    assert(sta.beacon_interval_tu == 100);
+    assert(sta.supported_rates == ((1u << 11) | (1u << 10)));
+    station_t extended;
+    assert(sta_init(&extended, mac, "lab", 6));
+    assert(sta_tick(&extended, now) == STA_TUNE);
+    memcpy(beacon + n - STA_FCS, "\x32\x03\x30\x6c\xff", 5);
+    assert(sta_receive(&extended, beacon, n + 5, now) == STA_FOUND);
+    assert(extended.rate == 11 && extended.supported_rates ==
+           (sta.supported_rates | (1u << 9) | (1u << 12)));
+    for (int i = 0; i < 4; ++i) {
+        assert(sta_tick(&sta, now) == STA_SEND_REQUEST);
+        assert(sta_tick(&sta, now) == STA_IDLE);
+        now = sta.deadline_ms;
+    }
+    assert(sta_tick(&sta, now) == STA_NO_RESPONSE);
+    assert(sta_tick(&sta, now) == STA_TUNE && sta.channel == 6);
+
+    uint8_t auth[34] = {0};
+    header(auth, 0xb0, mac);
+    auth[26] = 2;
+    auth[28] = 13;
+    assert(sta_receive(&sta, beacon, n, now) == STA_FOUND);
+    assert(sta_tick(&sta, now) == STA_SEND_REQUEST);
+    assert(sta_receive(&sta, auth, sizeof(auth), now) == STA_REJECTED);
+    assert(sta.reason == 13 && sta.phase == STA_SCANNING);
+    assert(sta_tick(&sta, now) == STA_TUNE);
+    assert(sta_receive(&sta, beacon, n, now) == STA_IDLE);
+    now = sta.retry_after_ms;
+    assert(sta_receive(&sta, beacon, n, now) == STA_FOUND);
+    assert(sta_tick(&sta, now) == STA_SEND_REQUEST);
+    assert(sta_request(&sta, tx) == 34 && tx[0] == 0xb0 && tx[26] == 1);
+    assert(!memcmp(tx + 4, ap, 6) && !memcmp(tx + 10, mac, 6) && !memcmp(tx + 16, ap, 6));
+    auth[28] = 0;
+    auth[10] ^= 4;
+    assert(sta_receive(&sta, auth, sizeof(auth), now) == STA_IDLE);
+    assert(sta.phase == STA_AUTHENTICATING);
+    auth[10] ^= 4;
+    sta_receive(&sta, auth, sizeof(auth), now);
+    assert(sta.phase == STA_ASSOCIATING && sta_tick(&sta, now) == STA_SEND_REQUEST);
+    assert(sta_request(&sta, tx) == 53 && tx[0] == 0 && tx[29] == 3);
+    assert(!memcmp(tx + 30, "lab", 3));
+    uint8_t assoc[34] = {0};
+    header(assoc, 0x10, mac);
+    assoc[28] = 1;
+    assoc[29] = 0xc0;
+    assert(sta_receive(&sta, assoc, sizeof(assoc) - 1, now) == STA_IDLE);
+    assoc[4] ^= 4;
+    assert(sta_receive(&sta, assoc, sizeof(assoc), now) == STA_IDLE);
+    assoc[4] ^= 4;
+    assoc[16] ^= 4;
+    assert(sta_receive(&sta, assoc, sizeof(assoc), now) == STA_IDLE);
+    assoc[16] ^= 4;
+    station_t rejected = sta;
+    assoc[26] = 17;
+    assert(sta_receive(&rejected, assoc, sizeof(assoc), now) == STA_REJECTED);
+    assert(rejected.phase == STA_SCANNING && rejected.reason == 17);
+    assoc[26] = 0;
+    station_t invalid_aid = sta;
+    assoc[29] = 0xc8;
+    assert(sta_receive(&invalid_aid, assoc, sizeof(assoc), now) == STA_CONNECTED && !invalid_aid.aid);
+    assoc[29] = 0xc0;
+    assert(sta_receive(&sta, assoc, sizeof(assoc), now) == STA_CONNECTED);
+    assert(sta.phase == STA_ASSOCIATED && sta.aid == 1);
+    int64_t timeout = sta.deadline_ms;
+    assert(sta_receive(&sta, beacon, n, now + 100) == STA_IDLE);
+    assert(sta.deadline_ms == timeout + 100);
+    station_t copy = sta;
+    beacon[34] |= 0x10;
+    assert(sta_receive(&copy, beacon, n, now + 200) == STA_DISCONNECTED && !copy.aid);
+    puts("PASS  Scan, security filtering, retries, rejection and association");
+}
+
+static sta_tim_t observed_tim;
+static unsigned tim_callbacks;
+
+static void capture_beacon(sta_tim_t tim)
+{
+    observed_tim = tim;
+    ++tim_callbacks;
+}
+
+static void power_frames(void)
+{
+    station_t s = sta;
+    assert(s.phase == STA_ASSOCIATED);
+    s.on_beacon = capture_beacon;
+    uint8_t frame[320] = {0};
+    header(frame, 0x80, all);
+    frame[32] = 100;
+    frame[34] = 1;
+    memcpy(frame + 36, "\0\3lab", 5);
+    uint8_t *ie = frame + 41;
+    const unsigned fixed = 41 + 2 + STA_FCS;
+    ie[0] = 5;
+    ie[1] = 5;
+    ie[3] = 3;
+    for (unsigned aid = 1; aid <= STA_MAX_AID; ++aid) {
+        s.aid = aid;
+        ie[4] = (aid / 8 & ~1u) | 1;
+        ie[1] = aid >= 2000 ? 4 : 5;
+        ie[5] = ie[6] = 0;
+        ie[5 + (aid / 8 % 2)] = 1u << (aid % 8);
+        assert(sta_receive(&s, frame, fixed + ie[1], now) == STA_IDLE);
+        assert(observed_tim.period == 3 && observed_tim.count == 0 && observed_tim.interval_tu == 100);
+        assert(observed_tim.group && observed_tim.unicast);
+        ie[2] = 2;
+        ie[5] = ie[6] = 0;
+        assert(sta_receive(&s, frame, fixed + ie[1], now) == STA_IDLE);
+        assert(!observed_tim.unicast && !observed_tim.group && observed_tim.count == 2);
+        ie[2] = 0;
+    }
+    assert(tim_callbacks == 2 * STA_MAX_AID);
+    s.aid = 1;
+    ie[5] = 0xff;
+    sta_receive(&s, frame, fixed + 4, now);
+    assert(!observed_tim.unicast && observed_tim.group); // AID before bitmap
+    unsigned before = tim_callbacks;
+    frame[10] ^= 2;
+    frame[16] ^= 2;
+    sta_receive(&s, frame, fixed + 4, now);
+    assert(tim_callbacks == before);
+    header(frame, 0x80, all);
+    const uint8_t bad[][7] = {
+        {5, 3, 0, 1, 0}, {5, 4, 0, 0, 0, 2}, {5, 4, 2, 2, 0, 2},
+        {5, 4, 0, 1, 252, 0}, {5, 5, 0, 1, 250, 0, 0},
+    };
+    for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+        memcpy(ie, bad[i], 7);
+        sta_receive(&s, frame, fixed + ie[1], now);
+        assert(tim_callbacks == ++before && !observed_tim.period);
+    }
+    memcpy(ie, "\5\4\0\1\0\2\5\4\0\1\0\2", 12);
+    sta_receive(&s, frame, fixed + 10, now); // duplicate TIM
+    assert(tim_callbacks == ++before && !observed_tim.period);
+    sta_receive(&s, frame, fixed - 2, now); // no TIM
+    assert(tim_callbacks == ++before && !observed_tim.period);
+    s.aid = 0;
+    sta_receive(&s, frame, fixed + 4, now);
+    assert(tim_callbacks == ++before && !observed_tim.period);
+    puts("PASS  Association IDs, partial TIM bitmaps, group indications and invalid beacons");
+
+    memset(tx, 0xff, sizeof(tx));
+    assert(sta_null_data(&s, tx, true) == 28 && tx[0] == 0x48 && tx[1] == 0x11);
+    assert(!memcmp(tx + 4, ap, 6) && !memcmp(tx + 10, mac, 6) && !memcmp(tx + 16, ap, 6));
+    assert(!memcmp(tx + 22, "\0\0\0\0\0\0", 6));
+    assert(sta_null_data(&s, tx, false) == 28 && tx[1] == 1);
+    s.phase = STA_SECURING;
+    assert(!sta_null_data(&s, tx, true));
+    puts("PASS  Power management Null Data direction, addresses and association guard");
+}
+
+// Capture frames after lwIP and the actual station encoder have handled them.
+static err_t link_output(struct netif *n, struct pbuf *p)
+{
+    (void)n;
+    uint8_t frame[STA_MAX_ETHERNET];
+    assert(p->tot_len <= sizeof(frame));
+    assert(pbuf_copy_partial(p, frame, p->tot_len, 0) == p->tot_len);
+    tx_len = sta_encapsulate(&sta, frame, p->tot_len, tx);
+    assert(tx_len == (size_t)p->tot_len + 22 && tx[0] == 8 && tx[1] == 1);
+    assert(!memcmp(tx + 4, ap, 6) && !memcmp(tx + 10, mac, 6));
+    assert(!memcmp(tx + 16, frame, 6) && !memcmp(tx + 24, "\xaa\xaa\x03\0\0\0", 6));
+    assert(!memcmp(tx + 30, frame + 12, p->tot_len - 12));
+    return ERR_OK;
+}
+
+static err_t netif_setup(struct netif *n)
+{
+    n->name[0] = 's';
+    n->name[1] = 't';
+    n->mtu = 1500;
+    n->flags = NETIF_FLAG_BROADCAST | NETIF_FLAG_ETHARP | NETIF_FLAG_ETHERNET;
+    n->hwaddr_len = 6;
+    memcpy(n->hwaddr, mac, 6);
+    n->output = etharp_output;
+    n->linkoutput = link_output;
+    return ERR_OK;
+}
+
+static void deliver(struct netif *n, uint8_t *frame, size_t len)
+{
+    assert(sta_receive(&sta, frame, len, ++now) == STA_DATA);
+    struct pbuf *p = pbuf_alloc(PBUF_RAW, eth.len, PBUF_RAM);
+    assert(p && pbuf_take(p, eth.bytes, eth.len) == ERR_OK);
+    free(eth.bytes);
+    tx_len = 0;
+    assert(n->input(p, n) == ERR_OK);
+}
+
+static void dhcp_reply(struct netif *n, uint8_t type)
+{
+    // 802.11, LLC/SNAP, IPv4, UDP, BOOTP/DHCP, FCS
+    enum { DHCP_OFFSET = 24 + 8 + 20 + 8 };
+    assert(tx_len >= DHCP_OFFSET + 243 + STA_FCS);
+    assert(!memcmp(tx + 16, all, 6));
+    assert(tx[30] == 8 && tx[31] == 0 && tx[41] == 17 && tx[53] == 68 && tx[55] == 67);
+    assert(tx[DHCP_OFFSET + 242] == (type == DHCP_OFFER ? DHCP_DISCOVER : DHCP_REQUEST));
+    uint8_t frame[DHCP_OFFSET + sizeof(struct dhcp_msg) + STA_FCS] = {0};
+    header(frame, 8, all);
+    frame[1] = 2;
+    memcpy(frame + 16, router, 6);
+    memcpy(frame + 24, "\xaa\xaa\x03\0\0\0\x08\0", 8);
+    uint8_t *ip = frame + 32;
+    uint16_t ip_len = sizeof(frame) - 32 - STA_FCS;
+    ip[0] = 0x45;
+    ip[2] = ip_len >> 8;
+    ip[3] = ip_len & 255;
+    ip[8] = 64;
+    ip[9] = 17;
+    memcpy(ip + 12, "\xc0\x00\x02\x01\xff\xff\xff\xff", 8);
+    uint16_t checksum = inet_chksum(ip, 20);
+    memcpy(ip + 10, &checksum, 2);
+    ip[21] = 67;
+    ip[23] = 68;
+    ip[24] = (ip_len - 20) >> 8;
+    ip[25] = (ip_len - 20) & 255;
+
+    struct dhcp_msg *msg = (void *)(frame + DHCP_OFFSET);
+    msg->op = 2;
+    msg->htype = 1;
+    msg->hlen = 6;
+    memcpy(&msg->xid, tx + DHCP_OFFSET + 4, 4);
+    memcpy(msg->chaddr, mac, 6);
+    memcpy(&msg->yiaddr, "\xc0\x00\x02\x2a", 4);
+    msg->cookie = lwip_htonl(DHCP_MAGIC_COOKIE);
+    uint8_t options[] = {53, 1, type, 54, 4, 192, 0, 2, 1, 1, 4, 255, 255, 255, 0,
+                         3, 4, 192, 0, 2, 1, 51, 4, 0, 0, 14, 16, 255};
+    memcpy(msg->options, options, sizeof(options));
+    deliver(n, frame, sizeof(frame));
+}
+
+static u8_t check_echo(void *arg, struct raw_pcb *pcb, struct pbuf *p, const ip_addr_t *addr)
+{
+    (void)pcb;
+    assert(addr->addr == lwip_htonl(0xc0000201));
+    assert(p->tot_len == 28 && pbuf_get_at(p, 20) == ICMP_ER && pbuf_get_at(p, 27) == 1);
+    *(bool *)arg = true;
+    pbuf_free(p);
+    return 1;
+}
+
+static void ping_gateway(struct netif *n)
+{
+    bool received = false;
+    struct raw_pcb *pcb = raw_new(IP_PROTO_ICMP);
+    assert(pcb);
+    raw_recv(pcb, check_echo, &received);
+    struct pbuf *p = pbuf_alloc(PBUF_IP, 8, PBUF_RAM);
+    assert(p);
+    struct icmp_echo_hdr echo = {.type = ICMP_ECHO, .seqno = lwip_htons(1)};
+    echo.chksum = inet_chksum(&echo, sizeof(echo));
+    assert(pbuf_take(p, &echo, sizeof(echo)) == ERR_OK);
+    assert(raw_sendto(pcb, p, &n->gw) == ERR_OK);
+    pbuf_free(p);
+    assert(tx_len == 64 && tx[41] == IP_PROTO_ICMP && tx[52] == ICMP_ECHO);
+    assert(!memcmp(tx + 16, router, 6) && !memcmp(tx + 48, &n->gw.addr, 4));
+
+    // Simulate the gateway returning the echo. Swapping the IPv4 addresses
+    // leaves the IP header checksum unchanged.
+    uint8_t reply[64];
+    memcpy(reply, tx, sizeof(reply));
+    header(reply, 8, mac);
+    reply[1] = 2;
+    memcpy(reply + 16, router, 6);
+    memcpy(reply + 44, &n->gw.addr, 4);
+    memcpy(reply + 48, &n->ip_addr.addr, 4);
+    echo.type = ICMP_ER;
+    echo.chksum = 0;
+    echo.chksum = inet_chksum(&echo, sizeof(echo));
+    memcpy(reply + 52, &echo, sizeof(echo));
+    deliver(n, reply, sizeof(reply));
+    assert(received);
+    raw_remove(pcb);
+    puts("PASS  ICMP echo round trip to the simulated gateway");
+}
+
+static void test_network(void)
+{
+    lwip_init();
+    struct netif n = {0};
+    assert(netif_add(&n, NULL, NULL, NULL, NULL, netif_setup, ethernet_input));
+    netif_set_default(&n);
+    netif_set_link_up(&n);
+    netif_set_up(&n);
+    assert(dhcp_start(&n) == ERR_OK);
+    dhcp_reply(&n, DHCP_OFFER);
+    dhcp_reply(&n, DHCP_ACK);
+    for (unsigned i = 0; i < 150 && !dhcp_supplied_address(&n); ++i) {
+        acd_tmr();
+    }
+    assert(dhcp_supplied_address(&n));
+    assert(n.ip_addr.addr == lwip_htonl(0xc000022a));
+    assert(n.gw.addr == lwip_htonl(0xc0000201));
+    puts("PASS  ESP-IDF lwIP completed DHCP over the in-memory station (192.0.2.42)");
+
+    // A QoS data frame carrying an ARP request from the gateway.
+    uint8_t arp[26 + 8 + 28 + STA_FCS] = {0};
+    header(arp, 0x88, all);
+    arp[1] = 2;
+    memcpy(arp + 16, router, 6);
+    memcpy(arp + 26, "\xaa\xaa\x03\0\0\0\x08\x06", 8);
+    memcpy(arp + 34, "\0\x01\x08\0\x06\x04\0\x01", 8);
+    memcpy(arp + 42, router, 6);
+    memcpy(arp + 48, &n.gw.addr, 4);
+    memcpy(arp + 58, &n.ip_addr.addr, 4);
+    deliver(&n, arp, sizeof(arp));
+    assert(tx_len >= 64 && !memcmp(tx + 16, router, 6) && tx[31] == 6 && tx[39] == 2);
+    arp[1] |= 8; // retry
+    assert(sta_receive(&sta, arp, sizeof(arp), now) == STA_IDLE);
+    arp[1] = 2;
+    arp[24] = 0x80; // unnegotiated A-MSDU
+    assert(sta_receive(&sta, arp, sizeof(arp), now) == STA_IDLE);
+    puts("PASS  QoS data, ARP reply, duplicate and aggregation handling");
+    ping_gateway(&n);
+
+    dhcp_release_and_stop(&n);
+    dhcp_cleanup(&n);
+    netif_remove(&n);
+}
+
+static void data_frames(void)
+{
+    station_t s = sta;
+    s.deliver = capture;
+    uint8_t network[STA_MAX_ETHERNET + 1] = {0};
+    memcpy(network, router, 6);
+    memcpy(network + 6, mac, 6);
+    network[12] = 8;
+    for (size_t i = 14; i < sizeof(network); ++i) {
+        network[i] = i;
+    }
+    uint8_t storage[STA_MAX_TX + 2];
+    uint8_t *wire = storage + 1; // byte alignment only
+    for (unsigned qos = 0; qos <= 1; ++qos) {
+        s.ht.mcs = qos ? 255 : 0;
+        unsigned header_len = 24 + 2 * qos;
+        for (size_t len = 14; len <= STA_MAX_ETHERNET; ++len) {
+            memset(storage, 0x5a, sizeof(storage));
+            size_t n = sta_encapsulate(&s, network, len, wire);
+            assert(n == len + 22 + 2 * qos && wire[0] == (qos ? 0x88 : 8) && wire[1] == 1);
+            assert(storage[0] == 0x5a && wire[n] == 0x5a);
+            assert(!memcmp(wire + n - 4, "\0\0\0\0", 4));
+            assert(!memcmp(wire + header_len + 6, network + 12, len - 12));
+            assert(!memcmp(wire + 4, ap, 6) && !memcmp(wire + 10, mac, 6));
+            assert(!memcmp(wire + 16, router, 6));
+            // Return the same body from a host behind the access point.
+            wire[1] = 2;
+            memcpy(wire + 4, mac, 6);
+            memcpy(wire + 10, ap, 6);
+            assert(sta_receive(&s, wire, n, now) == STA_DATA);
+            assert(eth.len == len && !memcmp(eth.bytes, mac, 6) && !memcmp(eth.bytes + 6, router, 6));
+            assert(!memcmp(eth.bytes + 12, network + 12, len - 12));
+            free(eth.bytes);
+            eth.bytes = NULL;
+            wire[1] |= 8;
+            assert(sta_receive(&s, wire, n, now) == STA_IDLE && !eth.bytes);
+        }
+        size_t n = STA_MAX_ETHERNET + 22 + 2 * qos;
+        wire[1] = 2;
+        assert(sta_receive(&s, wire, n + 1, now) == STA_IDLE && !eth.bytes);
+        wire[16] |= 1;
+        assert(sta_receive(&s, wire, n, now) == STA_IDLE && !eth.bytes);
+        wire[16] &= ~1;
+        wire[header_len + 6] = 0x88;
+        wire[header_len + 7] = 0x8e;
+        assert(sta_receive(&s, wire, n, now) == STA_IDLE && !eth.bytes);
+    }
+    network[12] = 0x88;
+    network[13] = 0x8e;
+    assert(!sta_encapsulate(&s, network, 40, wire));
+    network[12] = 8;
+    network[6] ^= 2;
+    assert(!sta_encapsulate(&s, network, 40, wire));
+    puts("PASS  Legacy and QoS Ethernet round trips at every MTU length, retries and EAPOL isolation");
+}
+
+static void test_disconnect(void)
+{
+    uint8_t frame[STA_MAX_ETHERNET] = {0};
+    memcpy(frame + 6, mac, 6);
+    assert(sta_encapsulate(&sta, frame, 13, tx) == 0);
+    assert(sta_encapsulate(&sta, frame, sizeof(frame) + 1, tx) == 0);
+    assert(sta_encapsulate(&sta, frame, sizeof(frame), tx) == 1536);
+    station_t lost = sta;
+    assert(sta_tick(&lost, lost.deadline_ms) == STA_DISCONNECTED);
+    assert(lost.tx_epoch != sta.tx_epoch);
+    assert(sta_tick(&lost, lost.deadline_ms) == STA_TUNE);
+    uint8_t disassoc[30] = {0};
+    header(disassoc, 0xa0, mac);
+    disassoc[24] = 8;
+    assert(sta_receive(&sta, disassoc, sizeof(disassoc), now) == STA_DISCONNECTED);
+    assert(sta.phase == STA_SCANNING && sta.reason == 8);
+    assert(sta.tx_epoch == lost.tx_epoch);
+    assert(!sta_encapsulate(&sta, frame, sizeof(frame), tx));
+    puts("PASS  MTU limits, link timeout and disconnect");
+}
+
+static bool control(const uint8_t *frame, size_t len)
+{
+    assert(!tx_len && len <= sizeof(tx));
+    tx_len = len;
+    memcpy(tx, frame, len);
+    return true;
+}
+
+static void ht_association(void)
+{
+    uint8_t tags[2 * sizeof(ht_ies)];
+    memcpy(tags, ht_ies, sizeof(ht_ies));
+    memcpy(tags + sizeof(ht_ies), ht_ies, sizeof(ht_ies));
+    for (size_t len = 0; len <= sizeof(tags); ++len) {
+        assert(!!ht_parse(tags, len, 13).mcs == (len == sizeof(ht_ies)));
+    }
+    assert(!ht_parse(tags, sizeof(ht_ies), 6).mcs);
+    for (unsigned primary = 1; primary <= 13; ++primary) {
+        tags[30] = primary;
+        for (unsigned op = 0; op < 8; ++op) {
+            tags[31] = op;
+            ht_link_t ht = ht_parse(tags, sizeof(ht_ies), primary);
+            bool above = op == 5 && primary <= 9;
+            bool below = op == 7 && primary >= 5;
+            assert(ht.secondary == (above ? 1 : below ? 3 : 0));
+            assert(ht_center(primary, ht.secondary) == primary + (above ? 2 : below ? -2 : 0));
+            assert(ht_phy_mode(ht.secondary) == (above ? 2 : below ? 3 : 0));
+        }
+    }
+    tags[2] &= ~2;
+    assert(ht_parse(tags, sizeof(ht_ies), 13).secondary == 0);
+    const uint8_t invalid[][2] = {
+        {0, 44}, {1, 25}, {5, 0}, {28, 60}, {37, 1}, {52, 222}, {59, 0},
+        {66, 0x13}, {66, 1}, {66, 0x23}, {67, 0x24}, {67, 0xf4},
+    };
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        memcpy(tags, ht_ies, sizeof(ht_ies));
+        tags[invalid[i][0]] = invalid[i][1];
+        assert(!ht_parse(tags, sizeof(ht_ies), 13).mcs);
+    }
+    assert(sta_init(&sta, mac, "lab", 13));
+    sta.ht_enabled = true;
+    sta.submit = control;
+    assert(sta_tick(&sta, now) == STA_TUNE);
+    uint8_t beacon[41 + sizeof(ht_ies) + STA_FCS] = {0};
+    header(beacon, 0x80, all);
+    beacon[34] = 1;
+    memcpy(beacon + 36, "\0\3lab", 5);
+    memcpy(beacon + 41, ht_ies, sizeof(ht_ies));
+    beacon[41 + 5] = 0x3f;
+    station_t wide = sta;
+    wide.allow_ht40 = wide.allow_sgi = true;
+    assert(sta_receive(&wide, beacon, sizeof(beacon), now) == STA_FOUND);
+    assert(wide.ht.secondary == 3 && wide.ht.short20 && wide.ht.short40);
+    assert(ht_request(tx, &wide.ht) == HT_REQUEST_LEN && tx[2] == 0x6e);
+    wide.phase = STA_ASSOCIATING;
+    wide.attempts = 1;
+    assert(sta_receive(&sta, beacon, sizeof(beacon), now) == STA_FOUND);
+    assert(sta.ht.mcs == 0x3f && sta_tick(&sta, now) == STA_SEND_REQUEST);
+    uint8_t frame[30 + sizeof(ht_ies) + STA_FCS] = {0};
+    header(frame, 0xb0, mac);
+    frame[26] = 2;
+    assert(sta_receive(&sta, frame, 30 + STA_FCS, now) == STA_IDLE);
+    assert(sta_tick(&sta, now) == STA_SEND_REQUEST);
+    assert(sta_request(&sta, tx) == 53 + HT_REQUEST_LEN);
+    assert(!memcmp(tx + 49, "\x2d\x1a\x0c\x00\x1c\xff", 6));
+    assert(!memcmp(tx + 77, "\xdd\x07\x00\x50\xf2\x02\x00\x01\x00", 9));
+    header(frame, 0x10, mac);
+    frame[26] = 17;
+    station_t rejected = sta;
+    assert(sta_receive(&rejected, frame, 34, now) == STA_REJECTED);
+    assert(sta_tick(&rejected, now) == STA_TUNE);
+    assert(sta_receive(&rejected, beacon, sizeof(beacon), now + 2000) == STA_FOUND);
+    assert(!rejected.ht.mcs);
+    station_t retry = wide;
+    assert(sta_receive(&retry, frame, 34, now) == STA_REJECTED);
+    assert(sta_tick(&retry, now) == STA_TUNE);
+    station_t later = retry;
+    assert(sta_receive(&retry, beacon, sizeof(beacon), now + 2000) == STA_FOUND);
+    assert(retry.ht.mcs && retry.ht.short20 && !retry.ht.secondary && !retry.ht.short40);
+    assert(sta_receive(&later, beacon, sizeof(beacon), now + 60000) == STA_FOUND);
+    assert(later.ht.secondary == 3 && later.ht.short40);
+    retry.phase = STA_ASSOCIATING;
+    retry.attempts = 1;
+    assert(sta_receive(&retry, frame, 34, now + 3000) == STA_REJECTED);
+    assert(sta_tick(&retry, now + 3000) == STA_TUNE);
+    assert(sta_receive(&retry, beacon, sizeof(beacon), now + 5000) == STA_FOUND && !retry.ht.mcs);
+    puts("PASS  HT40 association retries HT20 before legacy and allows wide joins after cooldown");
+    frame[26] = 0;
+    station_t fallback = sta;
+    assert(sta_receive(&fallback, frame, 34, now) == STA_CONNECTED);
+    assert(!fallback.ht.mcs);
+    memcpy(frame + 30, ht_ies, sizeof(ht_ies));
+    frame[30 + 5] = 0x8f;
+    station_t narrower = wide;
+    frame[30 + 31] = 0; // 40 MHz no longer permitted in the response
+    assert(sta_receive(&narrower, frame, sizeof(frame), now) == STA_CONNECTED);
+    assert(!narrower.ht.secondary && narrower.ht.short20 && !narrower.ht.short40);
+    frame[30 + 31] = 7;
+    assert(sta_receive(&wide, frame, sizeof(frame), now) == STA_CONNECTED);
+    assert(wide.ht.secondary == 3 && wide.ht.short40);
+    station_t lost = wide;
+    assert(sta_tick(&lost, lost.deadline_ms) == STA_DISCONNECTED);
+    assert(sta_tick(&lost, lost.deadline_ms) == STA_TUNE);
+    assert(sta_receive(&lost, beacon, sizeof(beacon), lost.deadline_ms) == STA_FOUND);
+    assert(lost.ht.mcs && !lost.ht.secondary);
+    beacon[41 + 66] = 4; // updated WMM best effort AIFSN
+    assert(sta_receive(&wide, beacon, sizeof(beacon), now) == STA_IDLE);
+    assert(wide.ht.aifsn == 4);
+    beacon[41 + 31] = 0;
+    assert(sta_receive(&wide, beacon, sizeof(beacon), now) == STA_DISCONNECTED);
+    assert(!wide.ht.secondary);
+    puts("PASS  HT40 channel pairs, guard interval, WMM updates and AP bandwidth withdrawal");
+    assert(sta_receive(&sta, frame, sizeof(frame), now) == STA_CONNECTED);
+    assert(sta.ht.mcs == 15 && sta.ht.aifsn == 3 && sta.ht.cw_min == 4 && sta.ht.cw_max == 10);
+    uint8_t payload[STA_MAX_ETHERNET] = {0};
+    memcpy(payload + 6, mac, 6);
+    assert(sta_encapsulate(&sta, payload, sizeof(payload), tx) == 1538);
+    assert(tx[0] == 0x88 && tx[1] == 1 && !memcmp(tx + 24, "\0\0\xaa\xaa\3", 5));
+
+    tx_len = 0;
+    header(frame, 0xd0, mac);
+    memcpy(frame + 24, "\3\0\x77\x16\1\0\0\0\0", 9);
+    assert(sta_receive(&sta, frame, 36, now) == STA_IDLE && !tx_len);
+    assert(sta_receive(&sta, frame, 37, now) == STA_IDLE);
+    assert(tx_len == 37 && tx[0] == 0xd0 && !memcmp(tx + 4, ap, 6));
+    assert(!memcmp(tx + 24, "\3\1\x77\x25\0\x16\0\0\0", 9));
+    assert(sta_tick(&sta, sta.deadline_ms) == STA_DISCONNECTED && !sta.ht.mcs);
+    puts("PASS  HT20 and WMM negotiation, legacy fallback, QoS MTU and ADDBA decline");
+}
+
+int main(void)
+{
+    scan_fallback();
+    join();
+    power_frames();
+    data_frames();
+    sta.deliver = capture;
+    test_network();
+    test_disconnect();
+    ht_association();
+}

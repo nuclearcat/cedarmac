@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+python3 tests/profile_test.py
+python3 tests/serial_host.py
+lwip=${IDF_PATH:-../esp-idf}/components/lwip/lwip
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+base=$PWD/components/cedarmac_wpa
+hardware=$PWD/components/cedarmac_hw
+src=$(python3 tools/prepare_wpa.py)
+cc=${CC:-cc}
+read -ra extra <<< "${CFLAGS:-}"
+flags=(-std=gnu17 -g -ffunction-sections -fdata-sections -fno-strict-aliasing "${extra[@]}"
+       -I"$base/include" -I"$hardware/include" -I"$PWD/main")
+upstream=(-include "$base/config.h" -I"$src" -I"$src/utils")
+station=(main/station.c main/dot11.c main/join.c main/ht.c main/tx_control.c main/rx_window.c)
+mapfile -t sources < "$base/sources.txt"
+(
+    cd "$tmp"
+    "$cc" "${flags[@]}" "${upstream[@]}" -c "${sources[@]/#/$src/}"
+    "$cc" "${flags[@]}" "${upstream[@]}" -Wall -Wextra -Wno-unused-parameter \
+        -c "$base"/{personal,protect,port}.c
+    ar rcs cedarmac_wpa.a ./*.o
+)
+"$cc" "${flags[@]}" -Wall -Wextra \
+    -Itests -I"$lwip/src/include" -I"$lwip/contrib/ports/unix/port/include" \
+    tests/client_test.c "${station[@]}" \
+    "$lwip"/src/core/{def,init,inet_chksum,ip,mem,memp,netif,pbuf,raw,stats,udp}.c \
+    "$lwip"/src/core/ipv4/{acd,dhcp,etharp,icmp,ip4,ip4_addr,ip4_frag}.c \
+    "$lwip"/src/netif/ethernet.c "$tmp/cedarmac_wpa.a" -Wl,--gc-sections -o "$tmp/client_test"
+"$tmp/client_test"
+
+"$cc" "${flags[@]}" -Wall -Wextra tests/join_test.c "${station[@]}" \
+    "$tmp/cedarmac_wpa.a" -Wl,--gc-sections -o "$tmp/join_test"
+"$tmp/join_test"
+
+"$cc" "${flags[@]}" "${upstream[@]}" -DHOSTAPD -DCONFIG_NO_RADIUS -DCONFIG_TESTING_OPTIONS \
+    -I"$base" tests/personal_test.c "${station[@]}" \
+    "$src"/ap/{wpa_auth,wpa_auth_ie,pmksa_cache_auth}.c "$src/crypto/aes-wrap.c" \
+    "$tmp/cedarmac_wpa.a" -Wl,--gc-sections -o "$tmp/personal_test"
+"$tmp/personal_test"
+
+"$cc" "${flags[@]}" "${upstream[@]}" -Wall -Wextra -Wno-unused-parameter \
+    -I"$base" tests/aggregation_test.c "${station[@]}" \
+    "$tmp/cedarmac_wpa.a" -Wl,--gc-sections -o "$tmp/aggregation_test"
+"$tmp/aggregation_test"
+
+"$cc" "${flags[@]}" -Wall -Wextra \
+    tests/rx_dma_test.c main/rx_dma.c -o "$tmp/rx_dma_test"
+"$tmp/rx_dma_test"
+
+"$cc" "${flags[@]}" -Wall -Wextra tests/wmac_test.c "$hardware"/{wmac,keys}.c main/tx_dma.c main/tx_control.c \
+    -o "$tmp/wmac_test"
+"$tmp/wmac_test"
+
+"$cc" "${flags[@]}" -Wall -Wextra tests/benchmark_host.c main/benchmark.c -o "$tmp/benchmark_host"
+python3 tests/benchmark_test.py "$tmp/benchmark_host"
+
+"$cc" "${flags[@]}" -Wall -Wextra tests/tx_test.c main/tx_control.c -o "$tmp/tx_test"
+"$tmp/tx_test"
+
+"$cc" "${flags[@]}" -Wall -Wextra tests/power_save_test.c main/power_save.c -o "$tmp/power_save_test"
+"$tmp/power_save_test"
