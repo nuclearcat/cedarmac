@@ -14,6 +14,7 @@ typedef enum { AP_AUTHENTICATED, AP_ASSOCIATED, AP_ONLINE, AP_LEFT } softap_even
 typedef struct {
     uint8_t mac[6];
     const char *ssid;
+    const uint8_t *pmk; // 32 bytes for WPA2-CCMP. NULL selects an open AP.
     unsigned channel, max_clients;
     bool hidden;
     sta_deliver_t deliver;

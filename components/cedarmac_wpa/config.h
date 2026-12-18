@@ -8,6 +8,7 @@
 #define CONFIG_SHA256
 
 #ifdef ESP_PLATFORM
+#include "sdkconfig.h"
 #include <sys/param.h>
 #include <endian.h>
 #include <byteswap.h>

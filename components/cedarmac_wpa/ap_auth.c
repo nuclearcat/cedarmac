@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: MIT
+// Adapt hostapd's authenticator to one local WPA2-Personal BSS.
+#include "includes.h"
+#include "common.h"
+#include "ap/wpa_auth.h"
+#include "ap_auth.h"
+#include "frame_cipher.h"
+#include "wmac.h"
+
+typedef struct {
+    struct wpa_state_machine *sm;
+    uint8_t mac[6], aid;
+    bool authorized, failed;
+    struct temporal_key ptk;
+} peer_t;
+
+struct ap_auth {
+    struct wpa_authenticator *wpa;
+    uint8_t pmk[32], mac[6], group_id;
+    peer_t peers[WMAC_AP_CLIENTS];
+    struct temporal_key gtk[WMAC_GROUP_KEYS];
+    struct cipher_buffer work;
+    ap_send_key_t send;
+    void *ctx;
+};
+
+static peer_t *peer(ap_auth_t *a, unsigned aid)
+{
+    return aid && aid <= WMAC_AP_CLIENTS ? &a->peers[aid - 1] : NULL;
+}
+
+static peer_t *lookup(ap_auth_t *a, const uint8_t *addr)
+{
+    for (unsigned i = 0; addr && i < WMAC_AP_CLIENTS; ++i) {
+        peer_t *p = &a->peers[i];
+        if (p->aid && !memcmp(p->mac, addr, 6)) {
+            return p;
+        }
+    }
+    return NULL;
+}
+
+static void disconnected(void *ctx, const uint8_t *addr, uint16_t reason)
+{
+    (void)reason;
+    peer_t *p = lookup(ctx, addr);
+    if (p) {
+        // The caller releases the state machine after the callback returns.
+        p->failed = true;
+    }
+}
+
+static void port_state(void *ctx, const uint8_t *addr, wpa_eapol_variable var, int value)
+{
+    peer_t *p = lookup(ctx, addr);
+    if (p && var == WPA_EAPOL_authorized) {
+        p->authorized = value;
+    }
+}
+
+static const uint8_t *psk(void *ctx, const uint8_t *addr, const uint8_t *p2p,
+                          const uint8_t *prev, size_t *len, int *vlan)
+{
+    (void)p2p;
+    (void)vlan;
+    ap_auth_t *a = ctx;
+    if (len) {
+        *len = sizeof(a->pmk);
+    }
+    return prev || !lookup(a, addr) ? NULL : a->pmk;
+}
+
+static int key(void *ctx, int vlan, enum wpa_alg alg, const uint8_t *addr, int idx,
+               uint8_t *tk, size_t len, enum key_flag flags)
+{
+    (void)vlan;
+    ap_auth_t *a = ctx;
+    peer_t *p = lookup(a, addr);
+    // Install a PTK only after a successful exchange. Clear EAPOL-Key
+    // responses must remain receivable during the initial handshake.
+    if (alg == WPA_ALG_NONE) {
+        if (p) {
+            p->authorized = false;
+            forced_memzero(&p->ptk, sizeof(p->ptk));
+#ifdef ESP_PLATFORM
+            wmac_remove_ap_key(ESP32_WMAC, WMAC_PAIRWISE_SLOT + p->aid - 1);
+#endif
+        }
+        return 0;
+    }
+    if (alg != WPA_ALG_CCMP || !tk || len != 16 || !addr) {
+        return -1;
+    }
+    struct temporal_key *k;
+    if (flags == KEY_FLAG_PAIRWISE_RX_TX && !idx && p) {
+        k = &p->ptk;
+    } else if (flags == KEY_FLAG_GROUP_TX_DEFAULT && idx > 0 && idx < WMAC_GROUP_KEYS &&
+               !memcmp(addr, "\xff\xff\xff\xff\xff\xff", 6)) {
+        k = &a->gtk[idx];
+        a->group_id = idx;
+    } else {
+        return -1;
+    }
+    if (k->alg == alg && !os_memcmp_const(k->material, tk, len)) {
+        return 0; // Never rewind packet numbers on a repeated key install.
+    }
+#ifdef ESP_PLATFORM
+    unsigned slot = p ? WMAC_PAIRWISE_SLOT + p->aid - 1 : idx;
+    if (!wmac_set_ap_key(ESP32_WMAC, slot, p ? p->mac : a->mac, tk)) {
+        return -1;
+    }
+#endif
+    forced_memzero(k, sizeof(*k));
+    k->alg = alg;
+    memcpy(k->material, tk, len);
+    return 0;
+}
+
+static int group_sequence(void *ctx, const uint8_t *addr, int idx, uint8_t *seq)
+{
+    ap_auth_t *a = ctx;
+    if (addr || idx <= 0 || idx >= WMAC_GROUP_KEYS) {
+        return -1;
+    }
+    uint64_t pn = a->gtk[idx].tx_pn;
+    for (unsigned i = 0; i < 6; ++i) {
+        seq[i] = pn >> (i * 8);
+    }
+    return 0;
+}
+
+static int send_key(void *ctx, const uint8_t *addr, const uint8_t *data, size_t len, int encrypt)
+{
+    ap_auth_t *a = ctx;
+    peer_t *p = lookup(a, addr);
+    return p && a->send(a->ctx, p->aid, data, len, encrypt) ? 0 : -1;
+}
+
+static int each_peer(void *ctx, int (*visit)(struct wpa_state_machine *, void *), void *arg)
+{
+    ap_auth_t *a = ctx;
+    for (unsigned i = 0; i < WMAC_AP_CLIENTS; ++i) {
+        if (a->peers[i].sm) {
+            int rc = visit(a->peers[i].sm, arg);
+            if (rc) {
+                return rc;
+            }
+        }
+    }
+    return 0;
+}
+
+ap_auth_t *ap_auth_create(const uint8_t mac[6], const uint8_t pmk[32], ap_send_key_t send, void *ctx)
+{
+    static const struct wpa_auth_callbacks callbacks = {
+        .disconnect = disconnected, .set_eapol = port_state, .get_psk = psk,
+        .set_key = key, .get_seqnum = group_sequence, .send_eapol = send_key,
+        .for_each_sta = each_peer,
+    };
+    struct wpa_auth_config config = {
+        .wpa = WPA_PROTO_RSN, .wpa_key_mgmt = WPA_KEY_MGMT_PSK,
+        .wpa_group = WPA_CIPHER_CCMP, .wpa_pairwise = WPA_CIPHER_CCMP,
+        .rsn_pairwise = WPA_CIPHER_CCMP, .eapol_version = 2,
+        .wpa_group_update_count = 4, .wpa_pairwise_update_count = 4,
+        .wpa_group_rekey = 3600, .wpa_strict_rekey = 1,
+    };
+    ap_auth_t *a = calloc(1, sizeof(*a));
+    if (!a) {
+        return NULL;
+    }
+    a->send = send;
+    a->ctx = ctx;
+    memcpy(a->mac, mac, 6);
+    memcpy(a->pmk, pmk, 32);
+    a->wpa = wpa_init(mac, &config, &callbacks, a);
+    if (!a->wpa || wpa_init_keys(a->wpa) || !a->group_id) {
+        ap_auth_destroy(a);
+        return NULL;
+    }
+    return a;
+}
+
+void ap_auth_drop(ap_auth_t *a, unsigned aid)
+{
+    peer_t *p = peer(a, aid);
+    if (p) {
+        if (p->sm) {
+            wpa_auth_sta_deinit(p->sm);
+        }
+#ifdef ESP_PLATFORM
+        wmac_remove_ap_key(ESP32_WMAC, WMAC_PAIRWISE_SLOT + aid - 1);
+#endif
+        forced_memzero(p, sizeof(*p));
+    }
+}
+
+void ap_auth_destroy(ap_auth_t *a)
+{
+    for (unsigned i = 1; i <= WMAC_AP_CLIENTS; ++i) {
+        ap_auth_drop(a, i);
+    }
+    if (a->wpa) {
+        wpa_deinit(a->wpa);
+    }
+#ifdef ESP_PLATFORM
+    wmac_clear_keys(ESP32_WMAC);
+#endif
+    forced_memzero(a, sizeof(*a));
+    free(a);
+}
+
+const uint8_t *ap_auth_ie(ap_auth_t *a, size_t *len)
+{
+    return wpa_auth_get_wpa_ie(a->wpa, len);
+}
+
+bool ap_auth_prepare(ap_auth_t *a, unsigned aid, const uint8_t mac[6], unsigned channel,
+                     const uint8_t *rsn, size_t len)
+{
+    peer_t *p = peer(a, aid);
+    if (!p || !rsn || len < 2 || rsn[0] != 48 || len != 2u + rsn[1]) {
+        return false;
+    }
+    ap_auth_drop(a, aid);
+    p->aid = aid;
+    memcpy(p->mac, mac, 6);
+    p->sm = wpa_auth_sta_init(a->wpa, mac, NULL);
+    if (!p->sm || wpa_validate_wpa_ie(a->wpa, p->sm, 2407 + 5 * channel, rsn, len, NULL, 0,
+                                      NULL, 0, NULL, 0, NULL, false) != WPA_IE_OK) {
+        ap_auth_drop(a, aid);
+        return false;
+    }
+    return true;
+}
+
+bool ap_auth_start(ap_auth_t *a, unsigned aid)
+{
+    peer_t *p = peer(a, aid);
+    return p && p->sm && !wpa_auth_sta_associated(a->wpa, p->sm);
+}
+
+void ap_auth_input(ap_auth_t *a, unsigned aid, const uint8_t *message, size_t len)
+{
+    peer_t *p = peer(a, aid);
+    if (p && p->sm && !p->failed && len >= 4 && len <= 1500 && message[1] == 3 &&
+        WPA_GET_BE16(message + 2) == len - 4) {
+        // The authenticator takes a writable EAPOL buffer. RX DMA is borrowed.
+        uint8_t *copy = os_memdup(message, len);
+        if (copy) {
+            wpa_receive(a->wpa, p->sm, copy, len);
+            free(copy);
+        }
+    }
+}
+
+bool ap_auth_ready(ap_auth_t *a, unsigned aid)
+{
+    peer_t *p = peer(a, aid);
+    return p && p->authorized && !p->failed && p->ptk.alg == WPA_ALG_CCMP;
+}
+
+bool ap_auth_failed(ap_auth_t *a, unsigned aid)
+{
+    peer_t *p = peer(a, aid);
+    return !p || p->failed;
+}
+
+size_t ap_auth_encrypt(ap_auth_t *a, unsigned aid, uint8_t *f, size_t len,
+                       size_t cap, uint8_t *slot)
+{
+    peer_t *p = peer(a, aid);
+    if (len < 24 || f[0] != 8 || (f[1] & 3) != 2 ||
+        (aid ? !p || !ap_auth_ready(a, aid) || memcmp(f + 4, p->mac, 6) : !(f[4] & 1))) {
+        return 0;
+    }
+    *slot = aid ? WMAC_PAIRWISE_SLOT + aid - 1 : a->group_id;
+    struct temporal_key *k = aid ? &p->ptk : &a->gtk[a->group_id];
+    return ccmp_encrypt(&a->work, k, aid ? 0 : a->group_id, f, 24, len, cap);
+}
+
+const uint8_t *ap_auth_decrypt(ap_auth_t *a, unsigned aid, const uint8_t *f,
+                                size_t hdr, size_t *length, size_t stripped)
+{
+    peer_t *p = peer(a, aid);
+    if (!p || !ap_auth_ready(a, aid) || *length < 24 || (f[1] & 3) != 1 ||
+        memcmp(f + 10, p->mac, 6)) {
+        return NULL;
+    }
+    return ccmp_decrypt(&a->work, &p->ptk, f, hdr, length, stripped, true);
+}

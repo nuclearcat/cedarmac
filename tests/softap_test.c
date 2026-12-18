@@ -101,13 +101,16 @@ static void discovery(void)
     puts("PASS  SoftAP channel limits, hidden beacons, directed discovery and catch-up scheduling");
 }
 
-static void join(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now)
+static void join(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now, const uint8_t *pmk)
 {
     assert(sta_init(s, addr, lab.ssid, lab.channel));
     s->submit = send;
     s->deliver = delivery;
     s->on_beacon = beacon;
     s->scan_mode = STA_SCAN_ACTIVE;
+    if (pmk) {
+        assert(sta_secure(s, PERSONAL_WPA2, pmk, send));
+    }
     assert(sta_tick(s, now / 1000) == STA_TUNE && sta_probe(s, now / 1000));
     softap_receive(ap, uplink, up, 0, now);
     up = 0;
@@ -128,9 +131,10 @@ static void join(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now)
         softap_receive(ap, uplink, len, 0, now);
         n = next(ap, now);
         assert(n && downlink[0] == (i ? FC_ASSOC_RESP : FC_AUTH));
-        assert(sta_receive(s, downlink, n, now / 1000) == (i ? STA_CONNECTED : STA_IDLE));
+        sta_event_t expected = !i ? STA_IDLE : pmk ? STA_HANDSHAKE : STA_CONNECTED;
+        assert(sta_receive(s, downlink, n, now / 1000) == expected);
     }
-    assert(s->aid && s->phase == STA_ASSOCIATED);
+    assert(s->aid && s->phase == (pmk ? STA_SECURING : STA_ASSOCIATED));
 }
 
 static void exchange(softap_t *ap, station_t *s, int64_t now)
@@ -144,6 +148,13 @@ static void exchange(softap_t *ap, station_t *s, int64_t now)
     }
     size_t len = sta_encapsulate(s, eth, sizeof(eth), uplink);
     assert(len);
+    if (s->security) {
+        assert(uplink[1] & PROTECTED);
+        uplink[len - STA_FCS - 1] ^= 1;
+        softap_receive(ap, uplink, len, 0, now);
+        assert(!delivered.bytes);
+        uplink[len - STA_FCS - 1] ^= 1;
+    }
     softap_receive(ap, uplink, len, 0, now);
     check_packet(eth, sizeof(eth));
     uplink[1] |= RETRY;
@@ -154,11 +165,17 @@ static void exchange(softap_t *ap, station_t *s, int64_t now)
     assert(softap_ethernet(ap, eth, sizeof(eth)));
     size_t n = next(ap, now);
     assert(n && sta_receive(s, downlink, n, now / 1000) == STA_DATA);
+    if (s->security) {
+        assert(meta.key_slot == 3 + s->aid && (downlink[1] & PROTECTED));
+    }
     check_packet(eth, sizeof(eth));
     memset(eth, 0xff, 6);
     assert(softap_ethernet(ap, eth, 60));
     n = next(ap, now);
     assert(n && sta_receive(s, downlink, n, now / 1000) == STA_DATA);
+    if (s->security) {
+        assert((meta.key_slot == 1 || meta.key_slot == 2) && (downlink[1] & PROTECTED));
+    }
     check_packet(eth, 60);
 }
 
@@ -212,7 +229,7 @@ static void clients(void)
         uint8_t addr[6];
         memcpy(addr, phone, 6);
         addr[5] += i;
-        join(ap, &s[i], addr, 1000 + i);
+        join(ap, &s[i], addr, 1000 + i, NULL);
         assert(online == i + 1 && s[i].aid == i + 1);
         exchange(ap, &s[i], 2000 + i);
     }
@@ -223,7 +240,7 @@ static void clients(void)
     put16(p + 24, 3);
     softap_receive(ap, p, 26 + STA_FCS, 0, 110000);
     assert(left == 1 && softap_epoch(ap) == 1);
-    join(ap, s, phone, 120000);
+    join(ap, s, phone, 120000, NULL);
     assert(s->aid == 1 && online == 5);
     softap_tick(ap, 301000000);
     assert(left == 5);
@@ -231,8 +248,77 @@ static void clients(void)
     puts("PASS  Four isolated SoftAP clients, full MTU both ways, duplicate filtering, leave and reconnect");
 }
 
+static void handshake(softap_t *ap, station_t *s, bool correct)
+{
+    unsigned before = online;
+    for (unsigned turn = 0; turn < (correct ? 2u : 1u); ++turn) {
+        softap_tick(ap, 5000);
+        size_t n = next(ap, 5000);
+        assert(n > 36 && downlink[0] == FC_DATA && downlink[1] == FROM_DS);
+        assert(downlink[30] == 0x88 && downlink[31] == 0x8e);
+        assert(sta_receive(s, downlink, n, 5) == (turn ? STA_CONNECTED : STA_IDLE));
+        assert(up > 36 && uplink[0] == FC_DATA && uplink[1] == TO_DS);
+        assert(online == before);
+        softap_receive(ap, uplink, up, 0, 5100);
+        up = 0;
+    }
+    softap_tick(ap, 6000);
+    assert(online == before + correct);
+    assert((s->phase == STA_ASSOCIATED) == correct);
+}
+
+static void secure(void)
+{
+    const uint8_t pmk[32] = {1, 3, 5, 7, 9};
+    softap_config_t cfg = lab;
+    cfg.pmk = pmk;
+    softap_t *ap = softap_create(&cfg);
+    assert(ap);
+    station_t a, b;
+    join(ap, &a, phone, 1000, (const uint8_t[32]){1});
+    handshake(ap, &a, false);
+    uint8_t eth[64] = {0};
+    memcpy(eth, phone, 6);
+    memcpy(eth + 6, lab.mac, 6);
+    eth[12] = 8;
+    assert(!softap_ethernet(ap, eth, sizeof(eth)));
+    softap_tick(ap, 13000000);
+    sta_deinit(&a);
+    softap_destroy(ap);
+    ap = softap_create(&cfg);
+    assert(ap);
+    join(ap, &a, phone, 1000, pmk);
+    handshake(ap, &a, true);
+    const uint8_t second[6] = {2, 1, 2, 3, 4, 99};
+    join(ap, &b, second, 2000, pmk);
+    handshake(ap, &b, true);
+    exchange(ap, &a, 12000);
+    exchange(ap, &b, 13000);
+    // An authorized client still cannot inject clear data or another
+    // peer's ciphertext into the local IP stack.
+    station_t clear = a;
+    clear.security = NULL;
+    memcpy(eth, lab.mac, 6);
+    memcpy(eth + 6, phone, 6);
+    size_t len = sta_encapsulate(&clear, eth, sizeof(eth), uplink);
+    assert(len && !(uplink[1] & PROTECTED));
+    softap_receive(ap, uplink, len, 0, 16000);
+    assert(!delivered.bytes);
+    len = sta_encapsulate(&a, eth, sizeof(eth), uplink);
+    assert(len);
+    memcpy(uplink + TA, second, 6);
+    softap_receive(ap, uplink, len, 0, 16000);
+    assert(!delivered.bytes);
+    sta_deinit(&a);
+    sta_deinit(&b);
+    softap_destroy(ap);
+    personal_poll();
+    puts("PASS  WPA2 SoftAP wrong key, simultaneous CCMP joins, integrity and controlled port");
+}
+
 int main(void)
 {
     discovery();
     clients();
+    secure();
 }

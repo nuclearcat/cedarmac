@@ -24,20 +24,6 @@ static size_t from_ap_len, from_client_len;
 static bool authorized, ap_encrypt;
 static unsigned sent;
 
-int os_get_time(struct os_time *t)
-{
-    t->sec = time(NULL);
-    t->usec = 0;
-    return 0;
-}
-
-// The test AP never enables strict group rekeying on disconnect.
-int eloop_deplete_timeout(unsigned int sec, unsigned int usec, eloop_timeout_handler handler,
-                          void *ctx, void *data)
-{
-    abort();
-}
-
 static void auth_event(void *arg, const uint8_t *addr, wpa_eapol_variable var, int value)
 {
     if (var == WPA_EAPOL_authorized) {

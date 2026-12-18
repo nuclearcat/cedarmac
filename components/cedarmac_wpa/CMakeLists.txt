@@ -11,13 +11,23 @@ execute_process(COMMAND "${python}" "${prepare}" OUTPUT_VARIABLE upstream
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${prepare}"
              "${CMAKE_CURRENT_LIST_DIR}/sources.txt")
 file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/sources.txt" sources)
+if(CONFIG_CEDARMAC_SOFTAP)
+    list(FILTER sources EXCLUDE REGEX "^rsn_supp/")
+    list(APPEND sources ap/wpa_auth.c ap/wpa_auth_ie.c ap/pmksa_cache_auth.c crypto/aes-wrap.c)
+    set(role ap_auth.c)
+else()
+    set(role personal.c protect.c)
+endif()
 list(TRANSFORM sources PREPEND "${upstream}/")
-idf_component_register(SRCS "personal.c" "protect.c" "ccmp.c" "port.c" ${sources}
+idf_component_register(SRCS ${role} "ccmp.c" "port.c" ${sources}
                        INCLUDE_DIRS "include"
                        PRIV_INCLUDE_DIRS "${upstream}" "${upstream}/utils"
                        PRIV_REQUIRES ${deps})
 target_compile_options(${COMPONENT_LIB} PRIVATE "-std=gnu17"
                        "-include" "${CMAKE_CURRENT_LIST_DIR}/config.h" "-fno-strict-aliasing")
+if(CONFIG_CEDARMAC_SOFTAP)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE HOSTAPD CONFIG_NO_RADIUS)
+endif()
 # Disabling debug output leaves a parsed flags byte unused in upstream wpa.c.
 set_source_files_properties("${upstream}/rsn_supp/wpa.c" PROPERTIES
                             COMPILE_OPTIONS "-Wno-unused-but-set-variable")

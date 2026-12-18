@@ -4,6 +4,7 @@
 #include "common.h"
 #include "eloop.h"
 #include "personal.h"
+#include <sys/time.h>
 #ifdef ESP_PLATFORM
 #include "esp_random.h"
 #include "esp_timer.h"
@@ -62,14 +63,30 @@ int os_get_reltime(struct os_reltime *t)
     return 0;
 }
 
+int os_get_time(struct os_time *t)
+{
+    struct timeval now;
+    if (gettimeofday(&now, NULL)) {
+        return -1;
+    }
+    t->sec = now.tv_sec;
+    t->usec = now.tv_usec;
+    return 0;
+}
+
 typedef struct {
     int64_t deadline;
     eloop_timeout_handler handler;
     void *ctx, *data;
 } wpa_timer_t;
 
-// The station task owns the supplicant, including PMKSA and rekey callbacks.
+// One task owns the timers. The AP also has per-client handshake timers,
+// deferred state changes and a group rekey timer.
+#if !defined(ESP_PLATFORM) || defined(CONFIG_CEDARMAC_SOFTAP)
+static wpa_timer_t timers[24];
+#else
 static wpa_timer_t timers[4];
+#endif
 
 int eloop_register_timeout(unsigned int secs, unsigned int usecs, eloop_timeout_handler fn,
                            void *ctx, void *data)
@@ -95,6 +112,23 @@ int eloop_cancel_timeout(eloop_timeout_handler fn, void *ctx, void *data)
         }
     }
     return removed;
+}
+
+int eloop_deplete_timeout(unsigned int secs, unsigned int usecs, eloop_timeout_handler fn,
+                          void *ctx, void *data)
+{
+    int64_t deadline = monotonic_us() + (int64_t)secs * 1000000 + usecs;
+    for (size_t i = 0; i < ARRAY_SIZE(timers); ++i) {
+        wpa_timer_t *timer = &timers[i];
+        if (timer->handler == fn && timer->ctx == ctx && timer->data == data) {
+            if (timer->deadline <= deadline) {
+                return 0;
+            }
+            timer->deadline = deadline;
+            return 1;
+        }
+    }
+    return -1;
 }
 
 void personal_poll(void)
