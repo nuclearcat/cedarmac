@@ -5,6 +5,7 @@ from io import StringIO
 from unittest.mock import patch
 
 from serial_test import monitor
+from softap_serial import Check, read_port
 
 
 class Log:
@@ -62,6 +63,35 @@ for prefix in ([found.replace("probe response", "beacon")], [found.replace("prob
     else:
         raise AssertionError("Probe check accepted an unrelated discovery")
 print("PASS  Serial probe proof ties a response on a probed channel to the current association")
+
+
+def ap_reached(lines, reconnect=False):
+    check = Check(reconnect=reconnect)
+    with redirect_stdout(StringIO()):
+        return any(check.accept(f"cedarmac-ap: {line}") for line in lines)
+
+
+ready = ["Ready WPA2-CCMP, channel 6, limit 4, DHCP server active", "Beacons 98, probe replies 3"]
+connected = ["Client 1 authenticated", "Client 1 associated", "Client 1 online"]
+leased = ["DHCP lease issued"]
+page = ["Served local test page"]
+first = ready + connected + leased + page
+assert ap_reached(first)
+assert not ap_reached(ready + connected + page)
+assert not ap_reached(ready + connected[:-1] + leased + page)
+assert not ap_reached(ready + connected + leased + ["Client 1 left"] + page)
+assert not ap_reached(first + page, reconnect=True)
+assert ap_reached(first + ["Client 1 left"] + connected + page, reconnect=True)
+for bad in (["DMA error flags"], ["Ready open, channel 6, limit 4, DHCP server active"], ready + ready):
+    try:
+        ap_reached(bad)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("SoftAP check accepted a fault, restart or wrong security")
+with patch("softap_serial.time.monotonic", side_effect=[1, 1.5, 2]):
+    assert list(read_port(Log(["one"]), 1)) == ["one"]
+print("PASS  SoftAP serial checks require authorization, lease, HTTP and a distinct reconnect")
 
 
 def status(cycles, off, elapsed, buffered):
