@@ -41,7 +41,7 @@ static void describe(mac_desc_t *desc, const tx_frame_t *frame, mac_desc_t *next
 }
 
 static void launch(wmac_t *r, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *f,
-                   uint32_t access, bool wide, uint32_t length)
+                   uint32_t access, bool wide, uint32_t length, unsigned slot_id)
 {
     const mac_desc_t *desc = &tx->head[q];
     bool aggregate = desc->next != NULL;
@@ -55,7 +55,7 @@ static void launch(wmac_t *r, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *f,
     // destination still needs the AP's ACK on a To-DS transmission.
     uint32_t ack = aggregate ? 0x02200000u : tx_plcp0_flags(rate, !(f->payload[4] & 1));
     uint32_t pointer = (uintptr_t)desc & 0xfffffu;
-    uint32_t key = (f->payload[1] & 0x40) ? WMAC_PAIRWISE_SLOT : 0;
+    uint32_t key = (f->payload[1] & 0x40) ? slot_id : 0;
     uint32_t settings = length | (rate << 12) | (key << 17);
     if (ht) {
         settings |= 1u << 25;
@@ -89,7 +89,27 @@ bool tx_dma_start(wmac_t *mac, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *fra
     tx_sequence(frame->payload, &tx->seq, attempt);
     describe(&tx->head[q], frame, NULL, 0);
     uint32_t access = tx_access(q == TXQ_DATA ? link : NULL, attempt, random);
-    launch(mac, tx, q, frame, access, link->secondary != 0, frame->len);
+    launch(mac, tx, q, frame, access, link->secondary != 0, frame->len, WMAC_PAIRWISE_SLOT);
+    return true;
+}
+
+bool tx_dma_ap(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f,
+               unsigned key_slot, unsigned attempt, uint32_t random)
+{
+    if (tx->busy[TXQ_CTRL] || !valid(f) || f->rate >= TX_HT) {
+        return false;
+    }
+    if (f->payload[1] & 0x40) {
+        bool group = f->payload[4] & 1;
+        if (f->payload[0] != 8 || f->len < 52 || !wmac_ap_key_enabled(mac, key_slot) ||
+            group != (key_slot < WMAC_GROUP_KEYS) ||
+            (f->payload[27] >> 6) != (group ? key_slot : 0)) {
+            return false;
+        }
+    }
+    tx_sequence(f->payload, &tx->seq, attempt);
+    describe(&tx->head[TXQ_CTRL], f, NULL, 0);
+    launch(mac, tx, TXQ_CTRL, f, tx_access(NULL, attempt, random), false, f->len, key_slot);
     return true;
 }
 
@@ -111,7 +131,8 @@ bool tx_dma_pair(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_frame_t *
     tx_sequence(last->payload, &tx->seq, 0);
     describe(tail, last, NULL, layout.prefix[1]);
     describe(&tx->head[TXQ_DATA], first, tail, layout.prefix[0]);
-    launch(mac, tx, TXQ_DATA, first, tx_access(link, 0, random), link->secondary != 0, layout.length);
+    launch(mac, tx, TXQ_DATA, first, tx_access(link, 0, random), link->secondary != 0,
+           layout.length, WMAC_PAIRWISE_SLOT);
     return true;
 }
 

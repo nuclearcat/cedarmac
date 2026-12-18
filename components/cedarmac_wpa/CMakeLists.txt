@@ -12,7 +12,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${prepare}"
              "${CMAKE_CURRENT_LIST_DIR}/sources.txt")
 file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/sources.txt" sources)
 list(TRANSFORM sources PREPEND "${upstream}/")
-idf_component_register(SRCS "personal.c" "protect.c" "port.c" ${sources}
+idf_component_register(SRCS "personal.c" "protect.c" "ccmp.c" "port.c" ${sources}
                        INCLUDE_DIRS "include"
                        PRIV_INCLUDE_DIRS "${upstream}" "${upstream}/utils"
                        PRIV_REQUIRES ${deps})

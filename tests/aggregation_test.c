@@ -87,11 +87,11 @@ static void amsdu(void)
     uint8_t nonce[13] = {5, [12] = 1}, aad[24] = {0x88, 0x42, [22] = 5};
     memcpy(nonce + 1, ap, 6);
     memcpy(aad + 2, frame + 4, 18);
-    memcpy(security.plain, body, LEN);
+    memcpy(security.work.plain, body, LEN);
     memcpy(body, "\1\0\0\x20\0\0\0\0", 8);
-    assert(!aes_ccm_ae(security.ptk.material, 16, nonce, 8, security.plain, LEN, aad, 24,
-                       security.crypt, body + 8 + LEN));
-    memcpy(body + 8, security.crypt, LEN);
+    assert(!aes_ccm_ae(security.ptk.material, 16, nonce, 8, security.work.plain, LEN, aad, 24,
+                       security.work.crypt, body + 8 + LEN));
+    memcpy(body + 8, security.work.crypt, LEN);
     body[34] ^= 4;
     assert(sta_receive(&sta, frame, sizeof(frame), 2) == STA_IDLE && !count);
     body[34] ^= 4;
@@ -99,7 +99,7 @@ static void amsdu(void)
     assert(sta_receive(&sta, frame, sizeof(frame), 2) == STA_IDLE);
     count = 0;
     body[0] = 2;
-    memcpy(body + 8, security.plain, LEN);
+    memcpy(body + 8, security.work.plain, LEN);
     rx_phy_t phy = {.ht = true};
     assert(sta_receive_hw(&sta, frame, sizeof(frame) - 8, 3, 8, phy) == STA_DATA && count == 3);
     assert(sta_receive_hw(&sta, frame, sizeof(frame) - 8, 3, 8, phy) == STA_IDLE);

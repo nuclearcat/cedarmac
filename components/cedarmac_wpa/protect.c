@@ -4,7 +4,6 @@
 // The RSN supplicant supplies separate transmit/receive Michael keys for TKIP.
 #include "private.h"
 #include "crypto/aes_i.h"
-#include "crypto/aes_wrap.h"
 #include "crypto/crypto.h"
 #include "utils/crc32.h"
 
@@ -13,26 +12,6 @@
 static uint8_t priority(const uint8_t *frame, size_t hdr)
 {
     return hdr == 26 ? frame[24] & 15 : 0;
-}
-
-// CCMP-128, IEEE 802.11. Duration, sequence number and mutable header bits
-// are excluded from authentication. The hardware assigns the sequence at TX.
-static size_t aad_nonce(const uint8_t *frame, size_t hdr, uint64_t pn,
-                        uint8_t aad[24], uint8_t nonce[13])
-{
-    aad[0] = frame[0] & 0x8f;
-    aad[1] = frame[1] & 0xc7;
-    memcpy(aad + 2, frame + 4, 18);
-    aad[20] = frame[22] & 15;
-    aad[21] = 0;
-    aad[22] = priority(frame, hdr);
-    aad[23] = 0;
-    nonce[0] = aad[22];
-    memcpy(nonce + 1, frame + 10, 6);
-    for (unsigned i = 0; i < 6; ++i) {
-        nonce[12 - i] = pn >> (8 * i);
-    }
-    return hdr - 2;
 }
 
 // TKIP phase 1 and 2 key mixing. The two 16-bit S-boxes are made from
@@ -135,46 +114,31 @@ size_t personal_encrypt(personal_t *p, uint8_t *f, size_t len, size_t capacity)
         return 0;
     }
 #endif
+    if (!tkip) {
+        return ccmp_encrypt(&p->work, key, 0, f, hdr, len, capacity);
+    }
     uint64_t pn = ++key->tx_pn;
     f[1] |= 0x40;
     size_t payload = len - hdr;
     uint8_t *iv = f + hdr, *out = iv + 8;
-    memcpy(p->plain, iv, payload);
+    memcpy(p->work.plain, iv, payload);
     iv[3] = 0x20; // ExtIV, pairwise key ID 0
     WPA_PUT_LE32(iv + 4, (uint32_t)(pn >> 16));
-    if (tkip) {
-        iv[0] = pn >> 8;
-        iv[1] = (iv[0] | 0x20) & 0x7f;
-        iv[2] = pn;
-        memcpy(out, p->plain, payload);
-        bool to_ds = f[1] & 1;
-        michael(key->material + 16, f + (to_ds ? 16 : 4), f + (to_ds ? 10 : 16),
-                0, out, payload, out + payload);
+    iv[0] = pn >> 8;
+    iv[1] = (iv[0] | 0x20) & 0x7f;
+    iv[2] = pn;
+    memcpy(out, p->work.plain, payload);
+    bool to_ds = f[1] & 1;
+    michael(key->material + 16, f + (to_ds ? 16 : 4), f + (to_ds ? 10 : 16),
+            0, out, payload, out + payload);
 #ifdef ESP_PLATFORM
-        // Hardware performs TKIP mixing, encryption and ICV. Michael is per MSDU.
-        memset(out + payload + 8, 0, 4);
+    // Hardware performs TKIP mixing, encryption and ICV. Michael is per MSDU.
+    memset(out + payload + 8, 0, 4);
 #else
-        uint32_t icv = ieee80211_crc32(out, payload + 8);
-        WPA_PUT_LE32(out + payload + 8, icv);
-        tkip_crypt(key->material, f + 10, iv, out, payload + 12);
+    uint32_t icv = ieee80211_crc32(out, payload + 8);
+    WPA_PUT_LE32(out + payload + 8, icv);
+    tkip_crypt(key->material, f + 10, iv, out, payload + 12);
 #endif
-    } else {
-        WPA_PUT_LE16(iv, (uint16_t)pn);
-        iv[2] = 0;
-#ifdef ESP_PLATFORM
-        // Slot 4 encrypts and appends the eight-byte CCMP MIC during TX.
-        memcpy(out, p->plain, payload);
-        memset(out + payload, 0, 8);
-#else
-        uint8_t aad[24], nonce[13];
-        size_t aad_len = aad_nonce(f, hdr, pn, aad, nonce);
-        if (aes_ccm_ae(key->material, 16, nonce, 8, p->plain, payload, aad, aad_len,
-                       p->crypt, out + payload)) {
-            return 0;
-        }
-        memcpy(out, p->crypt, payload);
-#endif
-    }
     return len + extra;
 }
 
@@ -204,62 +168,40 @@ static const uint8_t *decrypt(personal_t *p, const uint8_t *f, size_t hdr,
         return NULL;
     }
     struct temporal_key *key = group ? &p->gtk[idx] : &p->ptk;
-    bool tkip = key->alg == WPA_ALG_TKIP;
-    size_t extra = tkip ? 20 : 16;
-    if (stripped && stripped != (tkip ? 4 : 8)) {
+    if (key->alg == WPA_ALG_CCMP) {
+        return ccmp_decrypt(&p->work, key, f, hdr, length, stripped, commit);
+    }
+    if (key->alg != WPA_ALG_TKIP || (stripped && stripped != 4) ||
+        *length < hdr + 28 - stripped || iv[1] != ((iv[0] | 0x20) & 0x7f) ||
+        (hdr == 26 && (f[24] & 0x80))) {
         return NULL;
     }
-    extra -= stripped;
-    if ((!tkip && (key->alg != WPA_ALG_CCMP || iv[2])) ||
-        (tkip && iv[1] != ((iv[0] | 0x20) & 0x7f)) || *length < hdr + extra + 8) {
-        return NULL;
-    }
-    size_t payload = *length - hdr - extra;
-    uint64_t pn = (uint64_t)WPA_GET_LE32(iv + 4) << 16;
-    pn |= tkip ? ((uint16_t)iv[0] << 8) | iv[2] : WPA_GET_LE16(iv);
+    size_t payload = *length - hdr - 20 + stripped;
+    uint64_t pn = ((uint64_t)WPA_GET_LE32(iv + 4) << 16) | ((uint16_t)iv[0] << 8) | iv[2];
     unsigned stream = hdr == 26 ? priority(f, hdr) : 16;
-    bool amsdu = hdr == 26 && (f[24] & 0x80);
-    if ((amsdu && (tkip || group)) || payload > (amsdu ? CEDARMAC_MAX_AMSDU : MAX_LLC) ||
-        pn <= key->rx_pn[stream]) {
+    if (payload > MAX_LLC || pn <= key->rx_pn[stream]) {
         return NULL;
     }
-    if (stripped && !tkip) {
-        if (commit) {
-            key->rx_pn[stream] = pn;
+    memcpy(p->work.plain, data, payload + 12 - stripped);
+    if (!stripped) {
+        tkip_crypt(key->material, f + 10, iv, p->work.plain, payload + 12);
+        if (ieee80211_crc32(p->work.plain, payload + 8) != WPA_GET_LE32(p->work.plain + payload + 8)) {
+            return NULL;
         }
-        *length = payload;
-        return data;
     }
-    if (tkip) {
-        memcpy(p->plain, data, payload + 12 - stripped);
-        if (!stripped) {
-            tkip_crypt(key->material, f + 10, iv, p->plain, payload + 12);
-            if (ieee80211_crc32(p->plain, payload + 8) != WPA_GET_LE32(p->plain + payload + 8)) {
-                return NULL;
-            }
-        }
-        uint8_t mic[8];
-        bool to_ds = f[1] & 1;
-        michael(key->material + 24, f + (to_ds ? 16 : 4), f + (to_ds ? 10 : 16),
-                priority(f, hdr), p->plain, payload, mic);
-        if (os_memcmp_const(mic, p->plain + payload, sizeof(mic))) {
-            mic_failure(p, !group, now);
-            return NULL;
-        }
-    } else {
-        uint8_t aad[24], nonce[13];
-        size_t aad_len = aad_nonce(f, hdr, pn, aad, nonce);
-        memcpy(p->crypt, data, payload);
-        if (aes_ccm_ad(key->material, 16, nonce, 8, p->crypt, payload, aad, aad_len,
-                       data + payload, p->plain)) {
-            return NULL;
-        }
+    uint8_t mic[8];
+    bool to_ds = f[1] & 1;
+    michael(key->material + 24, f + (to_ds ? 16 : 4), f + (to_ds ? 10 : 16),
+            priority(f, hdr), p->work.plain, payload, mic);
+    if (os_memcmp_const(mic, p->work.plain + payload, sizeof(mic))) {
+        mic_failure(p, !group, now);
+        return NULL;
     }
     if (commit) {
         key->rx_pn[stream] = pn;
     }
     *length = payload;
-    return p->plain;
+    return p->work.plain;
 }
 
 const uint8_t *personal_decrypt(personal_t *p, const uint8_t *f, size_t hdr,

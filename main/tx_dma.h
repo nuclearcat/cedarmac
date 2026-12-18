@@ -36,6 +36,10 @@ typedef struct {
 // sequence and packet number, including retries of individual pair members.
 bool tx_dma_start(wmac_t *mac, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *frame,
                   const ht_link_t *link, unsigned attempt, uint32_t random);
+// AP MPDUs share a single queue, in order. Select the peer's hardware
+// slot explicitly since each destination has a different temporal key.
+bool tx_dma_ap(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *frame,
+               unsigned key_slot, unsigned attempt, uint32_t random);
 bool tx_dma_pair(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_frame_t *first,
                  const tx_frame_t *last, const ht_link_t *link, uint32_t random);
 tx_events_t tx_dma_events(wmac_t *mac);

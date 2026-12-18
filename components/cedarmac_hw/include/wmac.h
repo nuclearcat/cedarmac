@@ -45,3 +45,9 @@ bool wmac_set_key(wmac_t *mac, unsigned index, const uint8_t peer[6],
                   wmac_cipher_t cipher, const uint8_t temporal[16]);
 bool wmac_has_pairwise_key(const wmac_t *mac);
 void wmac_clear_keys(wmac_t *mac);
+
+// Standalone AP mode uses group key IDs 1/2 and one slot per AID.
+enum { WMAC_AP_CLIENTS = 4, WMAC_AP_SLOTS = WMAC_GROUP_KEYS + WMAC_AP_CLIENTS };
+bool wmac_set_ap_key(wmac_t *mac, unsigned slot, const uint8_t peer[6], const uint8_t tk[16]);
+bool wmac_ap_key_enabled(const wmac_t *mac, unsigned slot);
+void wmac_remove_ap_key(wmac_t *mac, unsigned slot);

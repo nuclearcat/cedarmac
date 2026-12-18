@@ -20,7 +20,7 @@ mapfile -t sources < "$base/sources.txt"
     cd "$tmp"
     "$cc" "${flags[@]}" "${upstream[@]}" -c "${sources[@]/#/$src/}"
     "$cc" "${flags[@]}" "${upstream[@]}" -Wall -Wextra -Wno-unused-parameter \
-        -c "$base"/{personal,protect,port}.c
+        -c "$base"/{personal,protect,ccmp,port}.c
     ar rcs cedarmac_wpa.a ./*.o
 )
 "$cc" "${flags[@]}" -Wall -Wextra \

@@ -30,11 +30,10 @@ void wmac_clear_keys(wmac_t *r)
     }
 }
 
-bool wmac_set_key(wmac_t *r, unsigned index, const uint8_t peer[6],
-                  wmac_cipher_t cipher, const uint8_t temporal[16])
+static bool program_key(wmac_t *r, unsigned index, const uint8_t peer[6],
+                        wmac_cipher_t cipher, const uint8_t temporal[16])
 {
-    if (index >= STATION_SLOTS || !peer || !temporal ||
-        (cipher != WMAC_TKIP && cipher != WMAC_CCMP)) {
+    if (!peer || !temporal || (cipher != WMAC_TKIP && cipher != WMAC_CCMP)) {
         return false;
     }
     // Key ID occupies the top two bits. The pairwise key uses ID 0.
@@ -58,4 +57,31 @@ bool wmac_set_key(wmac_t *r, unsigned index, const uint8_t peer[6],
     atomic_thread_fence(memory_order_release);
     WMAC_REG(r, ACTIVE) |= mask;
     return true;
+}
+
+bool wmac_set_key(wmac_t *r, unsigned index, const uint8_t peer[6],
+                  wmac_cipher_t cipher, const uint8_t temporal[16])
+{
+    return index < STATION_SLOTS && program_key(r, index, peer, cipher, temporal);
+}
+
+bool wmac_set_ap_key(wmac_t *r, unsigned slot, const uint8_t peer[6], const uint8_t tk[16])
+{
+    return slot < WMAC_AP_SLOTS && program_key(r, slot, peer, WMAC_CCMP, tk);
+}
+
+bool wmac_ap_key_enabled(const wmac_t *r, unsigned slot)
+{
+    return slot < WMAC_AP_SLOTS && (WMAC_REG(r, ACTIVE) & (1u << slot));
+}
+
+void wmac_remove_ap_key(wmac_t *r, unsigned slot)
+{
+    if (slot >= WMAC_AP_SLOTS) {
+        return;
+    }
+    WMAC_REG(r, ACTIVE) &= ~(1u << slot);
+    for (unsigned i = 0; i < STRIDE; i += 4) {
+        WMAC_REG(r, TABLE + STRIDE * slot + i) = 0;
+    }
 }

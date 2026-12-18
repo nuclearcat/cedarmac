@@ -149,6 +149,35 @@ static void broadcast_probe(void)
     puts("PASS  Broadcast probe uses the legacy control queue without waiting for an ACK");
 }
 
+static void ap_keys(void)
+{
+    memset(&r, 0, sizeof(r));
+    uint8_t tk[16] = {0x21};
+    _Alignas(4) uint8_t bytes[96] = {8, 0x42, [4] = 2, [27] = 0x20};
+    tx_frame_t frame = {bytes, 60, 0};
+    assert(!wmac_set_ap_key(&r, 8, bytes + 4, tk));
+    for (unsigned i = 4; i < 8; ++i) {
+        tx_dma_t tx = {0};
+        bytes[5] = i;
+        assert(!tx_dma_ap(&r, &tx, &frame, i, 0, 0));
+        assert(wmac_set_ap_key(&r, i, bytes + 4, tk));
+        assert(wmac_ap_key_enabled(&r, i) && tx_dma_ap(&r, &tx, &frame, i, 0, 0));
+        assert(REG(0x1258) == (i << 17 | 60) && (REG(0xd20) & (1u << 24)));
+    }
+    wmac_remove_ap_key(&r, 6);
+    assert(REG(0x814) == 0xb0 && !REG(0x1400 + 6 * 40 + 8));
+    assert(REG(0x1400 + 5 * 40 + 8) == 0x21 && REG(0x1400 + 7 * 40 + 8) == 0x21);
+    tx_dma_t tx = {0};
+    assert(wmac_set_ap_key(&r, 2, bytes + 4, tk) && !tx_dma_ap(&r, &tx, &frame, 2, 0, 0));
+    memset(bytes + 4, 255, 6);
+    assert(!tx_dma_ap(&r, &tx, &frame, 2, 0, 0));
+    bytes[27] = 0xa0;
+    assert(!tx_dma_ap(&r, &tx, &frame, 4, 0, 0));
+    assert(tx_dma_ap(&r, &tx, &frame, 2, 0, 0));
+    assert(REG(0x1258) == (2u << 17 | 60) && !(REG(0xd20) & (1u << 24)));
+    puts("PASS  SoftAP pairwise and group TX slots, key ID checks and selective removal");
+}
+
 static void pair(void)
 {
     memset(&r, 0, sizeof(r));
@@ -192,5 +221,6 @@ int main(void)
     keys();
     single();
     broadcast_probe();
+    ap_keys();
     pair();
 }
