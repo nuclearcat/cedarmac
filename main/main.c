@@ -17,6 +17,7 @@
 
 static const char *TAG = "wifi-test";
 
+#ifndef CONFIG_CEDARMAC_SOFTAP
 #ifdef CONFIG_CEDARMAC_PING_GATEWAY
 static void ping_finished(esp_ping_handle_t session, void *ctx)
 {
@@ -88,6 +89,8 @@ static void got_ip(void *ctx, esp_event_base_t base, int32_t id, void *data)
 #endif
 }
 
+#endif // !CONFIG_CEDARMAC_SOFTAP
+
 void app_main(void)
 {
     ESP_LOGI(TAG, "CedarMAC for ESP32");
@@ -96,6 +99,10 @@ void app_main(void)
 #endif
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
+#ifdef CONFIG_CEDARMAC_SOFTAP
+    ESP_ERROR_CHECK(cedarmac_softap_start());
+#else
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, got_ip, NULL));
     ESP_ERROR_CHECK(cedarmac_start());
+#endif
 }

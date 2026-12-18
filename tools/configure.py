@@ -9,6 +9,7 @@ import tempfile
 import warnings
 
 LOCAL = Path(__file__).resolve().parents[1] / "wifi.local.h"
+AP_LOCAL = LOCAL.with_name("softap.local.h")
 
 
 def derive_key(ssid: bytes, password: str) -> bytes:
@@ -27,11 +28,18 @@ def derive_key(ssid: bytes, password: str) -> bytes:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ssid", help="Exact network name (1–32 bytes)")
+    parser.add_argument("--softap", action="store_true",
+                        help="Configure a separate WPA2 access point profile")
     parser.add_argument("--security", choices=("wpa2", "wpa"), default="wpa2",
                         help="WPA2 by default. Select WPA only for legacy devices.")
-    parser.add_argument("--channel", type=int, choices=range(14), default=0,
-                        help="0 scans channels 1–11. Select 12 or 13 explicitly where permitted.")
+    parser.add_argument("--channel", type=int, choices=range(14),
+                        help="Station default 0 scans 1–11. SoftAP uses 1–11, default 6.")
     args = parser.parse_args()
+    if args.channel is None:
+        args.channel = 6 if args.softap else 0
+    if args.softap and (args.security != "wpa2" or not 1 <= args.channel <= 11):
+        parser.error("SoftAP requires WPA2 and a channel from 1 to 11")
+    profile = AP_LOCAL if args.softap else LOCAL
     ssid = args.ssid.encode("utf-8")
     if not 1 <= len(ssid) <= 32 or not args.ssid.isprintable():
         parser.error("Use a printable SSID of 1–32 bytes")
@@ -46,15 +54,20 @@ def main():
     escaped = "".join(f"\\x{b:02x}" for b in ssid)
     values = ", ".join(f"0x{b:02x}" for b in pmk)
     # Only a fully written, owner-readable file may replace a working profile.
-    with tempfile.NamedTemporaryFile(mode="w", prefix=LOCAL.name + ".", dir=LOCAL.parent,
+    with tempfile.NamedTemporaryFile(mode="w", prefix=profile.name + ".", dir=profile.parent,
                                      delete=False) as out:
         out.write("// Private network key. Do not commit or distribute.\n")
-        out.write(f'#define TEST_SSID "{escaped}"\n')
-        out.write(f"#define TEST_CHANNEL {args.channel}\n")
-        out.write(f"#define TEST_SECURITY PERSONAL_{args.security.upper()}\n")
-        out.write(f"static const uint8_t network_pmk[32] = {{{values}}};\n")
-    os.replace(out.name, LOCAL)
-    print(f"Configured {args.security.upper()}-Personal. Keep wifi.local.h and build outputs private.")
+        if args.softap:
+            out.write(f'#define SOFTAP_SSID "{escaped}"\n')
+            out.write(f"#define SOFTAP_CHANNEL {args.channel}\n")
+            out.write(f"static const uint8_t softap_pmk[32] = {{{values}}};\n")
+        else:
+            out.write(f'#define TEST_SSID "{escaped}"\n')
+            out.write(f"#define TEST_CHANNEL {args.channel}\n")
+            out.write(f"#define TEST_SECURITY PERSONAL_{args.security.upper()}\n")
+            out.write(f"static const uint8_t network_pmk[32] = {{{values}}};\n")
+    os.replace(out.name, profile)
+    print(f"Configured {args.security.upper()}-Personal. Keep {profile.name} and build outputs private.")
 
 
 if __name__ == "__main__":

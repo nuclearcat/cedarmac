@@ -3,6 +3,12 @@
 
 #include <stdbool.h>
 #include "esp_err.h"
+#include "sdkconfig.h"
+
+#ifdef CONFIG_CEDARMAC_SOFTAP
+// Standalone AP builds own the radio and run the local DHCP server.
+esp_err_t cedarmac_softap_start(void);
+#else
 
 typedef enum {
     CEDARMAC_PS_NONE,      // Continuous reception
@@ -21,3 +27,4 @@ esp_err_t cedarmac_start_with_listen_interval(unsigned beacons);
 esp_err_t cedarmac_set_power_save(cedarmac_ps_t policy);
 // Convenience switch. True selects the policy configured in menuconfig.
 esp_err_t cedarmac_set_modem_sleep(bool enabled);
+#endif

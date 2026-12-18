@@ -9,6 +9,9 @@
 #include "esp_private/wifi.h"
 #include "esp_rom_sys.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "soc/interrupts.h"
 
 // IDF's PHY can optionally notify the MAC of a timer correction after
 // sleep. All station and wake deadlines here already use esp_timer.
@@ -19,6 +22,7 @@ extern void chip_v7_set_chan_nomac(uint8_t center, uint8_t side);
 extern void disable_wifi_agc(void);
 extern void enable_wifi_agc(void);
 extern void phy_disable_low_rate(void);
+extern void bb_wdt_int_enable(uint8_t enable);
 
 static bool wait_for(unsigned offset, uint32_t mask, uint32_t expected)
 {
@@ -68,6 +72,35 @@ esp_err_t esp32_radio_init(void)
     }
     wmac_configure(ESP32_WMAC);
     phy_disable_low_rate();
+    return ESP_OK;
+}
+
+// Coalesce interrupts instead of losing RX/TX completions to a full ISR queue.
+static void IRAM_ATTR mac_isr(void *arg)
+{
+    uint32_t cause = WMAC_REG(ESP32_WMAC, WMAC_IRQ_STATUS);
+    if (cause) {
+        WMAC_REG(ESP32_WMAC, WMAC_IRQ_CLEAR) = cause;
+        BaseType_t wake = pdFALSE;
+        xTaskNotifyFromISR((TaskHandle_t)arg, cause, eSetBits, &wake);
+        if (wake) {
+            portYIELD_FROM_ISR();
+        }
+    }
+}
+
+esp_err_t esp32_radio_enable_rx(intr_handle_t *interrupt)
+{
+    esp_err_t result = esp_intr_alloc(ETS_WIFI_MAC_INTR_SOURCE,
+                                      ESP_INTR_FLAG_LEVEL1 | ESP_INTR_FLAG_IRAM,
+                                      mac_isr, xTaskGetCurrentTaskHandle(), interrupt);
+    if (result != ESP_OK) {
+        return result;
+    }
+    WMAC_REG(ESP32_WMAC, WMAC_IRQ_CLEAR) = UINT32_MAX;
+    WMAC_REG(ESP32_WMAC, WMAC_IRQ_ENABLE) = WMAC_IRQ_MASK;
+    bb_wdt_int_enable(1);
+    WMAC_REG(ESP32_WMAC, WMAC_RX_CONTROL) |= WMAC_RX_ENABLE;
     return ESP_OK;
 }
 

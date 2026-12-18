@@ -1,10 +1,15 @@
 /build/
+/build-softap/
 /backups/
 /sdkconfig
 /sdkconfig.old
+/sdkconfig.softap
+/sdkconfig.softap.old
 /managed_components/
 /dependencies.lock
 /.deps/
 /wifi.local.h
 /wifi.local.h.*
+/softap.local.h
+/softap.local.h.*
 __pycache__/

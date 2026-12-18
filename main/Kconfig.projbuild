@@ -1,4 +1,52 @@
 menu "CedarMAC Wi-Fi test"
+    config CEDARMAC_SOFTAP
+        bool "Run as a standalone Wi-Fi access point"
+        default n
+        help
+            Run a local 2.4 GHz access point with DHCP at 192.168.4.1.
+            Configure WPA2 with tools/configure.py --softap. Station
+            credentials are excluded from this build. No internet routing.
+
+    if CEDARMAC_SOFTAP
+    config CEDARMAC_AP_OPEN
+        bool "Run an open test AP without encryption"
+        default n
+        help
+            Anyone within range can join. This option ignores any private
+            AP profile. Use only on an isolated test setup.
+
+    config CEDARMAC_AP_SSID
+        string "Open AP name"
+        depends on CEDARMAC_AP_OPEN
+        default "CedarMAC-Lab"
+
+    config CEDARMAC_AP_CHANNEL
+        int "Open AP channel"
+        depends on CEDARMAC_AP_OPEN
+        range 1 11
+        default 6
+
+    config CEDARMAC_AP_HIDDEN
+        bool "Hide the network name in beacons"
+        default n
+        help
+            Respond only to probes with the configured name. This does
+            not provide encryption or keep the name secret on the air.
+
+    config CEDARMAC_AP_CLIENTS
+        int "Maximum associated clients"
+        range 1 4
+        default 4
+
+    config CEDARMAC_AP_PAGE
+        bool "Serve a local connectivity test page on port 80"
+        default y
+        help
+            Show a fixed status page at http://192.168.4.1/ for testing
+            local access. No administration interface or internet access.
+    endif
+
+    if !CEDARMAC_SOFTAP
     config CEDARMAC_SSID
         string "SSID of open test network"
         default "meshtest"
@@ -136,4 +184,5 @@ menu "CedarMAC Wi-Fi test"
             Allow one laptop on the local IPv4 subnet to send ordinary TCP
             or UDP tests to port 5001. The listeners require no password.
             Enable only on a trusted test network. Reset to start a new window.
+    endif
 endmenu

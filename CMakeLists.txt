@@ -9,5 +9,6 @@ set(verify_map "${CMAKE_CURRENT_LIST_DIR}/cmake/verify_wifi.cmake")
 set_property(TARGET ${firmware} APPEND PROPERTY LINK_DEPENDS "${verify_map}")
 add_custom_command(TARGET ${firmware} POST_BUILD
                    COMMAND "${CMAKE_COMMAND}" "-DMAP=${CMAKE_BINARY_DIR}/${CMAKE_PROJECT_NAME}.map"
+                           "-DSOFTAP=${CONFIG_CEDARMAC_SOFTAP}"
                            -P "${verify_map}"
                    VERBATIM)

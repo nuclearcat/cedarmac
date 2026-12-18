@@ -16,7 +16,6 @@
 #include "esp_netif.h"
 #include "esp_random.h"
 #include "esp_timer.h"
-#include "soc/interrupts.h"
 
 #include "cedarmac.h"
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
@@ -47,7 +46,6 @@ static uint8_t tuned_secondary;
 #define TX_WAIT_MS 50
 
 extern void tx_pwctrl_background(int enable, int update);
-extern void bb_wdt_int_enable(uint8_t enable);
 extern void bb_wdt_timeout_clear(void);
 extern void noise_check_loop(int enable, int update);
 extern int read_hw_noisefloor(void);
@@ -182,20 +180,6 @@ static esp_err_t transmit_wrap(void *handle, void *buffer, size_t len, void *pbu
 static void free_rx(void *handle, void *buffer)
 {
     free(buffer);
-}
-
-// Coalesce interrupts instead of losing RX/TX completions to a full ISR queue.
-static void IRAM_ATTR mac_isr(void *arg)
-{
-    uint32_t cause = WMAC_REG(ESP32_WMAC, WMAC_IRQ_STATUS);
-    if (cause) {
-        WMAC_REG(ESP32_WMAC, WMAC_IRQ_CLEAR) = cause;
-        BaseType_t wake = pdFALSE;
-        xTaskNotifyFromISR(worker, cause, eSetBits, &wake);
-        if (wake) {
-            portYIELD_FROM_ISR();
-        }
-    }
 }
 
 static void prepare_rx(void)
@@ -891,12 +875,7 @@ static void radio_task(void *arg)
     ESP_ERROR_CHECK(esp32_radio_init());
     prepare_rx();
     resume_scan();
-    ESP_ERROR_CHECK(esp_intr_alloc(ETS_WIFI_MAC_INTR_SOURCE, ESP_INTR_FLAG_LEVEL1 | ESP_INTR_FLAG_IRAM,
-                                   mac_isr, NULL, &mac_interrupt));
-    WMAC_REG(ESP32_WMAC, WMAC_IRQ_CLEAR) = UINT32_MAX;
-    WMAC_REG(ESP32_WMAC, WMAC_IRQ_ENABLE) = WMAC_IRQ_MASK;
-    bb_wdt_int_enable(1);
-    WMAC_REG(ESP32_WMAC, WMAC_RX_CONTROL) |= WMAC_RX_ENABLE;
+    ESP_ERROR_CHECK(esp32_radio_enable_rx(&mac_interrupt));
     // A first-channel probe can get a response as soon as TX completes.
     handle_event(sta_tick(&sta, now_ms()));
 

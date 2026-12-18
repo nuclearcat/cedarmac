@@ -27,6 +27,10 @@ target_compile_options(${COMPONENT_LIB} PRIVATE "-std=gnu17"
                        "-include" "${CMAKE_CURRENT_LIST_DIR}/config.h" "-fno-strict-aliasing")
 if(CONFIG_CEDARMAC_SOFTAP)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE HOSTAPD CONFIG_NO_RADIUS)
+    # The upstream logger and unused MIB dump format u32 with %u. Xtensa
+    # uses unsigned long for uint32_t. Both types are 32 bits here.
+    set_source_files_properties("${upstream}/ap/wpa_auth.c" PROPERTIES
+                                COMPILE_OPTIONS "-Wno-format")
 endif()
 # Disabling debug output leaves a parsed flags byte unused in upstream wpa.c.
 set_source_files_properties("${upstream}/rsn_supp/wpa.c" PROPERTIES

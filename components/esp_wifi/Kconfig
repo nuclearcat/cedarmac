@@ -1,0 +1,5 @@
+# ESP-NETIF uses this SDK option to expose its built-in AP IPv4 defaults
+# and wlanif interface. All radio and MAC operations belong to CedarMAC.
+config ESP_WIFI_SOFTAP_SUPPORT
+    bool
+    default y if CEDARMAC_SOFTAP
