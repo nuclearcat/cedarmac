@@ -141,6 +141,43 @@ static void bounds(void)
     puts("PASS  Long sleeps respect beacon boundaries, link timeout, keepalive and missed beacon recovery");
 }
 
+static void all_intervals(void)
+{
+    // Compute in 64-bit microseconds independently of the driver's
+    // beacon-count arithmetic. Include periods on either side of both caps.
+    const uint16_t periods[] = {1, 10, 16, 25, 99, 100, 499, 500, 501, 1000, 2000,
+                                4096, 4882, 4883, UINT16_MAX};
+    for (unsigned maximum = 0; maximum <= 1; ++maximum) {
+        int64_t limit = maximum ? 5000000 : 512000;
+        for (unsigned i = 0; i < sizeof(periods) / sizeof(periods[0]); ++i) {
+            int64_t period = periods[i] * 1024;
+            for (unsigned n = 1; n <= UINT16_MAX; ++n) {
+                power_save_t p = {.mode = PS_BUFFERED, .maximum = maximum, .keepalive_at = t + 10000000};
+                sta_tim_t tim = {.interval_tu = periods[i], .period = 251, .count = n % 251};
+                int64_t delay = period * n;
+                int64_t delivery = period * (tim.count ? tim.count : tim.period);
+                if (!maximum && delay > delivery) {
+                    delay = delivery;
+                }
+                if (delay > limit) {
+                    delay = limit - limit % period;
+                }
+                ps_beacon(&p, tim, n, t);
+                ps_action_t action = ps_poll(&p, t, &wake);
+                if (!delay) {
+                    assert(action == PS_SEND_WAKE && !wake);
+                } else if (delay < 9000 + 5000) {
+                    assert(action == PS_WAIT && !wake);
+                } else {
+                    assert(action == PS_DOZE && wake == t + delay - 9000);
+                    assert(ps_poll(&p, t + 1, &wake) == PS_WAIT && !wake);
+                }
+            }
+        }
+    }
+    puts("PASS  All 65535 listen intervals in both policies across 15 beacon periods");
+}
+
 static void policy_changes(void)
 {
     power_save_t p = begin();
@@ -222,6 +259,7 @@ int main(void)
     schedules();
     maximum();
     bounds();
+    all_intervals();
     policy_changes();
     traffic();
     failures();
