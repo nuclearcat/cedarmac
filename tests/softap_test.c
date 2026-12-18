@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: MIT
+// Connect an actual CedarMAC station to the AP without a radio.
+#include "softap.h"
+#include "dot11.h"
+#include "rx_dma.h"
+
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static const uint8_t phone[] = {2, 1, 2, 3, 4, 5};
+static uint8_t uplink[STA_MAX_TX], downlink[STA_MAX_TX];
+static size_t up;
+static softap_tx_t meta;
+static sta_ethernet_t delivered;
+static unsigned online, left;
+static sta_tim_t tim;
+
+static void delivery(sta_ethernet_t packet)
+{
+    assert(!delivered.bytes);
+    delivered = packet;
+}
+
+static void check_packet(const uint8_t *data, size_t len)
+{
+    assert(delivered.len == len && !memcmp(data, delivered.bytes, len));
+    free(delivered.bytes);
+    delivered = (sta_ethernet_t){0};
+}
+
+static void event(softap_event_t kind, unsigned aid)
+{
+    assert(aid && aid <= SOFTAP_MAX_CLIENTS);
+    online += kind == AP_ONLINE;
+    left += kind == AP_LEFT;
+}
+
+static bool send(const uint8_t *f, size_t n)
+{
+    assert(!up && n <= sizeof(uplink));
+    memcpy(uplink, f, n);
+    up = n;
+    return true;
+}
+
+static void beacon(sta_tim_t info)
+{
+    tim = info;
+}
+
+static const softap_config_t lab = {
+    .mac = {2, 3, 5, 7, 11, 13}, .ssid = "cedar-test", .channel = 6,
+    .max_clients = 4, .deliver = delivery, .event = event,
+};
+
+static size_t next(softap_t *ap, int64_t now)
+{
+    return softap_next_tx(ap, now, downlink, &meta);
+}
+
+static void discovery(void)
+{
+    softap_config_t cfg = lab;
+    assert(!softap_create(NULL));
+    cfg.channel = 12;
+    assert(!softap_create(&cfg));
+    cfg.channel = 1;
+    cfg.max_clients = 5;
+    assert(!softap_create(&cfg));
+    cfg = lab;
+    cfg.hidden = true;
+    softap_t *ap = softap_create(&cfg);
+    station_t s;
+    assert(ap && sta_init(&s, phone, lab.ssid, 6));
+    assert(sta_tick(&s, 0) == STA_TUNE);
+    s.submit = send;
+    s.scan_mode = STA_SCAN_ACTIVE;
+    size_t n = next(ap, 0);
+    assert(n && downlink[0] == FC_BEACON && !downlink[37]);
+    assert(sta_receive(&s, downlink, n, 1) == STA_IDLE);
+    assert(sta_probe(&s, 1));
+    softap_receive(ap, uplink, up, 0, 1000);
+    up = 0;
+    assert(!next(ap, 2000)); // Hidden AP ignores wildcard probes.
+    assert(sta_tick(&s, 350) == STA_TUNE);
+    s.scan_mode = STA_SCAN_DIRECTED;
+    assert(sta_probe(&s, 350));
+    n = next(ap, 350000);
+    assert(n && downlink[0] == FC_BEACON && !next(ap, 350000)); // no catch-up burst
+    uplink[26] ^= 1;
+    softap_receive(ap, uplink, up, 0, 350000);
+    assert(!next(ap, 350000));
+    uplink[26] ^= 1;
+    softap_receive(ap, uplink, up, 0, 351000);
+    up = 0;
+    n = next(ap, 352000);
+    assert(n && downlink[0] == FC_PROBE_RESP && same(downlink + RA, phone));
+    assert(sta_receive(&s, downlink, n, 352) == STA_FOUND && s.joined_by_probe);
+    softap_destroy(ap);
+    puts("PASS  SoftAP channel limits, hidden beacons, directed discovery and catch-up scheduling");
+}
+
+static void join(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now)
+{
+    assert(sta_init(s, addr, lab.ssid, lab.channel));
+    s->submit = send;
+    s->deliver = delivery;
+    s->on_beacon = beacon;
+    s->scan_mode = STA_SCAN_ACTIVE;
+    assert(sta_tick(s, now / 1000) == STA_TUNE && sta_probe(s, now / 1000));
+    softap_receive(ap, uplink, up, 0, now);
+    up = 0;
+    size_t n = next(ap, now);
+    if (n && downlink[0] == FC_BEACON) {
+        n = next(ap, now);
+    }
+    assert(n && downlink[0] == FC_PROBE_RESP);
+    assert(sta_receive(s, downlink, n, now / 1000) == STA_FOUND);
+    for (int i = 0; i < 2; ++i) {
+        assert(sta_tick(s, now / 1000) == STA_SEND_REQUEST);
+        size_t len = sta_request(s, uplink);
+        assert(len);
+        uplink[4] ^= 1;
+        softap_receive(ap, uplink, len, 0, now);
+        uplink[4] ^= 1;
+        assert(!next(ap, now));
+        softap_receive(ap, uplink, len, 0, now);
+        n = next(ap, now);
+        assert(n && downlink[0] == (i ? FC_ASSOC_RESP : FC_AUTH));
+        assert(sta_receive(s, downlink, n, now / 1000) == (i ? STA_CONNECTED : STA_IDLE));
+    }
+    assert(s->aid && s->phase == STA_ASSOCIATED);
+}
+
+static void exchange(softap_t *ap, station_t *s, int64_t now)
+{
+    uint8_t eth[STA_MAX_ETHERNET] = {0};
+    memcpy(eth, lab.mac, 6);
+    memcpy(eth + 6, s->mac, 6);
+    eth[12] = 8;
+    for (size_t i = 14; i < sizeof(eth); ++i) {
+        eth[i] = (uint8_t)i;
+    }
+    size_t len = sta_encapsulate(s, eth, sizeof(eth), uplink);
+    assert(len);
+    softap_receive(ap, uplink, len, 0, now);
+    check_packet(eth, sizeof(eth));
+    uplink[1] |= RETRY;
+    softap_receive(ap, uplink, len, 0, now);
+    assert(!delivered.bytes);
+    memcpy(eth, s->mac, 6);
+    memcpy(eth + 6, lab.mac, 6);
+    assert(softap_ethernet(ap, eth, sizeof(eth)));
+    size_t n = next(ap, now);
+    assert(n && sta_receive(s, downlink, n, now / 1000) == STA_DATA);
+    check_packet(eth, sizeof(eth));
+    memset(eth, 0xff, 6);
+    assert(softap_ethernet(ap, eth, 60));
+    n = next(ap, now);
+    assert(n && sta_receive(s, downlink, n, now / 1000) == STA_DATA);
+    check_packet(eth, 60);
+}
+
+static softap_t *sleep_ap;
+
+static void ps_poll(rx_phy_t phy, const uint8_t *f, size_t len, size_t stripped)
+{
+    assert(!phy.ht && !stripped && len == 20);
+    softap_receive(sleep_ap, f, len, stripped, SOFTAP_BEACON_US + 1);
+}
+
+static void power_save(softap_t *ap, station_t *s)
+{
+    sleep_ap = ap;
+    uint8_t eth[64] = {0};
+    memcpy(eth, s->mac, 6);
+    memcpy(eth + 6, lab.mac, 6);
+    eth[12] = 8;
+    size_t n = sta_null_data(s, uplink, true);
+    softap_receive(ap, uplink, n, 0, 5000);
+    assert(softap_ethernet(ap, eth, sizeof(eth)) && softap_ethernet(ap, eth, sizeof(eth)));
+    memset(eth, 0xff, 6);
+    assert(softap_ethernet(ap, eth, sizeof(eth)) && !next(ap, 6000));
+    int64_t now = SOFTAP_BEACON_US;
+    n = next(ap, now);
+    assert(n && sta_receive(s, downlink, n, now / 1000) == STA_IDLE);
+    assert(tim.period == 1 && tim.unicast && tim.group);
+    assert(next(ap, now) && is_broadcast(downlink + RA) && !next(ap, now));
+    uint8_t raw[RX_PREFIX + 20] = {[3] = 0x10, [RX_PREFIX] = 20};
+    uint8_t *p = raw + RX_PREFIX + 4;
+    p[0] = 0xa4;
+    memcpy(p + RA, lab.mac, 6);
+    memcpy(p + TA, s->mac, 6);
+    put16(p + 2, 0xc000 | (s->aid + 1));
+    assert(rx_unpack(raw, sizeof(raw), ps_poll) && !next(ap, now));
+    put16(p + 2, 0xc000 | s->aid);
+    for (int i = 0; i < 3; ++i) {
+        assert(rx_unpack(raw, sizeof(raw), ps_poll));
+        assert(next(ap, now) && downlink[0] == (i < 2 ? FC_DATA : FC_NULL));
+        assert(!!(downlink[1] & 0x20) == (i == 0) && !next(ap, now));
+    }
+    puts("PASS  SoftAP TIM, buffered group delivery, PS-Poll AID and More Data handling");
+}
+
+static void clients(void)
+{
+    softap_t *ap = softap_create(&lab);
+    station_t s[4];
+    assert(ap);
+    for (unsigned i = 0; i < 4; ++i) {
+        uint8_t addr[6];
+        memcpy(addr, phone, 6);
+        addr[5] += i;
+        join(ap, &s[i], addr, 1000 + i);
+        assert(online == i + 1 && s[i].aid == i + 1);
+        exchange(ap, &s[i], 2000 + i);
+    }
+    assert(!left);
+    power_save(ap, s);
+    uint8_t *p = uplink;
+    dot11_start(s, p, FC_DEAUTH, 0, lab.mac);
+    put16(p + 24, 3);
+    softap_receive(ap, p, 26 + STA_FCS, 0, 110000);
+    assert(left == 1 && softap_epoch(ap) == 1);
+    join(ap, s, phone, 120000);
+    assert(s->aid == 1 && online == 5);
+    softap_tick(ap, 301000000);
+    assert(left == 5);
+    softap_destroy(ap);
+    puts("PASS  Four isolated SoftAP clients, full MTU both ways, duplicate filtering, leave and reconnect");
+}
+
+int main(void)
+{
+    discovery();
+    clients();
+}

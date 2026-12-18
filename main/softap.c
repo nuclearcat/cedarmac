@@ -1,0 +1,497 @@
+// SPDX-License-Identifier: MIT
+// Standalone infrastructure BSS. One radio task owns RX, TX and client state.
+#include "softap.h"
+#include "dot11.h"
+#include "ie.h"
+#include "tx_control.h"
+
+#include <stdlib.h>
+
+enum {
+    REASSOC_REQ = 0x20, REASSOC_RESP = 0x30, QOS_NULL = 0xc8, PS_POLL = 0xa4,
+    MORE_DATA = 0x20, ESS = 1, PRIVACY = 0x10, EAPOL = 0x888e,
+    AUTH_US = 5000000, IDLE_US = 300000000,
+    CONTROL_LIMIT = 12, DATA_LIMIT = 4, MGMT_LEN = 192,
+};
+
+static const uint8_t broadcast[6] = {255, 255, 255, 255, 255, 255};
+static const uint8_t rates[] = {0x82, 0x84, 0x8b, 0x96, 12, 18, 24, 36};
+static const uint8_t extended[] = {48, 72, 96, 108};
+static const uint8_t snap[] = {0xaa, 0xaa, 3, 0, 0, 0};
+
+typedef struct {
+    uint8_t mac[6], aid;
+    bool online, asleep, polled;
+    uint16_t assoc_seq, rx_seq[17];
+    int64_t last_rx;
+} client_t;
+
+typedef struct packet {
+    struct packet *next;
+    uint8_t aid; // 0 for group delivery and unassociated recipients.
+    bool data;
+    size_t len;
+    uint8_t bytes[];
+} packet_t;
+
+struct softap {
+    uint8_t mac[6], ssid[STA_MAX_SSID], ssid_len, channel, limit;
+    bool hidden;
+    client_t clients[SOFTAP_MAX_CLIENTS];
+    sta_deliver_t deliver;
+    void (*event)(softap_event_t, unsigned);
+    int64_t next_beacon;
+    uint32_t epoch;
+    packet_t *queue;
+    unsigned control, pending[SOFTAP_MAX_CLIENTS + 1], group_ready;
+};
+
+static bool unicast(const uint8_t *a)
+{
+    return !(a[0] & 1) && !same(a, (const uint8_t[6]){0});
+}
+
+softap_t *softap_create(const softap_config_t *cfg)
+{
+    if (!cfg || !unicast(cfg->mac) || !cfg->ssid || !cfg->ssid[0] ||
+        !cfg->channel || cfg->channel > STA_SCAN_CHANNELS ||
+        !cfg->max_clients || cfg->max_clients > SOFTAP_MAX_CLIENTS) {
+        return NULL;
+    }
+    size_t len = strnlen(cfg->ssid, STA_MAX_SSID + 1);
+    if (len > STA_MAX_SSID) {
+        return NULL;
+    }
+    softap_t *ap = calloc(1, sizeof(*ap));
+    if (ap) {
+        memcpy(ap->mac, cfg->mac, 6);
+        memcpy(ap->ssid, cfg->ssid, len);
+        ap->ssid_len = len;
+        ap->channel = cfg->channel;
+        ap->limit = cfg->max_clients;
+        ap->hidden = cfg->hidden;
+        ap->deliver = cfg->deliver;
+        ap->event = cfg->event;
+    }
+    return ap;
+}
+
+static void notify(softap_t *ap, client_t *c, softap_event_t event)
+{
+    if (ap->event) {
+        ap->event(event, c->aid);
+    }
+}
+
+static client_t *find(softap_t *ap, const uint8_t *addr)
+{
+    for (unsigned i = 0; i < ap->limit; ++i) {
+        if (ap->clients[i].aid && same(ap->clients[i].mac, addr)) {
+            return &ap->clients[i];
+        }
+    }
+    return NULL;
+}
+
+static bool enqueue(softap_t *ap, unsigned aid, bool data, const uint8_t *f, size_t len)
+{
+    unsigned *count = data ? &ap->pending[aid] : &ap->control;
+    // Leave room for authentication and association during discovery.
+    unsigned limit = data ? DATA_LIMIT : f[0] == FC_PROBE_RESP ? 2 : CONTROL_LIMIT;
+    if (*count >= limit || len > STA_MAX_TX - STA_FCS) {
+        return false;
+    }
+    packet_t *p = malloc(sizeof(*p) + len);
+    if (!p) {
+        return false;
+    }
+    *p = (packet_t){.aid = aid, .data = data, .len = len};
+    memcpy(p->bytes, f, len);
+    packet_t **at = &ap->queue;
+    while (*at && (data || !(*at)->data)) {
+        at = &(*at)->next;
+    }
+    p->next = *at;
+    *at = p;
+    ++*count;
+    return true;
+}
+
+static void discard(softap_t *ap, packet_t **at)
+{
+    packet_t *p = *at;
+    if (p->data) {
+        --ap->pending[p->aid];
+        if (!p->aid && ap->group_ready) {
+            --ap->group_ready;
+        }
+    } else {
+        --ap->control;
+    }
+    *at = p->next;
+    free(p);
+}
+
+static void forget(softap_t *ap, client_t *c)
+{
+    ++ap->epoch;
+    // Group frames queued under an old membership must not reach new peers.
+    for (packet_t **at = &ap->queue; *at;) {
+        packet_t *p = *at;
+        if (p->aid == c->aid || (p->data && !p->aid)) {
+            discard(ap, at);
+        } else {
+            at = &p->next;
+        }
+    }
+    notify(ap, c, AP_LEFT);
+    *c = (client_t){0};
+}
+
+void softap_destroy(softap_t *ap)
+{
+    if (ap) {
+        while (ap->queue) {
+            discard(ap, &ap->queue);
+        }
+        free(ap);
+    }
+}
+
+uint32_t softap_epoch(const softap_t *ap)
+{
+    return ap->epoch;
+}
+
+void softap_tick(softap_t *ap, int64_t now)
+{
+    for (unsigned i = 0; i < ap->limit; ++i) {
+        client_t *c = &ap->clients[i];
+        if (c->aid && now - c->last_rx >= (c->online ? IDLE_US : AUTH_US)) {
+            forget(ap, c);
+        }
+    }
+}
+
+static uint8_t *header(const softap_t *ap, uint8_t *f, uint8_t type, const uint8_t *dest)
+{
+    memset(f, 0, HEADER);
+    f[0] = type;
+    memcpy(f + RA, dest, 6);
+    memcpy(f + TA, ap->mac, 6);
+    memcpy(f + ADDR3, ap->mac, 6);
+    return f + HEADER;
+}
+
+static uint8_t *tag(uint8_t *p, uint8_t id, const uint8_t *bytes, uint8_t len)
+{
+    p[0] = id;
+    p[1] = len;
+    memcpy(p + 2, bytes, len);
+    return p + 2 + len;
+}
+
+static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t now)
+{
+    bool beacon = !dest;
+    uint8_t *p = header(ap, f, beacon ? FC_BEACON : FC_PROBE_RESP, dest ? dest : broadcast);
+    for (unsigned i = 0; i < 8; ++i) {
+        *p++ = (uint64_t)now >> (8 * i);
+    }
+    put16(p, SOFTAP_BEACON_TU);
+    put16(p + 2, ESS);
+    p = tag(p + 4, 0, ap->ssid, beacon && ap->hidden ? 0 : ap->ssid_len);
+    p = tag(p, 1, rates, sizeof(rates));
+    p = tag(p, 3, &ap->channel, 1);
+    if (beacon) {
+        // Every beacon is a DTIM. AIDs 1..4 fit in the first bitmap octet.
+        uint8_t tim[] = {0, 1, ap->pending[0] != 0, 0};
+        for (unsigned i = 1; i <= ap->limit; ++i) {
+            if (ap->pending[i]) {
+                tim[3] |= 1u << i;
+            }
+        }
+        p = tag(p, 5, tim, sizeof(tim));
+        ap->group_ready = ap->pending[0];
+    }
+    p = tag(p, 42, (const uint8_t[]){0}, 1); // ERP, no protection required
+    p = tag(p, 50, extended, sizeof(extended));
+    return p - f;
+}
+
+typedef struct {
+    const uint8_t *name, *rsn;
+    bool wpa, have_rates;
+    uint16_t rates;
+} request_t;
+
+static bool parse(request_t *r, const uint8_t *p, size_t len)
+{
+    ie_reader_t reader = {p, len};
+    const uint8_t *ie;
+    while ((ie = ie_next(&reader))) {
+        switch (ie[0]) {
+        case 0:
+            if (r->name || ie[1] > STA_MAX_SSID) {
+                return false;
+            }
+            r->name = ie;
+            break;
+        case 1:
+            if (r->have_rates || !ie[1] || ie[1] > 8) {
+                return false;
+            }
+            r->have_rates = true;
+            // fall through
+        case 50:
+            for (unsigned i = 0; i < ie[1]; ++i) {
+                r->rates |= tx_rate_mask(ie[i + 2] & 0x7f);
+            }
+            break;
+        case 48:
+            if (r->rsn) {
+                return false;
+            }
+            r->rsn = ie;
+            break;
+        case 221:
+            if (ie[1] >= 4 && !memcmp(ie + 2, "\x00\x50\xf2\x01", 4)) {
+                r->wpa = true;
+            }
+            break;
+        }
+    }
+    return !reader.left && r->name && r->have_rates && r->rates;
+}
+
+static bool matches(const softap_t *ap, const uint8_t *name)
+{
+    return name[1] == ap->ssid_len && !memcmp(name + 2, ap->ssid, ap->ssid_len);
+}
+
+static void probe(softap_t *ap, const uint8_t *f, size_t len, int64_t now)
+{
+    request_t r = {0};
+    if ((!same(f + RA, ap->mac) && !is_broadcast(f + RA)) ||
+        (!same(f + ADDR3, ap->mac) && !is_broadcast(f + ADDR3)) ||
+        !parse(&r, f + HEADER, len - HEADER) ||
+        (r.name[1] ? !matches(ap, r.name) : ap->hidden)) {
+        return;
+    }
+    uint8_t response[MGMT_LEN];
+    size_t n = advertise(ap, response, f + TA, now);
+    enqueue(ap, 0, false, response, n);
+}
+
+static void authenticate(softap_t *ap, const uint8_t *f, size_t len, int64_t now)
+{
+    if (len < HEADER + 6 || le16(f + HEADER + 2) != 1 || le16(f + HEADER + 4)) {
+        return;
+    }
+    unsigned status = le16(f + HEADER) ? 13 : 0; // Open System only
+    client_t *c = find(ap, f + TA);
+    if (!status) {
+        if (c && c->online && !(f[1] & RETRY)) {
+            forget(ap, c);
+            c = NULL;
+        }
+        for (unsigned i = 0; !c && i < ap->limit; ++i) {
+            if (!ap->clients[i].aid) {
+                c = &ap->clients[i];
+                c->aid = i + 1;
+                memcpy(c->mac, f + TA, 6);
+                memset(c->rx_seq, 0xff, sizeof(c->rx_seq));
+                notify(ap, c, AP_AUTHENTICATED);
+            }
+        }
+        if (c) {
+            c->last_rx = now;
+        } else {
+            status = 17; // No free association IDs.
+        }
+    }
+    uint8_t reply[HEADER + 6];
+    uint8_t *body = header(ap, reply, FC_AUTH, f + TA);
+    put16(body, le16(f + HEADER));
+    put16(body + 2, 2);
+    put16(body + 4, status);
+    enqueue(ap, c ? c->aid : 0, false, reply, sizeof(reply));
+}
+
+static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, int64_t now)
+{
+    bool reassoc = f[0] == REASSOC_REQ;
+    size_t fixed = HEADER + (reassoc ? 10 : 4);
+    request_t r = {0};
+    if (!c || len < fixed || !parse(&r, f + fixed, len - fixed) || !matches(ap, r.name)) {
+        return;
+    }
+    uint16_t caps = le16(f + HEADER);
+    unsigned status = (caps & 3) != ESS || !le16(f + HEADER + 2) ? 10 : 0;
+    if ((caps & PRIVACY) || r.rsn || r.wpa) {
+        status = 40;
+    }
+    uint8_t reply[MGMT_LEN];
+    uint8_t *p = header(ap, reply, reassoc ? REASSOC_RESP : FC_ASSOC_RESP, c->mac);
+    put16(p, ESS);
+    put16(p + 2, status);
+    put16(p + 4, status ? 0 : 0xc000 | c->aid);
+    p = tag(p + 6, 1, rates, sizeof(rates));
+    p = tag(p, 50, extended, sizeof(extended));
+    if (!enqueue(ap, c->aid, false, reply, p - reply) || status) {
+        return;
+    }
+    c->last_rx = now;
+    if (c->online && (f[1] & RETRY) && c->assoc_seq == le16(f + SEQUENCE)) {
+        return;
+    }
+    c->assoc_seq = le16(f + SEQUENCE);
+    notify(ap, c, AP_ASSOCIATED);
+    c->online = true;
+    notify(ap, c, AP_ONLINE);
+}
+
+static void receive_data(softap_t *ap, client_t *c, const uint8_t *f, size_t len, int64_t now)
+{
+    bool qos = f[0] == FC_QOS_DATA || f[0] == QOS_NULL;
+    bool null = f[0] == FC_NULL || f[0] == QOS_NULL;
+    size_t hdr = qos ? QOS_HEADER : HEADER;
+    if (!c || !c->online || len < hdr || (f[1] & (TO_DS | FROM_DS | PROTECTED)) != TO_DS ||
+        (qos && (f[HEADER] & 0x80)) || (null && len != hdr) ||
+        (!same(f + ADDR3, ap->mac) && !(f[ADDR3] & 1))) {
+        return;
+    }
+    c->asleep = f[1] & POWER_MGMT;
+    c->polled = false;
+    c->last_rx = now;
+    if (null) {
+        return;
+    }
+    const uint8_t *body = f + hdr;
+    size_t n = len - hdr;
+    if (n < 8 || n > 1508 || memcmp(body, snap, sizeof(snap)) ||
+        (body[6] == 0x88 && body[7] == 0x8e) || !ap->deliver) {
+        return;
+    }
+    unsigned stream = qos ? f[HEADER] & 15 : 16;
+    uint16_t seq = le16(f + SEQUENCE);
+    if ((f[1] & RETRY) && seq == c->rx_seq[stream]) {
+        return;
+    }
+    c->rx_seq[stream] = seq;
+    uint8_t *eth = malloc(n + 6);
+    if (eth) {
+        memcpy(eth, f + ADDR3, 6);
+        memcpy(eth + 6, c->mac, 6);
+        memcpy(eth + 12, body + 6, n - 6);
+        ap->deliver((sta_ethernet_t){eth, n + 6});
+    }
+}
+
+void softap_receive(softap_t *ap, const uint8_t *f, size_t len, size_t stripped, int64_t now)
+{
+    if (!f || len < 16 + STA_FCS || stripped || (f[1] & (MORE_FRAG | PROTECTED | ORDER)) ||
+        !unicast(f + TA) || same(f + TA, ap->mac)) {
+        return;
+    }
+    len -= STA_FCS;
+    client_t *c = find(ap, f + TA);
+    if (f[0] == PS_POLL) {
+        if (len == 16 && c && c->online && c->asleep && same(f + RA, ap->mac) &&
+            le16(f + 2) == (0xc000 | c->aid)) {
+            c->polled = true;
+            c->last_rx = now;
+        }
+        return;
+    }
+    if (len < HEADER || (f[SEQUENCE] & 15)) {
+        return;
+    }
+    if (f[0] == FC_PROBE_REQ && !(f[1] & (TO_DS | FROM_DS))) {
+        probe(ap, f, len, now);
+    } else if (same(f + RA, ap->mac)) {
+        if (f[0] == FC_DATA || f[0] == FC_QOS_DATA || f[0] == FC_NULL || f[0] == QOS_NULL) {
+            receive_data(ap, c, f, len, now);
+        } else if (same(f + ADDR3, ap->mac) && !(f[1] & (TO_DS | FROM_DS))) {
+            if (f[0] == FC_AUTH) {
+                authenticate(ap, f, len, now);
+            } else if (f[0] == FC_ASSOC_REQ || f[0] == REASSOC_REQ) {
+                associate(ap, c, f, len, now);
+            } else if (c && (f[0] == FC_DISASSOC || f[0] == FC_DEAUTH) && len >= HEADER + 2) {
+                forget(ap, c);
+            }
+        }
+    }
+}
+
+bool softap_ethernet(softap_t *ap, const uint8_t *eth, size_t len)
+{
+    if (!eth || len < 14 || len > STA_MAX_ETHERNET || !same(eth + 6, ap->mac) ||
+        (eth[12] == 0x88 && eth[13] == 0x8e)) {
+        return false;
+    }
+    unsigned aid = 0;
+    if (eth[0] & 1) {
+        bool online = false;
+        for (unsigned i = 0; i < ap->limit; ++i) {
+            online |= ap->clients[i].online;
+        }
+        if (!online) {
+            return false;
+        }
+    } else {
+        client_t *c = find(ap, eth);
+        if (!c || !c->online) {
+            return false;
+        }
+        aid = c->aid;
+    }
+    uint8_t frame[STA_MAX_TX];
+    uint8_t *p = header(ap, frame, FC_DATA, eth);
+    frame[1] = FROM_DS;
+    memcpy(p, snap, sizeof(snap));
+    memcpy(p + sizeof(snap), eth + 12, len - 12);
+    return enqueue(ap, aid, true, frame, HEADER + 6 + len - 12);
+}
+
+size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap_tx_t *meta)
+{
+    *meta = (softap_tx_t){.epoch = ap->epoch};
+    if (now >= ap->next_beacon) {
+        // Stay on the original schedule without sending a burst after a stall.
+        ap->next_beacon = now + SOFTAP_BEACON_US - now % SOFTAP_BEACON_US;
+        size_t n = advertise(ap, out, NULL, now);
+        return dot11_end(out, out + n);
+    }
+    bool sleepers = false;
+    for (unsigned i = 0; i < ap->limit; ++i) {
+        client_t *c = &ap->clients[i];
+        sleepers |= c->asleep;
+        if (c->polled && !ap->pending[c->aid]) {
+            c->polled = false;
+            uint8_t *end = header(ap, out, FC_NULL, c->mac);
+            out[1] = FROM_DS;
+            return dot11_end(out, end);
+        }
+    }
+    for (packet_t **at = &ap->queue; *at; at = &(*at)->next) {
+        packet_t *p = *at;
+        client_t *c = p->aid ? &ap->clients[p->aid - 1] : NULL;
+        if (p->data && (c ? c->asleep && !c->polled : sleepers && !ap->group_ready)) {
+            continue;
+        }
+        size_t len = p->len;
+        memcpy(out, p->bytes, len);
+        if (p->data) {
+            if (c) {
+                c->polled = false;
+            }
+            if (ap->pending[p->aid] > 1) {
+                out[1] |= MORE_DATA;
+            }
+        }
+        discard(ap, at);
+        return dot11_end(out, out + len);
+    }
+    return 0;
+}

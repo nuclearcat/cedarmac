@@ -35,6 +35,10 @@ mapfile -t sources < "$base/sources.txt"
     "$tmp/cedarmac_wpa.a" -Wl,--gc-sections -o "$tmp/join_test"
 "$tmp/join_test"
 
+"$cc" "${flags[@]}" -Wall -Wextra tests/softap_test.c main/softap.c main/rx_dma.c \
+    "${station[@]}" "$tmp/cedarmac_wpa.a" -Wl,--gc-sections -o "$tmp/softap_test"
+"$tmp/softap_test"
+
 "$cc" "${flags[@]}" "${upstream[@]}" -DHOSTAPD -DCONFIG_NO_RADIUS -DCONFIG_TESTING_OPTIONS \
     -I"$base" tests/personal_test.c "${station[@]}" \
     "$src"/ap/{wpa_auth,wpa_auth_ie,pmksa_cache_auth}.c "$src/crypto/aes-wrap.c" \

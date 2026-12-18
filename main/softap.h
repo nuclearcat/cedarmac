@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include "station.h"
+
+enum {
+    SOFTAP_MAX_CLIENTS = 4,
+    SOFTAP_BEACON_TU = 100,
+    SOFTAP_BEACON_US = SOFTAP_BEACON_TU * 1024,
+};
+
+typedef struct softap softap_t;
+typedef enum { AP_AUTHENTICATED, AP_ASSOCIATED, AP_ONLINE, AP_LEFT } softap_event_t;
+typedef struct {
+    uint8_t mac[6];
+    const char *ssid;
+    unsigned channel, max_clients;
+    bool hidden;
+    sta_deliver_t deliver;
+    void (*event)(softap_event_t event, unsigned aid);
+} softap_config_t;
+
+typedef struct {
+    uint32_t epoch;
+    uint8_t rate, key_slot;
+} softap_tx_t;
+
+// One task owns the AP. Times are monotonic microseconds. MPDU lengths
+// include space for the hardware FCS. Ethernet input is copied on success.
+softap_t *softap_create(const softap_config_t *config);
+void softap_destroy(softap_t *ap);
+void softap_tick(softap_t *ap, int64_t now);
+void softap_receive(softap_t *ap, const uint8_t *frame, size_t len, size_t stripped, int64_t now);
+bool softap_ethernet(softap_t *ap, const uint8_t *ethernet, size_t len);
+size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap_tx_t *meta);
+uint32_t softap_epoch(const softap_t *ap);

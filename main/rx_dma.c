@@ -126,6 +126,12 @@ bool rx_unpack(const uint8_t *bytes, size_t len, rx_member_t deliver)
         // The final status word precedes the frame. FCS and any verified
         // MIC or ICV are absent from the word-aligned DMA payload.
         unsigned wire = wire_length(records);
+        // A legacy sleeping client retrieves a buffered frame with a
+        // 16-byte PS-Poll. Its control header has no sequence field.
+        if (!records[3] && wire == 20 && extent == 20 && records[4] == 0xa4) {
+            deliver(phy, records + 4, wire, 0);
+            return true;
+        }
         if (records[3] || extent < 24 || wire < 24 || extent > aligned(wire)) {
             return false;
         }
