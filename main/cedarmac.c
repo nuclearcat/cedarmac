@@ -903,7 +903,7 @@ static void radio_task(void *arg)
     for (;;) {
         uint32_t cause = 0;
         TickType_t wait = pdMS_TO_TICKS(sta.ba.window.queued ? 10 : 50);
-        if (sta.phase == STA_SCANNING && sta.probe_sent) {
+        if (sta.phase == STA_SCANNING && (!sta.channel || sta.probe_sent)) {
             int64_t left = sta.deadline_ms - now_ms();
             if (left < 50) {
                 wait = left > 0 ? pdMS_TO_TICKS(left - 1) + 1 : 0;
@@ -928,7 +928,14 @@ static void radio_task(void *arg)
         }
         finish_tx();
         drain_rx();
-        handle_event(sta_tick(&sta, now_ms()));
+        int64_t now = now_ms();
+        // A beacon can win the race with probe TX completion. Let that
+        // interrupt free the slot before counting an authentication attempt.
+        if (sta.phase == STA_AUTHENTICATING && !sta.attempts && tx.busy[TXQ_CTRL] &&
+            now - sta.deadline_ms < TX_WAIT_MS) {
+            continue;
+        }
+        handle_event(sta_tick(&sta, now));
         if (link_up) {
             maintain_phy();
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP

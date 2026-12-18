@@ -254,6 +254,36 @@ static void hidden(void)
     puts("PASS  Hidden SSID join, BSSID-bound blank beacons, TIM delivery and reconnect");
 }
 
+static void scan_retry(void)
+{
+    station_t s;
+    uint8_t p[64] = {0};
+    assert(sta_init(&s, local, "lab", 6));
+    s.scan_mode = STA_SCAN_ACTIVE;
+    s.scan_fallback = true;
+    s.submit = capture_probe;
+    assert(sta_tick(&s, 0) == STA_TUNE && sta_probe(&s, 0));
+    probe_len = 0;
+    probe_response(p);
+    assert(sta_receive(&s, p, 47 + STA_FCS, 5) == STA_FOUND);
+    for (unsigned i = 0; i < 4; ++i) {
+        assert(sta_tick(&s, s.deadline_ms) == STA_SEND_REQUEST);
+    }
+    int64_t now = s.deadline_ms;
+    assert(sta_tick(&s, now) == STA_NO_RESPONSE);
+    assert(!s.channel && !s.probe_sent && !s.joined_by_probe && !sta_probe(&s, now));
+    assert(sta_receive(&s, p, 47 + STA_FCS, now) == STA_IDLE);
+    beacon(p);
+    assert(sta_receive(&s, p, 44 + STA_FCS, now) == STA_IDLE);
+    assert(sta_tick(&s, now) == STA_TUNE && s.channel == 6);
+    assert(sta_probe(&s, now));
+    probe_len = 0;
+    probe_response(p);
+    assert(sta_receive(&s, p, 47 + STA_FCS, now + 1) == STA_FOUND && s.joined_by_probe);
+    assert(!s.attempts && sta_tick(&s, now + 1) == STA_SEND_REQUEST && s.attempts == 1);
+    puts("PASS  Authentication timeout discards stale offers and probes the last channel again");
+}
+
 static void offers(void)
 {
     station_t s;
@@ -374,6 +404,7 @@ int main(void)
     scan();
     probe_offers();
     hidden();
+    scan_retry();
     offers();
     responses();
 }

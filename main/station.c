@@ -170,6 +170,9 @@ static sta_event_t leave(station_t *s, sta_event_t cause, uint16_t reason, int64
     if (s->scan_fallback && s->channel) {
         s->next_channel = s->channel;
     }
+    // RX can still contain frames from the old link. Only STA_TUNE
+    // opens a new scan dwell, even if it reuses the same primary.
+    s->channel = 0;
     ++s->tx_epoch;
     stop_ba(s);
     s->tx_ba = (sta_tx_ba_t){.token = s->tx_ba.token};
