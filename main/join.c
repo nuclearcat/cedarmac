@@ -7,12 +7,12 @@
 enum {
     SSID = 0, RATES = 1, DS = 3, TIM = 5, RSN = 48, MORE_RATES = 50,
     HT_OPERATION = 61, VENDOR = 221, RSNXE = 244,
-    BEACON_FIELDS = 12, REPLY_FIELDS = 6, ESS = 1, PRIVACY = 0x10,
+    OFFER_FIELDS = 12, REPLY_FIELDS = 6, ESS = 1, PRIVACY = 0x10,
 };
 
 typedef struct {
     const uint8_t *name, *channel, *operation, *tim;
-    bool ambiguous_tim;
+    bool ambiguous_tim, have_rates, have_extended;
     uint16_t rates, basic;
     personal_ies_t security;
 } elements_t;
@@ -50,7 +50,17 @@ static bool collect(elements_t *ap, const uint8_t *tags, size_t len, uint8_t cha
             }
             break;
         case RATES:
+            if (ap->have_rates || !ie[1] || ie[1] > 8) {
+                return false;
+            }
+            ap->have_rates = true;
+            collect_rates(ap, ie);
+            break;
         case MORE_RATES:
+            if (ap->have_extended || !ie[1]) {
+                return false;
+            }
+            ap->have_extended = true;
             collect_rates(ap, ie);
             break;
         case DS:
@@ -59,7 +69,7 @@ static bool collect(elements_t *ap, const uint8_t *tags, size_t len, uint8_t cha
             }
             break;
         case HT_OPERATION:
-            // Some APs omit DS. Ignore a beacon heard on an adjacent channel.
+            // Some APs omit DS. Ignore offers heard on an adjacent channel.
             if (!remember(&ap->operation, ie) || ie[1] != 22 || ie[2] != channel) {
                 return false;
             }
@@ -127,12 +137,27 @@ static ht_link_t capabilities(const station_t *s, const uint8_t *tags, size_t le
     return ht;
 }
 
+static bool matches_name(const station_t *s, const uint8_t *name)
+{
+    if (name[1] == s->ssid_len && !memcmp(name + 2, s->ssid, s->ssid_len)) {
+        return true;
+    }
+    // A directed response must carry the real name. The caller verifies
+    // the selected BSSID before accepting blank or zero-filled names.
+    return s->scan_mode == STA_SCAN_DIRECTED && s->joined_by_probe &&
+           name[1] <= STA_MAX_SSID && !memcmp(name + 2, (const uint8_t[STA_MAX_SSID]){0}, name[1]);
+}
+
 bool join_offer(const station_t *s, const uint8_t *f, size_t len, join_offer_t *out)
 {
-    size_t fixed = HEADER + BEACON_FIELDS;
-    if (!s->channel || len < fixed || f[0] != FC_BEACON || !is_broadcast(f + RA) ||
+    size_t fixed = HEADER + OFFER_FIELDS;
+    if (!s->channel || len < fixed ||
         (f[TA] & 1) || !same(f + TA, f + ADDR3) || same(f + TA, s->mac) ||
         same(f + TA, (const uint8_t[6]){0})) {
+        return false;
+    }
+    bool probe = f[0] == FC_PROBE_RESP;
+    if (probe ? !same(f + RA, s->mac) : f[0] != FC_BEACON || !is_broadcast(f + RA)) {
         return false;
     }
     const uint8_t *body = f + HEADER;
@@ -142,10 +167,14 @@ bool join_offer(const station_t *s, const uint8_t *f, size_t len, join_offer_t *
     }
     elements_t ap = {0};
     if (!collect(&ap, f + fixed, len - fixed, s->channel) || !ap.name ||
-        ap.name[1] != s->ssid_len || memcmp(ap.name + 2, s->ssid, s->ssid_len)) {
+        !matches_name(s, ap.name)) {
         return false;
     }
     uint16_t interval = le16(body + 8);
+    // A delayed response from the last channel must not start a join.
+    if (probe && (!interval || !ap.have_rates || !ap.rates || (!ap.channel && !ap.operation))) {
+        return false;
+    }
     *out = (join_offer_t){
         .peer = f + TA, .security = ap.security, .rates = ap.rates, .basic = ap.basic,
         .interval = interval, .privacy = caps & PRIVACY,
@@ -185,8 +214,7 @@ bool join_reply(const station_t *s, const uint8_t *f, size_t len, join_reply_t *
     }
     elements_t tags = {0};
     if (!collect(&tags, f + fixed, len - fixed, s->channel) ||
-        (tags.name && (tags.name[1] != s->ssid_len ||
-                       memcmp(tags.name + 2, s->ssid, s->ssid_len)))) {
+        (tags.name && !matches_name(s, tags.name))) {
         return false;
     }
     uint16_t id = le16(body + 4) & 0x3fff;
@@ -215,6 +243,49 @@ static uint8_t *append(uint8_t *out, uint8_t id, const uint8_t *data, uint8_t le
     return out + 2 + len;
 }
 
+static const uint8_t supported[] = {0x82, 0x84, 0x8b, 0x96, 12, 18, 24, 36};
+static const uint8_t extended[] = {48, 72, 96, 108};
+
+static uint8_t *station_ies(const station_t *s, uint8_t *out, bool probe)
+{
+    uint8_t len = probe && s->scan_mode == STA_SCAN_ACTIVE ? 0 : s->ssid_len;
+    out = append(out, SSID, s->ssid, len);
+    out = append(out, RATES, supported, sizeof(supported));
+    if (probe) {
+        out = append(out, DS, &s->channel, 1);
+    }
+    return append(out, MORE_RATES, extended, sizeof(extended));
+}
+
+bool sta_probe(station_t *s, int64_t now)
+{
+    if (s->phase != STA_SCANNING || !s->submit || s->probe_sent ||
+        (s->scan_mode != STA_SCAN_ACTIVE && s->scan_mode != STA_SCAN_DIRECTED) ||
+        !s->channel || s->channel > STA_SCAN_CHANNELS || !s->ssid_len ||
+        s->ssid_len > STA_MAX_SSID || now < s->retry_after_ms || now >= s->deadline_ms) {
+        return false;
+    }
+    static const uint8_t all[] = {255, 255, 255, 255, 255, 255};
+    uint8_t request[HEADER + 2 + STA_MAX_SSID + 2 + sizeof(supported) + 3 +
+                    2 + sizeof(extended) + HT_REQUEST_LEN + STA_FCS];
+    uint8_t *body = dot11_start(s, request, FC_PROBE_REQ, 0, all);
+    memcpy(request + RA, all, sizeof(all));
+    uint8_t *end = station_ies(s, body, true);
+    if (s->ht_enabled) {
+        // Discover on the primary. Negotiate channel width during association.
+        end += ht_request(end, &(ht_link_t){.short20 = s->allow_sgi});
+    }
+    if (!s->submit(request, dot11_end(request, end))) {
+        return false;
+    }
+    s->probe_sent = true;
+    // On a fixed channel keep the longer interval between requests.
+    if (s->next_channel != s->channel) {
+        s->deadline_ms = now + STA_ACTIVE_DWELL_MS;
+    }
+    return true;
+}
+
 size_t sta_request(const station_t *s, uint8_t out[STA_MAX_TX])
 {
     if (s->phase == STA_AUTHENTICATING) {
@@ -228,14 +299,10 @@ size_t sta_request(const station_t *s, uint8_t out[STA_MAX_TX])
         !s->ssid_len || s->ssid_len > STA_MAX_SSID) {
         return 0;
     }
-    static const uint8_t supported[] = {0x82, 0x84, 0x8b, 0x96, 12, 18, 24, 36};
-    static const uint8_t extended[] = {48, 72, 96, 108};
     uint8_t *body = dot11_start(s, out, FC_ASSOC_REQ, 0, s->bssid);
     put16(body, ESS | (s->security ? PRIVACY : 0));
     put16(body + 2, s->listen_interval);
-    uint8_t *end = append(body + 4, SSID, s->ssid, s->ssid_len);
-    end = append(end, RATES, supported, sizeof(supported));
-    end = append(end, MORE_RATES, extended, sizeof(extended));
+    uint8_t *end = station_ies(s, body + 4, false);
     if (s->security) {
         size_t room = STA_MAX_TX - (end - out) - HT_REQUEST_LEN - STA_FCS;
         size_t used = personal_assoc_ie(s->security, end, room);

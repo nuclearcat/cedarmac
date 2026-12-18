@@ -3,7 +3,7 @@
 
 #include "station.h"
 
-// Pointers borrow data from the received beacon until the caller returns.
+// Pointers borrow data from the beacon or probe response until the caller returns.
 typedef struct {
     const uint8_t *peer;
     personal_ies_t security;

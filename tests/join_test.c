@@ -35,6 +35,225 @@ static void ignored(station_t *s, const uint8_t *p, size_t len)
     assert(!memcmp(before, s, sizeof(before)));
 }
 
+static uint8_t probe[128];
+static size_t probe_len;
+
+static bool capture_probe(const uint8_t *bytes, size_t len)
+{
+    assert(!probe_len && len <= sizeof(probe));
+    memcpy(probe, bytes, len);
+    probe_len = len;
+    return true;
+}
+
+static bool busy(const uint8_t *bytes, size_t len)
+{
+    assert(len && bytes[0] == 0x40);
+    return false;
+}
+
+static void scan(void)
+{
+    station_t s;
+    assert(sta_init(&s, local, "lab", 0));
+    s.submit = capture_probe;
+    assert(sta_tick(&s, 0) == STA_TUNE && !sta_probe(&s, 0));
+    assert(s.deadline_ms == 350 && !s.probe_sent && !probe_len);
+
+    // Every preferred channel, including 12/13, is visited once per pass.
+    for (unsigned first = 0; first <= STA_MAX_CHANNEL; ++first) {
+        assert(sta_init(&s, local, "lab", first));
+        s.scan_fallback = first != 0;
+        s.scan_mode = STA_SCAN_ACTIVE;
+        s.submit = capture_probe;
+        assert(!sta_probe(&s, 0));
+        for (unsigned pass = 0; pass < 2; ++pass) {
+            unsigned seen = 0;
+            for (unsigned i = 0; i < 11u + (first > 11); ++i) {
+                int64_t now = s.deadline_ms;
+                assert(sta_tick(&s, now) == STA_TUNE && !s.probe_sent);
+                assert(i || s.channel == (first ? first : 1));
+                assert(!(seen & (1u << s.channel)));
+                seen |= 1u << s.channel;
+                if (s.channel > 11) {
+                    assert(s.channel == first && !sta_probe(&s, now));
+                    assert(s.deadline_ms == now + 350 && !probe_len);
+                    continue;
+                }
+                assert(sta_probe(&s, now) && s.probe_sent && !sta_probe(&s, now + 1));
+                assert(s.deadline_ms == now + 120 && sta_tick(&s, now + 119) == STA_IDLE);
+                const uint8_t tags[] = {0, 0, 1, 8, 0x82, 0x84, 0x8b, 0x96, 12, 18, 24, 36,
+                                        3, 1, s.channel, 50, 4, 48, 72, 96, 108};
+                assert(probe_len == 24 + sizeof(tags) + STA_FCS);
+                assert(!memcmp(probe, "\x40\0\0\0", 4) && !memcmp(probe + 4, all, 6));
+                assert(!memcmp(probe + 10, local, 6) && !memcmp(probe + 16, all, 6));
+                assert(!probe[22] && !probe[23] && !memcmp(probe + 24, tags, sizeof(tags)));
+                assert(!memcmp(probe + probe_len - STA_FCS, (uint8_t[STA_FCS]){0}, STA_FCS));
+                probe_len = 0;
+            }
+        }
+    }
+    puts("PASS  Wildcard probes, one per active dwell, channel order and passive channels 12/13");
+
+    const char name[] = "0123456789abcdef0123456789abcdef";
+    assert(sta_init(&s, local, name, 6));
+    s.scan_mode = STA_SCAN_DIRECTED;
+    s.ht_enabled = s.allow_sgi = true;
+    assert(sta_tick(&s, 0) == STA_TUNE && !sta_probe(&s, 0));
+    s.submit = capture_probe;
+    assert(sta_probe(&s, 0) && s.deadline_ms == 350);
+    assert(!probe[24] && probe[25] == 32 && !memcmp(probe + 26, name, 32));
+    assert(probe_len == 45 + 32 + HT_REQUEST_LEN + STA_FCS);
+    assert(probe[77] == 45 && probe[78] == 26 && probe[79] == 0x2c);
+    assert(probe[105] == 221 && probe[106] == 7);
+    probe_len = 0;
+    assert(sta_tick(&s, 350) == STA_TUNE && !s.probe_sent && !sta_probe(&s, 700));
+    assert(sta_init(&s, local, "lab", 0));
+    s.scan_mode = STA_SCAN_ACTIVE;
+    s.submit = busy;
+    assert(sta_tick(&s, 0) == STA_TUNE && !sta_probe(&s, 0));
+    assert(!s.probe_sent && s.deadline_ms == 350);
+    s.submit = capture_probe;
+    s.retry_after_ms = 500;
+    assert(sta_tick(&s, 350) == STA_TUNE && !sta_probe(&s, 350));
+    assert(s.deadline_ms == 700 && !probe_len);
+    puts("PASS  Maximum SSID directed probes, HT capabilities, fixed channel, busy queue and backoff");
+}
+
+static void probe_response(uint8_t *p)
+{
+    beacon(p);
+    p[0] = 0x50;
+    memcpy(p + 4, local, 6);
+    memcpy(p + 44, "\1\1\x82", 3);
+}
+
+static void probe_offers(void)
+{
+    uint8_t storage[128] = {0}, *p = storage + 1;
+    station_t s;
+    assert(sta_init(&s, local, "lab", 6));
+    s.submit = capture_probe;
+    s.scan_fallback = true;
+    probe_response(p);
+    assert(sta_tick(&s, 0) == STA_TUNE);
+    ignored(&s, p, 47);
+    s.scan_mode = STA_SCAN_ACTIVE;
+    ignored(&s, p, 47); // No request on this channel.
+    assert(sta_probe(&s, 0));
+    probe_len = 0;
+    for (size_t len = 0; len < 47; ++len) {
+        ignored(&s, p, len);
+    }
+    const unsigned offsets[] = {1, 4, 10, 16, 22, 32, 34, 38, 43};
+    for (size_t i = 0; i < sizeof(offsets) / sizeof(*offsets); ++i) {
+        unsigned at = offsets[i];
+        uint8_t orig = p[at];
+        p[at] = at == 32 ? 0 : orig ^ 1;
+        ignored(&s, p, 47);
+        p[at] = orig;
+    }
+    memcpy(p + 4, all, 6);
+    ignored(&s, p, 47);
+    probe_response(p);
+    p[45] = 9;
+    ignored(&s, p, 55);
+    p[45] = 1;
+    memcpy(p + 47, p + 44, 3);
+    ignored(&s, p, 50); // duplicate supported rates
+    p[44] = 50;
+    ignored(&s, p, 47); // extended rates alone
+    p[44] = 1;
+    memcpy(p + 47, elements, sizeof(elements));
+    ignored(&s, p, 47 + sizeof(elements)); // duplicate SSID
+    p[41] = 200; // No primary channel in the response.
+    ignored(&s, p, 47);
+    p[47] = 61;
+    p[48] = 22;
+    p[49] = 7;
+    ignored(&s, p, 71);
+    p[49] = 6;
+    station_t ht = s;
+    assert(sta_receive(&ht, p, 71 + STA_FCS, 20) == STA_FOUND && ht.joined_by_probe);
+    probe_response(p);
+    p[34] |= 0x10;
+    assert(sta_receive(&s, p, 47 + STA_FCS, 20) == STA_PROTECTED && s.probe_sent);
+    p[34] = 1;
+    assert(sta_receive(&s, p, 47 + STA_FCS, 120) == STA_IDLE);
+    station_t next = s;
+    assert(sta_tick(&next, 120) == STA_TUNE && next.channel == 7 && !next.probe_sent);
+    assert(sta_probe(&next, 120));
+    probe_len = 0;
+    assert(sta_receive(&next, p, 47 + STA_FCS, 121) == STA_IDLE); // Previous channel.
+    beacon(p);
+    assert(sta_receive(&s, p, 44 + STA_FCS, 119) == STA_FOUND && !s.joined_by_probe);
+    assert(!sta_probe(&s, 119));
+    puts("PASS  Probe response identity, timing, channel, security and beacon fallback");
+}
+
+static unsigned reports;
+
+static void tim_report(sta_tim_t tim)
+{
+    assert(tim.interval_tu == 100 && tim.period == 2 && tim.unicast);
+    ++reports;
+}
+
+static void hidden(void)
+{
+    station_t s;
+    uint8_t p[128] = {0}, req[STA_MAX_TX];
+    assert(sta_init(&s, local, "lab", 6));
+    s.scan_mode = STA_SCAN_DIRECTED;
+    s.submit = capture_probe;
+    s.on_beacon = tim_report;
+    assert(sta_tick(&s, 0) == STA_TUNE && sta_probe(&s, 0));
+    probe_len = 0;
+    beacon(p);
+    memset(p + 38, 0, 3);
+    ignored(&s, p, 44);
+    probe_response(p);
+    memset(p + 38, 0, 3);
+    ignored(&s, p, 47);
+    probe_response(p);
+    assert(sta_receive(&s, p, 47 + STA_FCS, 13) == STA_FOUND && s.joined_by_probe);
+    assert(!s.probe_sent && sta_tick(&s, 13) == STA_SEND_REQUEST);
+    header(p, 0xb0, local);
+    p[26] = 2;
+    assert(sta_receive(&s, p, 30 + STA_FCS, 14) == STA_IDLE);
+    assert(sta_tick(&s, 14) == STA_SEND_REQUEST);
+    assert(sta_request(&s, req) == 53 && !memcmp(req + 28, elements, 5));
+    header(p, 0x10, local);
+    p[28] = 1;
+    assert(sta_receive(&s, p, 30 + STA_FCS, 15) == STA_CONNECTED && s.aid == 1);
+    probe_response(p);
+    ignored(&s, p, 47); // A response cannot refresh a link or schedule sleep.
+    beacon(p);
+    p[38] = 'x';
+    ignored(&s, p, 44);
+    memset(p + 38, 0, 3);
+    memcpy(p + 44, "\5\4\0\2\0\2", 6);
+    p[11] ^= 1;
+    p[17] ^= 1;
+    ignored(&s, p, 50);
+    p[11] ^= 1;
+    p[17] ^= 1;
+    station_t wildcard = s;
+    wildcard.scan_mode = STA_SCAN_ACTIVE;
+    ignored(&wildcard, p, 50);
+    assert(!reports && !sta_probe(&s, 20));
+    assert(sta_receive(&s, p, 50 + STA_FCS, 5000) == STA_IDLE && reports == 1);
+    p[37] = 0;
+    memmove(p + 38, p + 41, 9);
+    assert(sta_receive(&s, p, 47 + STA_FCS, 12000) == STA_IDLE && reports == 2);
+    assert(s.deadline_ms == 12000 + STA_LINK_TIMEOUT_MS);
+    assert(sta_tick(&s, s.deadline_ms) == STA_DISCONNECTED && !s.joined_by_probe);
+    assert(sta_tick(&s, s.deadline_ms) == STA_TUNE && sta_probe(&s, 22000));
+    probe_len = 0;
+    assert(sta_receive(&s, p, 47 + STA_FCS, 22001) == STA_IDLE);
+    puts("PASS  Hidden SSID join, BSSID-bound blank beacons, TIM delivery and reconnect");
+}
+
 static void offers(void)
 {
     station_t s;
@@ -152,6 +371,9 @@ static void responses(void)
 
 int main(void)
 {
+    scan();
+    probe_offers();
+    hidden();
     offers();
     responses();
 }

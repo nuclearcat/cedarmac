@@ -12,6 +12,8 @@ enum {
     STA_MAX_SSID = 32,
     STA_SCAN_CHANNELS = 11,
     STA_MAX_CHANNEL = 13,
+    STA_PASSIVE_DWELL_MS = 350,
+    STA_ACTIVE_DWELL_MS = 120,
     STA_DEFAULT_LISTEN_INTERVAL = 10,
     STA_LINK_TIMEOUT_MS = 10000,
     STA_MAX_AID = 2007,
@@ -27,6 +29,12 @@ typedef enum {
     STA_SECURING,
     STA_ASSOCIATED,
 } sta_phase_t;
+
+typedef enum {
+    STA_SCAN_PASSIVE,
+    STA_SCAN_ACTIVE,   // Wildcard SSID
+    STA_SCAN_DIRECTED, // Send the configured SSID
+} sta_scan_mode_t;
 
 typedef enum {
     STA_IDLE,
@@ -88,6 +96,8 @@ typedef struct {
     uint8_t attempts;
     uint16_t reason;
     uint16_t supported_rates; // One bit per ESP32 legacy PHY code
+    sta_scan_mode_t scan_mode;
+    bool probe_sent, joined_by_probe;
     bool scan_fallback, ht_enabled, allow_ht40, allow_sgi;
     ht_link_t ht; // AP offer while joining, confirmed settings after association
     int64_t legacy_until_ms, ht20_until_ms;
@@ -111,6 +121,9 @@ bool sta_init(station_t *sta, const uint8_t mac[6], const char *ssid, unsigned c
 bool sta_secure(station_t *sta, personal_mode_t mode, const uint8_t pmk[32], sta_submit_t submit);
 void sta_deinit(station_t *sta);
 sta_event_t sta_tick(station_t *sta, int64_t now_ms);
+// Call once after STA_TUNE, with RX ready on the new channel. If the
+// control queue is busy, keep listening for beacons for the full dwell.
+bool sta_probe(station_t *sta, int64_t now_ms);
 // Start when TID 0 is idle. Hold new data until the response or timeout.
 bool sta_start_tx_ba(station_t *sta, uint16_t next_seq, int64_t now_ms);
 void sta_stop_tx_ba(station_t *sta);

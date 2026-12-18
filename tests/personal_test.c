@@ -99,6 +99,11 @@ static int each_sta(void *arg, int (*visit)(struct wpa_state_machine *, void *),
 static bool send_to_ap(const uint8_t *data, size_t len)
 {
     assert(!from_client_len && len <= sizeof(from_client));
+    if (data[0] == 0x40) {
+        assert(len > 26 && !memcmp(data + 4, group, 6) && !memcmp(data + 10, client, 6));
+        assert(!data[24] && (!data[25] || (data[25] == 3 && !memcmp(data + 26, "lab", 3))));
+        return true;
+    }
     memcpy(from_client, data, len);
     from_client_len = len;
     ++sent;
@@ -133,36 +138,49 @@ static sta_event_t receive(station_t *sta, uint8_t *frame, size_t length)
 }
 
 static void join(station_t *sta, struct wpa_authenticator *auth, personal_mode_t mode,
-                 const uint8_t station_key[32])
+                 const uint8_t station_key[32], sta_scan_mode_t scan_mode)
 {
-    assert(sta_init(sta, client, "lab", 13));
+    bool active = scan_mode != STA_SCAN_PASSIVE;
+    uint8_t channel = active ? 6 : 13;
+    uint8_t ht_tags[sizeof(ht_ies)];
+    memcpy(ht_tags, ht_ies, sizeof(ht_tags));
+    ht_tags[30] = channel;
+    assert(sta_init(sta, client, "lab", channel));
+    sta->scan_mode = scan_mode;
     sta->listen_interval = 3;
     sta->ht_enabled = true;
     sta->deliver = capture;
     assert(sta_secure(sta, mode, station_key, send_to_ap));
-    assert(sta_tick(sta, now) == STA_TUNE && sta->channel == 13);
-    uint8_t beacon[512] = {0};
-    header(beacon, 0x80, group);
-    beacon[34] = 1;
-    memcpy(beacon + 36, "\0\x03lab\x03\x01\x0d", 8);
-    assert(receive(sta, beacon, 44) == STA_INCOMPATIBLE);
-    beacon[34] |= 0x10;
+    assert(sta_tick(sta, now) == STA_TUNE && sta->channel == channel);
+    assert(sta_probe(sta, now) == active);
+    uint8_t offer[512] = {0};
+    header(offer, active ? 0x50 : 0x80, active ? client : group);
+    offer[32] = 100;
+    offer[34] = 1;
+    const uint8_t tags[] = {0, 3, 'l', 'a', 'b', 1, 1, 0x82, 3, 1, channel};
+    size_t fixed = 36 + sizeof(tags);
+    memcpy(offer + 36, tags, sizeof(tags));
+    assert(receive(sta, offer, fixed) == STA_INCOMPATIBLE);
+    offer[34] |= 0x10;
     size_t n;
     const uint8_t *ie = wpa_auth_get_wpa_ie(auth, &n);
-    assert(ie && n <= sizeof(beacon) - 44);
-    memcpy(beacon + 44, ie, n);
+    assert(ie && n <= sizeof(offer) - fixed);
+    memcpy(offer + fixed, ie, n);
     station_t other;
-    assert(sta_init(&other, client, "lab", 13));
+    assert(sta_init(&other, client, "lab", channel));
+    other.scan_mode = scan_mode;
     assert(sta_secure(&other, mode == PERSONAL_WPA ? PERSONAL_WPA2 : PERSONAL_WPA,
                       pmk, send_to_ap));
     assert(sta_tick(&other, now) == STA_TUNE);
-    assert(receive(&other, beacon, 44 + n) == STA_INCOMPATIBLE);
+    assert(sta_probe(&other, now) == active);
+    assert(receive(&other, offer, fixed + n) == STA_INCOMPATIBLE);
     assert(other.phase == STA_SCANNING);
     sta_deinit(&other);
-    assert(receive(sta, beacon, 44 + n - 1) == STA_IDLE);
-    assert(44 + n + sizeof(ht_ies) <= sizeof(beacon));
-    memcpy(beacon + 44 + n, ht_ies, sizeof(ht_ies));
-    assert(receive(sta, beacon, 44 + n + sizeof(ht_ies)) == STA_FOUND);
+    assert(receive(sta, offer, fixed + n - 1) == STA_IDLE);
+    assert(fixed + n + sizeof(ht_tags) <= sizeof(offer));
+    memcpy(offer + fixed + n, ht_tags, sizeof(ht_tags));
+    assert(receive(sta, offer, fixed + n + sizeof(ht_tags)) == STA_FOUND);
+    assert(sta->joined_by_probe == active);
     bool ht = mode == PERSONAL_WPA2 && sta->security->pairwise == WPA_CIPHER_CCMP;
     assert(!!sta->ht.mcs == ht);
     uint8_t frame[STA_MAX_TX] = {0};
@@ -182,12 +200,12 @@ static void join(station_t *sta, struct wpa_authenticator *auth, personal_mode_t
     assert(!copy[0]);
     assert(personal_assoc_ie(sta->security, copy, security_len) == security_len);
     assert(!memcmp(copy, frame + 49, security_len));
-    assert(wpa_validate_wpa_ie(auth, peer, 2472, frame + 49, security_len,
+    assert(wpa_validate_wpa_ie(auth, peer, 2407 + 5 * channel, frame + 49, security_len,
                                NULL, 0, NULL, 0, NULL, 0, NULL, false) == WPA_IE_OK);
     memset(frame, 0, sizeof(frame));
     header(frame, 0x10, client);
-    memcpy(frame + 30, ht_ies, sizeof(ht_ies));
-    assert(receive(sta, frame, 30 + sizeof(ht_ies)) == STA_HANDSHAKE);
+    memcpy(frame + 30, ht_tags, sizeof(ht_tags));
+    assert(receive(sta, frame, 30 + sizeof(ht_tags)) == STA_HANDSHAKE);
     assert(!!sta->ht.mcs == ht);
     assert(!personal_ready(sta->security));
     uint8_t eth[64] = {0};
@@ -341,7 +359,7 @@ static void tkip_countermeasures(station_t *sta)
     puts("PASS  TKIP Michael failure reports and reconnect delay");
 }
 
-static void handshake(personal_mode_t mode, int cipher, int group_cipher)
+static void handshake(personal_mode_t mode, int cipher, int group_cipher, sta_scan_mode_t scan_mode)
 {
     station_t sta;
     struct wpa_auth_config conf = {
@@ -361,7 +379,7 @@ static void handshake(personal_mode_t mode, int cipher, int group_cipher)
     assert(auth && wpa_init_keys(auth) == 0);
     peer = wpa_auth_sta_init(auth, client, NULL);
     assert(peer);
-    join(&sta, auth, mode, (const uint8_t[32]){1});
+    join(&sta, auth, mode, (const uint8_t[32]){1}, scan_mode);
     exchange(&sta, auth);
     assert(!authorized && !personal_ready(sta.security) && !personal_has_ptk(sta.security));
     assert(sta_tick(&sta, now + 12001) == STA_KEY_FAILED && sta.phase == STA_SCANNING);
@@ -371,7 +389,7 @@ static void handshake(personal_mode_t mode, int cipher, int group_cipher)
     peer = wpa_auth_sta_init(auth, client, NULL);
     assert(peer);
     sent = 0;
-    join(&sta, auth, mode, pmk);
+    join(&sta, auth, mode, pmk, scan_mode);
     exchange(&sta, auth);
     assert(authorized && personal_ready(sta.security) && sta.phase == STA_ASSOCIATED);
     assert(sent == (mode == PERSONAL_WPA2 ? 2 : 3));
@@ -397,9 +415,11 @@ static void handshake(personal_mode_t mode, int cipher, int group_cipher)
     check_key(&authenticator.ptk, &sta.security->ptk);
     assert(memcmp(old_key, sta.security->ptk.material, sizeof(old_key)));
     protected_data(&sta);
-    printf("PASS  hostapd %s-PSK %s, group %s, handshake and key renewal\n",
+    printf("PASS  hostapd %s-PSK %s, group %s, %s, handshake and key renewal\n",
            mode == PERSONAL_WPA2 ? "WPA2" : "WPA",
-           personal_cipher(sta.security, false), personal_cipher(sta.security, true));
+           personal_cipher(sta.security, false), personal_cipher(sta.security, true),
+           scan_mode == STA_SCAN_DIRECTED ? "directed probe" :
+           scan_mode == STA_SCAN_ACTIVE ? "wildcard probe" : "beacon");
     if (cipher == WPA_CIPHER_TKIP) {
         tkip_countermeasures(&sta);
     } else {
@@ -500,9 +520,12 @@ int main(void)
 {
     protected_vectors();
     qos_ccmp();
-    handshake(PERSONAL_WPA2, WPA_CIPHER_CCMP, WPA_CIPHER_CCMP);
-    handshake(PERSONAL_WPA2, WPA_CIPHER_CCMP, WPA_CIPHER_TKIP);
-    handshake(PERSONAL_WPA2, WPA_CIPHER_TKIP, WPA_CIPHER_TKIP);
-    handshake(PERSONAL_WPA, WPA_CIPHER_CCMP, WPA_CIPHER_CCMP);
-    handshake(PERSONAL_WPA, WPA_CIPHER_TKIP, WPA_CIPHER_TKIP);
+    handshake(PERSONAL_WPA2, WPA_CIPHER_CCMP, WPA_CIPHER_CCMP, STA_SCAN_PASSIVE);
+    handshake(PERSONAL_WPA2, WPA_CIPHER_CCMP, WPA_CIPHER_TKIP, STA_SCAN_PASSIVE);
+    handshake(PERSONAL_WPA2, WPA_CIPHER_TKIP, WPA_CIPHER_TKIP, STA_SCAN_PASSIVE);
+    handshake(PERSONAL_WPA, WPA_CIPHER_CCMP, WPA_CIPHER_CCMP, STA_SCAN_PASSIVE);
+    handshake(PERSONAL_WPA, WPA_CIPHER_TKIP, WPA_CIPHER_TKIP, STA_SCAN_PASSIVE);
+    handshake(PERSONAL_WPA2, WPA_CIPHER_CCMP, WPA_CIPHER_CCMP, STA_SCAN_ACTIVE);
+    handshake(PERSONAL_WPA2, WPA_CIPHER_CCMP, WPA_CIPHER_CCMP, STA_SCAN_DIRECTED);
+    handshake(PERSONAL_WPA, WPA_CIPHER_TKIP, WPA_CIPHER_TKIP, STA_SCAN_ACTIVE);
 }

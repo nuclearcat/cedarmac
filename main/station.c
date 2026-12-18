@@ -7,7 +7,7 @@
 #include <string.h>
 
 enum {
-    CHANNEL_MS = 350, RESPONSE_MS = 500, REQUEST_LIMIT = 4,
+    RESPONSE_MS = 500, REQUEST_LIMIT = 4,
     KEY_MS = 12000, REJECT_MS = 2000, KEY_RETRY_MS = 5000,
     HT_COOLDOWN_MS = 60000,
     ADDBA_WAIT_MS = 200, ADDBA_RETRY_MS = 1000, ADDBA_ATTEMPTS = 3, TX_BA_LIMIT = 8,
@@ -177,6 +177,8 @@ static sta_event_t leave(station_t *s, sta_event_t cause, uint16_t reason, int64
     s->ht = (ht_link_t){0};
     s->aid = 0;
     s->beacon_interval_tu = 0;
+    s->probe_sent = false;
+    s->joined_by_probe = false;
     s->supported_rates = 0;
     s->rate = 0;
     memset(s->bssid, 0, sizeof(s->bssid));
@@ -225,9 +227,10 @@ sta_event_t sta_tick(station_t *s, int64_t now)
     }
     switch (s->phase) {
     case STA_SCANNING:
+        s->probe_sent = false;
         s->channel = s->next_channel;
         s->next_channel = following_channel(s);
-        s->deadline_ms = now + CHANNEL_MS;
+        s->deadline_ms = now + STA_PASSIVE_DWELL_MS;
         return STA_TUNE;
     case STA_AUTHENTICATING:
     case STA_ASSOCIATING:
@@ -303,18 +306,30 @@ static sta_event_t refresh_link(station_t *s, const join_offer_t *ap, int64_t no
     return STA_IDLE;
 }
 
-static sta_event_t handle_beacon(station_t *s, const uint8_t *f, size_t len, int64_t now)
+static sta_event_t handle_offer(station_t *s, const uint8_t *f, size_t len, int64_t now)
 {
     bool scanning = s->phase == STA_SCANNING;
-    if (scanning ? now < s->retry_after_ms
-                 : s->phase != STA_ASSOCIATED || !same(f + TA, s->bssid)) {
+    bool probe = f[0] == FC_PROBE_RESP;
+    if (scanning) {
+        if (now < s->retry_after_ms || (probe && (!s->probe_sent || now >= s->deadline_ms))) {
+            return STA_IDLE;
+        }
+    } else if (probe || s->phase != STA_ASSOCIATED || !same(f + TA, s->bssid)) {
         return STA_IDLE;
     }
     join_offer_t ap;
     if (!join_offer(s, f, len, &ap)) {
         return STA_IDLE;
     }
-    return scanning ? accept_offer(s, &ap, now) : refresh_link(s, &ap, now);
+    if (!scanning) {
+        return refresh_link(s, &ap, now);
+    }
+    sta_event_t event = accept_offer(s, &ap, now);
+    if (event == STA_FOUND) {
+        s->joined_by_probe = probe;
+        s->probe_sent = false;
+    }
+    return event;
 }
 
 static sta_event_t handle_reply(station_t *s, const uint8_t *f, size_t len, int64_t now)
@@ -489,7 +504,8 @@ static sta_event_t management(station_t *s, const uint8_t *f, size_t len, int64_
     }
     switch (f[0]) {
     case FC_BEACON:
-        return handle_beacon(s, f, len, now);
+    case FC_PROBE_RESP:
+        return handle_offer(s, f, len, now);
     case FC_AUTH:
     case FC_ASSOC_RESP:
         return handle_reply(s, f, len, now);
