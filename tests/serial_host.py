@@ -18,10 +18,10 @@ class Log:
         return next(self.lines).encode()
 
 
-def reached(lines, expect="ht"):
+def reached(lines, expect="ht", **options):
     with patch("serial_test.time.sleep"), redirect_stdout(StringIO()):
         try:
-            monitor(Log(lines), expect, 1, "wpa2")
+            monitor(Log(lines), expect, 1, "wpa2", **options)
         except StopIteration:
             return False
     return True
@@ -60,7 +60,7 @@ with patch("serial_test.probe_sleep") as probe:
     assert not reached(boot + join + initial + active + asleep, "sleep")
     probe.assert_not_called()
     assert reached(lease + initial + queued + active + asleep, "sleep")
-    probe.assert_called_once_with("192.0.2.42")
+    probe.assert_called_once_with("192.0.2.42", 1.15)
     assert not reached(lease + initial + queued + active, "sleep")
     assert not reached(lease + initial + active + status(100, 18000, 35000, 10), "sleep")
     assert not reached(lease + initial + status(70, 9000, 25000, 2) +
@@ -73,3 +73,31 @@ with patch("serial_test.probe_sleep") as probe:
         else:
             raise AssertionError("Sleep check accepted a broken association")
 print("PASS  Sleep proof needs DHCP, buffered traffic, continuing PHY cycles and a stable link")
+
+
+def timed(policy, listen, longest, elapsed=(5000, 25000, 35000)):
+    lines = lease + [f"cedarmac: Modem sleep {policy}, beacon interval 100 TU, listen interval {listen}"]
+    for i, ms in enumerate(elapsed):
+        line, = status(2 + i * 3, ms // 2, ms, i)
+        lines.append(line + f", DTIM 2, policy {policy}, listen {listen}, longest {longest} us")
+    return lines
+
+
+with patch("serial_test.probe_sleep") as probe:
+    assert reached(timed("min", 10, 195500), "sleep", sleep_policy="min", listen_interval=10)
+    assert reached(timed("max", 1, 93000), "sleep", sleep_policy="max", listen_interval=1)
+    assert reached(timed("max", 10, 1014000), "sleep", sleep_policy="max", listen_interval=10)
+    probe.assert_called_with("192.0.2.42", 1.15)
+    assert not reached(timed("max", 10, 195500), "sleep", sleep_policy="max")
+    assert not reached(timed("max", 60, 4905000), "sleep", sleep_policy="max")
+    assert reached(timed("max", 60, 4905000, (5000, 65000, 75000)), "sleep", sleep_policy="max")
+    probe.assert_called_with("192.0.2.42", 4.9152 + 0.12)
+    for bad in (timed("min", 10, 195500), timed("max", 1, 93000),
+                timed("max", 10, 2010000), lease + initial + active + asleep):
+        try:
+            reached(bad, "sleep", sleep_policy="max", listen_interval=10)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("Sleep check accepted missing or inconsistent timing")
+print("PASS  Serial sleep checks verify policy, interval, measured nap length and long probe spacing")

@@ -9,7 +9,11 @@ import sys
 import time
 
 
-def probe_sleep(address):
+PROBE_COUNT = 10
+MIN_PROBE_GAP = 1.15
+
+
+def probe_sleep(address, gap=MIN_PROBE_GAP):
     from ht_echo import echo
 
     target = ipaddress.IPv4Address(address)
@@ -17,12 +21,42 @@ def probe_sleep(address):
         raise RuntimeError("Expected a unicast DHCP address")
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_ICMP) as sock:
         sock.connect((str(target), 0))
-        lost = echo(sock, burst_size=1, count=10, interval=1.15)
+        lost = echo(sock, burst_size=1, count=PROBE_COUNT, interval=gap)
         if lost:
             raise RuntimeError(f"Missing {lost} replies during modem sleep")
 
 
-def monitor(port, expect, timeout, security=None):
+def sleep_timing(line, beacon_us, policy, interval):
+    """Space probes beyond a full nap and optionally verify its duration."""
+    report = re.search(r'DTIM (\d+), policy (\w+), listen (\d+), longest (\d+) us', line)
+    strict = policy is not None or interval is not None
+    if not report or not beacon_us:
+        if strict:
+            raise RuntimeError('missing modem sleep timing information')
+        return MIN_PROBE_GAP, True  # Older DTIM-only firmware.
+    dtim, actual, listen, longest = report.groups()
+    dtim, listen, longest = int(dtim), int(listen), int(longest)
+    if policy is not None and policy != actual:
+        raise RuntimeError(f'expected sleep policy {policy}, got {actual}')
+    if interval is not None and interval != listen:
+        raise RuntimeError(f'expected listen interval {interval}, got {listen}')
+    if not dtim or actual not in ('min', 'max'):
+        return MIN_PROBE_GAP, False
+    if actual == 'max':
+        periods = min(listen, 5_000_000 // beacon_us)
+    else:
+        periods = min(listen, dtim, 512_000 // beacon_us)
+    target = periods * beacon_us
+    # Allow an early wake guard and scheduler jitter. Require at least
+    # one nearly complete nap so a DTIM-only scheduler cannot pass as max.
+    tolerance = max(15_000, beacon_us // 2)
+    if strict and longest > target + tolerance:
+        raise RuntimeError(f'longest nap {longest} us exceeds expected interval {target} us')
+    gap = max(MIN_PROBE_GAP, target / 1_000_000 + 0.12)
+    return gap, not strict or (target > 0 and longest >= target - tolerance)
+
+
+def monitor(port, expect, timeout, security=None, sleep_policy=None, listen_interval=None):
     port.reset_input_buffer()
     port.rts = True
     time.sleep(0.12)
@@ -35,6 +69,7 @@ def monitor(port, expect, timeout, security=None):
     associated = leased = False
     ht = tx = rx = False
     before = after = None
+    beacon_us = None
     address = None
     while time.monotonic() < end:
         line = port.readline().decode('utf-8', errors='replace').rstrip()
@@ -61,6 +96,7 @@ def monitor(port, expect, timeout, security=None):
             last = 'receiving beacons, waiting for the configured network'
         if 'cedarmac: Found ' in line:
             installed = None
+            beacon_us = None
             associated = leased = False
             ht = tx = rx = False
             last = 'waiting for association'
@@ -87,6 +123,9 @@ def monitor(port, expect, timeout, security=None):
                 raise RuntimeError('association did not install WPA keys')
             associated = True
             last = 'waiting for a DHCP lease'
+        elif associated and 'cedarmac: Modem sleep ' in line:
+            if match := re.search(r'beacon interval (\d+) TU', line):
+                beacon_us = int(match.group(1)) * 1024
         elif associated and re.search(r'cedarmac: HT(20|40) negotiated,', line):
             ht = True
         elif ht and 'cedarmac: HT TX acknowledged MCS' in line:
@@ -114,14 +153,17 @@ def monitor(port, expect, timeout, security=None):
             cycles, off, elapsed, buffered = map(int, m.groups())
             if off > elapsed or (off and not cycles):
                 raise RuntimeError('inconsistent modem sleep counters')
+            gap, full_nap = sleep_timing(line, beacon_us, sleep_policy, listen_interval)
             if not before and cycles >= 2 and off:
-                before = (elapsed, buffered)
-                probe_sleep(address)
+                before = (elapsed + round(PROBE_COUNT * gap * 1000) + 1500, buffered)
+                probe_sleep(address, gap)
                 last = 'waiting for a buffered wake and a return to sleep'
-            elif before and elapsed >= before[0] + 13000 and buffered > before[1]:
+            elif before and elapsed >= before[0] and buffered > before[1]:
                 # Exclude snapshots queued while sending the spaced probes.
                 if after and cycles > after[0] and off > after[1]:
-                    return
+                    if full_nap:
+                        return
+                    last = 'waiting for a full nap at the selected interval'
                 after = (cycles, off)
         elif expect == 'ping' and 'wifi-test: Gateway ping received ' in line:
             if not leased or expect != 'ping':
@@ -146,10 +188,18 @@ def main():
                         default='ping', help='sleep sends 10 spaced ICMP probes to the DHCP address')
     parser.add_argument('--security', choices=('open', 'wpa', 'wpa2'),
                         help='require this security mode at association')
-    parser.add_argument('--timeout', type=float, help='seconds, default 70 for sleep and 45 otherwise')
+    parser.add_argument('--sleep-policy', choices=('min', 'max'),
+                        help='check the reported policy and longest nap with --expect sleep')
+    parser.add_argument('--listen-interval', type=int,
+                        help='require this many beacon periods with --expect sleep')
+    parser.add_argument('--timeout', type=float, help='seconds, default 110 for sleep and 45 otherwise')
     options = parser.parse_args()
     if options.timeout is None:
-        options.timeout = 70 if options.expect == 'sleep' else 45
+        options.timeout = 110 if options.expect == 'sleep' else 45
+    if (options.sleep_policy or options.listen_interval is not None) and options.expect != 'sleep':
+        parser.error('sleep options require --expect sleep')
+    if options.listen_interval is not None and not 1 <= options.listen_interval <= 65535:
+        parser.error('listen interval must be 1 through 65535')
     if options.timeout <= 0:
         parser.error('timeout must be positive')
     if options.security and options.expect == 'beacons':
@@ -159,7 +209,8 @@ def main():
     try:
         with serial.Serial(options.port, 115200, timeout=0.5, exclusive=True) as port:
             port.dtr = False
-            monitor(port, options.expect, options.timeout, options.security)
+            monitor(port, options.expect, options.timeout, options.security,
+                    options.sleep_policy, options.listen_interval)
     except (RuntimeError, OSError, ValueError) as error:
         sys.exit(f'FAIL  {error}')
     print(f'PASS  CedarMAC {options.expect}')
