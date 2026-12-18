@@ -136,6 +136,7 @@ static void join(station_t *sta, struct wpa_authenticator *auth, personal_mode_t
                  const uint8_t station_key[32])
 {
     assert(sta_init(sta, client, "lab", 13));
+    sta->listen_interval = 3;
     sta->ht_enabled = true;
     sta->deliver = capture;
     assert(sta_secure(sta, mode, station_key, send_to_ap));
@@ -172,6 +173,7 @@ static void join(station_t *sta, struct wpa_authenticator *auth, personal_mode_t
     assert(sta_tick(sta, now) == STA_SEND_REQUEST);
     size_t request = sta_request(sta, frame);
     assert(request > 49 + STA_FCS && (frame[24] & 0x10));
+    assert(frame[26] == 3 && frame[27] == 0);
     size_t security_len = request - 49 - STA_FCS - (ht ? HT_REQUEST_LEN : 0);
     assert(security_len == 2u + frame[50]);
     uint8_t copy[256] = {0};

@@ -224,14 +224,15 @@ size_t sta_request(const station_t *s, uint8_t out[STA_MAX_TX])
         put16(auth + 4, 0);
         return dot11_end(out, auth + 6);
     }
-    if (s->phase != STA_ASSOCIATING || !s->ssid_len || s->ssid_len > STA_MAX_SSID) {
+    if (s->phase != STA_ASSOCIATING || !s->listen_interval ||
+        !s->ssid_len || s->ssid_len > STA_MAX_SSID) {
         return 0;
     }
     static const uint8_t supported[] = {0x82, 0x84, 0x8b, 0x96, 12, 18, 24, 36};
     static const uint8_t extended[] = {48, 72, 96, 108};
     uint8_t *body = dot11_start(s, out, FC_ASSOC_REQ, 0, s->bssid);
     put16(body, ESS | (s->security ? PRIVACY : 0));
-    put16(body + 2, STA_LISTEN_INTERVAL);
+    put16(body + 2, s->listen_interval);
     uint8_t *end = append(body + 4, SSID, s->ssid, s->ssid_len);
     end = append(end, RATES, supported, sizeof(supported));
     end = append(end, MORE_RATES, extended, sizeof(extended));

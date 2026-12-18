@@ -75,6 +75,16 @@ menu "CedarMAC Wi-Fi test"
             The CPU keeps running. Incoming packets may be delayed by a
             delivery interval. Leave disabled for latency-sensitive tests.
 
+    config CEDARMAC_LISTEN_INTERVAL
+        int "Listen interval in AP beacon periods"
+        depends on CEDARMAC_MODEM_SLEEP
+        range 1 65535
+        default 10
+        help
+            Advertise this interval in the association request. The station
+            may listen sooner for a delivery beacon or a local deadline.
+            Some APs reject large intervals.
+
     config CEDARMAC_PING_GATEWAY
         bool "Ping the gateway three times after DHCP"
         default y

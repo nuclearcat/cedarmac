@@ -12,7 +12,7 @@ enum {
     STA_MAX_SSID = 32,
     STA_SCAN_CHANNELS = 11,
     STA_MAX_CHANNEL = 13,
-    STA_LISTEN_INTERVAL = 10, // Beacon periods, advertised at association.
+    STA_DEFAULT_LISTEN_INTERVAL = 10,
     STA_MAX_AID = 2007,
     STA_MAX_ETHERNET = 1514, // Ethernet II header + 1500-byte MTU
     STA_MAX_TX = 1536 + 20,  // header, LLC/SNAP, MTU, FCS and maximum TKIP overhead
@@ -90,6 +90,7 @@ typedef struct {
     bool scan_fallback, ht_enabled, allow_ht40, allow_sgi;
     ht_link_t ht; // AP offer while joining, confirmed settings after association
     int64_t legacy_until_ms, ht20_until_ms;
+    uint16_t listen_interval; // Beacon periods, fixed before association.
     uint16_t beacon_interval_tu, aid;
     uint32_t tx_epoch; // Invalidate pending retries across EAPOL and link loss
     uint16_t last_seq[17]; // sixteen QoS TIDs and one non-QoS stream

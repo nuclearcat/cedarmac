@@ -76,9 +76,12 @@ static void offers(void)
 static void responses(void)
 {
     station_t s;
+    uint8_t request[STA_MAX_TX];
     uint8_t storage[321] = {0};
     uint8_t *p = storage + 1;
     assert(sta_init(&s, local, "lab", 6) && sta_tick(&s, 0) == STA_TUNE);
+    assert(s.listen_interval == 10);
+    s.listen_interval = 0x102;
     beacon(p);
     assert(sta_receive(&s, p, 44 + STA_FCS, 1) == STA_FOUND);
     header(p, 0xb0, local);
@@ -101,6 +104,10 @@ static void responses(void)
     p[29] = 0xc7;
     ignored(&s, p, 30);
     assert(sta_tick(&s, 12) == STA_SEND_REQUEST);
+    assert(sta_request(&s, request) == 53 && request[26] == 2 && request[27] == 1);
+    station_t invalid = s;
+    invalid.listen_interval = 0;
+    assert(!sta_request(&invalid, request));
     const unsigned offsets[] = {4, 10, 16, 22};
     for (unsigned i = 0; i < sizeof(offsets) / sizeof(offsets[0]); ++i) {
         p[offsets[i]] ^= 1;
@@ -134,6 +141,12 @@ static void responses(void)
     beacon(p);
     assert(sta_receive(&s, p, 44 + STA_FCS, 31) == STA_FOUND);
     assert(!s.reason && sta_tick(&s, 31) == STA_SEND_REQUEST);
+    header(p, 0xb0, local);
+    p[26] = 2;
+    assert(sta_receive(&s, p, 30 + STA_FCS, 32) == STA_IDLE);
+    assert(sta_tick(&s, 32) == STA_SEND_REQUEST);
+    assert(sta_request(&s, request) == 53 && request[26] == 2 && request[27] == 1);
+    puts("PASS  Association and reconnect advertise the same little-endian listen interval");
     puts("PASS  Join phase ordering, responder identity, truncated replies and fresh reconnect state");
 }
 

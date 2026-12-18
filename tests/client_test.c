@@ -190,6 +190,7 @@ static void join(void)
     sta_receive(&sta, auth, sizeof(auth), now);
     assert(sta.phase == STA_ASSOCIATING && sta_tick(&sta, now) == STA_SEND_REQUEST);
     assert(sta_request(&sta, tx) == 53 && tx[0] == 0 && tx[29] == 3);
+    assert(tx[26] == 10 && tx[27] == 0);
     assert(!memcmp(tx + 30, "lab", 3));
     uint8_t assoc[34] = {0};
     header(assoc, 0x10, mac);

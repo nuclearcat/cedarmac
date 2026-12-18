@@ -119,7 +119,7 @@ static void ip_status(void *arg, esp_event_base_t base, int32_t id, void *data)
 static void delivery_beacon(sta_tim_t tim)
 {
     dtim_period = tim.period;
-    ps_beacon(&ps, tim, esp_timer_get_time());
+    ps_beacon(&ps, tim, sta.listen_interval, esp_timer_get_time());
 }
 
 static void wake_radio(void *arg)
@@ -640,8 +640,9 @@ static void handle_event(sta_event_t event)
         next_ps_log = ps_since + 5000000;
         cycles = local_wakes = dtim_period = 0;
         off_us = 0;
-        ESP_LOGI(CLIENT_TAG, "Modem sleep %s, beacon interval %u TU",
-                 atomic_load(&sleep_allowed) ? "enabled after DHCP" : "disabled", sta.beacon_interval_tu);
+        ESP_LOGI(CLIENT_TAG, "Modem sleep %s, beacon interval %u TU, listen interval %u",
+                 atomic_load(&sleep_allowed) ? "enabled after DHCP" : "disabled",
+                 sta.beacon_interval_tu, sta.listen_interval);
 #endif
         link_up = true;
         next_dhcp_check = now_ms() + 15000;
@@ -931,14 +932,27 @@ esp_err_t cedarmac_set_modem_sleep(bool enabled)
 
 esp_err_t cedarmac_start(void)
 {
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+    return cedarmac_start_with_listen_interval(CONFIG_CEDARMAC_LISTEN_INTERVAL);
+#else
+    return cedarmac_start_with_listen_interval(STA_DEFAULT_LISTEN_INTERVAL);
+#endif
+}
+
+esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
+{
     if (worker) {
         return ESP_ERR_INVALID_STATE;
+    }
+    if (!beacons || beacons > UINT16_MAX) {
+        return ESP_ERR_INVALID_ARG;
     }
     uint8_t factory[6];
     ESP_RETURN_ON_ERROR(esp_read_mac(factory, ESP_MAC_WIFI_STA), CLIENT_TAG, "Read MAC");
     if (!sta_init(&sta, factory, TEST_SSID, TEST_CHANNEL)) {
         return ESP_ERR_INVALID_ARG;
     }
+    sta.listen_interval = beacons;
 #ifdef CONFIG_CEDARMAC_SCAN_FALLBACK
     sta.scan_fallback = sta.configured_channel != 0;
 #endif

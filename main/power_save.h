@@ -17,7 +17,7 @@ typedef struct {
 
 void ps_activity(power_save_t *ps, int64_t now);
 void ps_group(power_save_t *ps, int64_t now);
-void ps_beacon(power_save_t *ps, sta_tim_t tim, int64_t now);
+void ps_beacon(power_save_t *ps, sta_tim_t tim, uint16_t listen_interval, int64_t now);
 // Call only after draining the MAC. A send action reserves one transition
 // until ps_complete. A doze consumes the current beacon's sleep opportunity.
 ps_action_t ps_poll(power_save_t *ps, int64_t now, int64_t *wake_at);

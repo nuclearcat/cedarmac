@@ -30,6 +30,7 @@ bool sta_init(station_t *s, const uint8_t mac[6], const char *ssid, unsigned cha
     memcpy(s->ssid, ssid, n);
     s->ssid_len = n;
     s->configured_channel = channel;
+    s->listen_interval = STA_DEFAULT_LISTEN_INTERVAL;
     s->next_channel = channel ? channel : 1;
     s->phase = STA_SCANNING;
     return true;

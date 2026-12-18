@@ -33,10 +33,10 @@ void ps_group(power_save_t *ps, int64_t now)
     ps->group_until = now + GROUP_US;
 }
 
-void ps_beacon(power_save_t *ps, sta_tim_t tim, int64_t now)
+void ps_beacon(power_save_t *ps, sta_tim_t tim, uint16_t listen_interval, int64_t now)
 {
     uint32_t interval = tim.interval_tu * 1024u;
-    if (!tim.period || !interval || interval > MAX_INTERVAL_US) {
+    if (!listen_interval || tim.count >= tim.period || !interval || interval > MAX_INTERVAL_US) {
         ps->wake_at = ps->beacon_deadline = 0;
         ps_activity(ps, now);
         return;
@@ -44,8 +44,8 @@ void ps_beacon(power_save_t *ps, sta_tim_t tim, int64_t now)
     // Wake for the next DTIM. Listen earlier if the AP's cycle exceeds
     // our advertised listen interval or the local cap on one sleep.
     unsigned n = tim.count ? tim.count : tim.period;
-    if (n > STA_LISTEN_INTERVAL) {
-        n = STA_LISTEN_INTERVAL;
+    if (n > listen_interval) {
+        n = listen_interval;
     }
     while (interval * n > MAX_INTERVAL_US) {
         --n;
