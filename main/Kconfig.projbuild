@@ -3,7 +3,7 @@ menu "CedarMAC Wi-Fi test"
         string "SSID of open test network"
         default "meshtest"
         help
-            A visible 2.4 GHz network without a password. Use 1 to 32 bytes.
+            A 2.4 GHz network without a password. Use 1 to 32 bytes.
             Use tools/configure.py for WPA or WPA2. A local profile
             overrides both the open SSID and channel below.
 
@@ -23,6 +23,25 @@ menu "CedarMAC Wi-Fi test"
             that channel for the configured SSID and security profile.
             This also applies to a private WPA profile. Leave disabled
             to stay on a fixed channel. Channel 0 always scans 1-11.
+
+    config CEDARMAC_ACTIVE_SCAN
+        bool "Enable active scanning before joining"
+        default n
+        help
+            Send one wildcard Probe Request on each visit to channels 1-11.
+            Accept a matching beacon or Probe Response. When cycling through
+            channels, listen for 120 ms after a probe. Fixed channels retain
+            the 350 ms interval. Channels 12 and 13 stay passive.
+
+    config CEDARMAC_DIRECTED_SCAN
+        bool "Send the configured SSID in probes for a hidden network"
+        depends on CEDARMAC_ACTIVE_SCAN
+        default n
+        help
+            Replace wildcard probes with directed probes. This reveals
+            the configured SSID over the air on every probed channel,
+            including when the AP is out of range. Select a fixed channel
+            from 1 through 11 to limit where the name is sent.
 
     config CEDARMAC_HT
         bool "Enable 802.11n on compatible access points"

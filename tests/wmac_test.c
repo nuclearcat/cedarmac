@@ -133,6 +133,22 @@ static void single(void)
     puts("PASS  Control and data slots, HT20 SGI, status snapshots, error clearing and retries");
 }
 
+static void broadcast_probe(void)
+{
+    memset(&r, 0, sizeof(r));
+    _Alignas(4) uint8_t bytes[96] = {0x40};
+    memset(bytes + 4, 0xff, 6);
+    memset(bytes + 16, 0xff, 6);
+    tx_dma_t tx = {.seq.legacy = 7};
+    tx_frame_t frame = {bytes, 49, 0};
+    ht_link_t legacy = {0};
+    assert(tx_dma_start(&r, &tx, TXQ_CTRL, &frame, &legacy, 0, 0));
+    assert((REG(0xd20) & 0xfff00000) == 0xc0600000); // No wait-for-ACK bit.
+    assert(REG(0x1258) == 49 && !REG(0x1268));
+    assert(bytes[22] == 0x70 && tx.seq.legacy == 8 && !tx.busy[TXQ_DATA]);
+    puts("PASS  Broadcast probe uses the legacy control queue without waiting for an ACK");
+}
+
 static void pair(void)
 {
     memset(&r, 0, sizeof(r));
@@ -175,5 +191,6 @@ int main(void)
     setup();
     keys();
     single();
+    broadcast_probe();
     pair();
 }

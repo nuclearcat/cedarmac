@@ -84,7 +84,8 @@ static QueueHandle_t outbound;
 static esp_netif_t *netif;
 static bool link_up;
 static uint8_t tuned_channel;
-static int64_t next_scan_log;
+static int64_t next_scan_log, scan_started_ms;
+static unsigned scan_probes;
 static int64_t next_protected_log;
 static int64_t next_dhcp_check;
 static unsigned rx_frames, rx_beacons, tx_frames, tx_failed;
@@ -567,6 +568,8 @@ static void resume_scan(void)
     }
     wmac_filter(ESP32_WMAC, sta.mac, NULL);
     next_scan_log = 0;
+    scan_started_ms = now_ms();
+    scan_probes = 0;
 }
 
 static void tune(uint8_t secondary)
@@ -583,11 +586,14 @@ static void handle_event(sta_event_t event)
     switch (event) {
     case STA_TUNE:
         tune(0);
+        if (sta_probe(&sta, now_ms())) {
+            ++scan_probes;
+        }
         if (now_ms() >= next_scan_log) {
-            ESP_LOGI(CLIENT_TAG, "Listening for %s SSID \"%s\" on channel %u%s, RX %u, beacons %u",
-                     NETWORK_MODE, TEST_SSID, sta.channel,
-                     sta.configured_channel && !sta.scan_fallback ? "" : " (scanning)",
-                     rx_frames, rx_beacons);
+            ESP_LOGI(CLIENT_TAG, "Listening for %s on channel %u, %s scan, probes %u, RX %u, beacons %u",
+                     NETWORK_MODE, sta.channel, sta.scan_mode == STA_SCAN_DIRECTED ? "directed" :
+                     sta.scan_mode == STA_SCAN_ACTIVE ? "wildcard" : "passive",
+                     scan_probes, rx_frames, rx_beacons);
             next_scan_log = now_ms() + 10000;
         }
         break;
@@ -605,7 +611,10 @@ static void handle_event(sta_event_t event)
         break;
     case STA_FOUND:
         wmac_filter(ESP32_WMAC, sta.mac, sta.bssid);
-        ESP_LOGI(CLIENT_TAG, "Found " MACSTR " on channel %u", MAC2STR(sta.bssid), sta.channel);
+        ESP_LOGI(CLIENT_TAG, "Found " MACSTR " on channel %u via %s, probes %u, scan %" PRId64
+                 " ms, beacons %u",
+                 MAC2STR(sta.bssid), sta.channel, sta.joined_by_probe ? "probe response" : "beacon",
+                 scan_probes, now_ms() - scan_started_ms, rx_beacons);
         ESP_LOGI(CLIENT_TAG, "Requesting %s", sta.ht.secondary ? "HT40 + WMM" :
                  sta.ht.mcs ? "HT20 + WMM" : "legacy b/g");
         break;
@@ -717,6 +726,9 @@ static void receive_mpdu(rx_phy_t phy, const uint8_t *payload,
     }
     if (len >= 36 + STA_FCS && payload[0] == 0x80) {
         ++rx_beacons;
+        if (rx_beacons == 1 && sta.joined_by_probe) {
+            ESP_LOGI(CLIENT_TAG, "First beacon after probe response");
+        }
     }
     unsigned window = sta.ba.window.size;
     unsigned tx_window = sta.tx_ba.window;
@@ -879,17 +891,24 @@ static void radio_task(void *arg)
     ESP_ERROR_CHECK(esp32_radio_init());
     prepare_rx();
     resume_scan();
-    handle_event(sta_tick(&sta, now_ms()));
     ESP_ERROR_CHECK(esp_intr_alloc(ETS_WIFI_MAC_INTR_SOURCE, ESP_INTR_FLAG_LEVEL1 | ESP_INTR_FLAG_IRAM,
                                    mac_isr, NULL, &mac_interrupt));
     WMAC_REG(ESP32_WMAC, WMAC_IRQ_CLEAR) = UINT32_MAX;
     WMAC_REG(ESP32_WMAC, WMAC_IRQ_ENABLE) = WMAC_IRQ_MASK;
     bb_wdt_int_enable(1);
     WMAC_REG(ESP32_WMAC, WMAC_RX_CONTROL) |= WMAC_RX_ENABLE;
+    // A first-channel probe can get a response as soon as TX completes.
+    handle_event(sta_tick(&sta, now_ms()));
 
     for (;;) {
         uint32_t cause = 0;
         TickType_t wait = pdMS_TO_TICKS(sta.ba.window.queued ? 10 : 50);
+        if (sta.phase == STA_SCANNING && sta.probe_sent) {
+            int64_t left = sta.deadline_ms - now_ms();
+            if (left < 50) {
+                wait = left > 0 ? pdMS_TO_TICKS(left - 1) + 1 : 0;
+            }
+        }
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
         if (ps.mode != PS_ACTIVE) {
             wait = 1; // Check DTIM group delivery and missed beacon deadlines.
@@ -982,6 +1001,11 @@ esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
         return ESP_ERR_INVALID_ARG;
     }
     sta.listen_interval = beacons;
+#ifdef CONFIG_CEDARMAC_DIRECTED_SCAN
+    sta.scan_mode = STA_SCAN_DIRECTED;
+#elif defined(CONFIG_CEDARMAC_ACTIVE_SCAN)
+    sta.scan_mode = STA_SCAN_ACTIVE;
+#endif
 #ifdef CONFIG_CEDARMAC_SCAN_FALLBACK
     sta.scan_fallback = sta.configured_channel != 0;
 #endif

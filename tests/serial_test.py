@@ -56,7 +56,8 @@ def sleep_timing(line, beacon_us, policy, interval):
     return gap, not strict or (target > 0 and longest >= target - tolerance)
 
 
-def monitor(port, expect, timeout, security=None, sleep_policy=None, listen_interval=None):
+def monitor(port, expect, timeout, security=None, sleep_policy=None, listen_interval=None,
+            require_probe=False):
     port.reset_input_buffer()
     port.rts = True
     time.sleep(0.12)
@@ -66,6 +67,7 @@ def monitor(port, expect, timeout, security=None, sleep_policy=None, listen_inte
     last = 'waiting for firmware startup'
     started = False
     installed = None
+    probe_join = False
     associated = leased = False
     ht = tx = rx = False
     before = after = None
@@ -90,11 +92,16 @@ def monitor(port, expect, timeout, security=None, sleep_policy=None, listen_inte
             continue
         if before and ('resuming scan' in line or 'cedarmac: Found ' in line):
             raise RuntimeError('station rejoined during the sleep check')
-        if re.search(r'cedarmac: Listening .*beacons [1-9]', line) or 'cedarmac: Found ' in line:
+        found = 'cedarmac: Found ' in line
+        if (re.search(r'cedarmac: (?:Listening|Found) .*beacons [1-9]', line)
+                or 'cedarmac: First beacon after probe response' in line
+                or (found and 'via probe response' not in line)):
             if expect == 'beacons':
                 return
             last = 'receiving beacons, waiting for the configured network'
-        if 'cedarmac: Found ' in line:
+        if found:
+            probe_join = bool(re.search(
+                r'on channel (?:[1-9]|1[01]) via probe response, probes [1-9]\d*,', line))
             installed = None
             beacon_us = None
             associated = leased = False
@@ -109,7 +116,10 @@ def monitor(port, expect, timeout, security=None, sleep_policy=None, listen_inte
         elif 'cedarmac: Key negotiation failed' in line:
             last = 'retrying after a failed handshake'
             installed = None
+            probe_join = False
         elif match := re.search(r'cedarmac: (WPA2?) keys installed', line):
+            if require_probe and not probe_join:
+                raise RuntimeError('expected discovery by a probe response before installing keys')
             installed = match.group(1).lower()
             if security and installed != security:
                 raise RuntimeError(f'expected {security}, got {installed}')
@@ -117,6 +127,8 @@ def monitor(port, expect, timeout, security=None, sleep_policy=None, listen_inte
                 return
             last = 'waiting for a DHCP lease'
         elif 'cedarmac: Associated, requesting DHCP' in line:
+            if require_probe and not probe_join:
+                raise RuntimeError('expected discovery by a probe response before association')
             if security and (installed or 'open') != security:
                 raise RuntimeError(f'expected {security}, got {installed or "open"}')
             if expect == 'keys':
@@ -134,6 +146,7 @@ def monitor(port, expect, timeout, security=None, sleep_policy=None, listen_inte
             rx = True
         elif 'resuming scan' in line and 'cedarmac:' in line:
             installed = None
+            probe_join = False
             associated = leased = False
             ht = tx = rx = False
             last = 'waiting for the next association attempt'
@@ -188,6 +201,8 @@ def main():
                         default='ping', help='sleep sends 10 spaced ICMP probes to the DHCP address')
     parser.add_argument('--security', choices=('open', 'wpa', 'wpa2'),
                         help='require this security mode at association')
+    parser.add_argument('--require-probe', action='store_true',
+                        help='require the connection to start from a probe response')
     parser.add_argument('--sleep-policy', choices=('min', 'max'),
                         help='check the reported policy and longest nap with --expect sleep')
     parser.add_argument('--listen-interval', type=int,
@@ -204,13 +219,15 @@ def main():
         parser.error('timeout must be positive')
     if options.security and options.expect == 'beacons':
         parser.error('checking security requires at least association')
+    if options.require_probe and options.expect == 'beacons':
+        parser.error('checking probe discovery requires at least association')
     if options.security == 'open' and options.expect == 'keys':
         parser.error('open networks have no WPA keys')
     try:
         with serial.Serial(options.port, 115200, timeout=0.5, exclusive=True) as port:
             port.dtr = False
             monitor(port, options.expect, options.timeout, options.security,
-                    options.sleep_policy, options.listen_interval)
+                    options.sleep_policy, options.listen_interval, options.require_probe)
     except (RuntimeError, OSError, ValueError) as error:
         sys.exit(f'FAIL  {error}')
     print(f'PASS  CedarMAC {options.expect}')

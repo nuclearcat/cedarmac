@@ -45,6 +45,25 @@ assert not reached(boot + join + tx + rx + dhcp + ping)
 assert not reached(boot + join + ht + tx + ["cedarmac: Link lost, resuming scan"] + join + ht + rx + dhcp)
 print("PASS  Serial HT proof requires DHCP, acknowledged TX and delivered RX on the same link")
 
+found = "cedarmac: Found test on channel 11 via probe response, probes 11, scan 1625 ms, beacons 0"
+connection = join[1:] + dhcp + ping
+assert reached(boot + [found] + connection, "ping", require_probe=True)
+assert not reached(boot + [found], "beacons")
+assert reached(boot + [found.replace("beacons 0", "beacons 2")], "beacons")
+assert reached(boot + [found, "cedarmac: First beacon after probe response"], "beacons")
+assert reached(boot + join, "beacons")
+for prefix in ([found.replace("probe response", "beacon")], [found.replace("probes 11", "probes 0")],
+               [found.replace("channel 11", "channel 13")], [found, join[0]],
+               [found, "cedarmac: No reply, resuming scan"], [found, "cedarmac: Key negotiation failed"]):
+    try:
+        reached(boot + prefix + connection, "ping", require_probe=True)
+    except RuntimeError as error:
+        assert 'probe response' in str(error)
+    else:
+        raise AssertionError("Probe check accepted an unrelated discovery")
+print("PASS  Serial probe proof ties a response on a probed channel to the current association")
+
+
 def status(cycles, off, elapsed, buffered):
     return [f"cedarmac: PS status cycles {cycles}, off {off} ms of {elapsed} ms, "
             f"buffered {buffered}, local 1, missed 0, failed 0"]
