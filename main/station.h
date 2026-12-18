@@ -13,6 +13,7 @@ enum {
     STA_SCAN_CHANNELS = 11,
     STA_MAX_CHANNEL = 13,
     STA_DEFAULT_LISTEN_INTERVAL = 10,
+    STA_LINK_TIMEOUT_MS = 10000,
     STA_MAX_AID = 2007,
     STA_MAX_ETHERNET = 1514, // Ethernet II header + 1500-byte MTU
     STA_MAX_TX = 1536 + 20,  // header, LLC/SNAP, MTU, FCS and maximum TKIP overhead

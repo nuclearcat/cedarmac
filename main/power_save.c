@@ -6,7 +6,9 @@ enum {
     GROUP_US = 15000,
     WAKE_GUARD_US = 9000,
     MIN_DOZE_US = 5000,
-    MAX_INTERVAL_US = 512000,
+    DTIM_LIMIT_US = 512000,
+    // Leave half the link timeout for missed-beacon recovery.
+    LISTEN_LIMIT_US = STA_LINK_TIMEOUT_MS * 1000 / 2,
     BEACON_GRACE_US = 24000,
     KEEPALIVE_US = 10000000,
     RECOVERY_US = 1000000,
@@ -33,22 +35,36 @@ void ps_group(power_save_t *ps, int64_t now)
     ps->group_until = now + GROUP_US;
 }
 
+void ps_set_maximum(power_save_t *ps, bool maximum, int64_t now)
+{
+    if (maximum != ps->maximum) {
+        ps->maximum = maximum;
+        ps->wake_at = ps->beacon_deadline = 0;
+        ps_activity(ps, now);
+    }
+}
+
 void ps_beacon(power_save_t *ps, sta_tim_t tim, uint16_t listen_interval, int64_t now)
 {
     uint32_t interval = tim.interval_tu * 1024u;
-    if (!listen_interval || tim.count >= tim.period || !interval || interval > MAX_INTERVAL_US) {
+    uint32_t limit = ps->maximum ? LISTEN_LIMIT_US : DTIM_LIMIT_US;
+    if (!listen_interval || tim.count >= tim.period || !interval || interval > limit) {
         ps->wake_at = ps->beacon_deadline = 0;
         ps_activity(ps, now);
         return;
     }
-    // Wake for the next DTIM. Listen earlier if the AP's cycle exceeds
-    // our advertised listen interval or the local cap on one sleep.
-    unsigned n = tim.count ? tim.count : tim.period;
-    if (n > listen_interval) {
-        n = listen_interval;
+    // Minimum mode also listens at every DTIM. Maximum mode may skip
+    // DTIMs, but still handles traffic indicated by any beacon we hear.
+    unsigned n = listen_interval;
+    unsigned to_dtim = tim.count ? tim.count : tim.period;
+    if (!ps->maximum && n > to_dtim) {
+        n = to_dtim;
     }
-    while (interval * n > MAX_INTERVAL_US) {
-        --n;
+    // Clamp before multiplying two potentially large values. Keep the
+    // deadline on a beacon boundary even for a 65535-beacon request.
+    unsigned available = limit / interval;
+    if (n > available) {
+        n = available;
     }
     int64_t next = now + interval * n;
     ps->wake_at = next - WAKE_GUARD_US;
@@ -82,8 +98,11 @@ ps_action_t ps_poll(power_save_t *ps, int64_t now, int64_t *wake_at)
         ps->mode = PS_LEAVING;
         return PS_SEND_WAKE;
     }
-    if (now < ps->idle_until || now < ps->group_until ||
-        ps->wake_at < now + MIN_DOZE_US) {
+    int64_t until = ps->wake_at;
+    if (ps->mode == PS_BUFFERED && ps->keepalive_at < until) {
+        until = ps->keepalive_at;
+    }
+    if (now < ps->idle_until || now < ps->group_until || until < now + MIN_DOZE_US) {
         return PS_WAIT;
     }
     if (ps->mode == PS_ACTIVE) {
@@ -91,7 +110,7 @@ ps_action_t ps_poll(power_save_t *ps, int64_t now, int64_t *wake_at)
         return PS_SEND_SLEEP;
     }
     // Do not sleep twice on one TIM, including after an early task wake.
-    *wake_at = ps->wake_at;
+    *wake_at = until;
     ps->wake_at = 0;
     return PS_DOZE;
 }

@@ -78,6 +78,93 @@ static void schedules(void)
     puts("PASS  Long idle associations periodically return to active mode");
 }
 
+static void maximum(void)
+{
+    power_save_t p = {0};
+    ps_set_maximum(&p, true, t);
+    ps_beacon(&p, dtim, 10, t);
+    assert(ps_poll(&p, t + 50000, &wake) == PS_SEND_SLEEP);
+    assert(ps_poll(&p, t + 50500, &wake) == PS_WAIT && !wake);
+    ps_complete(&p, true, t + 51000);
+    // A 100 TU, DTIM 2 AP. Skip intermediate DTIMs in maximum mode.
+    assert(ps_poll(&p, t + 51000, &wake) == PS_DOZE && wake == t + 1015000);
+    assert(ps_poll(&p, t + 204800 + 24000, &wake) == PS_WAIT && !p.missed);
+    int64_t at = t + 1024000;
+    sta_tim_t tim = dtim;
+    tim.count = 1;
+    ps_beacon(&p, tim, 3, at);
+    ps_set_maximum(&p, true, at); // A repeated request preserves the alarm.
+    assert(ps_poll(&p, at, &wake) == PS_DOZE && wake == at + 298200);
+    at += 307200;
+    tim = dtim;
+    tim.group = true;
+    ps_beacon(&p, tim, 1, at);
+    assert(ps_poll(&p, at + 14999, &wake) == PS_WAIT);
+    assert(ps_poll(&p, at + 15000, &wake) == PS_DOZE && wake == at + 93400);
+    at += 102400;
+    tim.unicast = true;
+    ps_beacon(&p, tim, 10, at);
+    assert(p.buffered == 1 && ps_poll(&p, at, &wake) == PS_SEND_WAKE);
+    puts("PASS  Maximum modem sleep follows shorter and longer listen intervals and handles buffered traffic");
+}
+
+static void bounds(void)
+{
+    power_save_t p = {.mode = PS_BUFFERED, .maximum = true, .keepalive_at = t + 10000000};
+    ps_beacon(&p, dtim, UINT16_MAX, t);
+    // 48 whole beacons fit in half of the 10 s link timeout.
+    assert(ps_poll(&p, t, &wake) == PS_DOZE && wake == t + 48 * 102400 - 9000);
+    int64_t at = t + 48 * 102400;
+    sta_tim_t tim = {.interval_tu = 4096, .period = 2};
+    ps_beacon(&p, tim, UINT16_MAX, at); // Multiplication before clamping would overflow.
+    assert(ps_poll(&p, at, &wake) == PS_DOZE && wake == at + 4194304 - 9000);
+    at += 4194304;
+    ps_beacon(&p, dtim, 10, at);
+    assert(ps_poll(&p, at, &wake) == PS_DOZE && wake == p.keepalive_at);
+    assert(ps_poll(&p, wake, &wake) == PS_SEND_WAKE);
+
+    const sta_tim_t invalid[] = {
+        {.interval_tu = 100}, {.interval_tu = 100, .period = 2, .count = 2},
+        {.period = 1}, {.interval_tu = UINT16_MAX, .period = 1},
+    };
+    for (unsigned i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        p = (power_save_t){.mode = PS_BUFFERED, .maximum = true, .keepalive_at = t + 10000000};
+        ps_beacon(&p, dtim, 10, t);
+        ps_beacon(&p, invalid[i], 10, t + 1);
+        assert(!p.wake_at && !p.beacon_deadline && ps_poll(&p, t + 1, &wake) == PS_SEND_WAKE);
+    }
+    p = (power_save_t){.mode = PS_BUFFERED, .maximum = true, .keepalive_at = t + 10000000};
+    ps_beacon(&p, dtim, 10, t);
+    assert(ps_poll(&p, t, &wake) == PS_DOZE);
+    assert(ps_poll(&p, t + 1047999, &wake) == PS_WAIT && !p.missed);
+    assert(ps_poll(&p, t + 1048000, &wake) == PS_SEND_WAKE && p.missed == 1);
+    puts("PASS  Long sleeps respect beacon boundaries, link timeout, keepalive and missed beacon recovery");
+}
+
+static void policy_changes(void)
+{
+    power_save_t p = begin();
+    ps_set_maximum(&p, true, t + 50500); // PM=1 still awaiting confirmation
+    ps_complete(&p, true, t + 51000);
+    assert(ps_poll(&p, t + 51000, &wake) == PS_SEND_WAKE);
+    ps_complete(&p, true, t + 52000);
+    assert(ps_poll(&p, t + 105000, &wake) == PS_WAIT && !p.wake_at);
+    int64_t at = t + 204800;
+    ps_beacon(&p, dtim, 10, at);
+    assert(ps_poll(&p, at, &wake) == PS_SEND_SLEEP);
+    ps_complete(&p, true, at + 1000);
+    assert(ps_poll(&p, at + 1000, &wake) == PS_DOZE && wake == at + 1015000);
+    ps_set_maximum(&p, false, at + 20000);
+    assert(!p.beacon_deadline && ps_poll(&p, at + 20000, &wake) == PS_SEND_WAKE);
+    ps_complete(&p, true, at + 21000);
+    at += 204800;
+    ps_beacon(&p, dtim, 10, at);
+    assert(ps_poll(&p, at, &wake) == PS_SEND_SLEEP);
+    ps_complete(&p, true, at + 1000);
+    assert(ps_poll(&p, at + 1000, &wake) == PS_DOZE && wake == at + 195800);
+    puts("PASS  Modem sleep policy changes discard old deadlines and restore DTIM listening");
+}
+
 static void traffic(void)
 {
     power_save_t p = buffered();
@@ -133,6 +220,9 @@ static void failures(void)
 int main(void)
 {
     schedules();
+    maximum();
+    bounds();
+    policy_changes();
     traffic();
     failures();
 }

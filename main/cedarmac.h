@@ -4,12 +4,20 @@
 #include <stdbool.h>
 #include "esp_err.h"
 
+typedef enum {
+    CEDARMAC_PS_NONE,      // Continuous reception
+    CEDARMAC_PS_MIN_MODEM, // Listen at each DTIM or earlier
+    CEDARMAC_PS_MAX_MODEM, // May skip DTIMs and lose group traffic
+} cedarmac_ps_t;
+
 // Start one station after ESP-NETIF and the default event loop are ready.
 // The network profile is selected at build time.
 esp_err_t cedarmac_start(void);
 // As above, overriding the configured listen interval for this station.
 // The AP learns this value (1..65535 beacon periods) at association.
 esp_err_t cedarmac_start_with_listen_interval(unsigned beacons);
-// Task context after cedarmac_start(). This posts an asynchronous request.
-// Enabling sleep requires CONFIG_CEDARMAC_MODEM_SLEEP in the build.
+// Post an asynchronous policy change after startup, in task context.
+// Sleep requires CONFIG_CEDARMAC_MODEM_SLEEP. The interval stays fixed.
+esp_err_t cedarmac_set_power_save(cedarmac_ps_t policy);
+// Convenience switch. True selects the policy configured in menuconfig.
 esp_err_t cedarmac_set_modem_sleep(bool enabled);

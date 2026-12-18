@@ -8,7 +8,7 @@
 
 enum {
     CHANNEL_MS = 350, RESPONSE_MS = 500, REQUEST_LIMIT = 4,
-    LINK_MS = 10000, KEY_MS = 12000, REJECT_MS = 2000, KEY_RETRY_MS = 5000,
+    KEY_MS = 12000, REJECT_MS = 2000, KEY_RETRY_MS = 5000,
     HT_COOLDOWN_MS = 60000,
     ADDBA_WAIT_MS = 200, ADDBA_RETRY_MS = 1000, ADDBA_ATTEMPTS = 3, TX_BA_LIMIT = 8,
 };
@@ -192,7 +192,7 @@ static sta_event_t connected(station_t *s, int64_t now)
 {
     memset(s->last_seq, 0xff, sizeof(s->last_seq));
     s->phase = STA_ASSOCIATED;
-    s->deadline_ms = now + LINK_MS;
+    s->deadline_ms = now + STA_LINK_TIMEOUT_MS;
     return STA_CONNECTED;
 }
 
@@ -295,7 +295,7 @@ static sta_event_t refresh_link(station_t *s, const join_offer_t *ap, int64_t no
         s->ht.cw_max = ht->cw_max;
         s->ht.ampdu_params = ht->ampdu_params;
     }
-    s->deadline_ms = now + LINK_MS;
+    s->deadline_ms = now + STA_LINK_TIMEOUT_MS;
     s->beacon_interval_tu = ap->interval;
     if (s->on_beacon) {
         s->on_beacon(ap->tim);
@@ -354,7 +354,7 @@ static sta_event_t deliver_frame(station_t *s, const rx_mpdu_t *mpdu, int64_t no
         return connected(s, now);
     }
     if (result == STA_DATA) {
-        s->deadline_ms = now + LINK_MS;
+        s->deadline_ms = now + STA_LINK_TIMEOUT_MS;
         if (s->observe) {
             s->observe(mpdu->bytes, mpdu->phy);
         }

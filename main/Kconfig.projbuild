@@ -67,13 +67,32 @@ menu "CedarMAC Wi-Fi test"
             in the reorder window. Disable to decline ADDBA requests.
 
     config CEDARMAC_MODEM_SLEEP
-        bool "Sleep the Wi-Fi modem between delivery beacons"
+        bool "Enable Wi-Fi modem sleep"
         default n
         help
             After DHCP, let the AP buffer traffic while the Wi-Fi PHY
-            sleeps. Wake early for local transmissions or the next DTIM.
+            sleeps. Wake early for local transmissions.
             The CPU keeps running. Incoming packets may be delayed by a
-            delivery interval. Leave disabled for latency-sensitive tests.
+            listen interval. Leave disabled for latency-sensitive tests.
+
+    choice CEDARMAC_SLEEP_POLICY
+        prompt "Modem sleep policy"
+        depends on CEDARMAC_MODEM_SLEEP
+        default CEDARMAC_PS_MIN_MODEM
+
+        config CEDARMAC_PS_MIN_MODEM
+            bool "Minimum (wake for every DTIM)"
+            help
+                Wake in time for broadcast and multicast delivery, or
+                sooner if the listen interval is shorter than the DTIM.
+
+        config CEDARMAC_PS_MAX_MODEM
+            bool "Maximum (wake at the listen interval)"
+            help
+                Follow the configured listen interval even if it skips
+                DTIMs. This can lose broadcasts and multicast packets,
+                including ARP requests, and delay incoming unicast.
+    endchoice
 
     config CEDARMAC_LISTEN_INTERVAL
         int "Listen interval in AP beacon periods"
@@ -81,8 +100,10 @@ menu "CedarMAC Wi-Fi test"
         range 1 65535
         default 10
         help
-            Advertise this interval in the association request. The station
-            may listen sooner for a delivery beacon or a local deadline.
+            Advertise this interval in the association request. Ten beacons
+            at 100 TU each take 1.024 seconds. The driver wakes earlier for
+            local traffic and limits the interval to 512 ms in minimum
+            mode or 5 seconds in maximum mode, in whole beacon periods.
             Some APs reject large intervals.
 
     config CEDARMAC_PING_GATEWAY

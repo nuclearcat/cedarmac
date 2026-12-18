@@ -96,15 +96,27 @@ static unsigned ht_acked, ht_rx, ht_missed, ht_rx_mcs, ht_tx_mcs;
 static unsigned rx_ampdu, rx_amsdu, rx_chains, rx_invalid;
 static intr_handle_t mac_interrupt;
 
+#ifdef CONFIG_CEDARMAC_PS_MAX_MODEM
+#define DEFAULT_SLEEP_POLICY CEDARMAC_PS_MAX_MODEM
+#else
+#define DEFAULT_SLEEP_POLICY CEDARMAC_PS_MIN_MODEM
+#endif
+
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
 static atomic_bool has_ip;
-static atomic_bool sleep_allowed = true;
+static _Atomic(cedarmac_ps_t) requested_policy = DEFAULT_SLEEP_POLICY;
 static power_save_t ps;
 static esp_timer_handle_t wake_timer;
-static int64_t sleep_until, ps_since, next_ps_log, off_us;
+static int64_t sleep_until, ps_since, next_ps_log, off_us, longest_us;
 static unsigned cycles, local_wakes;
 static uint8_t dtim_period;
 static bool null_pending;
+
+static const char *policy_name(cedarmac_ps_t policy)
+{
+    return policy == CEDARMAC_PS_MAX_MODEM ? "max" :
+           policy == CEDARMAC_PS_MIN_MODEM ? "min" : "off";
+}
 
 static void ip_status(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
@@ -639,9 +651,9 @@ static void handle_event(sta_event_t event)
         ps_since = esp_timer_get_time();
         next_ps_log = ps_since + 5000000;
         cycles = local_wakes = dtim_period = 0;
-        off_us = 0;
+        off_us = longest_us = 0;
         ESP_LOGI(CLIENT_TAG, "Modem sleep %s, beacon interval %u TU, listen interval %u",
-                 atomic_load(&sleep_allowed) ? "enabled after DHCP" : "disabled",
+                 policy_name(atomic_load(&requested_policy)),
                  sta.beacon_interval_tu, sta.listen_interval);
 #endif
         link_up = true;
@@ -756,19 +768,21 @@ static void drain_rx(void)
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
 static ESP_EVENT_DEFINE_BASE(PS_REPORT);
 typedef struct {
-    int64_t elapsed_ms, off_ms;
+    int64_t elapsed_ms, off_ms, longest_us;
     unsigned cycles, buffered, local, missed, failures;
     uint8_t dtim;
-    bool enabled;
+    cedarmac_ps_t policy;
+    uint16_t listen_interval;
 } ps_report_t;
 
 static void print_ps(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     const ps_report_t *r = data;
     ESP_LOGI(CLIENT_TAG, "PS status cycles %u, off %" PRId64 " ms of %" PRId64
-             " ms, buffered %u, local %u, missed %u, failed %u, DTIM %u, policy %s",
+             " ms, buffered %u, local %u, missed %u, failed %u, DTIM %u, policy %s, "
+             "listen %u, longest %" PRId64 " us",
              r->cycles, r->off_ms, r->elapsed_ms, r->buffered, r->local, r->missed, r->failures,
-             r->dtim, r->enabled ? "on" : "off");
+             r->dtim, policy_name(r->policy), r->listen_interval, r->longest_us);
 }
 
 // Return true while a power transition owns the control slot or the
@@ -776,13 +790,15 @@ static void print_ps(void *arg, esp_event_base_t base, int32_t id, void *data)
 static bool power_management(void)
 {
     int64_t now = esp_timer_get_time();
-    bool enabled = atomic_load(&sleep_allowed);
+    cedarmac_ps_t policy = atomic_load(&requested_policy);
+    ps_set_maximum(&ps, policy == CEDARMAC_PS_MAX_MODEM, now);
     if (now >= next_ps_log) {
         ps_report_t report = {
             .elapsed_ms = (now - ps_since) / 1000, .off_ms = off_us / 1000,
             .cycles = cycles, .buffered = ps.buffered, .local = local_wakes,
             .missed = ps.missed, .failures = ps.failures,
-            .dtim = dtim_period, .enabled = enabled,
+            .dtim = dtim_period, .policy = policy, .listen_interval = sta.listen_interval,
+            .longest_us = longest_us,
         };
         (void)esp_event_post(PS_REPORT, 0, &report, sizeof(report), 0);
         next_ps_log = now + 10000000;
@@ -792,7 +808,8 @@ static bool power_management(void)
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
     pending |= pair.retry_mask != 0;
 #endif
-    if (pending || !enabled || !atomic_load(&has_ip) || (tx.busy[TXQ_CTRL] && !null_pending)) {
+    if (pending || policy == CEDARMAC_PS_NONE || !atomic_load(&has_ip) ||
+        (tx.busy[TXQ_CTRL] && !null_pending)) {
         ps_activity(&ps, now);
     }
     if (tx.busy[TXQ_CTRL] || tx.busy[TXQ_DATA]) {
@@ -827,7 +844,8 @@ static void modem_wait(uint32_t *cause)
     }
     const mac_desc_t *head = rx_queue.head;
     int64_t delay = until - esp_timer_get_time();
-    if (delay >= 4000 && atomic_load(&sleep_allowed) && head && dma_idle(head) &&
+    cedarmac_ps_t scheduled = ps.maximum ? CEDARMAC_PS_MAX_MODEM : CEDARMAC_PS_MIN_MODEM;
+    if (delay >= 4000 && atomic_load(&requested_policy) == scheduled && head && dma_idle(head) &&
         !(WMAC_REG(ESP32_WMAC, WMAC_IRQ_STATUS) & WMAC_IRQ_MASK) && !uxQueueMessagesWaiting(outbound) &&
         !xTaskNotifyWait(0, UINT32_MAX, cause, 0) &&
         esp_timer_start_once(wake_timer, delay) == ESP_OK) {
@@ -844,6 +862,9 @@ static void modem_wait(uint32_t *cause)
         phy_wifi_enable_set(1);
         (void)esp_timer_stop(wake_timer);
         off_us += on - off;
+        if (on - off > longest_us) {
+            longest_us = on - off;
+        }
         ++cycles;
         local_wakes += uxQueueMessagesWaiting(outbound) != 0;
     }
@@ -913,21 +934,29 @@ static void radio_task(void *arg)
     }
 }
 
-esp_err_t cedarmac_set_modem_sleep(bool enabled)
+esp_err_t cedarmac_set_power_save(cedarmac_ps_t policy)
 {
+    if (policy != CEDARMAC_PS_NONE && policy != CEDARMAC_PS_MIN_MODEM &&
+        policy != CEDARMAC_PS_MAX_MODEM) {
+        return ESP_ERR_INVALID_ARG;
+    }
     if (!worker) {
         return ESP_ERR_INVALID_STATE;
     }
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
-    // The radio task owns the PHY and the AP-facing PM state. A disable
-    // request also wakes an ongoing nap, just like a queued transmission.
-    if (atomic_exchange(&sleep_allowed, enabled) != enabled) {
+    // Wake the radio task so a shorter policy need not wait for a long nap.
+    if (atomic_exchange(&requested_policy, policy) != policy) {
         xTaskNotify(worker, 0, eNoAction);
     }
     return ESP_OK;
 #else
-    return enabled ? ESP_ERR_NOT_SUPPORTED : ESP_OK;
+    return policy == CEDARMAC_PS_NONE ? ESP_OK : ESP_ERR_NOT_SUPPORTED;
 #endif
+}
+
+esp_err_t cedarmac_set_modem_sleep(bool enabled)
+{
+    return cedarmac_set_power_save(enabled ? DEFAULT_SLEEP_POLICY : CEDARMAC_PS_NONE);
 }
 
 esp_err_t cedarmac_start(void)
