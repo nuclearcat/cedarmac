@@ -1,0 +1,93 @@
+# Finding the configured access point
+
+CedarMAC scans before joining and after a link loss. It selects the first
+compatible access point (AP) for the configured SSID and security mode.
+It does not collect a list of networks, rank candidates by signal strength
+or interrupt an existing connection to scan. See the
+[setup instructions](../README.md#active-and-passive-scanning).
+
+## Channel selection
+
+| Configuration | Order |
+| --- | --- |
+| Channel 0 | 1 through 11, then repeat |
+| Fixed channel | Stay on that channel |
+| Preferred channel with fallback | Start there, then cycle through 1–11 and the preferred channel, visiting each once per pass |
+
+For example, a preferred channel of 13 gives 13, 1, 2, …, 11, 13.
+With fallback enabled, a reconnect starts on the last channel tried.
+Only use channels permitted for your location.
+
+Passive is the default. With active scanning enabled, the radio task
+tunes the primary channel and queues one broadcast Probe Request on
+channels 1–11. On channels 12 and 13 it only listens. Channel 14 is
+unsupported. This follows the channel split in the ESP-IDF
+[automatic country policy](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-driver/overview.html).
+CedarMAC uses a fixed channel policy and does not change it based on the
+country element in a beacon.
+
+The station can join as soon as it receives a matching offer. Otherwise
+it allows 120 ms after queuing a probe when changing channels, using the
+[ESP-IDF active scan default](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-driver/station-scenarios.html).
+Passive visits and fixed-channel visits last 350 ms. A busy transmit
+queue or an authentication backoff leaves the station listening without
+sending a probe. Scheduler delays can extend a visit.
+
+## Matching a response
+
+The [request builder](../main/join.c) uses the station MAC as source,
+broadcast receiver and BSSID, legacy rates, current channel and optional
+HT and WMM capabilities. A wildcard probe carries a zero-length SSID.
+Directed mode sends the configured name in cleartext even when the AP is
+absent. Neither mode includes the network key.
+
+The [station](../main/station.c) accepts Probe Responses only during the
+visit in which the request was queued. A response must address this station,
+identify a single AP, advertise a nonzero beacon interval and usable rates,
+and identify the current channel through DS Parameters or HT Operation.
+Both beacons and responses must match the configured SSID and pass the
+same security and HT checks. A matching beacon can win the race.
+
+For a hidden AP, the directed response must contain the exact name.
+Once associated, the station also accepts beacons whose SSID element is
+empty or filled with zeros from that same BSSID. Those beacons refresh
+the link timer and provide Traffic Indication Map (TIM) information for
+[modem sleep](sleep.md). A late Probe Response can do neither.
+
+## Verification
+
+`./tests/run.sh` checks the request bytes, channel order, passive-only
+channels, queue pressure, retries and invalid responses. The hidden AP
+fixtures exercise directed discovery, association, both forms of blank
+beacon, TIM delivery and reconnect. The hostapd tests exercise protected
+joins and key renewal. A physical hidden AP remains untested.
+
+Use `python tests/serial_test.py --security wpa2 --expect ping --require-probe`
+to require discovery by Probe Response on the association that reaches
+DHCP and gateway ping. Omit `--require-probe` to include successful beacon
+fallbacks. The `Found` message counts requests accepted by the transmit
+queue since the last scan restart. Its timer ends at AP selection, before
+authentication, key negotiation and DHCP.
+
+## ESP32-PICO-D4 results
+
+The comparison used revision `66d0da9`, ESP-IDF v6.1.1, WPA2-CCMP, HT20
+and the same visible AP on channel 11. Both configurations started on
+channel 13 and then checked channels 1–11. Maximum modem sleep with a
+ten-beacon listen interval was enabled. Each row summarizes three serial
+resets after the first post-flash check.
+
+| Mode | First discovery times | Median time to DHCP | Gateway replies |
+| --- | --- | --- | --- |
+| Passive | 4.050, 4.043, 3.945 s | 6.13 s | 9/9 |
+| Wildcard active | 1.649, 1.696, 1.689 s | 5.37 s | 9/9 |
+
+Times start at the first scan. The DHCP measurements use serial timestamps
+and include retries. Each active sweep queued eleven probes. A probe
+response selected the AP in two runs and a beacon selected it in one.
+All three active runs needed a second visit to channel 11 after the first
+four authentication requests timed out. Each retry queued one more probe
+and rediscovered the AP within 9 ms. The passive runs needed three
+authentication requests each. Neither mode reported a busy control queue.
+This small sample measures one AP and channel order. Results will depend
+on where the AP is in the scan order and how quickly it answers.

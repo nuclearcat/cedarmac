@@ -24,7 +24,7 @@ driver on the same board before tuning it.
 | 4 | Automatic light sleep while associated | High | Confirm actual CPU sleep, buffered traffic delivery and continued operation on one association. |
 | 5 | Clean driver shutdown and restart | Medium | Repeat start, connect, stop and restart. Check heap, tasks, interrupts, timers, keys and ADC2 ownership. |
 | 6 | Deep sleep and fast reconnection | Medium | Wake by timer, rejoin securely and obtain an IP address. Repeat after the AP changes channel. |
-| 7 | Active scanning, hidden SSIDs and AP selection | Medium | Discover a hidden test network and select the strongest compatible AP among several with the same SSID. |
+| 7 | Hidden AP hardware validation and AP selection | Medium | Verify [directed discovery](docs/scan.md) on a hidden AP and select the strongest compatible AP among several with the same SSID. |
 | 8 | Protected management frames (PMF, 802.11w) | High | Join PMF-optional and PMF-required APs. Test management frame integrity and replay handling in memory. |
 | 9 | WPA3-Personal with SAE | High | Test WPA3-only and transition networks, invalid credentials, PMF negotiation and reconnects. |
 | 10 | SoftAP | High | Associate a client, issue a DHCP lease, exchange traffic and handle a client reconnect. |
@@ -155,7 +155,12 @@ and the [in-memory authenticator tests](tests/personal_test.c).
 - [x] Passive scanning on channels 1–11, explicit channel selection
   through 13 where permitted, and optional channel fallback.
 - [x] Automatic reconnect, DHCP and gateway ping.
-- [ ] Add active scanning and directed probes for hidden SSIDs.
+- [x] Add [active scanning](docs/scan.md) on channels 1–11, with optional
+  directed probes for hidden SSIDs. Accept matching beacons during a scan.
+- [ ] Confirm directed discovery, reconnect and modem sleep on a physical
+  hidden AP. The current hidden-network tests run on the host.
+- [ ] Expose an application scan API with results and completion events.
+  The current scan runs before joining the configured profile.
 - [ ] Compare compatible APs by signal strength (RSSI) before joining.
 - [ ] Support multiple saved networks and runtime SSID and credential
   changes. Today the build selects a single profile.

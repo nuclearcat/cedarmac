@@ -1,6 +1,6 @@
 # CedarMAC for ESP32
 
-This client joins a visible 2.4 GHz network, obtains an IPv4 address over
+This client joins a configured 2.4 GHz network, obtains an IPv4 address over
 DHCP and pings the gateway three times. It reconnects after link loss or a
 reset. It runs on the **original ESP32**, including the ESP32-PICO-D4.
 
@@ -58,7 +58,7 @@ The local profile `wifi.local.h` is owner-readable and ignored by Git. The
 profile contains the SSID and key. The key is also present in the build
 directory, flashed application and any copies of those files. Anyone who
 can read unencrypted flash can recover it. Avoid sharing private builds or
-build caches. The serial log shows the SSID and device addresses.
+build caches. The serial log includes device and IP addresses.
 
 WPA2 is the default. For a legacy test AP, rerun the configuration command
 with `--security wpa` and rebuild. The client uses only the selected protocol.
@@ -81,6 +81,31 @@ The saved file is also ignored by Git. Move it back to `wifi.local.h` and
 rebuild to restore the private profile. Flash after changing modes. Open
 networks provide no traffic encryption or authentication of the AP.
 
+### Active and passive scanning
+
+In `idf.py menuconfig`, open **CedarMAC Wi-Fi test** and select **Enable
+active scanning before joining** (`CONFIG_CEDARMAC_ACTIVE_SCAN`). Rebuild
+and flash. The setting applies to both open and private profiles.
+
+| Mode | What the station sends during discovery | How it joins |
+| --- | --- | --- |
+| Passive (default) | Nothing | Waits for a matching beacon. |
+| Active | A wildcard Probe Request with an empty SSID | Accepts a matching Probe Response or beacon. |
+| Active with directed probes | A Probe Request containing the configured SSID | Can discover a hidden AP that returns its name in the response. |
+
+For a hidden AP, also select **Send the configured SSID in probes for a
+hidden network** (`CONFIG_CEDARMAC_DIRECTED_SCAN`). **This broadcasts
+the name on every probed channel**, even away from that network. Use
+a fixed channel with fallback disabled to limit where the name is sent.
+All probes use the station's factory MAC address.
+
+CedarMAC sends at most one request per visit to channels 1–11. It schedules
+120 ms after a probe when cycling through channels. Fixed channels
+keep the 350 ms interval between requests. Channels 12 and 13 always use
+passive discovery, so a hidden AP there cannot be discovered by probing.
+The station joins the first compatible AP and stops scanning while connected.
+See [scan behavior and hardware results](docs/scan.md).
+
 ### Source dependency
 
 The first build or host test downloads
@@ -98,8 +123,9 @@ After `Associated, requesting DHCP`, look for `DHCP address` and
 `Gateway ping received`. The station uses its factory Wi-Fi address and
 the hostname `cedarmac`.
 
-- Increasing beacon counts indicate radio reception. Check the visible
-  network name, channel and security mode if scanning continues.
+- The `Found` line reports `via beacon` or `via probe response`, the number
+  of requests queued and elapsed scan time. If scanning continues, check
+  the network name, channel, security mode and hidden network setting.
 - `Ignoring protected AP` means an open profile matched a protected network.
   `Ignoring incompatible AP` means the requested Personal mode was unavailable.
 - A key negotiation timeout can indicate an incorrect passphrase. Reconfigure
@@ -119,6 +145,14 @@ python tests/serial_test.py -p /dev/ttyUSB0 --security wpa2 --expect ping --time
 
 Use `--expect dhcp` if gateway ping is disabled in menuconfig.
 
+To verify a probe response led to the successful connection, add
+`--require-probe`. This stricter check fails if a beacon wins the race,
+even when the connection itself works.
+
+```sh
+python tests/serial_test.py -p /dev/ttyUSB0 --security wpa2 --require-probe --expect ping
+```
+
 ### 802.11n
 
 See the [implementation notes and measurements](docs/ht.md) for the
@@ -135,7 +169,8 @@ required capabilities use b/g automatically.
 
 **Allow 40 MHz operation** is off by default. Enable it only where both
 channels are permitted. The station checks the secondary channel in the
-beacon and association response, then switches to the negotiated width.
+beacon or probe response and checks it again in the association response
+before switching to the negotiated width.
 After a failed 40 MHz association or loss of a wide link, the station
 retries on the primary at 20 MHz for one minute. A rejected or unanswered
 HT20 association triggers a one-minute b/g fallback with the same security.
@@ -311,8 +346,9 @@ and a retried final packet. The TX tests cover HT rates, per-member
 acknowledgements, legacy rates, contention windows, retries across key
 changes and beacon-based noise check timing. A memory-backed register bank
 exercises ESP32 setup, filtering, key replacement and erasure, transmit
-descriptors and completion flags. Management tests cover truncated replies,
-duplicate tags and reconnects. The data tests exercise every Ethernet length
+descriptors and completion flags. Management tests cover wildcard and
+directed requests, hidden beacons, stale replies, duplicate tags and
+reconnects. The data tests exercise every Ethernet length
 from 14 to 1,514 bytes in both legacy and QoS frames.
 No live AP, private profile or iPerf installation is needed.
 
@@ -322,7 +358,7 @@ obtained a lease and received three of three gateway replies. TKIP was
 tested in software only. The TKIP hardware path remains experimental.
 
 This is a station-only prototype. WPA3, Enterprise authentication, required
-protected management frames, hidden SSIDs, fragmented frames and A-MSDU
+protected management frames, fragmented frames and A-MSDU
 transmission are unsupported. The receiver checks the complete A-MSDU
 before handing any subframes to lwIP.
 
