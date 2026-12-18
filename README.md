@@ -170,29 +170,43 @@ comparable runs, check the compiler and lwIP settings in both builds.
 
 ### Wi-Fi modem sleep
 
-Enable **CedarMAC Wi-Fi test → Sleep the Wi-Fi modem between delivery
-beacons** in `idf.py menuconfig`, then rebuild and flash. This option is
-off by default. After DHCP the station lets the AP buffer traffic, powers
-down the PHY while idle and wakes for delivery beacons or local traffic.
-The CPU stays running and the station keeps its IP address and keys.
-Incoming traffic can wait for the next delivery beacon.
+In `idf.py menuconfig`, open **CedarMAC Wi-Fi test** and select
+**Enable Wi-Fi modem sleep**. It defaults to off. Choose a **Modem
+sleep policy** and set **Listen interval in AP beacon periods**
+(default 10), then rebuild and flash.
 
-With the option built in, an application can call
-`cedarmac_set_modem_sleep(false)` to stay awake and
-`cedarmac_set_modem_sleep(true)` to resume automatic sleep. Both calls
-post a request to the radio task after `cedarmac_start()`.
+- **Minimum** is the default when sleep is enabled. The station wakes
+  for each delivery beacon (DTIM) or sooner if its listen interval is
+  shorter.
+- **Maximum** follows the listen interval even across DTIMs. With
+  102.4 ms beacons, ten periods take 1.024 seconds. Incoming unicast
+  can wait that long. Skipping DTIMs can lose broadcast and multicast
+  packets, including ARP requests.
 
-To verify sleep on Linux, close the serial monitor and run
+Both modes start after DHCP. The AP buffers traffic while the PHY is
+off. Local transmissions wake the radio early. The CPU keeps running
+and the station keeps its IP address and keys. The driver limits each
+interval to 512 ms in minimum mode or 5 seconds in maximum mode.
+
+Applications can call `cedarmac_start_with_listen_interval(10)` in
+place of `cedarmac_start()` to override the interval before association.
+After startup, `cedarmac_set_power_save()` accepts `CEDARMAC_PS_NONE`,
+`CEDARMAC_PS_MIN_MODEM` or `CEDARMAC_PS_MAX_MODEM` without reconnecting.
+`cedarmac_set_modem_sleep(false)` selects continuous reception and
+`cedarmac_set_modem_sleep(true)` restores the configured policy.
+
+For a WPA2 build with maximum sleep and ten beacons, close the
+serial monitor and run this check on Linux.
 
 ```sh
-python tests/serial_test.py --security wpa2 --expect sleep
+python tests/serial_test.py --security wpa2 --expect sleep --sleep-policy max --listen-interval 10
 ```
 
-The test sends ten spaced ICMP requests to the station, checks the AP's
-buffered-traffic indication and verifies further sleep cycles on the
-same connection. It needs a Linux ping socket and no benchmark listener.
-See the [modem sleep notes](docs/sleep.md) for timing, counters and
-the comparison with Espressif's driver.
+The test verifies the reported policy, measured sleep time, buffered
+traffic, ten ICMP replies and continued sleep on the same connection.
+Use `--sleep-policy min` for minimum sleep or omit both optional flags
+for a general sleep check. See the [modem sleep notes](docs/sleep.md)
+for the API, counters and comparison with Espressif's driver.
 
 ## Benchmark laptop-to-ESP32 throughput
 

@@ -1,9 +1,9 @@
 # CedarMAC for ESP32 roadmap
 
-CedarMAC supports continuous reception and modem sleep between delivery
-beacons (DTIMs). **The next step is configurable maximum modem sleep.**
-For battery-powered clients that must stay connected, the main goal is
-automatic light sleep between radio wakeups.
+CedarMAC supports continuous reception and both minimum and maximum
+modem sleep. **The next step is sleep between unsuccessful scan passes.**
+For battery-powered clients that must stay connected, the main goal
+is automatic light sleep between radio wakeups.
 
 This roadmap covers the original ESP32, including the ESP32-PICO-D4.
 The reference driver is Espressif's Wi-Fi stack in ESP-IDF v6.1.1.
@@ -18,7 +18,7 @@ driver on the same board before tuning it.
 
 | Priority | Feature | Effort | How to verify it |
 | --- | --- | --- | --- |
-| 1 | Maximum modem sleep and configurable listen interval | Low | Check the association request and wake times with the interval above and below the AP's DTIM period. |
+| 1 | [Maximum modem sleep and configurable listen interval](docs/sleep.md#hardware-comparison) (done) | Low | Verified association fields on the host and wake times above and below the DTIM period on the board. |
 | 2 | Disconnected-state sleep and reconnect backoff | Low | Turn the AP off, confirm the radio sleeps between scan attempts, then restore the AP and obtain a lease. |
 | 3 | Dynamic frequency scaling (DFS) | Medium | Confirm lower idle clocks and reliable RX, TX and key renewal during frequency changes. |
 | 4 | Automatic light sleep while associated | High | Confirm actual CPU sleep, buffered traffic delivery and continued operation on one association. |
@@ -35,8 +35,9 @@ driver on the same board before tuning it.
 
 `CONFIG_CEDARMAC_MODEM_SLEEP` defaults to off. With it enabled, the
 [public API](main/cedarmac.h) accepts asynchronous requests to switch
-between continuous reception and automatic modem sleep through
-`cedarmac_set_modem_sleep(false)` and `cedarmac_set_modem_sleep(true)`.
+between continuous reception, minimum sleep and maximum sleep through
+`cedarmac_set_power_save()`. The boolean `cedarmac_set_modem_sleep()`
+switches between continuous reception and the configured sleep policy.
 The ESP-IDF mode names below describe equivalent behavior. CedarMAC
 controls its own MAC and PHY transitions.
 
@@ -44,8 +45,8 @@ controls its own MAC and PHY transitions.
 | --- | --- | --- |
 | Continuous reception (`WIFI_PS_NONE`) | Implemented | Kept |
 | Minimum modem sleep (`WIFI_PS_MIN_MODEM`) | Implemented after DHCP | Kept |
-| Maximum modem sleep (`WIFI_PS_MAX_MODEM`) | Missing | Kept by design |
-| Configurable listen interval | Fixed at ten beacons | Advertised at association |
+| Maximum modem sleep (`WIFI_PS_MAX_MODEM`) | Implemented after DHCP | Kept |
+| Configurable listen interval | 1–65535 beacons, default 10 | Advertised at association |
 | Disconnected-state modem sleep | Missing | No active association |
 | Modem sleep with DFS | Missing | Kept by design |
 | Automatic light sleep | Missing | Kept by design |
@@ -61,23 +62,24 @@ continues running at the configured frequency (160 MHz in the test
 build). The Wi-Fi power domain stays on, ADC2 remains reserved, and
 keys, DMA buffers, association and IP state survive the nap.
 
-The [association request](main/join.c) advertises a [ten-beacon listen
-interval](main/station.h). The scheduler targets the next delivery
-traffic indication message (DTIM), caps the interval at 512 ms and
-wakes 9 ms early. With 102.4 ms beacons and DTIM 2, the scheduled wake
-is **195.8 ms** after a DTIM. A local transmission can wake the radio
+The [association request](main/join.c) advertises the listen interval
+selected in menuconfig or at startup. Minimum mode targets the next
+delivery traffic indication message (DTIM) within 512 ms. Maximum mode
+uses the listen interval within 5 seconds and can skip DTIMs. Both wake
+9 ms early. With 102.4 ms beacons, DTIM 2 and ten beacon periods,
+the scheduled wake after a DTIM is **195.8 ms** in minimum mode and
+**1,015 ms** in maximum mode. A local transmission can wake the radio
 earlier. Buffered unicast prompts a return to active mode. Group traffic
 extends a 15 ms listening window. Invalid or missed beacons trigger
 recovery. See [sleep timing, counters and hardware tests](docs/sleep.md).
 
-### Remaining power work
+### Power management checklist
 
-- [ ] **Maximum modem sleep.** Configure the listen interval in beacon
-  periods before association. Use the same value in association frames
-  and scheduling. Review the 512 ms cap, wake guard and link timeout
-  together. Preserve the current DTIM policy as a separate option.
-  Skipping DTIMs can delay unicast and lose broadcast or multicast
-  traffic. Test both effects. See [ESP-IDF station power saving](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-driver/wifi-performance-and-power-save.html).
+- [x] **Maximum modem sleep.** Configure the listen interval before
+  association, use it for scheduling and switch policies at runtime.
+  See [sleep tests and measurements](docs/sleep.md#hardware-comparison).
+- [ ] Measure broadcast and multicast loss across skipped DTIMs on a
+  controlled AP. See [ESP-IDF station power saving](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-driver/wifi-performance-and-power-save.html).
 - [ ] **Disconnected operation.** Sleep between unsuccessful scan passes
   with bounded backoff. Respect the existing rejection and key failure
   delays. Keep the receiver awake during each scan window and handshake.
@@ -205,12 +207,13 @@ See [HT negotiation and aggregation](docs/ht.md) and
 2. Follow the [build instructions](README.md#build-and-run) and run
    `idf.py build` with the feature enabled and disabled where applicable.
    Check that the firmware still passes the link check.
-3. For DTIM-based modem sleep on a WPA2 test network, run
+3. For modem sleep on a WPA2 test network, run
    `python tests/serial_test.py --security wpa2 --expect sleep` from a
    Linux host with a route to the board. This resets the board and
    checks DHCP, ten spaced echo replies, buffered traffic and continued
-   sleep on the same association. Add separate checks for modes that
-   intentionally disconnect.
+   sleep on the same association. Add `--sleep-policy max --listen-interval 10`
+   to check timing for that configuration. Add separate checks for modes
+   that intentionally disconnect.
 4. Record the board, firmware revision, build settings, reference result
    and observed limitations in the relevant document under [docs](docs/).
    Keep credentials and private build artifacts out of Git.
