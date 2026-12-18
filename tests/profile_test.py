@@ -38,13 +38,27 @@ def main():
         ap = Path(tmp) / "softap.local.h"
         station = local.read_bytes()
         with patch.object(configure, "LOCAL", local), patch.object(configure, "AP_LOCAL", ap), \
-                patch("sys.argv", ["configure.py", "--softap", "IEEE"]), \
-                patch("getpass.getpass", return_value="password"), contextlib.redirect_stdout(output):
+                patch("sys.argv", ["configure.py", "--softap"]), \
+                patch("getpass.getpass", side_effect=["IEEE", "password"]), \
+                contextlib.redirect_stdout(output):
             configure.main()
         assert stat.S_IMODE(ap.stat().st_mode) == 0o600 and local.read_bytes() == station
         assert "SOFTAP_CHANNEL 6" in ap.read_text() and encoded in ap.read_text()
         assert "password" not in ap.read_text() and "IEEE" not in output.getvalue()
         assert encoded not in output.getvalue()
+        for invalid in ("", "x" * 33, "é" * 17, "name\n"):
+            with patch("sys.argv", ["configure.py"]), patch.object(configure, "LOCAL", local), \
+                    patch("getpass.getpass", side_effect=[invalid]) as prompt, \
+                    contextlib.redirect_stderr(io.StringIO()):
+                try:
+                    configure.main()
+                except SystemExit as err:
+                    assert err.code == 2
+                else:
+                    raise AssertionError("Invalid SSID accepted")
+                prompt.assert_called_once()
+                assert local.read_bytes() == station
+        print("PASS  Hidden SSID prompt, UTF-8 length and preservation of existing credentials")
         for invalid in (["--channel", "0"], ["--channel", "12"], ["--security", "wpa"]):
             with patch("sys.argv", ["configure.py", "--softap", "IEEE", *invalid]), \
                     contextlib.redirect_stderr(io.StringIO()), patch("getpass.getpass") as prompt:

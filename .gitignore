@@ -1,15 +1,22 @@
 /build/
-/build-softap/
+/build-*/
 /backups/
 /sdkconfig
-/sdkconfig.old
-/sdkconfig.softap
-/sdkconfig.softap.old
+/sdkconfig.*
+!/sdkconfig.defaults
+!/sdkconfig.softap.defaults
 /managed_components/
 /dependencies.lock
 /.deps/
-/wifi.local.h
-/wifi.local.h.*
-/softap.local.h
-/softap.local.h.*
+# Private profiles, including temporary files and editor backups.
+/*wifi.local.h*
+/*softap.local.h*
+# Local firmware copies, serial logs and network captures.
+*.bin
+*.elf
+*.map
+*.serial
+*.log
+*.pcap
+*.pcapng
 __pycache__/

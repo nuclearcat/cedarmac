@@ -27,7 +27,7 @@ def derive_key(ssid: bytes, password: str) -> bytes:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("ssid", help="Exact network name (1–32 bytes)")
+    parser.add_argument("ssid", nargs="?", help="Network name (1–32 bytes). Omit to enter privately.")
     parser.add_argument("--softap", action="store_true",
                         help="Configure a separate WPA2 access point profile")
     parser.add_argument("--security", choices=("wpa2", "wpa"), default="wpa2",
@@ -40,11 +40,12 @@ def main():
     if args.softap and (args.security != "wpa2" or not 1 <= args.channel <= 11):
         parser.error("SoftAP requires WPA2 and a channel from 1 to 11")
     profile = AP_LOCAL if args.softap else LOCAL
-    ssid = args.ssid.encode("utf-8")
-    if not 1 <= len(ssid) <= 32 or not args.ssid.isprintable():
-        parser.error("Use a printable SSID of 1–32 bytes")
     warnings.simplefilter("error", getpass.GetPassWarning)
     try:
+        name = args.ssid if args.ssid is not None else getpass.getpass("Wi-Fi SSID (hidden): ")
+        if not name.isprintable() or not 1 <= len(name.encode("utf-8")) <= 32:
+            parser.error("Use a printable SSID of 1–32 bytes")
+        ssid = name.encode("utf-8")
         pmk = derive_key(ssid, getpass.getpass("Wi-Fi passphrase or PSK (hidden): "))
     except (EOFError, getpass.GetPassWarning):
         parser.error("A terminal with echo disabled is required")
