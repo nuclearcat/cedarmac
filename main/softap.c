@@ -13,7 +13,7 @@ enum {
     REASSOC_REQ = 0x20, REASSOC_RESP = 0x30, QOS_NULL = 0xc8, PS_POLL = 0xa4,
     MORE_DATA = 0x20, ESS = 1, PRIVACY = 0x10, EAPOL = 0x888e,
     AUTH_US = 5000000, IDLE_US = 300000000,
-    CONTROL_LIMIT = 12, DATA_LIMIT = 4, MGMT_LEN = 192, KEY_US = 12000000,
+    CONTROL_LIMIT = 12, DATA_LIMIT = 4, MAX_RSN = 80, MGMT_LEN = 192, KEY_US = 12000000,
 };
 _Static_assert((int)SOFTAP_MAX_CLIENTS <= (int)WMAC_AP_CLIENTS, "Missing AP pairwise key slots");
 
@@ -21,6 +21,9 @@ static const uint8_t broadcast[6] = {255, 255, 255, 255, 255, 255};
 static const uint8_t rates[] = {0x82, 0x84, 0x8b, 0x96, 12, 18, 24, 36};
 static const uint8_t extended[] = {48, 72, 96, 108};
 static const uint8_t snap[] = {0xaa, 0xaa, 3, 0, 0, 0};
+// Fixed header and beacon fields, SSID, rates, DS, TIM, ERP, RSN and extended rates.
+_Static_assert(HEADER + 12 + 2 + STA_MAX_SSID + 2 + sizeof(rates) + 3 + 6 + 3 +
+               MAX_RSN + 2 + sizeof(extended) <= MGMT_LEN, "AP management frame too large");
 
 typedef struct {
     uint8_t mac[6], aid;
@@ -85,7 +88,7 @@ softap_t *softap_create(const softap_config_t *cfg)
             if (ap->auth) {
                 ap->rsn = ap_auth_ie(ap->auth, &ap->rsn_len);
             }
-            if (!ap->rsn || ap->rsn_len < 2 || ap->rsn_len > 80) {
+            if (!ap->rsn || ap->rsn_len < 2 || ap->rsn_len > MAX_RSN) {
                 softap_destroy(ap);
                 return NULL;
             }
@@ -285,7 +288,7 @@ static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t n
 
 typedef struct {
     const uint8_t *name, *rsn;
-    bool wpa, have_rates;
+    bool wpa, have_rates, have_extended;
     uint16_t rates;
 } request_t;
 
@@ -302,16 +305,17 @@ static bool parse(request_t *r, const uint8_t *p, size_t len)
             r->name = ie;
             break;
         case 1:
-            if (r->have_rates || !ie[1] || ie[1] > 8) {
+        case 50: {
+            bool *seen = ie[0] == 1 ? &r->have_rates : &r->have_extended;
+            if (*seen || !ie[1] || (ie[0] == 1 && ie[1] > 8)) {
                 return false;
             }
-            r->have_rates = true;
-            // fall through
-        case 50:
+            *seen = true;
             for (unsigned i = 0; i < ie[1]; ++i) {
                 r->rates |= tx_rate_mask(ie[i + 2] & 0x7f);
             }
             break;
+        }
         case 48:
             if (r->rsn) {
                 return false;
@@ -392,6 +396,12 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
     }
     uint16_t caps = le16(f + HEADER);
     unsigned status = (caps & 3) != ESS || !le16(f + HEADER + 2) ? 10 : 0;
+    // The client must support every basic rate advertised by this BSS.
+    for (unsigned i = 0; !status && i < sizeof(rates); ++i) {
+        if ((rates[i] & 0x80) && !(r.rates & tx_rate_mask(rates[i] & 0x7f))) {
+            status = 18;
+        }
+    }
     if (r.wpa || (ap->auth ? !r.rsn : (caps & PRIVACY) || r.rsn)) {
         status = 40;
     }

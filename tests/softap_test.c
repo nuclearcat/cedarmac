@@ -7,6 +7,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 static const uint8_t phone[] = {2, 1, 2, 3, 4, 5};
 static uint8_t uplink[STA_MAX_TX], downlink[STA_MAX_TX];
@@ -137,7 +138,7 @@ static void join(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now, c
     assert(s->aid && s->phase == (pmk ? STA_SECURING : STA_ASSOCIATED));
 }
 
-static void exchange(softap_t *ap, station_t *s, int64_t now)
+static size_t exchange(softap_t *ap, station_t *s, int64_t now)
 {
     uint8_t eth[STA_MAX_ETHERNET] = {0};
     memcpy(eth, lab.mac, 6);
@@ -177,6 +178,7 @@ static void exchange(softap_t *ap, station_t *s, int64_t now)
         assert((meta.key_slot == 1 || meta.key_slot == 2) && (downlink[1] & PROTECTED));
     }
     check_packet(eth, 60);
+    return n;
 }
 
 static softap_t *sleep_ap;
@@ -248,6 +250,55 @@ static void clients(void)
     puts("PASS  Four isolated SoftAP clients, full MTU both ways, duplicate filtering, leave and reconnect");
 }
 
+static void admission(void)
+{
+    softap_config_t cfg = lab;
+    cfg.max_clients = 1;
+    softap_t *ap = softap_create(&cfg);
+    station_t s;
+    assert(ap && sta_init(&s, phone, lab.ssid, lab.channel));
+    assert(sta_tick(&s, 0) == STA_TUNE);
+    size_t n = next(ap, 0);
+    assert(n && sta_receive(&s, downlink, n, 0) == STA_FOUND);
+    assert(sta_tick(&s, 0) == STA_SEND_REQUEST);
+    n = sta_request(&s, uplink);
+    softap_receive(ap, uplink, n, 0, 1);
+    size_t reply = next(ap, 1);
+    assert(reply && sta_receive(&s, downlink, reply, 0) == STA_IDLE);
+    ++uplink[TA + 5];
+    softap_receive(ap, uplink, n, 0, 2);
+    assert(next(ap, 2) && downlink[0] == FC_AUTH && le16(downlink + HEADER + 4) == 17);
+
+    assert(sta_tick(&s, 0) == STA_SEND_REQUEST);
+    n = sta_request(&s, uplink);
+    uint8_t *end = uplink + n - STA_FCS;
+    unsigned before = online;
+    // A truncated optional element or a second SSID/rate set invalidates the request.
+    for (size_t i = 0; i < 3; ++i) {
+        end[0] = (uint8_t[]){0, 1, 50}[i];
+        end[1] = 1;
+        end[2] = 2;
+        softap_receive(ap, uplink, n + 2, 0, 3);
+        softap_receive(ap, uplink, n + 3, 0, 3);
+        assert(!next(ap, 3));
+    }
+    uint8_t *basic = uplink + HEADER + 4 + 2 + s.ssid_len + 2;
+    assert(*basic == 0x82);
+    *basic = 12;
+    softap_receive(ap, uplink, n, 0, 4);
+    assert(next(ap, 4) && downlink[0] == FC_ASSOC_RESP && le16(downlink + HEADER + 2) == 18);
+    assert(online == before);
+    *basic = 0x82;
+    for (int retry = 0; retry < 2; ++retry) {
+        softap_receive(ap, uplink, n, 0, 5);
+        assert(next(ap, 5) && !le16(downlink + HEADER + 2));
+        assert(online == before + 1 && le16(downlink + HEADER + 4) == 0xc001);
+        uplink[1] |= RETRY;
+    }
+    softap_destroy(ap);
+    puts("PASS  SoftAP admission limit, malformed elements, basic rates and duplicate association");
+}
+
 static void handshake(softap_t *ap, station_t *s, bool correct)
 {
     unsigned before = online;
@@ -309,6 +360,28 @@ static void secure(void)
     memcpy(uplink + TA, second, 6);
     softap_receive(ap, uplink, len, 0, 16000);
     assert(!delivered.bytes);
+    // A departure schedules hostapd's strict GTK renewal after 500 ms.
+    // Its event loop uses the monotonic host clock, independent of the AP clock.
+    unsigned old_slot = meta.key_slot;
+    uint8_t *body = dot11_start(&b, uplink, FC_DISASSOC, 0, lab.mac);
+    put16(body, 8);
+    softap_receive(ap, uplink, dot11_end(uplink, body + 2), 0, 17000);
+    assert(softap_epoch(ap) == 1);
+    assert(usleep(520000) == 0);
+    softap_tick(ap, 540000);
+    assert(next(ap, 540000) && downlink[0] == FC_BEACON);
+    len = next(ap, 540000);
+    assert(len && downlink[0] == FC_DATA && (downlink[1] & PROTECTED));
+    assert(sta_receive(&a, downlink, len, 540) == STA_IDLE);
+    assert(up && (uplink[1] & PROTECTED));
+    softap_receive(ap, uplink, up, 0, 541000);
+    up = 0;
+    softap_tick(ap, 542000);
+    len = exchange(ap, &a, 543000);
+    assert(meta.key_slot != old_slot);
+    assert(sta_receive(&b, downlink, len, 543) == STA_IDLE);
+    assert(!delivered.bytes);
+    puts("PASS  WPA2 SoftAP refreshes the group key when a client leaves");
     sta_deinit(&a);
     sta_deinit(&b);
     softap_destroy(ap);
@@ -320,5 +393,6 @@ int main(void)
 {
     discovery();
     clients();
+    admission();
     secure();
 }
