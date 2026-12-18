@@ -1,7 +1,8 @@
 # CedarMAC for ESP32 roadmap
 
-CedarMAC supports continuous reception and both minimum and maximum
-modem sleep. **The next step is sleep between unsuccessful scan passes.**
+CedarMAC supports a station or a standalone [SoftAP](docs/softap.md).
+The station supports continuous reception and both minimum and maximum
+modem sleep. **The next power feature is sleep between unsuccessful scan passes.**
 For battery-powered clients that must stay connected, the main goal
 is automatic light sleep between radio wakeups.
 
@@ -27,7 +28,7 @@ driver on the same board before tuning it.
 | 7 | Hidden AP hardware validation and AP selection | Medium | Verify [directed discovery](docs/scan.md) on a hidden AP and select the strongest compatible AP among several with the same SSID. |
 | 8 | Protected management frames (PMF, 802.11w) | High | Join PMF-optional and PMF-required APs. Test management frame integrity and replay handling in memory. |
 | 9 | WPA3-Personal with SAE | High | Test WPA3-only and transition networks, invalid credentials, PMF negotiation and reconnects. |
-| 10 | SoftAP | High | Associate a client, issue a DHCP lease, exchange traffic and handle a client reconnect. |
+| 10 | [Standalone SoftAP](docs/softap.md) (done) | High | A phone joined with WPA2, acquired a DHCP lease and fetched the local page before and after reconnecting. |
 
 ## Power management
 
@@ -130,7 +131,7 @@ and 23.55 s for the earlier station in about 30 s. Both answered 10 of
 
 ## Wi-Fi feature inventory
 
-### Security
+### Station security
 
 - [x] Open networks.
 - [x] WPA-Personal and WPA2-Personal with CCMP/AES.
@@ -157,8 +158,9 @@ and the [in-memory authenticator tests](tests/personal_test.c).
 - [x] Automatic reconnect, DHCP and gateway ping.
 - [x] Add [active scanning](docs/scan.md) on channels 1–11, with optional
   directed probes for hidden SSIDs. Accept matching beacons during a scan.
-- [ ] Confirm directed discovery, reconnect and modem sleep on a physical
-  hidden AP. The current hidden-network tests run on the host.
+- [ ] Confirm the ESP32 station's directed discovery, reconnect and modem
+  sleep against a physical hidden AP. The station's hidden-network tests
+  currently run on the host.
 - [ ] Expose an application scan API with results and completion events.
   The current scan runs before joining the configured profile.
 - [ ] Compare compatible APs by signal strength (RSSI) before joining.
@@ -194,7 +196,13 @@ See [HT negotiation and aggregation](docs/ht.md) and
 ### Operating modes and APIs
 
 - [x] Station mode with ESP-NETIF and lwIP.
-- [ ] SoftAP mode.
+- [x] Standalone [SoftAP](docs/softap.md) with WPA2-CCMP, explicit open
+  test mode, optional hidden SSID, 1–4 clients, DHCP and a local HTTP page.
+- [ ] Test multiple physical clients together, including a sleeping client,
+  group rekey after departure and recovery when all slots are occupied.
+  The first board test used one phone.
+- [ ] Add SoftAP per-client rate selection, WMM and HT20. Verify legacy
+  clients and measure beacon timing with mixed traffic.
 - [ ] Simultaneous SoftAP and station mode.
 - [ ] Monitor mode and a promiscuous receive API.
 - [ ] ESP-NOW compatibility.
@@ -219,6 +227,8 @@ See [HT negotiation and aggregation](docs/ht.md) and
    sleep on the same association. Add `--sleep-policy max --listen-interval 10`
    to check timing for that configuration. Add separate checks for modes
    that intentionally disconnect.
-4. Record the board, firmware revision, build settings, reference result
+4. For SoftAP, use the [phone test](docs/softap.md#phone-test) and
+   `python tests/softap_serial.py --reconnect` with the test page enabled.
+5. Record the board, firmware revision, build settings, reference result
    and observed limitations in the relevant document under [docs](docs/).
    Keep credentials and private build artifacts out of Git.

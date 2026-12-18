@@ -1,17 +1,21 @@
 # CedarMAC for ESP32
 
-This client joins a configured 2.4 GHz network, obtains an IPv4 address over
-DHCP and pings the gateway three times. It reconnects after link loss or a
-reset. It runs on the **original ESP32**, including the ESP32-PICO-D4.
+CedarMAC runs on the **original ESP32**, including the ESP32-PICO-D4.
+Choose one role at build time. The default station joins a 2.4 GHz network,
+obtains an IPv4 address over DHCP, pings the gateway three times and reconnects
+after link loss or reset. [SoftAP](#softap) creates a local Wi-Fi network
+with WPA2-Personal, a DHCP server and an optional connectivity test page.
 
 The station supports 802.11b/g/n, open networks, WPA2-Personal and legacy
 WPA-Personal. See [802.11n](#80211n) for the HT20 and HT40 options.
-The MAC and WPA handshake are built from source. The ESP32 still needs
+Both roles build the MAC and WPA handshake from source. The ESP32 still needs
 Espressif's binary PHY and RTC libraries for the radio and clock.
 
 ## Build and run
 
-The examples assume `esp-idf` and `esp32-wifi-test` are siblings. You can
+The examples assume `esp-idf` and `esp32-wifi-test` are siblings. To set up
+a new checkout, run `git clone https://github.com/nuclearcat/cedarmac.git esp32-wifi-test`
+from the directory containing `esp-idf`. You can
 also source the ESP-IDF environment from another directory. CedarMAC ships
 its own C driver. The build uses ESP-IDF, the ESP32 Xtensa toolchain and
 the [supplicant sources](#source-dependency). It was tested with ESP-IDF
@@ -29,13 +33,15 @@ to confirm your settings. The application filename remains
 cd ~/Documents/ESP32/esp32-wifi-test
 . ../esp-idf/export.sh
 umask 077
-python3 tools/configure.py 'Example network' --security wpa2 --channel 6
+python3 tools/configure.py --security wpa2 --channel 6
 idf.py build
 python -m serial.tools.list_ports -v
 idf.py -p /dev/ttyUSB0 -b 115200 flash monitor
 ```
 
-Replace the example SSID, channel and serial port. The SSID is 1–32 UTF-8
+Adjust the channel and serial port. The tool prompts privately for the
+network name and password so neither goes into shell history. You can still
+pass a public test SSID as a positional argument. The SSID is 1–32 UTF-8
 bytes. Channel `0` (the default) scans channels 1–11. Set a fixed channel for
 faster association or to use channel 12 or 13 where permitted. Flashing writes
 the bootloader, partition table and application. Use 115200 baud with the M5
@@ -65,7 +71,34 @@ with `--security wpa` and rebuild. The client uses only the selected protocol.
 It prefers CCMP and supports TKIP for compatibility. Use WPA2 with CCMP when
 available. Legacy WPA and TKIP have weaker security.
 
-### Open network
+### SoftAP
+
+Use a separate network name and passphrase for the ESP32. From the project
+root with ESP-IDF active, run the following in Bash.
+
+```sh
+umask 077
+python3 tools/configure.py --softap --channel 6
+cedarmac_ap_build() {
+    idf.py -B build-softap -D SDKCONFIG="$PWD/sdkconfig.softap" \
+        -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.softap.defaults" "$@"
+}
+cedarmac_ap_build build
+cedarmac_ap_build -p /dev/ttyUSB0 -b 115200 flash
+python tests/softap_serial.py -p /dev/ttyUSB0 --reconnect
+```
+
+Join from a phone, stay connected through the no-internet warning, then
+open [http://192.168.4.1/](http://192.168.4.1/). Disconnect, rejoin and
+reload the page. The serial check looks for two separate connections.
+To restore the station, run `idf.py -p /dev/ttyUSB0 -b 115200 flash`.
+
+The AP uses its own ignored `softap.local.h` and build directory. It excludes
+the station profile and requires WPA2-CCMP by default. Keep both builds
+private. The AP has no internet uplink. See [SoftAP settings and tests](docs/softap.md)
+for hidden discovery, client limits and the explicit open test mode.
+
+### Open station network
 
 Without a local profile, the default target is an open AP named `meshtest`.
 Use `idf.py menuconfig` under **CedarMAC Wi-Fi test** to set its SSID or
@@ -110,12 +143,13 @@ See [scan behavior and hardware results](docs/scan.md).
 
 The first build or host test downloads
 [wpa_supplicant 2.12.2](https://w1.fi/releases/wpa_supplicant-2.12.2.tar.gz).
+This release also contains the hostapd authenticator used by SoftAP.
 [prepare_wpa.py](tools/prepare_wpa.py) verifies its pinned SHA-256 digest
 before extracting source files into `.deps/`. Later builds reuse the cache.
 For an offline first build, set `CEDARMAC_WPA_ARCHIVE` to the absolute path
 of the same release tarball.
 
-## Check the connection
+## Check the station connection
 
 Watch for `Found`, `Authentication` and `Association`. A protected connection
 then logs the selected pairwise and group ciphers followed by `keys installed`.
@@ -357,16 +391,23 @@ on channel 13 with CCMP for both unicast and group traffic. Both modes
 obtained a lease and received three of three gateway replies. TKIP was
 tested in software only. The TKIP hardware path remains experimental.
 
-This is a station-only prototype. WPA3, Enterprise authentication, required
-protected management frames, fragmented frames and A-MSDU
-transmission are unsupported. The receiver checks the complete A-MSDU
-before handing any subframes to lwIP.
+SoftAP host tests cover discovery, association, power-save queues, client
+limits and WPA2 group key renewal. A phone joined an ESP32-PICO-D4 twice
+and fetched the test page on both connections.
+
+The station and AP run separately. WPA3, Enterprise authentication, required
+protected management frames, fragmented frames and A-MSDU transmission are
+unsupported. The station receiver checks the complete A-MSDU before handing
+any subframes to lwIP. SoftAP currently uses legacy rates.
 
 ## What runs on the board
 
 - [CedarMAC](main/cedarmac.c) runs the radio task and connects it to
   ESP-NETIF and lwIP. The [public header](main/cedarmac.h) exposes startup
   and runtime modem sleep control.
+- The [AP radio task](main/softap_radio.c) connects the
+  [SoftAP state machine](main/softap.c) to ESP-NETIF, the DHCP server
+  and the [WPA2 authenticator](components/cedarmac_wpa/ap_auth.c).
 - [ESP32 radio setup](main/esp32_radio.c) powers the PHY, tunes channels
   and bounds hardware waits. The [hardware component](components/cedarmac_hw)
   owns the register layout, filters, Block ACK responder and key slots.
