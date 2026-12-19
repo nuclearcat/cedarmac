@@ -1,7 +1,8 @@
 # ESP32 radio and transmit timing
 
-These measurements predate the standalone CedarMAC driver and cover the
-earlier b/g implementation. See the
+The throughput and timing experiments cover the earlier b/g implementation.
+The [startup register check](#startup-register-check) uses the standalone
+CedarMAC driver. See the
 [802.11n experiments](ht.md) for HT rates, guard intervals, Block ACK
 and the newer lwIP and receiver settings.
 
@@ -43,6 +44,34 @@ noise checks. For an awake station this is the first whole multiple of the
 beacon interval greater than 256 time units (TU). Each TU is 1,024 µs, so a
 100 TU AP gives three intervals. CedarMAC uses a monotonic task deadline and
 can run slightly late. The stock check is synchronized to beacon timing.
+
+## Startup register check
+
+On an ESP32-PICO-D4, two test builds sampled 57 configuration words at
+byte offsets from `0x3ff73000`. The ESP-IDF v6.1.1 build started an
+unassociated station with RAM storage and power save disabled. The
+CedarMAC build sampled the same words after peripheral reset and again
+after [MAC setup](../components/cedarmac_hw/wmac.c), before enabling RX.
+Neither test needed network credentials. The samples excluded MAC addresses,
+key material and packet data.
+
+- Both DMA windows use limits `0x3ffae000` and `0x400a0000`. The
+  [register test](../tests/wmac_test.c) also checks every response byte
+  in the eight words at `0x400` through `0x41c`.
+- The idle ESP-IDF station left all eight transmit antenna words at zero.
+  CedarMAC sets the selected slot's antenna field when
+  [launching a frame](../main/tx_dma.c). Startup leaves these words alone.
+- CedarMAC keeps its tested receive policy of `0x7045` at offsets
+  `0xd8` through `0xe4` and `0x81400000` at `0x114`. The idle ESP-IDF
+  values were `0x7065` and `0x81b00000`. The effect of those differences
+  is unverified.
+- The other differences were the interrupt mask at `0xc40` and timestamp
+  control at `0x205c`. CedarMAC starts its timestamp counter during setup
+  and enables interrupts only after installing the handler and RX queue.
+
+The [ESP32 register map](https://github.com/esp-rs/esp-pacs/blob/main/esp32/src/wifi.rs)
+identifies the receive filters and queue layout. The observed reset values
+apply to this board and SDK revision.
 
 ## What changed in the MAC
 

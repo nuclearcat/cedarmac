@@ -32,8 +32,10 @@ enum {
 };
 #define WMAC_RX_ENABLE (1u << 31)
 
+// Run once after peripheral reset with RX stopped. Install DMA and the
+// interrupt handler before unmasking interrupts or starting reception.
 void wmac_configure(wmac_t *mac);
-// A NULL peer selects passive scanning. Interface 1 stays disabled.
+// A NULL peer selects scanning. Interface 1 stays disabled.
 void wmac_filter(wmac_t *mac, const uint8_t station[6], const uint8_t *peer);
 // A NULL peer invalidates the single receive agreement.
 bool wmac_block_ack(wmac_t *mac, const uint8_t *peer, uint8_t tid, uint16_t start);

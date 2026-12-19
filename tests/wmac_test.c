@@ -8,6 +8,52 @@
 static wmac_t r;
 #define REG(off) WMAC_REG(&r, off)
 
+static void startup(void)
+{
+    // Selected ESP32-PICO-D4 reset values, captured before setting up RX.
+    memset(&r, 0, sizeof(r));
+    REG(0x080) = 0x1000000c;
+    REG(0x09c) = 0x100;
+    REG(0x114) = 0x00e00000;
+    REG(0x810) = 0x00ffff00;
+    REG(0xc5c) = 0x0fff0fff;
+    REG(0xc6c) = 0xa5000c24;
+    REG(0xcac) = 0x60;
+    REG(0xd78) = 0x151;
+    for (unsigned n = 0; n < 4; ++n) {
+        REG(0xd8 + 4 * n) = 0x7960;
+        REG(0xf8 + 4 * n) = 0x87800000;
+    }
+    wmac_configure(&r);
+    assert(REG(0x080) == 0x10000000 && REG(0x09c) == 0x08000102);
+    assert(REG(0x114) == 0x81400000 && !REG(0x810));
+    assert(REG(0x118) == 0x400a0000 && REG(0x120) == REG(0x118));
+    assert(REG(0x11c) == 0x3ffae000 && REG(0x124) == REG(0x11c));
+    assert(REG(0x148) == 0x900 && REG(0x14c) == 0x3000 && REG(0x164) == 12);
+    assert(REG(0xc5c) == 0xffff0fff && REG(0xc6c) == 0xa5802d24);
+    assert(REG(0xc78) == 3 && REG(0xcac) == 0x40 && REG(0xd78) == 0x101);
+    assert(REG(0x205c) == 0xc2000000 && !REG(0xc40) && WMAC_IRQ_MASK == 0x01e839e0);
+    for (unsigned n = 0; n < 4; ++n) {
+        assert(REG(0xd8 + 4 * n) == 0x7045);
+        assert(REG(0xf8 + 4 * n) == (n < 2 ? 0x05000000 : 0));
+    }
+
+    // All 32 response bytes read back from the idle ESP-IDF station.
+    static const uint8_t response[32] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 6, 7, 0, 1, 2, 3,
+        11, 11, 11, 11, 11, 11, 11, 11, 9, 9, 9, 9, 11, 11, 11, 9,
+    };
+    for (unsigned n = 0; n < sizeof(response); ++n) {
+        uint32_t group = REG(0x400 + 4 * (n / 4));
+        assert(((group >> (8 * (n % 4))) & 255) == response[n]);
+    }
+    // A queue owns its PHY parameters from launch, never during setup.
+    for (unsigned i = 0; i < 8; ++i) {
+        assert(!REG(0x125c - i * 60));
+    }
+    puts("PASS  ESP32 reset values, DMA bounds, RX policy and all 32 response rates");
+}
+
 static void setup(void)
 {
     memset(&r, 0xff, sizeof(r));
@@ -21,6 +67,7 @@ static void setup(void)
     assert(!REG(0x400) && REG(0x408) == 0x07060500 && REG(0x41c) == 0x090b0b0b);
     assert(REG(0xc54) == 0xffff0404 && REG(0x800) == 0x30000 && !REG(0x810));
     assert(REG(0x205c) == UINT32_MAX && !REG(0x2060) && !REG(0x2064));
+    assert(REG(0x125c) == UINT32_MAX && REG(0x11e4) == UINT32_MAX);
     const uint8_t local[] = {2, 0x11, 0x22, 0xff, 0x44, 0x55};
     const uint8_t peer[] = {0xfe, 0xaa, 0xbb, 0xcc, 0xdd, 0xee};
     wmac_filter(&r, local, NULL);
@@ -217,6 +264,7 @@ static void pair(void)
 
 int main(void)
 {
+    startup();
     setup();
     keys();
     single();

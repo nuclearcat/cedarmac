@@ -64,76 +64,109 @@ bool wmac_block_ack(wmac_t *r, const uint8_t *peer, uint8_t tid, uint16_t start)
     return true;
 }
 
-// Each entry describes one read-modify-write. Some reset values are
-// silicon-specific. Only the fields listed here belong to the station.
-typedef struct {
-    uint16_t offset;
-    uint32_t clear, set;
-} field_t;
-
-static void defaults(wmac_t *r)
+// The caller has already reset the Wi-Fi peripheral and stopped RX.
+// See docs/radio.md for the reset and startup snapshots used here.
+static void prepare_dma(wmac_t *r)
 {
-    static const field_t fields[] = {
-        // Contention and interframe timing
-        {0xc6c, 0, 0x80802100}, {0xc74, 0, 8}, {0xc78, 0, 3}, {0xd78, 0xf0, 0},
-        {0xc54, 0xffff, 0x0404}, {0xc1c, 0xfff, 0xc00000f0},
-        {0xc20, 0xfff, 0xf0}, {0xc24, 0xfff, 0xf0}, {0xcac, 0xf0, 0x40},
-        {0xc5c, 0, 0xffff0000}, {0xc88, 0x0f000000, 0}, {0x288, 0, 2},
-        {0x284, 7, 0x20},
-        // Receive vector, DMA, and aggregate handling
-        {0x10c, 0xf0, 0}, {0x114, 0x0ff00000, 0x81400000},
-        {0x080, 0x200000ff, 0}, {0x148, 0, 0x900}, {0x09c, 0xff, 0x08000002},
-    };
-    for (unsigned i = 0; i < sizeof(fields) / sizeof(*fields); ++i) {
-        const field_t *f = &fields[i];
-        uint32_t value = WMAC_REG(r, f->offset);
-        WMAC_REG(r, f->offset) = (value & ~f->clear) | f->set;
+    // ESP32 soc/soc.h names these boundaries SOC_DMA_LOW and
+    // SOC_DIRAM_IRAM_LOW. The MAC has two identical pairs of limits.
+    const uint32_t lower = 0x3ffae000u, upper = 0x400a0000u;
+    WMAC_REG(r, WMAC_RX_BASE) = 0;
+    for (unsigned limit = 0x118; limit <= 0x120; limit += 8) {
+        WMAC_REG(r, limit + 4) = lower;
+        WMAC_REG(r, limit) = upper;
     }
+    WMAC_REG(r, 0x148) |= 0x900;
+    WMAC_REG(r, 0x14c) = 0x3000;
+    WMAC_REG(r, 0x164) = 12;
+}
+
+static void prepare_receiver(wmac_t *r)
+{
+    // Start with no active address matches, including on interface 1.
+    for (unsigned n = 0; n < 2; ++n) {
+        WMAC_REG(r, RECEIVER + 0x24 + 8 * n) &= ~FILTER_ENABLE;
+        WMAC_REG(r, BSSID + 0x24 + 8 * n) &= ~FILTER_ENABLE;
+    }
+    WMAC_REG(r, 0x080) &= ~0x200000ffu;
+    WMAC_REG(r, 0x09c) = (WMAC_REG(r, 0x09c) & ~0xffu) | 0x08000002u;
+    // Keep CedarMAC's receive setting (20 in bits 20..27).
+    WMAC_REG(r, 0x114) = (WMAC_REG(r, 0x114) & ~(0xffu << 20)) | (1u << 31) | (20u << 20);
+
+    const uint32_t bar = 1u << 24, ps_poll = 1u << 26;
+    for (unsigned n = 0; n < 4; ++n) {
+        unsigned policy = RX_POLICY + 4 * n;
+        unsigned control = RX_OPTIONS + 4 * n;
+        uint32_t keep = ~(0x920u | (n < 2 ? SCAN_BITS : 0));
+        WMAC_REG(r, policy) = (WMAC_REG(r, policy) & keep) | 0x45;
+        WMAC_REG(r, control) = (WMAC_REG(r, control) & 0xffff) | (n < 2 ? bar | ps_poll : 0);
+    }
+}
+
+static void prepare_timing(wmac_t *r)
+{
+    // Apply the changes observed between peripheral reset and station
+    // startup. Leave the reset timers and unrelated fields alone.
+    WMAC_REG(r, 0xc54) = (WMAC_REG(r, 0xc54) & 0xffff0000u) | 0x0404;
+    WMAC_REG(r, 0xc5c) |= 0xffff0000u;
+    WMAC_REG(r, 0xc6c) |= 0x00802100u;
+    WMAC_REG(r, 0xc78) |= 3;
+    WMAC_REG(r, 0xcac) = (WMAC_REG(r, 0xcac) & ~0xf0u) | 0x40;
+    WMAC_REG(r, 0xd78) &= ~0xf0u;
+}
+
+// The response table is addressed by the receiver's selector. Its
+// ordering differs from that of the PHY codes used for transmission.
+static unsigned response_code(unsigned selector)
+{
+    enum { DSSS_1M = 0, OFDM_6M = 11, OFDM_24M = 9 };
+    if (selector < 8) {
+        return DSSS_1M;
+    }
+    if (selector < 16) {
+        // The short and long preamble groups share the 1 Mbps code.
+        unsigned rate = selector & 3;
+        return selector < 12 && rate ? 4 + rate : rate;
+    }
+    bool fast = (selector >= 24 && selector <= 27) || selector == 31;
+    return fast ? OFDM_24M : OFDM_6M;
+}
+
+static void prepare_responses(wmac_t *r)
+{
+    for (unsigned first = 0; first < 32; first += 4) {
+        uint32_t rates = 0;
+        for (unsigned byte = 0; byte < 4; ++byte) {
+            rates |= response_code(first + byte) << (byte * 8);
+        }
+        WMAC_REG(r, ACK_RATES + first) = rates;
+    }
+}
+
+static void start_tsf(wmac_t *r)
+{
+    const uint32_t run = 0xc2000000u;
+    WMAC_REG(r, TSF_CONTROL) &= ~run;
+    WMAC_REG(r, TSF_LOW) = 0;
+    WMAC_REG(r, TSF_HIGH) = 0;
+    WMAC_REG(r, 0x2010) |= 1u << 7;
+    WMAC_REG(r, TSF_CONTROL) |= run;
 }
 
 void wmac_configure(wmac_t *r)
 {
     WMAC_REG(r, WMAC_IRQ_ENABLE) = 0;
     WMAC_REG(r, WMAC_IRQ_CLEAR) = UINT32_MAX;
-    defaults(r);
+    prepare_dma(r);
+    prepare_receiver(r);
+    prepare_timing(r);
+    prepare_responses(r);
 
-    // One response rate per incoming PHY code, four codes per word.
-    static const uint32_t responses[] = {
-        0, 0, 0x07060500, 0x03020100, 0x0b0b0b0b, 0x0b0b0b0b, 0x09090909, 0x090b0b0b,
-    };
-    for (unsigned i = 0; i < 8; ++i) {
-        WMAC_REG(r, ACK_RATES + 4 * i) = responses[i];
-        unsigned antenna = 0x125c - 60 * i;
-        WMAC_REG(r, antenna) = (WMAC_REG(r, antenna) & ~0x1fu) | 0x20;
-    }
-    for (unsigned i = 0; i < 5; ++i) {
-        WMAC_REG(r, KEY_POLICY + 4 * i) = i < 2 ? 0x30000 : 0;
-    }
+    // wmac_clear_keys also initializes the interface zero policy.
     wmac_clear_keys(r);
-
-    for (unsigned i = 0; i < 4; ++i) {
-        uint32_t policy = WMAC_REG(r, RX_POLICY + 4 * i);
-        uint32_t clear = 0x920u | (i < 2 ? SCAN_BITS : 0);
-        WMAC_REG(r, RX_POLICY + 4 * i) = (policy & ~clear) | 0x45;
-        uint32_t options = WMAC_REG(r, RX_OPTIONS + 4 * i) & 0xffff;
-        WMAC_REG(r, RX_OPTIONS + 4 * i) = options | (i < 2 ? 0x05000000 : 0);
-    }
-    for (unsigned i = 0; i < 2; ++i) {
-        WMAC_REG(r, BSSID + 0x24 + 8 * i) &= ~FILTER_ENABLE;
-        WMAC_REG(r, RECEIVER + 0x24 + 8 * i) &= ~FILTER_ENABLE;
-        // Both DMA regions must include the ESP32 internal RAM.
-        WMAC_REG(r, 0x11c + 8 * i) = 0x3ffae000;
-        WMAC_REG(r, 0x118 + 8 * i) = 0x400a0000;
-    }
-    WMAC_REG(r, WMAC_RX_BASE) = 0;
-    WMAC_REG(r, 0x14c) = 0x3000;
-    WMAC_REG(r, 0x158) = 0;
-    WMAC_REG(r, 0x164) = 12;
-
-    // Reset the station timestamp counter while its clock is stopped.
-    WMAC_REG(r, TSF_CONTROL) &= ~0xc2000000u;
-    WMAC_REG(r, TSF_LOW) = 0;
-    WMAC_REG(r, TSF_HIGH) = 0;
-    WMAC_REG(r, 0x2010) |= 0x80;
-    WMAC_REG(r, TSF_CONTROL) |= 0xc2000000u;
+    WMAC_REG(r, KEY_POLICY + 4) = 0x30000;
+    WMAC_REG(r, KEY_POLICY + 8) = 0;
+    WMAC_REG(r, KEY_POLICY + 12) = 0;
+    WMAC_REG(r, KEY_POLICY + 16) = 0;
+    start_tsf(r);
 }
