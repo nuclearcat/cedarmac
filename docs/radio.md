@@ -83,8 +83,11 @@ apply to this board and SDK revision.
   the first rate. The last attempt uses the basic rate. On the test AP
   this gives **24 → 12 → 6 → 1 Mbps**. Each new data frame starts fresh.
   Espressif's full rate controller can also adapt between frames.
-- [Transmit DMA](../main/tx_dma.c) reserves slot 0 for control
-  and slot 2 for best-effort data. It programs the frame lifetime before
+- [Transmit DMA](../main/tx_dma.c) reserves slot 0 for station control
+  and slot 2 for station data. The [SoftAP](softap.md#simultaneous-station-and-ap)
+  uses slot 0 alone and slot 1 alongside a station. In simultaneous
+  mode an encrypted AP frame selects interface 1 in PLCP1 bit 23
+  and in the key table. The driver programs the frame lifetime before
   PLCP0, randomizes the contention window and requests an ACK with
   [PLCP0 bit 24](../main/tx_control.c)
   for a unicast 802.11 receiver. For station data that receiver is the AP
@@ -94,6 +97,14 @@ apply to this board and SDK revision.
   `hal_mac_get_txq_pmd`. Bits 12–15 distinguish success (0), missed ACK (5)
   and errors with a subcode (4). Queue collision and timeout flags are
   separate. An unconfirmed transmission can also mean a lost ACK.
+- On the ESP32-PICO-D4, selecting only the AP key index while the
+  station had active keys produced `0x40c0` on five consecutive DHCP
+  offers. The [published PLCP1 layout](https://github.com/esp-rs/esp-pacs/blob/main/esp32/src/wifi/plcp1.rs)
+  labels bits 30–31 as the interface. Setting bit 30 alone produced the
+  same error. With bit 23 set, protected AP transmissions reached the
+  ACK wait at both 1 Mbit/s and HT20. The [register tests](../tests/apsta_test.c)
+  check this selection for all AP key slots and keep clear frames and
+  station traffic independent.
 - A b/g data frame can retry up to three times at the same or lower advertised
   rates. The driver reuses the DMA buffer and sets the Retry bit,
   preserving the 802.11 sequence number, packet number and protected

@@ -2,8 +2,9 @@
 
 SoftAP creates a local 2.4 GHz network. A phone or laptop can obtain an IPv4
 address and reach the board at [http://192.168.4.1/](http://192.168.4.1/).
-There is no uplink, NAT or client-to-client forwarding. The station and AP
-are separate firmware builds. The board runs one role at a time.
+The standalone AP excludes the station profile. A [combined build](#simultaneous-station-and-ap)
+lets the ESP32 use a separate upstream connection. The AP provides local
+access to the board without NAT or forwarding between clients.
 
 ## Build a private AP
 
@@ -61,6 +62,51 @@ With the open option enabled, `CONFIG_CEDARMAC_AP_SSID` and
 The build ignores any private AP profile. With a hidden AP, enter the name
 manually on the client. Directed probes, responses and association traffic
 can reveal the name on the air. Hiding it adds no access control.
+
+## Simultaneous station and AP
+
+Configure [the station](../README.md#wpa2-personal) and [the AP](#build-a-private-ap)
+with separate names and passphrases. Keep the combined image private.
+It contains both profiles. Use an upstream subnet that does not overlap
+the AP's `192.168.4.0/24`. Keep IPv4 and IPv6 forwarding disabled.
+
+```sh
+cedarmac_apsta_build() {
+    idf.py -B build-apsta -D SDKCONFIG="$PWD/sdkconfig.apsta" \
+        -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.apsta.defaults" "$@"
+}
+cedarmac_apsta_build build
+cedarmac_apsta_build -p /dev/ttyUSB0 -b 115200 flash
+python tests/softap_serial.py --require-station --require-ht
+```
+
+The [combined defaults](../sdkconfig.apsta.defaults) select
+`CONFIG_CEDARMAC_APSTA`. Choose a startup policy in `cedarmac_apsta_build menuconfig`.
+
+| Policy | Channel and startup | If the upstream AP is unavailable |
+| --- | --- | --- |
+| Follow station (default) | Join on channels 1–11, then start SoftAP on that primary. The AP profile's channel is ignored. | At first boot the AP waits for a successful join. After that it keeps running while the station retries on the same channel. |
+| `CONFIG_CEDARMAC_APSTA_FIXED=y` | Start both roles on the AP profile's channel. This overrides the station channel and scan fallback. | Local clients can join immediately. The station continues trying on that channel. |
+
+For the default policy, select a station channel from 1 through 11 or use
+0 for scanning. A preferred channel of 12 or 13 requires scan fallback and
+is skipped. Reboot to follow a changed upstream channel. Both policies
+keep the PHY awake on a single 20 MHz channel. Station HT40 and modem
+sleep are unavailable. WMM and HT20 are negotiated separately for each role.
+
+The station task runs [both state machines](../main/cedarmac.c) on one RX
+ring and interrupt. It dispatches received frames using the two receiver
+matches. Each role owns a MAC address, network interface, DHCP state and
+transmit queue. The [key table](../components/cedarmac_hw/keys.c) keeps
+two group key generations per role, the station pairwise key and up to
+four client pairwise keys. Station reconnection keeps the AP running
+with its existing keys and leases.
+
+Follow the [phone test](#phone-test) for one page visit. The
+`--require-station` option requires matching channels, an upstream DHCP
+lease before the visit and a successful gateway ping. Omit `--require-ht`
+for a legacy phone. The client has access to the local page only. The
+board does not act as an internet router.
 
 ## Phone test
 
@@ -170,8 +216,8 @@ python tests/softap_serial.py --require-ht --reconnect
 
 ## Verification
 
-The board tests used an ESP32-PICO-D4 with 4 MB flash, ESP-IDF v6.1.1,
-WPA2-CCMP on channel 6 and a four-client limit.
+The board tests used an ESP32-PICO-D4 with 4 MB flash, ESP-IDF v6.1.1
+and a four-client limit. Standalone WPA2-CCMP tests used channel 6.
 
 | Test | Result |
 | --- | --- |
@@ -179,8 +225,27 @@ WPA2-CCMP on channel 6 and a four-client limit.
 | Hidden AP, firmware sources from `6f2e7f6` | A fresh temporary name was absent from ordinary discovery. A directed laptop probe found the AP on channel 6 and reported WPA2. The ESP32 recorded probe responses. |
 | WMM and HT20 on the M5StickC | A laptop observed WMM, HT capabilities, a single primary channel and CCMP. A phone joined three times. The ESP32 issued three leases, acknowledged traffic in both directions and served the page on two separate connections. The phone displayed it before and after reconnecting. |
 | Open AP | Built with a one-client limit and the page disabled. Tested in memory. |
+| Simultaneous WPA2 station and WPA2 AP | Both interfaces used channel 11. The station received all three gateway replies and answered 120 of 120 laptop pings. The phone associated twice, received two leases and displayed the local page. |
 
-In the HT20 run the first acknowledged QoS transmission on each link
+The first combined build authorized the phone but failed to deliver
+DHCP offers. Five requests reached lwIP and the hardware rejected all
+five replies. After [selecting the AP interface for encryption](radio.md),
+the board acknowledged HT20 traffic in both directions on both connections
+(RX MCS 7, TX MCS 3 with short GI) and served four HTTP requests.
+It reported 33 unconfirmed transmissions in 1,689 attempts and three
+drops across the full run, including discovery. The serial check passed
+with `--require-station --require-ht --reconnect`.
+
+A separate fixed-channel test delayed station discovery for eight seconds
+and expired the station link twice in the test firmware. The AP started
+before the first join and scheduled 490 beacons in about 50 seconds.
+Each recovery included two unanswered management attempts. All three
+connections completed WPA2, DHCP and three gateway pings. No phone was
+attached in that run. An [in-memory test](../tests/softap_test.c) kept
+a protected AP client exchanging unicast and group traffic across four
+uplink resets.
+
+In the standalone HT20 run the first acknowledged QoS transmission on each link
 used MCS 3 with short GI (28.9 Mbit/s PHY rate). The first delivered
 HT frame used MCS 7, 3 and 7 respectively. The board scheduled 978
 beacons in about 101 seconds. Across all traffic, 50 of 1,646 completed

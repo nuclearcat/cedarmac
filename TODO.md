@@ -69,7 +69,7 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 - [x] SoftAP per-client rate selection
 - [x] SoftAP WMM
 - [x] SoftAP HT20
-- [ ] Simultaneous SoftAP and station mode
+- [x] Simultaneous SoftAP and station mode
 - [ ] Monitor mode and a promiscuous receive API
 - [ ] ESP-NOW compatibility
 - [ ] Channel State Information (CSI) reporting
@@ -93,7 +93,8 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 
 ## Proposed implementation order
 
-CedarMAC supports a station or a standalone [SoftAP](docs/softap.md).
+CedarMAC supports a station, a standalone [SoftAP](docs/softap.md)
+and [both roles on one channel](docs/softap.md#simultaneous-station-and-ap).
 The station supports continuous reception, minimum and maximum modem
 sleep, sleep between scans and dynamic frequency scaling (DFS).
 **The next power feature is automatic light sleep while connected.**
@@ -307,17 +308,18 @@ See [HT negotiation and aggregation](docs/ht.md) and
 
 ### Operating modes and APIs
 
-Station mode uses ESP-NETIF and lwIP. Standalone [SoftAP](docs/softap.md)
+Station mode uses ESP-NETIF and lwIP. [SoftAP](docs/softap.md)
 supports WPA2-CCMP, an explicit open test mode, an optional hidden SSID,
 1–4 clients, per-client rate selection, WMM, HT20, DHCP and a local
-HTTP page.
+HTTP page. The [combined mode](docs/softap.md#simultaneous-station-and-ap)
+uses one radio on channels 1–11 and keeps the AP on the same channel
+during station reconnects.
 
 - Test multiple physical clients together, including a sleeping client,
   group rekey after departure and recovery when all slots are occupied.
   The first board test used one phone.
 - Verify legacy and HT20 clients together on the radio and measure
   beacon timing with mixed traffic.
-- Run SoftAP and station mode simultaneously.
 - Add monitor mode and a promiscuous receive API.
 - Support ESP-NOW.
 - Report Channel State Information (CSI).
@@ -348,6 +350,8 @@ HTTP page.
    with `--expect scan-sleep` and `--require-scan-sleep` in separate runs.
 4. For SoftAP, use the [phone test](docs/softap.md#phone-test) and
    `python tests/softap_serial.py --reconnect` with the test page enabled.
+   Add `--require-station` to check both roles on one channel and
+   `--require-ht` to check HT20 in both directions.
 5. Record the board, firmware revision, build settings, reference result
    and observed limitations in the relevant document under [docs](docs/).
    Keep credentials and private build artifacts out of Git.

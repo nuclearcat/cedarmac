@@ -1,10 +1,11 @@
 # CedarMAC for ESP32
 
 CedarMAC runs on the **original ESP32**, including the ESP32-PICO-D4.
-Choose one role at build time. The default station joins a 2.4 GHz network,
+The default station joins a 2.4 GHz network,
 obtains an IPv4 address over DHCP, pings the gateway three times and reconnects
 after link loss or reset. [SoftAP](#softap) creates a local Wi-Fi network
 with WPA2-Personal, a DHCP server and an optional connectivity test page.
+Both roles can [share one channel](docs/softap.md#simultaneous-station-and-ap).
 
 The station supports 802.11b/g/n, open networks, WPA2-Personal and legacy
 WPA-Personal. See [802.11n](#80211n) for the HT20 and HT40 options.
@@ -98,12 +99,17 @@ open [http://192.168.4.1/](http://192.168.4.1/). Disconnect, rejoin and
 reload the page. The serial check looks for two separate connections.
 To restore the station, run `idf.py -p /dev/ttyUSB0 -b 115200 flash`.
 
-The AP uses its own ignored `softap.local.h` and build directory. It excludes
+The standalone AP uses its own ignored `softap.local.h` and build directory. It excludes
 the station profile and requires WPA2-CCMP by default. Keep both builds
 private. The AP offers WMM and HT20 with separate rate control per client.
 Use `--require-ht` with the serial check to verify both directions.
-The AP has no internet uplink. See [SoftAP settings and tests](docs/softap.md)
+The AP does not route client traffic to the internet. See [SoftAP settings and tests](docs/softap.md)
 for hidden discovery, client limits and the explicit open test mode.
+
+For [simultaneous operation](docs/softap.md#simultaneous-station-and-ap),
+select `CONFIG_CEDARMAC_APSTA` in a station build. This uses both local
+profiles, a single 20 MHz channel and separate DHCP client and server
+interfaces. The AP stays active during station reconnects.
 
 ### Open station network
 
@@ -423,7 +429,7 @@ SoftAP host tests cover discovery, association, power-save queues, client
 limits and WPA2 group key renewal. A phone joined an ESP32-PICO-D4 twice
 and fetched the test page on both connections.
 
-The station and AP run separately. WPA3, Enterprise authentication, required
+WPA3, Enterprise authentication, required
 protected management frames, fragmented frames and A-MSDU transmission are
 unsupported. The station receiver checks the complete A-MSDU before handing
 any subframes to lwIP. SoftAP supports legacy and HT20 clients together.
@@ -433,7 +439,7 @@ any subframes to lwIP. SoftAP supports legacy and HT20 clients together.
 - [CedarMAC](main/cedarmac.c) runs the station radio task.
   The [public header](main/cedarmac.h) exposes startup
   and runtime modem sleep control.
-- The [ESP-NETIF adapter](main/net_port.c) connects either role to lwIP.
+- The [ESP-NETIF adapter](main/net_port.c) connects each role to lwIP.
   It sets the interface address before DHCP starts and queues an owned copy
   of each outgoing Ethernet frame for the radio task.
 - The [AP radio task](main/softap_radio.c) connects the

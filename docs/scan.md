@@ -18,6 +18,10 @@ For example, a preferred channel of 13 gives 13, 1, 2, …, 11, 13.
 With fallback enabled, a reconnect starts on the last channel tried.
 Only use channels permitted for your location.
 
+In [simultaneous station and AP mode](softap.md#simultaneous-station-and-ap),
+the station is limited to channels 1–11. Once the local AP starts, all
+reconnects stay on its primary channel so clients keep receiving beacons.
+
 Passive is the default. With active scanning enabled, the radio task
 tunes the primary channel and queues one broadcast Probe Request on
 channels 1–11. On channels 12 and 13 it only listens. Channel 14 is

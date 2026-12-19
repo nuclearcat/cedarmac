@@ -6,6 +6,9 @@ Wi-Fi power domain on and ADC2 reserved. On an established link the
 station retains its association, keys, DMA buffers and IP address.
 CPU light sleep and deep sleep are separate features.
 
+Modem sleep requires a station-only build. An [active SoftAP](softap.md#simultaneous-station-and-ap)
+keeps the PHY awake for its clients, even when the station is disconnected.
+
 ## Select a schedule
 
 Enable `CONFIG_CEDARMAC_MODEM_SLEEP` in menuconfig. It defaults to off.
