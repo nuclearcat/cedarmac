@@ -124,12 +124,15 @@ static bool parameters(size_t len, size_t start)
     return found;
 }
 
-typedef enum { LEGACY_PEER, WMM_PEER } peer_mode_t;
+typedef enum { LEGACY_PEER, WMM_PEER, HT_PEER, HT_LONG_GI } peer_mode_t;
 
 static void join_as(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now,
                     const uint8_t *pmk, peer_mode_t mode)
 {
     assert(sta_init(s, addr, lab.ssid, lab.channel));
+    s->ht_enabled = mode == HT_PEER || mode == HT_LONG_GI;
+    s->allow_sgi = mode == HT_PEER;
+    s->allow_ht40 = true;
     s->submit = send;
     s->deliver = delivery;
     s->on_beacon = beacon;
@@ -145,7 +148,7 @@ static void join_as(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now
         n = next(ap, now);
     }
     assert(n && downlink[0] == FC_PROBE_RESP);
-    if (mode == WMM_PEER) {
+    if (mode != LEGACY_PEER) {
         assert(parameters(n, HEADER + 12));
     }
     assert(sta_receive(s, downlink, n, now / 1000) == STA_FOUND);
@@ -174,7 +177,7 @@ static void join_as(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now
         assert(n && downlink[0] == (i ? FC_ASSOC_RESP : FC_AUTH));
         assert(!meta.aid && !meta.rates.rate[0]);
         if (i) {
-            assert(parameters(n, HEADER + 6) == (mode == WMM_PEER));
+            assert(parameters(n, HEADER + 6) == (mode != LEGACY_PEER));
         }
         sta_event_t expected = !i ? STA_IDLE : pmk ? STA_HANDSHAKE : STA_CONNECTED;
         assert(sta_receive(s, downlink, n, now / 1000) == expected);
@@ -215,7 +218,9 @@ static size_t exchange(softap_t *ap, station_t *s, int64_t now)
     assert(softap_ethernet(ap, eth, sizeof(eth)));
     size_t n = next(ap, now);
     assert(n && sta_receive(s, downlink, n, now / 1000) == STA_DATA);
-    assert(meta.aid == s->aid && tx_half_mbps(meta.rates.rate[0]) == 48);
+    assert(meta.aid == s->aid);
+    assert(s->ht.mcs ? (meta.rates.rate[0] & 0x17) == TX_HT + 3
+                     : tx_half_mbps(meta.rates.rate[0]) == 48);
     if (s->security) {
         assert(meta.key_slot == 3 + s->aid && (downlink[1] & PROTECTED));
     }
@@ -500,6 +505,102 @@ static void multimedia(void)
     puts("PASS  SoftAP WMM full MTU, protected QoS TID integrity, replay and legacy group data");
 }
 
+static unsigned subframes;
+
+static void count_subframes(sta_ethernet_t p)
+{
+    assert(p.len == 15 && same(p.bytes, lab.mac) && same(p.bytes + 6, phone));
+    assert(p.bytes[12] == 8 && p.bytes[13] == 0 && p.bytes[14] == subframes);
+    ++subframes;
+    free(p.bytes);
+}
+
+static void ht_aggregate(void)
+{
+    softap_config_t cfg = lab;
+    cfg.wmm = cfg.ht20 = true;
+    cfg.deliver = count_subframes;
+    softap_t *ap = softap_create(&cfg);
+    station_t s;
+    join_as(ap, &s, phone, 1000, NULL, HT_PEER);
+    uint8_t *p = dot11_start(&s, uplink, FC_QOS_DATA, TO_DS, lab.mac);
+    uplink[24] = 0x80;
+    for (unsigned i = 0; i < 2; ++i) {
+        memcpy(p, lab.mac, 6);
+        memcpy(p + 6, phone, 6);
+        memcpy(p + 12, (uint8_t[]){0, 9, 0xaa, 0xaa, 3, 0, 0, 0, 8, 0, i, 0}, 12);
+        p += i ? 23 : 24;
+    }
+    size_t n = dot11_end(uplink, p);
+    p[-12] ^= 1; // Second source does not belong to this client.
+    assert(!softap_receive(ap, uplink, n, 0, 2000) && !subframes);
+    p[-12] ^= 1;
+    assert(!softap_receive(ap, uplink, n - 1, 0, 2000) && !subframes);
+    assert(softap_receive(ap, uplink, n, 0, 2000) == s.aid && subframes == 2);
+    uplink[1] |= RETRY;
+    assert(!softap_receive(ap, uplink, n, 0, 2100) && subframes == 2);
+    softap_destroy(ap);
+    puts("PASS  SoftAP HT20 A-MSDU source isolation, whole-frame validation and duplicate handling");
+}
+
+static void ht_clients(void)
+{
+    softap_config_t cfg = lab;
+    cfg.wmm = cfg.ht20 = true;
+    softap_t *ap = softap_create(&cfg);
+    station_t a, b, legacy;
+    join_as(ap, &a, phone, 1000, NULL, HT_PEER);
+    assert(a.ht.mcs == 255 && !a.ht.secondary && a.ht.short20 && !a.ht.short40);
+    join_as(ap, &b, (const uint8_t[]){2, 6, 5, 4, 8, 7}, 2000, NULL, HT_LONG_GI);
+    assert(b.ht.mcs == 255 && !b.ht.short20);
+    join(ap, &legacy, (const uint8_t[]){2, 6, 5, 4, 8, 9}, 3000, NULL);
+    exchange(ap, &a, 4000);
+    exchange(ap, &b, 5000);
+    exchange(ap, &legacy, 6000);
+    for (int i = 0; i < 32; ++i) {
+        queue_ip(ap, &a, 3);
+        assert(next(ap, 7000) && meta.rates.rate[0] == 0x1b && meta.rates.rate[1] == 0x11);
+        softap_tx_complete(ap, &meta, 0, true);
+        if (i < 2) {
+            queue_ip(ap, &b, 0);
+            assert(next(ap, 7000) && meta.rates.rate[0] == 0x13);
+            softap_tx_complete(ap, &meta, 4, false);
+        }
+    }
+    queue_ip(ap, &a, 0);
+    assert(next(ap, 8000) && meta.rates.rate[0] == 0x1c);
+    queue_ip(ap, &b, 0);
+    assert(next(ap, 8000) && meta.rates.rate[0] == 0x12);
+    unicast_rate(ap, &legacy, 48);
+    assert(sta_start_tx_ba(&a, 12, 9));
+    softap_receive(ap, uplink, up, 0, 9000);
+    up = 0;
+    size_t n = next(ap, 9100);
+    assert(n && downlink[0] == FC_ACTION && le16(downlink + 27) == 37);
+    assert(sta_receive(&a, downlink, n, 10) == STA_IDLE && a.tx_ba.state != BA_WAIT);
+    n = next(ap, SOFTAP_BEACON_US);
+    assert(n && downlink[0] == FC_BEACON);
+    ie_reader_t r = {downlink + 36, n - 36 - STA_FCS};
+    const uint8_t *ie;
+    while ((ie = ie_next(&r)) && ie[0] != 61) {}
+    assert(ie && ie[1] == 22 && ie[2] == lab.channel && !ie[3] && (ie[4] & 3) == 3);
+    assert(sta_receive(&a, downlink, n, 103) == STA_IDLE && a.ht.mcs && a.phase == STA_ASSOCIATED);
+    softap_destroy(ap);
+    puts("PASS  SoftAP mixed HT20 and legacy clients, separate MCS and guard intervals, ADDBA decline");
+
+    const uint8_t pmk[32] = {5, 4, 3, 2, 1};
+    cfg.pmk = pmk;
+    ap = softap_create(&cfg);
+    join_as(ap, &a, phone, 1000, pmk, HT_PEER);
+    handshake(ap, &a, true);
+    assert(a.ht.mcs && a.ht.short20);
+    exchange(ap, &a, 7000);
+    sta_deinit(&a);
+    softap_destroy(ap);
+    personal_poll();
+    puts("PASS  SoftAP WPA2 HT20 full-MTU protected QoS on uplink and downlink");
+}
+
 static void secure(void)
 {
     const uint8_t pmk[32] = {1, 3, 5, 7, 9};
@@ -578,5 +679,7 @@ int main(void)
     admission();
     rate_selection();
     multimedia();
+    ht_clients();
+    ht_aggregate();
     secure();
 }

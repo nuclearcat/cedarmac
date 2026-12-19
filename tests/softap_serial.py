@@ -8,15 +8,16 @@ from contextlib import contextmanager
 
 
 class Check:
-    def __init__(self, security="wpa2", reconnect=False, require_wmm=False):
+    def __init__(self, security="wpa2", reconnect=False, require_wmm=False, require_ht=False):
         self.security = "WPA2-CCMP" if security == "wpa2" else "open"
         self.required = 2 if reconnect else 1
         self.ready = self.leased = self.beacons = False
         self.aid = None
         self.phase = None
         self.pages = 0
-        self.require_wmm = require_wmm
-        self.qos = False
+        self.require_wmm = require_wmm or require_ht
+        self.require_ht = require_ht
+        self.qos = self.ht_tx = self.ht_rx = False
 
     def accept(self, line):
         if any(marker in line for marker in (
@@ -42,7 +43,7 @@ class Check:
             aid, event = match.groups()
             if event == "authenticated":
                 self.aid, self.phase = aid, event
-                self.qos = False
+                self.qos = self.ht_tx = self.ht_rx = False
             elif self.aid == aid:
                 if event == "left":
                     self.phase = None
@@ -55,11 +56,18 @@ class Check:
             if self.phase == "online" and self.aid == match[1]:
                 self.qos = True
                 print("QoS data acknowledged", flush=True)
+        elif match := re.fullmatch(r"Client (\d+) HT20 (RX delivered|TX acknowledged) MCS[0-7]",
+                                  message.strip()):
+            if self.phase == "online" and self.aid == match[1]:
+                self.ht_tx |= match[2].startswith("TX")
+                self.ht_rx |= match[2].startswith("RX")
+                print("HT20", match[2], flush=True)
         elif message.startswith("DHCP lease issued") and self.phase == "online":
             self.leased = True
             print("DHCP lease issued", flush=True)
         elif (message.startswith("Served local test page") and self.leased and self.phase == "online"
-              and (self.qos or not self.require_wmm)):
+              and (self.qos or not self.require_wmm)
+              and ((self.ht_tx and self.ht_rx) or not self.require_ht)):
             self.pages += 1
             self.phase = "served"
             if self.pages < self.required:
@@ -99,11 +107,13 @@ def main():
     parser.add_argument("--reconnect", action="store_true")
     parser.add_argument("--require-wmm", action="store_true",
                         help="require acknowledged QoS data on each tested association")
+    parser.add_argument("--require-ht", action="store_true",
+                        help="require WMM and both HT20 directions on each tested association")
     parser.add_argument("--timeout", type=float, default=180.0)
     args = parser.parse_args()
     if args.timeout <= 0:
         parser.error("use a positive timeout")
-    check = Check(args.security, args.reconnect, args.require_wmm)
+    check = Check(args.security, args.reconnect, args.require_wmm, args.require_ht)
     with lines(args) as stream:
         for line in stream:
             if check.accept(line):

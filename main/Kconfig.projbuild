@@ -58,6 +58,15 @@ menu "CedarMAC Wi-Fi test"
             with clients that opt in. Other clients use legacy frames.
             This does not advertise U-APSD or require admission control.
 
+    config CEDARMAC_AP_HT20
+        bool "Offer 802.11n HT20 to SoftAP clients"
+        depends on CEDARMAC_AP_WMM
+        default y
+        help
+            Allow a single 20 MHz stream at MCS 0–7 with short guard
+            intervals when supported. Keep legacy clients on 802.11b/g.
+            Use individual acknowledgements for AP traffic.
+
     config CEDARMAC_AP_PAGE
         bool "Serve a local connectivity test page on port 80"
         default y

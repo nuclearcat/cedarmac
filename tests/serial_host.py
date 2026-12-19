@@ -128,6 +128,14 @@ assert not ap_reached(ready + connected + leased + [qos[0].replace("1", "2")] + 
 assert not ap_reached(with_qos + connected + page, reconnect=True, require_wmm=True)
 assert ap_reached(with_qos + connected + qos + page, reconnect=True, require_wmm=True)
 print("PASS  SoftAP WMM serial test requires a fresh QoS ACK from the associated client")
+ht_tx = ["Client 1 HT20 TX acknowledged MCS3"]
+ht_rx = ["Client 1 HT20 RX delivered MCS7"]
+ht_first = with_qos[:-1] + ht_tx + ht_rx + page
+assert ap_reached(ht_first, require_ht=True)
+for missing in (ht_rx, ht_tx, ht_tx + [ht_rx[0].replace("1", "2")], ht_rx + ["Client 1 HT20 TX acknowledged MCS8"]):
+    assert not ap_reached(with_qos[:-1] + missing + page, require_ht=True)
+    assert not ap_reached(ht_first + connected + qos + missing + page, reconnect=True, require_ht=True)
+print("PASS  SoftAP HT20 checks require ACK and delivered data on the same association")
 for bad in (["DMA error flags"], ["Ready open, channel 6, limit 4, DHCP server active"], ready + ready):
     try:
         ap_reached(bad)

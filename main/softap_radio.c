@@ -50,7 +50,9 @@ _Static_assert(sizeof(frame) >= STA_MAX_TX + TX_TAILROOM, "AP TX tailroom");
 static tx_frame_t current;
 static softap_tx_t meta;
 static unsigned retries, completions, beacons, probes, received, failures, dropped;
-static bool reported_qos[SOFTAP_MAX_CLIENTS + 1];
+static struct reports {
+    bool qos, ht_tx, ht_rx;
+} reported[SOFTAP_MAX_CLIENTS + 1];
 
 static void alarm_fired(void *arg)
 {
@@ -64,7 +66,7 @@ static void client_event(softap_event_t event, unsigned aid)
         [AP_ONLINE] = "online", [AP_LEFT] = "left",
     };
     if (event == AP_ASSOCIATED) {
-        reported_qos[aid] = false;
+        reported[aid] = (struct reports){0};
     }
     ESP_LOGI(TAG, "Client %u %s", aid, names[event]);
 }
@@ -87,7 +89,15 @@ static void deliver(sta_ethernet_t eth)
 static void receive(rx_phy_t phy, const uint8_t *f, size_t len, size_t stripped)
 {
     ++received;
-    softap_receive(ap, f, len, stripped, esp_timer_get_time());
+    if (phy.aggregate || (phy.ht && (phy.wide || phy.mcs > 7))) {
+        ++dropped;
+        return;
+    }
+    unsigned aid = softap_receive(ap, f, len, stripped, esp_timer_get_time());
+    if (aid && phy.ht && !reported[aid].ht_rx) {
+        reported[aid].ht_rx = true;
+        ESP_LOGI(TAG, "Client %u HT20 RX delivered MCS%u", aid, phy.mcs);
+    }
 }
 
 static void drain(void)
@@ -148,12 +158,19 @@ static void complete(void)
     }
     failures += outcome != TX_ACKED;
     softap_tx_complete(ap, &meta, retries, outcome == TX_ACKED);
-    if (outcome == TX_ACKED && frame[0] == FC_QOS_DATA && meta.aid &&
-        meta.epoch == softap_epoch(ap) && !reported_qos[meta.aid]) {
-        reported_qos[meta.aid] = true;
+    if (outcome != TX_ACKED || frame[0] != FC_QOS_DATA || !meta.aid ||
+        meta.epoch != softap_epoch(ap)) {
+        return;
+    }
+    if (!reported[meta.aid].qos) {
+        reported[meta.aid].qos = true;
         unsigned rate = tx_tenths_mbps(current.rate, false);
         ESP_LOGI(TAG, "Client %u acknowledged QoS data, TID %u, %u.%u Mbit/s",
                  meta.aid, frame[HEADER], rate / 10, rate % 10);
+    }
+    if (current.rate >= TX_HT && !reported[meta.aid].ht_tx) {
+        reported[meta.aid].ht_tx = true;
+        ESP_LOGI(TAG, "Client %u HT20 TX acknowledged MCS%u", meta.aid, current.rate & 7);
     }
 }
 
@@ -188,6 +205,9 @@ static softap_config_t profile = {
     .deliver = deliver, .event = client_event,
 #ifdef CONFIG_CEDARMAC_AP_WMM
     .wmm = true,
+#endif
+#ifdef CONFIG_CEDARMAC_AP_HT20
+    .ht20 = true,
 #endif
 #ifdef CONFIG_CEDARMAC_AP_HIDDEN
     .hidden = true,

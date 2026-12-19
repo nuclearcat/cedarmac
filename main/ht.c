@@ -91,14 +91,13 @@ uint8_t ht_phy_mode(uint8_t secondary)
     return secondary == 1 ? 2 : secondary == 3 ? 3 : 0;
 }
 
-size_t ht_request(uint8_t out[HT_REQUEST_LEN], const ht_link_t *link)
+static void capabilities(uint8_t out[HT_CAP_LEN], const ht_link_t *link)
 {
     // Mixed format, SM power save disabled. Minimum A-MPDU
     // limit (8191 bytes), 16 us spacing. ADDBA is negotiated separately.
-    static const uint8_t request[HT_REQUEST_LEN] = {
+    static const uint8_t request[HT_CAP_LEN] = {
         HT_CAP, 26, 0x0c, 0, 7 << 2, 0xff, // one RX stream, MCS 0-7
         [2 + 3 + 12] = 1, // TX MCS set defined, same as RX
-        [28] = VENDOR, 7, 0, 0x50, 0xf2, 2, 0, 1, 0, // WMM Information, no U-APSD
     };
     memcpy(out, request, sizeof(request));
     if (link->short20) {
@@ -110,5 +109,22 @@ size_t ht_request(uint8_t out[HT_REQUEST_LEN], const ht_link_t *link)
             out[2] |= 0x40;
         }
     }
-    return sizeof(request);
+}
+
+size_t ht_request(uint8_t out[HT_REQUEST_LEN], const ht_link_t *link)
+{
+    static const uint8_t info[] = {VENDOR, 7, 0, 0x50, 0xf2, 2, 0, 1, 0};
+    capabilities(out, link);
+    memcpy(out + HT_CAP_LEN, info, sizeof(info));
+    return HT_REQUEST_LEN;
+}
+
+size_t ht_bss20(uint8_t out[HT_BSS_LEN], uint8_t channel, bool mixed)
+{
+    capabilities(out, &(ht_link_t){.short20 = true});
+    // Primary only, no secondary offset. Set Non-Greenfield Present,
+    // HT protection mode 3 for a mixed BSS, and MCS 0 as the basic MCS.
+    uint8_t operation[24] = {HT_OPERATION, 22, channel, 0, mixed ? 7 : 4, [8] = 1};
+    memcpy(out + HT_CAP_LEN, operation, sizeof(operation));
+    return HT_BSS_LEN;
 }

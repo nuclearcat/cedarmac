@@ -17,7 +17,7 @@ typedef struct {
     const char *ssid;
     const uint8_t *pmk; // 32 bytes for WPA2-CCMP. NULL selects an open AP.
     unsigned channel, max_clients;
-    bool hidden, wmm;
+    bool hidden, wmm, ht20;
     sta_deliver_t deliver;
     void (*event)(softap_event_t event, unsigned aid);
 } softap_config_t;
@@ -33,7 +33,8 @@ typedef struct {
 softap_t *softap_create(const softap_config_t *config);
 void softap_destroy(softap_t *ap);
 void softap_tick(softap_t *ap, int64_t now);
-void softap_receive(softap_t *ap, const uint8_t *frame, size_t len, size_t stripped, int64_t now);
+// Returns the client AID for a delivered data frame, zero otherwise.
+unsigned softap_receive(softap_t *ap, const uint8_t *frame, size_t len, size_t stripped, int64_t now);
 bool softap_ethernet(softap_t *ap, const uint8_t *ethernet, size_t len);
 size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap_tx_t *meta);
 void softap_tx_complete(softap_t *ap, const softap_tx_t *meta, unsigned retries, bool acked);

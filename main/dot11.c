@@ -98,15 +98,15 @@ typedef struct {
     size_t len;
 } msdu_t;
 
-static bool acceptable(const station_t *s, const msdu_t *m)
+static bool acceptable(const uint8_t *dest, const msdu_t *m)
 {
     return m->len >= LLC_HEADER && m->len - LLC_HEADER <= STA_MAX_ETHERNET - ETH_HEADER &&
-           ((m->dest[0] & 1) || same(m->dest, s->mac)) && !(m->src[0] & 1) &&
+           ((m->dest[0] & 1) || same(m->dest, dest)) && !(m->src[0] & 1) &&
            !memcmp(m->llc, rfc1042, sizeof(rfc1042));
 }
 
 // Hand off one contiguous, independently owned packet to the network stack.
-static bool deliver(const station_t *s, const msdu_t *m)
+static bool deliver(sta_deliver_t receive, const msdu_t *m)
 {
     size_t n = ETH_HEADER + m->len - LLC_HEADER;
     uint8_t *eth = malloc(n);
@@ -116,15 +116,16 @@ static bool deliver(const station_t *s, const msdu_t *m)
     memcpy(eth, m->dest, 6);
     memcpy(eth + 6, m->src, 6);
     memcpy(eth + 12, m->llc + sizeof(rfc1042), n - 12);
-    s->deliver((sta_ethernet_t){eth, n});
+    receive((sta_ethernet_t){eth, n});
     return true;
 }
 
-static bool aggregate(const station_t *s, const uint8_t *body, size_t len)
+bool dot11_amsdu(const uint8_t *dest, const uint8_t *source, sta_deliver_t receive,
+                 const uint8_t *body, size_t len)
 {
     // CCMP does not authenticate the A-MSDU bit. Never reinterpret an
     // ordinary LLC header as the first subframe destination.
-    if (!s->ht.mcs || len < ETH_HEADER + LLC_HEADER || len > CEDARMAC_MAX_AMSDU ||
+    if (!receive || len < ETH_HEADER + LLC_HEADER || len > CEDARMAC_MAX_AMSDU ||
         !memcmp(body, rfc1042, sizeof(rfc1042))) {
         return false;
     }
@@ -140,11 +141,12 @@ static bool aggregate(const station_t *s, const uint8_t *body, size_t len)
             }
             msdu_t m = {p, p + 6, p + ETH_HEADER, be16(p + 12)};
             size_t span = ETH_HEADER + m.len;
-            if (span > left || !acceptable(s, &m) || be16(m.llc + 6) == EAPOL) {
+            if (span > left || !acceptable(dest, &m) || (source && !same(m.src, source)) ||
+                be16(m.llc + 6) == EAPOL) {
                 return false;
             }
             if (pass) {
-                sent |= deliver(s, &m);
+                sent |= deliver(receive, &m);
             }
             if (span == left) {
                 break;
@@ -197,7 +199,7 @@ sta_event_t dot11_data(station_t *s, const uint8_t *f, size_t len, int64_t now, 
 
     bool bundled = qos && (f[HEADER] & 0x80);
     if (!bundled) {
-        if (!acceptable(s, &m)) {
+        if (!acceptable(s->mac, &m)) {
             return STA_IDLE;
         }
         if (be16(m.llc + 6) == EAPOL) {
@@ -212,7 +214,9 @@ sta_event_t dot11_data(station_t *s, const uint8_t *f, size_t len, int64_t now, 
     if ((f[1] & RETRY) && s->last_seq[stream] == seq) {
         return STA_IDLE;
     }
-    bool sent = bundled ? !(f[RA] & 1) && aggregate(s, m.llc, m.len) : deliver(s, &m);
+    bool sent = bundled ? s->ht.mcs && !(f[RA] & 1) &&
+                          dot11_amsdu(s->mac, NULL, s->deliver, m.llc, m.len)
+                        : deliver(s->deliver, &m);
     if (!sent) {
         return STA_IDLE;
     }

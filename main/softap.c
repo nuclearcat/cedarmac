@@ -14,7 +14,7 @@ enum {
     REASSOC_REQ = 0x20, REASSOC_RESP = 0x30, QOS_NULL = 0xc8, PS_POLL = 0xa4,
     MORE_DATA = 0x20, ESS = 1, PRIVACY = 0x10, EAPOL = 0x888e,
     AUTH_US = 5000000, IDLE_US = 300000000,
-    CONTROL_LIMIT = 12, DATA_LIMIT = 4, MAX_RSN = 80, MGMT_LEN = 224, KEY_US = 12000000,
+    CONTROL_LIMIT = 12, DATA_LIMIT = 4, MAX_RSN = 80, MGMT_LEN = 272, KEY_US = 12000000,
 };
 _Static_assert((int)SOFTAP_MAX_CLIENTS <= (int)WMAC_AP_CLIENTS, "Missing AP pairwise key slots");
 
@@ -24,7 +24,7 @@ static const uint8_t extended[] = {48, 72, 96, 108};
 static const uint8_t snap[] = {0xaa, 0xaa, 3, 0, 0, 0};
 // Fixed fields, SSID, rates, DS, TIM, ERP, RSN, extended rates and WMM.
 _Static_assert(HEADER + 12 + 2 + STA_MAX_SSID + 2 + sizeof(rates) + 3 + 6 + 3 +
-               MAX_RSN + 2 + sizeof(extended) + WMM_PARAM_LEN <= MGMT_LEN,
+               MAX_RSN + 2 + sizeof(extended) + HT_BSS_LEN + WMM_PARAM_LEN <= MGMT_LEN,
                "AP management frame too large");
 
 typedef struct {
@@ -33,6 +33,7 @@ typedef struct {
     tx_sequences_t sequences;
     uint16_t assoc_seq, rx_seq[17];
     uint16_t supported;
+    ht_link_t ht;
     tx_rates_t rates;
     tx_feedback_t feedback;
     int64_t last_rx;
@@ -50,7 +51,7 @@ typedef struct packet {
 
 struct softap {
     uint8_t mac[6], ssid[STA_MAX_SSID], ssid_len, channel, limit;
-    bool hidden, wmm;
+    bool hidden, wmm, ht20;
     ap_auth_t *auth;
     const uint8_t *rsn;
     size_t rsn_len;
@@ -90,6 +91,7 @@ softap_t *softap_create(const softap_config_t *cfg)
         ap->limit = cfg->max_clients;
         ap->hidden = cfg->hidden;
         ap->wmm = cfg->wmm;
+        ap->ht20 = cfg->ht20 && cfg->wmm;
         ap->deliver = cfg->deliver;
         ap->event = cfg->event;
         if (cfg->pmk) {
@@ -264,6 +266,16 @@ static uint8_t *tag(uint8_t *p, uint8_t id, const uint8_t *bytes, uint8_t len)
     return p + 2 + len;
 }
 
+static bool mixed_bss(const softap_t *ap)
+{
+    for (unsigned i = 0; i < ap->limit; ++i) {
+        if (ap->clients[i].associated && !ap->clients[i].ht.mcs) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t now)
 {
     bool beacon = !dest;
@@ -293,6 +305,9 @@ static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t n
         p += ap->rsn_len;
     }
     p = tag(p, 50, extended, sizeof(extended));
+    if (ap->ht20) {
+        p += ht_bss20(p, ap->channel, mixed_bss(ap));
+    }
     if (ap->wmm) {
         p += wmm_parameters(p);
     }
@@ -300,7 +315,7 @@ static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t n
 }
 
 typedef struct {
-    const uint8_t *name, *rsn;
+    const uint8_t *name, *rsn, *ht;
     bool wpa, have_rates, have_extended, wmm;
     uint16_t rates;
 } request_t;
@@ -329,6 +344,12 @@ static bool parse(request_t *r, const uint8_t *p, size_t len)
             }
             break;
         }
+        case 45:
+            if (r->ht || ie[1] != 26) {
+                return false;
+            }
+            r->ht = ie + 2;
+            break;
         case 48:
             if (r->rsn) {
                 return false;
@@ -446,6 +467,16 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
     p = tag(p + 6, 1, rates, sizeof(rates));
     p = tag(p, 50, extended, sizeof(extended));
     bool wmm = retry ? c->wmm : ap->wmm && r.wmm;
+    ht_link_t ht = {0};
+    if (retry) {
+        ht = c->ht;
+    } else if (ap->ht20 && wmm && r.ht && (r.ht[3] & 1)) {
+        ht.mcs = r.ht[3];
+        ht.short20 = r.ht[0] & 0x20;
+    }
+    if (!status && ht.mcs) {
+        p += ht_bss20(p, ap->channel, mixed_bss(ap));
+    }
     if (!status && wmm) {
         p += wmm_parameters(p);
     }
@@ -460,7 +491,8 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
     c->wmm = wmm;
     c->assoc_seq = le16(f + SEQUENCE);
     c->supported = r.rates;
-    c->rates = tx_select_rates(c->supported, 0);
+    c->ht = ht;
+    c->rates = tx_link_rates(&c->ht, 3, tx_select_rates(c->supported, 0));
     notify(ap, c, AP_ASSOCIATED);
     if (ap->auth && !ap_auth_start(ap->auth, c->aid)) {
         forget(ap, c);
@@ -469,17 +501,21 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
     open_port(ap, c);
 }
 
-static void receive_data(softap_t *ap, client_t *c, const uint8_t *f, size_t len,
-                         size_t stripped, int64_t now)
+static unsigned receive_data(softap_t *ap, client_t *c, const uint8_t *f, size_t len,
+                             size_t stripped, int64_t now)
 {
     bool qos = f[0] == FC_QOS_DATA || f[0] == QOS_NULL;
     bool null = f[0] == FC_NULL || f[0] == QOS_NULL;
     size_t hdr = qos ? QOS_HEADER : HEADER;
     if (!c || !c->associated || len < hdr || (f[1] & (TO_DS | FROM_DS)) != TO_DS ||
-        (qos && ((f[HEADER] & 0x88) || (!null && !c->wmm))) ||
+        (qos && ((f[HEADER] & 8) || (!null && !c->wmm))) ||
         (null && (len != hdr || (f[1] & PROTECTED))) ||
         (!same(f + ADDR3, ap->mac) && !(f[ADDR3] & 1))) {
-        return;
+        return 0;
+    }
+    bool aggregate = qos && (f[HEADER] & 0x80);
+    if (aggregate && (null || !c->ht.mcs)) {
+        return 0;
     }
     const uint8_t *body = f + hdr;
     size_t n = len - hdr;
@@ -487,32 +523,39 @@ static void receive_data(softap_t *ap, client_t *c, const uint8_t *f, size_t len
     if (encrypted) {
         n = len;
         if (!ap->auth || !(body = ap_auth_decrypt(ap->auth, c->aid, f, hdr, &n, stripped))) {
-            return;
+            return 0;
         }
     }
-    if (!null && (n < 8 || n > 1508 || memcmp(body, snap, sizeof(snap)))) {
-        return;
+    if (!null && !aggregate && (n < 8 || n > 1508 || memcmp(body, snap, sizeof(snap)))) {
+        return 0;
     }
-    if (!null && body[6] == 0x88 && body[7] == 0x8e) {
+    if (!null && !aggregate && body[6] == 0x88 && body[7] == 0x8e) {
         if (ap->auth && same(f + ADDR3, ap->mac) && encrypted == c->online) {
             ap_auth_input(ap->auth, c->aid, body + 8, n - 8);
             open_port(ap, c);
         }
-        return;
+        return 0;
     }
     if (!c->online || (!null && encrypted != !!ap->auth)) {
-        return;
+        return 0;
     }
     c->asleep = f[1] & POWER_MGMT;
     c->polled = false;
     c->last_rx = now;
     if (null || !ap->deliver) {
-        return;
+        return 0;
     }
     unsigned stream = qos ? f[HEADER] & 15 : 16;
     uint16_t seq = le16(f + SEQUENCE);
     if ((f[1] & RETRY) && seq == c->rx_seq[stream]) {
-        return;
+        return 0;
+    }
+    if (aggregate) {
+        if (!dot11_amsdu(ap->mac, c->mac, ap->deliver, body, n)) {
+            return 0;
+        }
+        c->rx_seq[stream] = seq;
+        return c->aid;
     }
     c->rx_seq[stream] = seq;
     uint8_t *eth = malloc(n + 6);
@@ -521,16 +564,36 @@ static void receive_data(softap_t *ap, client_t *c, const uint8_t *f, size_t len
         memcpy(eth + 6, c->mac, 6);
         memcpy(eth + 12, body + 6, n - 6);
         ap->deliver((sta_ethernet_t){eth, n + 6});
+        return c->aid;
     }
+    return 0;
 }
 
-void softap_receive(softap_t *ap, const uint8_t *f, size_t len, size_t stripped, int64_t now)
+static void decline_addba(softap_t *ap, client_t *c, const uint8_t *f, size_t len)
+{
+    // The AP uses normal ACKs. Explicitly decline a Block ACK agreement
+    // so clients can proceed immediately with individual HT MPDUs.
+    if (!c || !c->online || !c->ht.mcs || len < HEADER + 9 || f[24] != 3 || f[25]) {
+        return;
+    }
+    uint8_t reply[HEADER + 9];
+    uint8_t *body = header(ap, reply, FC_ACTION, c->mac);
+    body[0] = 3;
+    body[1] = 1;
+    body[2] = f[26];
+    put16(body + 3, 37); // REQUEST_DECLINED
+    put16(body + 5, le16(f + 27) & 0x3e);
+    put16(body + 7, 0);
+    enqueue(ap, c->aid, AP_CONTROL, reply, sizeof(reply));
+}
+
+unsigned softap_receive(softap_t *ap, const uint8_t *f, size_t len, size_t stripped, int64_t now)
 {
     if (!f || len < 16 + STA_FCS || (f[1] & (MORE_FRAG | ORDER)) ||
         (stripped && (stripped != 8 || !(f[1] & PROTECTED))) ||
         ((f[1] & PROTECTED) && f[0] != FC_DATA && f[0] != FC_QOS_DATA) ||
         !unicast(f + TA) || same(f + TA, ap->mac)) {
-        return;
+        return 0;
     }
     len -= STA_FCS;
     client_t *c = find(ap, f + TA);
@@ -540,26 +603,29 @@ void softap_receive(softap_t *ap, const uint8_t *f, size_t len, size_t stripped,
             c->polled = true;
             c->last_rx = now;
         }
-        return;
+        return 0;
     }
     if (len < HEADER || (f[SEQUENCE] & 15)) {
-        return;
+        return 0;
     }
     if (f[0] == FC_PROBE_REQ && !(f[1] & (TO_DS | FROM_DS))) {
         probe(ap, f, len, now);
     } else if (same(f + RA, ap->mac)) {
         if (f[0] == FC_DATA || f[0] == FC_QOS_DATA || f[0] == FC_NULL || f[0] == QOS_NULL) {
-            receive_data(ap, c, f, len, stripped, now);
+            return receive_data(ap, c, f, len, stripped, now);
         } else if (same(f + ADDR3, ap->mac) && !(f[1] & (TO_DS | FROM_DS))) {
             if (f[0] == FC_AUTH) {
                 authenticate(ap, f, len, now);
             } else if (f[0] == FC_ASSOC_REQ || f[0] == REASSOC_REQ) {
                 associate(ap, c, f, len, now);
+            } else if (f[0] == FC_ACTION) {
+                decline_addba(ap, c, f, len);
             } else if (c && (f[0] == FC_DISASSOC || f[0] == FC_DEAUTH) && len >= HEADER + 2) {
                 forget(ap, c);
             }
         }
     }
+    return 0;
 }
 
 bool softap_ethernet(softap_t *ap, const uint8_t *eth, size_t len)
@@ -696,7 +762,13 @@ void softap_tx_complete(softap_t *ap, const softap_tx_t *meta, unsigned retries,
         return;
     }
     client_t *c = &ap->clients[meta->aid - 1];
-    if (c->online) {
+    if (c->online && c->ht.mcs) {
+        uint8_t current = c->rates.rate[0] & 7;
+        uint8_t next = tx_feedback(&c->feedback, c->ht.mcs, current, retries, acked);
+        if (next != current) {
+            c->rates = tx_link_rates(&c->ht, next, tx_select_rates(c->supported, 0));
+        }
+    } else if (c->online) {
         tx_legacy_feedback(&c->feedback, c->supported, &c->rates, retries, acked);
     }
 }

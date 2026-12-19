@@ -100,7 +100,9 @@ To restore the station, run `idf.py -p /dev/ttyUSB0 -b 115200 flash`.
 
 The AP uses its own ignored `softap.local.h` and build directory. It excludes
 the station profile and requires WPA2-CCMP by default. Keep both builds
-private. The AP has no internet uplink. See [SoftAP settings and tests](docs/softap.md)
+private. The AP offers WMM and HT20 with separate rate control per client.
+Use `--require-ht` with the serial check to verify both directions.
+The AP has no internet uplink. See [SoftAP settings and tests](docs/softap.md)
 for hidden discovery, client limits and the explicit open test mode.
 
 ### Open station network
@@ -424,7 +426,7 @@ and fetched the test page on both connections.
 The station and AP run separately. WPA3, Enterprise authentication, required
 protected management frames, fragmented frames and A-MSDU transmission are
 unsupported. The station receiver checks the complete A-MSDU before handing
-any subframes to lwIP. SoftAP currently uses legacy rates.
+any subframes to lwIP. SoftAP supports legacy and HT20 clients together.
 
 ## What runs on the board
 

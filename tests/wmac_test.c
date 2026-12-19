@@ -247,6 +247,21 @@ static void ap_wmm(void)
         assert(REG(0xd1c) == last[i] && p[22] == 0xa0 && p[1] == 0x4a);
     }
     puts("PASS  SoftAP WMM contention, QoS key ID offset and retry sequence preservation");
+    for (unsigned rate = 16; rate < 32; ++rate) {
+        tx_dma_t tx = {0};
+        p[0] = 8;
+        p[1] = 0x42;
+        p[27] = 0x20;
+        tx_frame_t f = {p, 60, rate};
+        assert(!tx_dma_ap(&r, &tx, &f, 4, 0, 0)); // Legacy frame
+        p[0] = 0x88;
+        assert(tx_dma_ap(&r, &tx, &f, 4, 0, 0));
+        assert(REG(0x1258) == (60 | (rate << 12) | (4u << 17) | (1u << 25)));
+        assert(REG(0x1260) == (0x07003c00u | (rate & 7) | ((rate & 8) << 28)));
+        assert(REG(0x1268) == tx_ht_duration(rate, false));
+        assert((REG(0xd20) & 0xfff00000u) == 0xc1200000u);
+    }
+    puts("PASS  SoftAP HT20 unicast DMA, all MCS and guard intervals, key slot and normal ACK");
 }
 
 static void pair(void)

@@ -51,6 +51,7 @@ Open **CedarMAC Wi-Fi test** in menuconfig. The supplied AP defaults set
 | `--channel` | 6 | Use a permitted channel from 1 through 11. |
 | `CONFIG_CEDARMAC_AP_CLIENTS` | 4 | Limit the AP to 1–4 simultaneous clients. |
 | `CONFIG_CEDARMAC_AP_WMM` | On | Offer Wi-Fi Multimedia (WMM) and use QoS data with clients that opt in. |
+| `CONFIG_CEDARMAC_AP_HT20` | On with WMM | Offer single-stream 802.11n on the primary 20 MHz channel. |
 | `CONFIG_CEDARMAC_AP_PAGE` | On | Serve one static page at the AP address on port 80. Disable it for a DHCP-only connectivity check. |
 | `CONFIG_CEDARMAC_AP_HIDDEN` | Off | Omit the name from beacons and respond only to probes for the exact name. |
 | `CONFIG_CEDARMAC_AP_OPEN` | Off | For isolated tests only. Anyone in range can join and traffic is unencrypted. |
@@ -145,6 +146,28 @@ per access and leaves U-APSD and admission control disabled.
 Add `--require-wmm` to the [phone test](#phone-test) to require an
 acknowledged QoS transmission before each page visit.
 
+### HT20
+
+Clients that request both WMM and HT can use MCS 0–7 with a short guard
+interval when supported. The AP selects a starting rate up to MCS 3
+within each client's receive mask. Retries use the long guard interval
+and fall back to legacy rates. Non-HT clients can use the same network.
+The AP advertises mixed operation while they are associated.
+
+The AP accepts A-MSDUs and verifies each subframe's source and destination
+before passing data to lwIP. It uses individual ACKs and declines Block
+ACK requests. The station's HT40 and A-MPDU options do not apply to AP
+traffic.
+
+Run the following check with an HT20-capable phone. It requires an
+acknowledged QoS frame, acknowledged HT20 transmission and delivered HT20
+data from the same client on each association, plus DHCP and both page
+visits.
+
+```sh
+python tests/softap_serial.py --require-ht --reconnect
+```
+
 ## Verification
 
 The board tests used an ESP32-PICO-D4 with 4 MB flash, ESP-IDF v6.1.1,
@@ -154,11 +177,18 @@ WPA2-CCMP on channel 6 and a four-client limit.
 | --- | --- |
 | Visible AP, firmware sources from `4e95e62` | A phone associated twice, received a DHCP lease each time and displayed the page before and after reconnecting. |
 | Hidden AP, firmware sources from `6f2e7f6` | A fresh temporary name was absent from ordinary discovery. A directed laptop probe found the AP on channel 6 and reported WPA2. The ESP32 recorded probe responses. |
+| WMM and HT20 on the M5StickC | A laptop observed WMM, HT capabilities, a single primary channel and CCMP. A phone joined three times. The ESP32 issued three leases, acknowledged traffic in both directions and served the page on two separate connections. The phone displayed it before and after reconnecting. |
 | Open AP | Built with a one-client limit and the page disabled. Tested in memory. |
+
+In the HT20 run the first acknowledged QoS transmission on each link
+used MCS 3 with short GI (28.9 Mbit/s PHY rate). The first delivered
+HT frame used MCS 7, 3 and 7 respectively. The board scheduled 978
+beacons in about 101 seconds. Across all traffic, 50 of 1,646 completed
+attempts ended in an unconfirmed transmission, including failures before
+the first phone joined. This counter includes discovery traffic.
 
 Run `./tests/run.sh` for [station-to-AP tests in memory](../tests/softap_test.c).
 They cover four open clients, simultaneous protected clients, wrong keys,
 replay and integrity checks, group key changes after departure, power-save
-delivery, mixed 11b/g rates, slot reuse and reconnects. Multi-client
-radio operation and a full hidden AP
-connection still need on-board tests.
+delivery, mixed 11b/g/n rates, slot reuse and reconnects. Multi-client
+radio operation and a full hidden AP connection still need on-board tests.

@@ -42,6 +42,10 @@ uint8_t *dot11_start(const station_t *sta, uint8_t *out, uint8_t type, uint8_t f
                      const uint8_t address3[6]);
 size_t dot11_end(uint8_t *out, uint8_t *end);
 bool dot11_eapol(void *ctx, const uint8_t *payload, size_t len);
+// Validate the entire A-MSDU before delivery. An AP also restricts the
+// source of each subframe to the associated transmitter.
+bool dot11_amsdu(const uint8_t *dest, const uint8_t *source, sta_deliver_t receive,
+                 const uint8_t *body, size_t len);
 
 // Length excludes FCS. A STA_CONNECTED result means the caller can open
 // the controlled port. The station task owns that state transition.

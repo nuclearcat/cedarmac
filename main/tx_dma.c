@@ -97,12 +97,12 @@ bool tx_dma_start(wmac_t *mac, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *fra
 bool tx_dma_ap(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f,
                unsigned key_slot, unsigned attempt, uint32_t random)
 {
-    if (tx->busy[TXQ_CTRL] || !valid(f) || f->rate >= TX_HT) {
+    if (tx->busy[TXQ_CTRL] || !valid(f)) {
         return false;
     }
     bool qos = f->payload[0] == 0x88;
     bool group = f->payload[4] & 1;
-    if (qos && (group || f->payload[24] > 7)) {
+    if ((qos && (group || f->payload[24] > 7)) || (!qos && f->rate >= TX_HT)) {
         return false;
     }
     if (f->payload[1] & 0x40) {
