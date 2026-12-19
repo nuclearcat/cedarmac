@@ -243,7 +243,7 @@ advanced 101.340 s and the laptop's raw monotonic clock advanced
 101.344 s. That check would catch a multi-percent error in the
 running timer. It cannot measure RF carrier accuracy.
 
-To repeat the end-to-end tests, follow the [benchmark setup](../README.md#benchmark-laptop-to-esp32-throughput)
+To repeat the end-to-end tests, follow the [benchmark setup](guide.md#benchmark-laptop-to-esp32-throughput)
 and run each command with the serial monitor closed.
 
 ```sh

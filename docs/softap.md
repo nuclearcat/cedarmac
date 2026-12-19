@@ -9,7 +9,7 @@ access to the board without NAT or forwarding between clients.
 ## Build a private AP
 
 Run these commands in Bash from the repository root. The example assumes
-the [ESP-IDF setup](../README.md#build-and-run) and an adjacent ESP-IDF tree.
+the [ESP-IDF setup](../README.md#first-run) and an adjacent ESP-IDF tree.
 
 ```sh
 . ../esp-idf/export.sh
@@ -65,7 +65,7 @@ can reveal the name on the air. Hiding it adds no access control.
 
 ## Simultaneous station and AP
 
-Configure [the station](../README.md#wpa2-personal) and [the AP](#build-a-private-ap)
+Configure [the station](../README.md#first-run) and [the AP](#build-a-private-ap)
 with separate names and passphrases. Keep the combined image private.
 It contains both profiles. Use an upstream subnet that does not overlap
 the AP's `192.168.4.0/24`. Keep IPv4 and IPv6 forwarding disabled.
@@ -147,7 +147,7 @@ To return to the existing station profile and build directory, run
   one frame at a time. Unicast queues hold up to four frames per client,
   with a separate four-frame group queue.
 - [The authenticator](../components/cedarmac_wpa/ap_auth.c) uses the
-  hostapd sources shipped in the [pinned Hostap release](../README.md#source-dependency).
+  hostapd sources shipped in the [pinned Hostap release](guide.md#source-dependency).
   WPA2 clients complete a four-way handshake on the first join.
   With an optional [mobility domain](api.md#fast-transitions), an FT-PSK
   client can receive new keys during reassociation. Each client has a

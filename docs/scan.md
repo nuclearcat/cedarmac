@@ -5,7 +5,7 @@ compatible access point (AP) for the configured SSID and security mode.
 For scan records, RSSI ordering, completion events and explicit connection
 control, see the [ESP-IDF application API](api.md#scans-and-joining).
 For the default station, see the
-[setup instructions](../README.md#active-and-passive-scanning).
+[setup instructions](guide.md#active-and-passive-scanning).
 
 ## Channel selection
 
@@ -49,7 +49,7 @@ channel. The receiver stays awake throughout each visit.
 
 ## Saved networks
 
-The standalone station can [save up to four networks](../README.md#saved-station-networks).
+The standalone station can [save up to four networks](guide.md#saved-station-networks).
 It starts with entry 1 and gives each entry one complete scan pass.
 Signal selection, when enabled, ranks APs within one entry. A weaker
 AP on a higher-priority network takes precedence over a stronger AP
