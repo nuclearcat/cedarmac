@@ -817,10 +817,18 @@ static int64_t phy_wait(int64_t until, cedarmac_ps_t scheduled, uint32_t *cause)
         // Drop the APB lock only for the actual PHY-off interval.
         radio_phy_sleep();
         int64_t off = esp_timer_get_time();
-        // A queued outbound frame notifies the same task as the alarm.
-        // A tick timeout bounds the wait even if timer dispatch is late.
-        xTaskNotifyWait(0, UINT32_MAX, cause, pdMS_TO_TICKS(delay / 1000) + 1);
-        int64_t on = esp_timer_get_time();
+        // FreeRTOS ticks can run ahead of esp_timer during DFS. A tick
+        // timeout is a fallback for a late alarm, not a reason to cycle
+        // the PHY early. Even a zero-valued notification must wake us.
+        int64_t on = off;
+        while (on < until) {
+            TickType_t ticks = pdMS_TO_TICKS((until - on) / 1000) + 1;
+            BaseType_t notified = xTaskNotifyWait(0, UINT32_MAX, cause, ticks);
+            on = esp_timer_get_time();
+            if (notified == pdTRUE) {
+                break;
+            }
+        }
         ESP_ERROR_CHECK(radio_phy_wake());
         (void)esp_timer_stop(wake_timer);
         elapsed = on - off;
