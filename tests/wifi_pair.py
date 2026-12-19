@@ -176,6 +176,40 @@ def single(ap, station, hidden=False, strongest=False):
     ap.command("Q")
 
 
+def roam(ap, station, cross_channel):
+    auth = profiles()
+    ap.command("0", auth)
+    station.command("8", auth)
+    station.command("C")
+    ap.command("L")
+    station.command("U")
+    station.command("2")
+    station.command("U")
+    print("PASS  Off-channel search returned to the same AP, lease and working connection", flush=True)
+    station.command("+")
+    start = time.monotonic()
+    station.command("7" if cross_channel else "3")
+    ap.command("9" if cross_channel else "4")
+    station.command("5")
+    elapsed = time.monotonic() - start
+    ap.command("P")
+    station.port.write(b"-\n")
+    result = re.fullmatch(rb"GAP (\d+) (\d+) (\d+)", station.wait())
+    if not result:
+        raise RuntimeError("missing replies on one side of the roam")
+    gap, received, sent = map(int, result.groups())
+    if not 0 < gap < 6_000_000 or not 4 <= received <= sent == 40:
+        raise RuntimeError("invalid roaming probe counters")
+    print(f"PASS  {received}/{sent} probes at 50 ms intervals, "
+          f"{gap / 1000:.1f} ms between replies across the move", flush=True)
+    station.command("U")
+    print(f"PASS  Second BSSID on channel {11 if cross_channel else 6}, WPA2, one lease and ten pings "
+          f"({elapsed:.3f} s including serial commands and AP restart)", flush=True)
+    station.command("D")
+    station.command("Q")
+    ap.command("Q")
+
+
 def channel_switch(ap, station):
     auth = profiles()
     ap.command("A", auth)
@@ -325,6 +359,9 @@ def run(cedar, reference, case):
             channel_switch(cedar, reference)
         if case == "csa-cedar":
             channel_switch(reference, cedar)
+        if case == "roam":
+            roam(reference, cedar, False)
+            roam(reference, cedar, True)
         if case in ("all", "combined"):
             combined(cedar, reference)
         if case == "vendor":
@@ -353,7 +390,8 @@ def main():
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
-                                           "stats", "ofdm", "strongest", "csa", "csa-cedar", "all"),
+                                           "stats", "ofdm", "strongest", "csa", "csa-cedar",
+                                           "roam", "all"),
                         default="all")
     args = parser.parse_args()
     if Path(args.cedar).resolve() == Path(args.reference).resolve():
@@ -362,7 +400,7 @@ def main():
         def board(port, name):
             return Board(stack.enter_context(serial.Serial(port, 115200, timeout=0.25,
                                                             exclusive=True)), name)
-        peer = "cedar" if args.case == "csa-cedar" else "idf"
+        peer = "cedar" if args.case in ("csa-cedar", "roam") else "idf"
         run(board(args.cedar, "cedar"), board(args.reference, peer), args.case)
 
 

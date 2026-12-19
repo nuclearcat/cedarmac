@@ -336,6 +336,19 @@ esp_err_t esp_wifi_statis_dump(uint32_t modules)
     return err == ESP_OK ? idf_stats_write(stdout, modules, &snapshot) : err;
 }
 
+esp_err_t cedarmac_roam(const uint8_t *bssid, unsigned channel)
+{
+    if (channel > STA_MAX_CHANNEL || (bssid && !idf_unicast(bssid))) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return submit((idf_command_t){.op = IDF_ROAM, .value = channel, .input = bssid});
+}
+
+esp_err_t cedarmac_roaming(bool *in_progress)
+{
+    return get(IDF_ROAMING, in_progress);
+}
+
 esp_err_t cedarmac_ap_switch_channel(unsigned channel)
 {
     if (!channel || channel > STA_SCAN_CHANNELS) {

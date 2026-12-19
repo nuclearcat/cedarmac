@@ -2,6 +2,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 #include "esp_err.h"
 #include "sdkconfig.h"
 
@@ -42,5 +43,9 @@ esp_err_t cedarmac_set_modem_sleep(bool enabled);
 // AP-only, channels 1..11. Announce the change over csa_count beacons
 // (default 3). Wait for WIFI_EVENT_HOME_CHANNEL_CHANGE before using it.
 esp_err_t cedarmac_ap_switch_channel(unsigned channel);
+// Survey while associated. NULL selects by signal, a specific BSSID
+// selects by address. Channel zero visits all permitted primaries.
+esp_err_t cedarmac_roam(const uint8_t *bssid, unsigned channel);
+esp_err_t cedarmac_roaming(bool *in_progress);
 #endif
 #endif

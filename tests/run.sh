@@ -14,7 +14,7 @@ read -ra extra <<< "${CFLAGS:-}"
 flags=(-std=gnu17 -g -ffunction-sections -fdata-sections -fno-strict-aliasing "${extra[@]}"
        -I"$base/include" -I"$hardware/include" -I"$PWD/main")
 upstream=(-include "$base/config.h" -I"$src" -I"$src/utils")
-station=(main/station.c main/candidates.c main/channel_switch.c main/dot11.c main/join.c
+station=(main/station.c main/candidates.c main/channel_switch.c main/roam.c main/dot11.c main/join.c
          main/ht.c main/tx_control.c main/rx_window.c)
 mapfile -t sources < "$base/sources.txt"
 (
@@ -35,6 +35,10 @@ mapfile -t sources < "$base/sources.txt"
 "$cc" "${flags[@]}" -Wall -Wextra tests/join_test.c "${station[@]}" \
     "$tmp/cedarmac_wpa.a" -Wl,--gc-sections -o "$tmp/join_test"
 "$tmp/join_test"
+
+"$cc" "${flags[@]}" -Wall -Wextra tests/roam_test.c "${station[@]}" \
+    "$tmp/cedarmac_wpa.a" -Wl,--gc-sections -o "$tmp/roam_test"
+"$tmp/roam_test"
 
 "$cc" "${flags[@]}" "${upstream[@]}" -DHOSTAPD -DCONFIG_NO_RADIUS \
     -I"$base" tests/softap_test.c main/softap.c main/wmm.c main/rx_dma.c "${station[@]}" \

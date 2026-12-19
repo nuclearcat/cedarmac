@@ -213,6 +213,9 @@ The default is to join the first compatible AP. Where several APs share
 a name, enable **Select the strongest compatible AP after one scan pass**
 (`CONFIG_CEDARMAC_STRONGEST_AP`). This takes longer and lets the station
 [compare signal strengths](docs/scan.md#signal-selection) before joining.
+For a connected station, [roaming](docs/scan.md#roaming) can search for
+a stronger AP when the signal stays weak. The [application API](docs/api.md#request-a-roam)
+also accepts one-time requests for a particular BSSID.
 
 ### Source dependency
 

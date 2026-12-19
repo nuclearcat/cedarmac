@@ -82,9 +82,22 @@ bool idf_probe(const uint8_t *request, size_t n)
     return true;
 }
 
+static bool visit(uint8_t primary, bool visiting)
+{
+    assert(visiting || primary == idf.home);
+    return idf_radio_tune(primary) == ESP_OK;
+}
+
+bool idf_radio_roam(const uint8_t *target, uint8_t primary)
+{
+    return sta_roam_start(&sta, target, primary ? 1u << primary : 0, clock_us / 1000);
+}
+
 esp_err_t idf_radio_join(void)
 {
     assert(sta_init(&sta, idf.mac[0], idf.profiles[0].ssid, 6));
+    sta.mobility.tune = visit;
+    sta.submit = idf_probe;
     sta.strongest = idf.profiles[0].config.sta.scan_method == WIFI_ALL_CHANNEL_SCAN;
     return join_error;
 }
@@ -349,6 +362,9 @@ static void connection(void)
     sta.ht.mcs = 255;
     memcpy(sta.bssid, bssid, 6);
     idf_connected(&sta);
+    assert(call(IDF_ROAM, .value = 1) == ESP_ERR_NOT_SUPPORTED);
+    bool roaming;
+    assert(call(IDF_ROAMING, .out = &roaming) == ESP_OK && !roaming);
     int64_t timestamp;
     assert(call(IDF_GET_TSF, .out = &timestamp) == ESP_OK && !timestamp);
     idf_sync_clock(UINT64_MAX);
@@ -382,7 +398,31 @@ static void connection(void)
     puts("PASS  ESP-IDF TSF uses accepted beacons, checks overflow and resets after disconnect");
     assert(call(IDF_DISCONNECT) == ESP_ERR_WIFI_NOT_CONNECT);
     assert(call(IDF_STA_AID, .out = &aid) == ESP_ERR_WIFI_NOT_CONNECT);
+    assert(call(IDF_ROAM) == ESP_ERR_WIFI_NOT_CONNECT);
+    config.sta.bssid_set = false;
+    assert(idf_profile_prepare(WIFI_IF_STA, &config, &p) == ESP_OK);
+    assert(call(IDF_SET_CONFIG, .input = &p, .profile_generation = idf_profile_generation()) == ESP_OK);
+    idf_profile_clear(&p);
+    assert(call(IDF_CONNECT) == ESP_OK && sta_tick(&sta, 300) == STA_TUNE);
+    sta.phase = STA_ASSOCIATED;
+    sta.aid = 9;
+    sta.deadline_ms = clock_us / 1000 + 10000;
+    memcpy(sta.bssid, bssid, 6);
+    sta_roam_signal(&sta, -66);
+    idf_connected(&sta);
+    assert(call(IDF_ROAM, .input = bssid) == ESP_ERR_INVALID_ARG);
+    assert(call(IDF_ROAM, .value = 14) == ESP_ERR_INVALID_ARG);
+    busy = true;
+    assert(call(IDF_ROAM) == ESP_ERR_WIFI_STATE);
+    busy = false;
+    assert(call(IDF_ROAM, .value = 6) == ESP_OK);
+    assert(call(IDF_ROAMING, .out = &roaming) == ESP_OK && roaming);
+    assert(call(IDF_ROAM) == ESP_ERR_WIFI_STATE);
+    wifi_scan_config_t on_home = {.channel = 6};
+    assert(call(IDF_SCAN, .input = &on_home) == ESP_ERR_WIFI_STATE);
     assert(call(IDF_STOP) == ESP_OK && call(IDF_DEINIT) == ESP_OK);
+    assert(!sta.roam.phase && !idf.roaming);
+    puts("PASS  ESP-IDF roaming checks BSSID and state, isolates application scans and cancels on stop");
     assert(!memcmp(&idf, &(idf_runtime_t){0}, sizeof(idf)));
     puts("PASS  ESP-IDF association events, one-pass join timeout, live RSSI and explicit disconnect");
 }

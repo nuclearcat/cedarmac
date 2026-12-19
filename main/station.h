@@ -7,6 +7,7 @@
 #include "personal.h"
 #include "candidates.h"
 #include "channel_switch.h"
+#include "roam.h"
 #include "ht.h"
 #include "rx_window.h"
 
@@ -124,6 +125,8 @@ typedef struct {
     sta_networks_t networks;
     bool shared_channel;
     channel_switch_t csa;
+    roam_policy_t mobility;
+    roam_scan_t roam;
     bool scan_sleep;
     uint16_t scan_backoff_ms;
     bool probe_sent, joined_by_probe;
@@ -166,6 +169,16 @@ bool sta_channel_allowed(const station_t *sta, uint8_t channel);
 // As in join_offer, the frame excludes the FCS.
 sta_event_t sta_reassociate(station_t *sta, const uint8_t *frame, size_t len,
                             uint8_t channel, int64_t now_ms);
+// Zero channels means every primary permitted by the station profile.
+bool sta_roam_start(station_t *sta, const uint8_t *target, uint16_t channels, int64_t now);
+void sta_roam_reset(station_t *sta);
+void sta_roam_signal(station_t *sta, int8_t rssi);
+bool sta_roam_automatic(const station_t *sta, int64_t now);
+void sta_roam_receive(station_t *sta, const uint8_t *f, size_t len, int8_t rssi, int64_t now);
+sta_event_t sta_roam_step(station_t *sta, int64_t now, bool ready);
+void sta_roam_ack(station_t *sta, bool acked, int64_t now);
+bool sta_roam_null(const station_t *sta);
+sta_event_t sta_link_lost(station_t *sta, int64_t now_ms);
 // Retune outside RX processing, with all DMA transmit slots idle.
 sta_event_t sta_switched(station_t *sta, bool tuned, int64_t now_ms);
 bool sta_tx_paused(const station_t *sta, int64_t now_ms);
@@ -185,6 +198,6 @@ sta_event_t sta_receive(station_t *sta, const uint8_t *frame, size_t len, int64_
 sta_event_t sta_receive_hw(station_t *sta, const uint8_t *frame, size_t len,
                            int64_t now_ms, size_t stripped, rx_phy_t phy);
 size_t sta_request(const station_t *sta, uint8_t out[STA_MAX_TX]);
-size_t sta_null_data(const station_t *sta, uint8_t out[STA_MAX_TX], bool power_save);
+size_t sta_null_data(const station_t *sta, uint8_t *out, bool power_save);
 size_t sta_encapsulate(const station_t *sta, const uint8_t *ethernet, size_t len,
                        uint8_t out[STA_MAX_TX]);

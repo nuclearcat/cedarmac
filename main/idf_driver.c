@@ -117,7 +117,7 @@ static void end_scan(esp_err_t result)
 
 static esp_err_t begin_scan(const wifi_scan_config_t *input, void *waiter)
 {
-    if (idf.connecting || idf.scanning) {
+    if (idf.connecting || idf.scanning || idf.roaming) {
         return ESP_ERR_WIFI_STATE;
     }
     idf_scan_plan_t plan;
@@ -228,7 +228,7 @@ bool idf_receive(station_t *sta, const uint8_t *f, size_t n, int8_t rssi)
         }
     }
     if (idf.connected) {
-        if (n >= TA + 6 && same(f + TA, sta->bssid)) {
+        if (idf.current == idf.home && n >= TA + 6 && same(f + TA, sta->bssid)) {
             signal_strength(rssi);
         }
         return true;
@@ -258,6 +258,7 @@ bool idf_receive(station_t *sta, const uint8_t *f, size_t n, int8_t rssi)
 
 void idf_connected(const station_t *sta)
 {
+    idf.roaming = false;
     idf.connecting = false;
     idf.connected = true;
     idf.home = idf.current = sta->channel;
@@ -337,11 +338,8 @@ static int64_t tsf_time(wifi_interface_t role)
     return association.timestamp <= INT64_MAX - elapsed ? association.timestamp + elapsed : 0;
 }
 
-void idf_disconnected(unsigned reason)
+static wifi_event_sta_disconnected_t disconnect_info(unsigned reason)
 {
-    if (!idf.connecting && !idf.connected) {
-        return;
-    }
     const idf_profile_t *p = &idf.profiles[WIFI_IF_STA];
     wifi_event_sta_disconnected_t event = {
         .ssid_len = strlen(p->ssid), .rssi = association.ap.rssi,
@@ -349,6 +347,26 @@ void idf_disconnected(unsigned reason)
     };
     memcpy(event.ssid, p->ssid, event.ssid_len);
     memcpy(event.bssid, association.ap.bssid, 6);
+    return event;
+}
+
+void idf_reassociating(const station_t *sta, const uint8_t *f, size_t len, int8_t rssi)
+{
+    wifi_event_sta_disconnected_t event = disconnect_info(WIFI_REASON_ROAMING);
+    idf.connected = false;
+    idf.connecting = idf.roaming = true;
+    memset(&association, 0, sizeof(association));
+    idf_scan_record(sta, f, len, rssi, &association.ap);
+    idf_event(WIFI_EVENT_STA_DISCONNECTED, &event, sizeof(event));
+}
+
+void idf_disconnected(unsigned reason)
+{
+    if (!idf.connecting && !idf.connected) {
+        return;
+    }
+    wifi_event_sta_disconnected_t event = disconnect_info(reason);
+    idf.roaming = false;
     idf.connecting = idf.connected = false;
     idf_radio_leave();
     memset(&association, 0, sizeof(association));
@@ -535,6 +553,26 @@ static esp_err_t station_command(idf_command_t *cmd)
         return ESP_OK;
     case IDF_SCAN:
         return begin_scan(cmd->input, cmd->out);
+    case IDF_ROAMING:
+        *(bool *)cmd->out = idf.roaming;
+        return ESP_OK;
+    case IDF_ROAM:
+        if (!idf.connected) {
+            return ESP_ERR_WIFI_NOT_CONNECT;
+        }
+        if (idf_ap() || idf.profiles[WIFI_IF_STA].config.sta.bssid_set) {
+            return ESP_ERR_NOT_SUPPORTED;
+        }
+        if (cmd->value < 0 || cmd->value > STA_MAX_CHANNEL ||
+            (cmd->input && (!idf_unicast(cmd->input) || same(cmd->input, association.ap.bssid)))) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        if (idf.roaming || idf.scanning || idf_now_busy() ||
+            !idf_radio_roam(cmd->input, cmd->value)) {
+            return ESP_ERR_WIFI_STATE;
+        }
+        idf.roaming = true;
+        return ESP_OK;
     case IDF_CANCEL:
         if (!idf.scanning) {
             return ESP_ERR_WIFI_STATE;
@@ -720,7 +758,8 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
     case IDF_GET_CHANNEL:
     case IDF_GET_HOME:
         *(uint8_t *)cmd->out = cmd->op == IDF_GET_HOME ? idf.home : idf.current;
-        *(wifi_second_chan_t *)cmd->extra = idf.connected ? association.ap.second : WIFI_SECOND_CHAN_NONE;
+        *(wifi_second_chan_t *)cmd->extra = idf.connected &&
+            (cmd->op == IDF_GET_HOME || idf.current == idf.home) ? association.ap.second : WIFI_SECOND_CHAN_NONE;
         return ESP_OK;
     case IDF_DISCONNECT_CLIENT:
         return idf_ap() ? idf_disconnect_client(cmd->value) : ESP_ERR_WIFI_MODE;

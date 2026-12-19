@@ -42,7 +42,7 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 - [x] Runtime connect and disconnect
 - [x] [Clean driver shutdown and restart](docs/api.md#hardware-results)
 - [x] [Channel Switch Announcements (CSA)](docs/scan.md#channel-switches)
-- [ ] Roaming between APs
+- [x] [Roaming between APs](docs/scan.md#roaming)
 - [ ] 802.11k neighbor reports
 - [ ] 802.11v BSS transition management
 - [ ] 802.11r fast BSS transitions
@@ -286,8 +286,11 @@ The application build keeps one profile per role in RAM.
 Both CedarMAC and ESP-IDF stations followed a [CedarMAC SoftAP channel
 switch](docs/scan.md#channel-switches) without reconnecting.
 
-- Support roaming between APs and measure interruption to traffic.
-  Add 802.11k neighbor reports, 802.11v BSS transition management and
+The station can [roam to another AP](docs/scan.md#roaming) on the
+same network by signal strength or BSSID. The paired test measures
+the gap between replies across a move and checks the original lease.
+
+- Add 802.11k neighbor reports, 802.11v BSS transition management and
   802.11r fast transitions.
 
 ### MAC and 802.11n

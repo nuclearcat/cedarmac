@@ -33,6 +33,8 @@ bool sta_init(station_t *s, const uint8_t mac[6], const char *ssid, unsigned cha
     s->configured_channel = channel;
     s->listen_interval = STA_DEFAULT_LISTEN_INTERVAL;
     s->inactive_ms = STA_LINK_TIMEOUT_MS;
+    s->mobility.gain = 8;
+    s->mobility.threshold = -75;
     s->next_channel = channel ? channel : 1;
     s->phase = STA_SCANNING;
     return true;
@@ -207,6 +209,7 @@ void sta_set_inactive(station_t *sta, uint16_t seconds)
 
 void sta_deinit(station_t *sta)
 {
+    sta_roam_reset(sta);
     stop_ba(sta);
     personal_destroy(sta->security);
     *sta = (station_t){0};
@@ -295,7 +298,9 @@ static sta_event_t leave(station_t *s, sta_event_t cause, uint16_t reason, int64
     // opens a new scan dwell, even if it reuses the same primary.
     s->channel = 0;
     ++s->tx_epoch;
-    s->candidates = (sta_candidates_t){0};
+    sta_roam_reset(s);
+    s->mobility.measured = false;
+    s->mobility.weak = 0;
     s->csa = (channel_switch_t){0};
     stop_ba(s);
     s->tx_ba = (sta_tx_ba_t){.token = s->tx_ba.token};
@@ -331,10 +336,18 @@ static sta_event_t leave(station_t *s, sta_event_t cause, uint16_t reason, int64
     return cause;
 }
 
+sta_event_t sta_link_lost(station_t *s, int64_t now)
+{
+    return leave(s, STA_DISCONNECTED, 0, now);
+}
+
 static sta_event_t connected(station_t *s, int64_t now)
 {
     memset(s->last_seq, 0xff, sizeof(s->last_seq));
     s->phase = STA_ASSOCIATED;
+    if (s->mobility.next_ms < now + 5000) {
+        s->mobility.next_ms = now + 5000;
+    }
     s->reassociating = false;
     s->networks.tried = 0;
     s->scan_backoff_ms = 0;
@@ -426,7 +439,7 @@ bool sta_pass_complete(const station_t *s, int64_t now)
 
 sta_event_t sta_tick(station_t *s, int64_t now)
 {
-    if (s->phase == STA_ASSOCIATED) {
+    if (s->phase == STA_ASSOCIATED && s->roam.phase <= ROAM_HOME) {
         poll_agreements(s, now);
     }
     if (s->security) {
@@ -602,6 +615,7 @@ static sta_event_t handle_offer(station_t *s, const uint8_t *f, size_t len, int6
         }
         sta_event_t result = refresh_link(s, &ap, now);
         if (result == STA_IDLE) {
+            sta_roam_signal(s, rssi);
             s->csa.verify_ms = 0;
             announce(s, f, len, now);
         }
@@ -628,6 +642,7 @@ static sta_event_t handle_offer(station_t *s, const uint8_t *f, size_t len, int6
     }
     sta_event_t event = accept_offer(s, &ap, now);
     if (event == STA_FOUND) {
+        sta_roam_signal(s, rssi);
         s->candidates = (sta_candidates_t){0};
         s->joined_by_probe = probe;
         s->probe_sent = false;
@@ -844,6 +859,12 @@ sta_event_t sta_receive_hw(station_t *s, const uint8_t *f, size_t len,
         return STA_IDLE;
     }
     len -= STA_FCS;
+    if (s->roam.phase == ROAM_LISTEN) {
+        sta_roam_receive(s, f, len, phy.rssi, now);
+        if (s->roam.visiting != s->channel) {
+            return STA_IDLE;
+        }
+    }
     if (f[0] == FC_BAR) {
         handle_bar(s, f, len, now);
         return STA_IDLE;

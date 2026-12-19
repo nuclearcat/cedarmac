@@ -16,6 +16,7 @@ typedef enum {
     IDF_SET_MAC, IDF_GET_MAC, IDF_SET_PROTOCOL, IDF_GET_PROTOCOL, IDF_SET_11B,
     IDF_SET_WIDTH, IDF_GET_WIDTH, IDF_SET_CHANNEL, IDF_GET_CHANNEL, IDF_GET_HOME, IDF_AP_SWITCH,
     IDF_SET_PS, IDF_GET_PS, IDF_CONNECT, IDF_DISCONNECT,
+    IDF_ROAM, IDF_ROAMING,
     IDF_SET_TIMES, IDF_GET_TIMES, IDF_SCAN, IDF_CANCEL, IDF_COUNT, IDF_RECORDS, IDF_CLEAR,
     IDF_AP_INFO, IDF_STA_AID, IDF_PHY_MODE, IDF_RSSI, IDF_RSSI_THRESHOLD,
     IDF_CLIENTS, IDF_CLIENT_AID, IDF_DISCONNECT_CLIENT, IDF_SET_INACTIVE, IDF_GET_INACTIVE,
@@ -44,7 +45,7 @@ typedef struct {
     wifi_bandwidth_t width[2];
     wifi_scan_default_params_t times;
     idf_profile_t profiles[2];
-    bool started, connecting, connected, scanning;
+    bool started, connecting, connected, scanning, roaming;
     bool disable_11b[2];
     unsigned wake_locks, inactive[2];
 } idf_runtime_t;
@@ -76,6 +77,7 @@ unsigned idf_scan_wait(int64_t now);
 void idf_join_dwell(station_t *sta, int64_t now, bool active);
 bool idf_receive(station_t *sta, const uint8_t *f, size_t n, int8_t rssi);
 void idf_connected(const station_t *sta);
+void idf_reassociating(const station_t *sta, const uint8_t *f, size_t len, int8_t rssi);
 void idf_switched(const station_t *sta);
 void idf_ap_switched(bool tuned);
 void idf_sync_clock(uint64_t timestamp);
@@ -89,6 +91,7 @@ esp_err_t idf_radio_start(void);
 esp_err_t idf_radio_stop(void);
 void idf_radio_step(void);
 esp_err_t idf_radio_join(void);
+bool idf_radio_roam(const uint8_t *target, uint8_t channel);
 void idf_radio_leave(void);
 esp_err_t idf_radio_tune(uint8_t channel);
 bool idf_probe(const uint8_t *frame, size_t len);

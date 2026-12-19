@@ -155,6 +155,51 @@ Changing the configuration of the running ESP-IDF reference AP
 disconnected its client in a separate trial. The CedarMAC extension
 provides an explicit way to test a switch with clients still associated.
 
+## Roaming
+
+Roaming looks for another BSSID on the **same network**. It does not
+change saved networks. To trigger a search automatically, enable
+`CONFIG_CEDARMAC_ROAMING` in menuconfig. It is off by default. The
+station uses a smoothed signal reading, three consecutive weak samples
+and a five-second minimum stay after connection. The default threshold
+is −75 dBm. The next AP must be at least 8 dB stronger. Change these
+with `CONFIG_CEDARMAC_ROAM_THRESHOLD` and `CONFIG_CEDARMAC_ROAM_GAIN`.
+Automatic attempts are spaced at least 30 seconds apart.
+
+The [radio task](../main/roam.c) visits the home channel first. Before
+leaving it sends a power-save Null Data frame and waits for an ACK.
+It returns between visits, clears power save and allows traffic for
+60 ms. Discovery uses the configured scan mode. Normal active visits
+last 80 ms and passive visits last 160 ms. A request for a particular
+BSSID allows 300 ms per visit. Traffic can be delayed during a visit.
+The survey has an eight-second limit.
+
+A candidate must advertise the exact network name, a permitted primary,
+usable rates and matching security. A current CCMP connection cannot
+move to TKIP-only encryption. A missing candidate or a failed buffering
+request leaves the current link in place. For a signal-based move the
+station confirms the best eligible candidate with a fresh offer.
+It sends a Reassociation Request naming the previous AP and negotiates
+new keys on a protected network. Once the transition starts, a failed
+join is handled as link loss. The APs must share the same IP subnet
+for the existing lease to remain usable.
+
+On two M5StickCs, the [paired test](api.md#two-board-wi-fi-test)
+first surveyed the other channels with no eligible alternative and
+verified traffic on the original link. It then requested a specific
+BSSID. The second board restarted its WPA2 AP with the new address and
+the same network profile. The station kept its DHCP lease and passed
+five pings in each direction after both moves.
+
+| Move | Replies to 40 probes spaced 50 ms apart | Gap across the move |
+| --- | --- | --- |
+| Channel 6 to 6 | 39 | 150.5 ms |
+| Channel 6 to 11 | 38 | 257.6 ms |
+
+Each row records one run. The gap includes AP restart and time between
+probes. The [host test](../tests/softap_test.c) uses two simultaneous
+AP instances. The boards used one physical AP with successive BSSIDs.
+
 ## Verification
 
 `./tests/run.sh` checks the request bytes, channel order, passive-only

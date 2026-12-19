@@ -228,6 +228,27 @@ menu "CedarMAC Wi-Fi test"
             the 350 ms interval. Channels 12 and 13 stay passive.
     endif
 
+    config CEDARMAC_ROAMING
+        bool "Search for a stronger AP when the station signal stays weak"
+        depends on !CEDARMAC_APSTA
+        default n
+        help
+            Keep the same SSID and security mode. After three weak beacons
+            look for another AP within the allowed channels. A station
+            pinned to a BSSID or sharing an AP channel stays in place.
+
+    config CEDARMAC_ROAM_THRESHOLD
+        int "Roaming threshold (dBm)"
+        depends on CEDARMAC_ROAMING
+        range -95 -30
+        default -75
+
+    config CEDARMAC_ROAM_GAIN
+        int "Minimum signal improvement (dB)"
+        depends on CEDARMAC_ROAMING
+        range 1 30
+        default 8
+
     config CEDARMAC_DIRECTED_SCAN
         bool "Send the configured SSID in probes for a hidden network"
         depends on CEDARMAC_ACTIVE_SCAN || CEDARMAC_IDF_API

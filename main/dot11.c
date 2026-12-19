@@ -35,7 +35,7 @@ size_t dot11_end(uint8_t *out, uint8_t *end)
     return (size_t)(end - out) + STA_FCS;
 }
 
-size_t sta_null_data(const station_t *s, uint8_t out[STA_MAX_TX], bool power_save)
+size_t sta_null_data(const station_t *s, uint8_t *out, bool power_save)
 {
     if (s->phase != STA_ASSOCIATED) {
         return 0;

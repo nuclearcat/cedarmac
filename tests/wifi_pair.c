@@ -21,6 +21,7 @@
 
 #ifdef CONFIG_CEDARMAC_IDF_API
 #include "../main/cedarmac.h"
+#include "profile_key.h"
 #define BOARD "cedar"
 enum { LOCAL = 4, OTHER = 5 };
 #else
@@ -33,6 +34,7 @@ static esp_netif_t *station, *ap;
 static EventGroupHandle_t events;
 static atomic_uint reason, joined, left, probes, replies, client_ip;
 static atomic_uint switches, old_channel, new_channel;
+static atomic_uint associations, leases;
 static uint16_t joined_aid;
 static atomic_uint vendor_seen;
 static atomic_uint rates_b, rates_g, sent_b, sent_g, unexpected;
@@ -52,6 +54,7 @@ static void on_event(void *ctx, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == IP_EVENT) {
         if (id == IP_EVENT_STA_GOT_IP && ((ip_event_got_ip_t *)data)->esp_netif == station) {
+            ++leases;
             xEventGroupSetBits(events, GOT_IP);
         } else if (id == IP_EVENT_ASSIGNED_IP_TO_CLIENT) {
             ip_event_assigned_ip_to_client_t *lease = data;
@@ -60,6 +63,8 @@ static void on_event(void *ctx, esp_event_base_t base, int32_t id, void *data)
                 xEventGroupSetBits(events, LEASE);
             }
         }
+    } else if (id == WIFI_EVENT_STA_CONNECTED) {
+        ++associations;
     } else if (id == WIFI_EVENT_HOME_CHANNEL_CHANGE) {
         wifi_event_home_channel_change_t *e = data;
         old_channel = e->old_chan;
@@ -150,6 +155,24 @@ static esp_err_t set_profiles(const char *line)
     if (err == ESP_OK && mode != WIFI_MODE_STA) {
         snprintf((char *)cfg.ap.ssid, sizeof(cfg.ap.ssid), "link-%u-%.8s", LOCAL, line + 1);
         memcpy(cfg.ap.password, line + (LOCAL == 4 ? 9 : 33), 24);
+#ifdef CONFIG_CEDARMAC_IDF_API
+        if (line[0] == '0') {
+            // The dedicated roaming fixture restarts as the second AP
+            // during a single dwell. Derive its key before either join.
+            static const char hex[] = "0123456789abcdef";
+            uint8_t key[32];
+            if (!profile_key((const char *)cfg.ap.ssid, cfg.ap.password, key)) {
+                wipe(&cfg, sizeof(cfg));
+                wipe(key, sizeof(key));
+                return ESP_FAIL;
+            }
+            for (unsigned i = 0; i < sizeof(key); ++i) {
+                cfg.ap.password[2 * i] = hex[key[i] >> 4];
+                cfg.ap.password[2 * i + 1] = hex[key[i] & 15];
+            }
+            wipe(key, sizeof(key));
+        }
+#endif
         cfg.ap.authmode = WIFI_AUTH_WPA2_PSK;
         cfg.ap.pairwise_cipher = WIFI_CIPHER_TYPE_CCMP;
         cfg.ap.channel = CHANNEL;
@@ -181,6 +204,7 @@ static esp_err_t start(const char *line)
         return ESP_ERR_INVALID_STATE;
     }
     joined = left = reason = probes = replies = client_ip = 0;
+    associations = leases = 0;
     xEventGroupClearBits(events, GOT_IP | LOST | LEASE | DONE | STOPPED);
     esp_err_t err = set_profiles(line);
 #ifdef CONFIG_CEDARMAC_IDF_API
@@ -340,6 +364,163 @@ static esp_err_t stop(void)
     return ESP_OK;
 }
 
+#ifdef CONFIG_CEDARMAC_IDF_API
+// Both endpoints derive a second local address from the disposable
+// test AP. The network name, PMK and subnet stay the same.
+static void alternate(uint8_t mac[6])
+{
+    mac[0] |= 2;
+    mac[5] ^= 0x40;
+}
+
+static uint8_t target[6];
+static uint8_t target_channel;
+static uint32_t lease;
+
+enum { STREAM_READY = 32, STREAM_DONE = 64, STREAM_COUNT = 40 };
+static uint32_t last_old, first_new, received;
+static atomic_bool streaming;
+
+static void stream_reply(esp_ping_handle_t h, void *ctx)
+{
+    uint32_t now = esp_timer_get_time();
+    if (associations == 1 && !reason) {
+        last_old = now;
+        if (++received == 3) {
+            xEventGroupSetBits(events, STREAM_READY);
+        }
+    } else if (associations == 2 && !first_new) {
+        first_new = now;
+    }
+}
+
+static void stream_end(esp_ping_handle_t h, void *ctx)
+{
+    esp_ping_get_profile(h, ESP_PING_PROF_REPLY, &received, sizeof(received));
+    esp_ping_delete_session(h);
+    streaming = false;
+    xEventGroupSetBits(events, STREAM_DONE);
+}
+
+static esp_err_t stream_start(void)
+{
+    esp_netif_ip_info_t ip;
+    if (mode != WIFI_MODE_STA || streaming || associations != 1 ||
+        esp_netif_get_ip_info(station, &ip) != ESP_OK || !ip.gw.addr) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_ping_config_t cfg = ESP_PING_DEFAULT_CONFIG();
+    cfg.count = STREAM_COUNT;
+    cfg.interval_ms = 50;
+    cfg.timeout_ms = 100;
+    cfg.data_size = 64;
+    cfg.interface = esp_netif_get_netif_impl_index(station);
+    ip_addr_set_ip4_u32(&cfg.target_addr, ip.gw.addr);
+    esp_ping_callbacks_t cb = {.on_ping_success = stream_reply, .on_ping_end = stream_end};
+    esp_ping_handle_t session;
+    esp_err_t err = esp_ping_new_session(&cfg, &cb, &session);
+    if (err != ESP_OK) {
+        return err;
+    }
+    xEventGroupClearBits(events, STREAM_READY | STREAM_DONE);
+    last_old = first_new = received = 0;
+    streaming = true;
+    err = esp_ping_start(session);
+    if (err != ESP_OK) {
+        streaming = false;
+        esp_ping_delete_session(session);
+        return err;
+    }
+    return wait_for(STREAM_READY, 1000) ? ESP_OK : ESP_ERR_TIMEOUT;
+}
+
+static esp_err_t roam_test(char op)
+{
+    if (op == '4' || op == '9') {
+        uint8_t mac[6];
+        if (mode != WIFI_MODE_AP || esp_wifi_get_mac(WIFI_IF_AP, mac) != ESP_OK || stop() != ESP_OK) {
+            return ESP_FAIL;
+        }
+        alternate(mac);
+        if (op == '9') {
+            wifi_config_t cfg = {0};
+            esp_err_t err = esp_wifi_get_config(WIFI_IF_AP, &cfg);
+            if (err == ESP_OK) {
+                cfg.ap.channel = 11;
+                err = esp_wifi_set_config(WIFI_IF_AP, &cfg);
+            }
+            wipe(&cfg, sizeof(cfg));
+            if (err != ESP_OK) {
+                return err;
+            }
+        }
+        if (esp_wifi_set_mac(WIFI_IF_AP, mac) != ESP_OK || esp_wifi_start() != ESP_OK) {
+            return ESP_FAIL;
+        }
+        running = true;
+        return ESP_OK;
+    }
+    wifi_ap_record_t info;
+    esp_netif_ip_info_t ip;
+    if (op != '5') {
+        if (esp_wifi_sta_get_ap_info(&info) != ESP_OK ||
+            esp_netif_get_ip_info(station, &ip) != ESP_OK || !ip.ip.addr) {
+            return ESP_FAIL;
+        }
+        memcpy(target, info.bssid, sizeof(target));
+        target_channel = op == '7' ? 11 : CHANNEL;
+        lease = ip.ip.addr;
+    }
+    if (op == '3' || op == '7') {
+        alternate(target);
+        esp_err_t err = cedarmac_roam(target, target_channel);
+        if (err != ESP_OK || op == '3') {
+            return err;
+        }
+        // Keep the old AP alive until the station has acknowledged
+        // buffering and actually left the home channel.
+        for (unsigned i = 0; i < 100; ++i) {
+            uint8_t current;
+            wifi_second_chan_t second;
+            if (esp_wifi_get_channel(&current, &second) == ESP_OK && current == target_channel) {
+                return ESP_OK;
+            }
+            vTaskDelay(1);
+        }
+        return ESP_ERR_TIMEOUT;
+    }
+    if (op == '2' && cedarmac_roam(NULL, 0) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    bool away = false;
+    for (unsigned i = 0; i < 900; ++i) {
+        bool active;
+        uint8_t current, home;
+        wifi_second_chan_t second;
+        if (cedarmac_roaming(&active) != ESP_OK ||
+            esp_wifi_get_channel(&current, &second) != ESP_OK ||
+            esp_wifi_get_home_channel(&home, &second) != ESP_OK || (op == '2' && home != CHANNEL)) {
+            return ESP_FAIL;
+        }
+        away |= current != home;
+        if (!active && (op == '2' || associations == 2)) {
+            if (esp_wifi_sta_get_ap_info(&info) != ESP_OK || memcmp(info.bssid, target, 6) ||
+                esp_netif_get_ip_info(station, &ip) != ESP_OK || ip.ip.addr != lease || leases != 1 ||
+                current != home || home != target_channel || info.primary != home ||
+                info.authmode != WIFI_AUTH_WPA2_PSK) {
+                return ESP_FAIL;
+            }
+            if (op == '2') {
+                return away && !reason && associations == 1 ? ESP_OK : ESP_FAIL;
+            }
+            return reason == WIFI_REASON_ROAMING ? ESP_OK : ESP_FAIL;
+        }
+        vTaskDelay(1);
+    }
+    return ESP_ERR_TIMEOUT;
+}
+#endif
+
 // The paired test uses two distinct slots for each of the five frame
 // types. Count only our fixed test markers. Never log received IE data.
 static void vendor_rx(void *ctx, wifi_vendor_ie_type_t type, const uint8_t source[6],
@@ -432,7 +613,7 @@ static esp_err_t command(const char *line)
         disable_b = line[1] - '0';
         return ESP_OK;
     }
-    if (line[0] && strchr("SHABO8", line[0])) {
+    if (line[0] && strchr("SHABO80", line[0])) {
         return start(line);
     }
     if (!strcmp(line, "Z")) {
@@ -449,6 +630,11 @@ static esp_err_t command(const char *line)
         return ESP_ERR_INVALID_STATE;
     }
     switch (line[0]) {
+#ifdef CONFIG_CEDARMAC_IDF_API
+    case '2': case '3': case '4': case '5': case '7': case '9': return roam_test(line[0]);
+    case '+': return stream_start();
+    case '-': return wait_for(STREAM_DONE, 6000) && last_old && first_new ? ESP_OK : ESP_FAIL;
+#endif
     case '1': case '6': return move_channel(line[0] - '0');
     case 'N': return rate_check(true);
     case 'I': return rate_check(false);
@@ -545,6 +731,12 @@ void app_main(void)
                 char report = used == 1 && err == ESP_OK ? line[0] : 0;
                 wipe(line, sizeof(line));
                 used = 0;
+#ifdef CONFIG_CEDARMAC_IDF_API
+                if (report == '-') {
+                    printf("WIRE GAP %u %u %u\n", (unsigned)(first_new - last_old),
+                           (unsigned)received, STREAM_COUNT);
+                } else
+#endif
                 if (report == 'W') {
                     printf("WIRE VENDOR %u\n", vendor_seen);
                 } else if (report == 'I') {

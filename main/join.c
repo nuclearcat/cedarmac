@@ -279,24 +279,24 @@ static uint8_t *append(uint8_t *out, uint8_t id, const uint8_t *data, uint8_t le
 static const uint8_t supported[] = {0x82, 0x84, 0x8b, 0x96, 12, 18, 24, 36};
 static const uint8_t extended[] = {48, 72, 96, 108};
 
-static uint8_t *station_ies(const station_t *s, uint8_t *out, bool probe)
+static uint8_t *station_ies(const station_t *s, uint8_t *out, uint8_t probe_channel)
 {
-    uint8_t len = probe && s->scan_mode == STA_SCAN_ACTIVE ? 0 : s->ssid_len;
+    uint8_t len = probe_channel && s->scan_mode == STA_SCAN_ACTIVE ? 0 : s->ssid_len;
     out = append(out, SSID, s->ssid, len);
     out = append(out, RATES, supported, sizeof(supported));
-    if (probe) {
-        out = append(out, DS, &s->channel, 1);
+    if (probe_channel) {
+        out = append(out, DS, &probe_channel, 1);
     }
     return append(out, MORE_RATES, extended, sizeof(extended));
 }
 
-bool sta_probe(station_t *s, int64_t now)
+bool join_probe(const station_t *s, uint8_t channel)
 {
-    if (s->phase != STA_SCANNING || !s->submit || s->probe_sent ||
+    if (!s->submit ||
         (s->scan_mode != STA_SCAN_ACTIVE && s->scan_mode != STA_SCAN_DIRECTED) ||
-        !s->channel || s->channel > STA_SCAN_CHANNELS ||
+        !channel || channel > STA_SCAN_CHANNELS ||
         (!s->ssid_len && s->scan_mode == STA_SCAN_DIRECTED) ||
-        s->ssid_len > STA_MAX_SSID || now < s->retry_after_ms || now >= s->deadline_ms) {
+        s->ssid_len > STA_MAX_SSID) {
         return false;
     }
     static const uint8_t all[] = {255, 255, 255, 255, 255, 255};
@@ -304,12 +304,18 @@ bool sta_probe(station_t *s, int64_t now)
                     2 + sizeof(extended) + HT_REQUEST_LEN + STA_FCS];
     uint8_t *body = dot11_start(s, request, FC_PROBE_REQ, 0, all);
     memcpy(request + RA, all, sizeof(all));
-    uint8_t *end = station_ies(s, body, true);
+    uint8_t *end = station_ies(s, body, channel);
     if (s->ht_enabled) {
         // Discover on the primary. Negotiate channel width during association.
         end += ht_request(end, &(ht_link_t){.short20 = s->allow_sgi});
     }
-    if (!s->submit(request, dot11_end(request, end))) {
+    return s->submit(request, dot11_end(request, end));
+}
+
+bool sta_probe(station_t *s, int64_t now)
+{
+    if (s->phase != STA_SCANNING || s->probe_sent || now < s->retry_after_ms ||
+        now >= s->deadline_ms || !join_probe(s, s->channel)) {
         return false;
     }
     s->probe_sent = true;
@@ -342,7 +348,7 @@ size_t sta_request(const station_t *s, uint8_t out[STA_MAX_TX])
         memcpy(body, s->previous_ap, 6);
         body += 6;
     }
-    uint8_t *end = station_ies(s, body, false);
+    uint8_t *end = station_ies(s, body, 0);
     if (s->security) {
         size_t room = STA_MAX_TX - (end - out) - HT_REQUEST_LEN - STA_FCS;
         size_t used = personal_assoc_ie(s->security, end, room);

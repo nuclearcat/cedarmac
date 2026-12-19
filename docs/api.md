@@ -137,8 +137,27 @@ idf.py -B build-life -D SDKCONFIG="$PWD/sdkconfig.life" \
   releases them. Recognizing a network's security in scan results does
   not imply the station can join it.
 - While connected, running an AP in combined mode or using ESP-NOW,
-  select only the home channel for scans. Background off-channel
-  scanning and roaming are unsupported.
+  select only the home channel for `esp_wifi_scan_start()`. The
+  [roaming survey](scan.md#roaming) manages separate off-channel visits
+  and leaves the application's scan result list intact.
+
+### Request a roam
+
+Include [cedarmac.h](../main/cedarmac.h). In station mode use
+`cedarmac_roam(NULL, 0)` to search the permitted channels for a
+stronger AP. Use `cedarmac_roam(target_bssid, primary)` to request
+a particular peer. Channel 0 searches all eligible channels. An
+explicit BSSID bypasses the gain test but must still meet the
+profile's signal floor, SSID and security policy. A profile pinned
+to one BSSID, APSTA, an active scan or active ESP-NOW prevents roaming.
+
+An accepted request runs asynchronously. Check
+`cedarmac_roaming(&in_progress)`, then read `esp_wifi_sta_get_ap_info()`
+to identify the resulting AP. A survey that finds no candidate emits
+no disconnect event. During a move the station posts a disconnect with
+`WIFI_REASON_ROAMING` followed by a connection event on success. Let the
+driver finish this transition before issuing another connect request.
+The network interface stays up across a successful move.
 
 ### Radio and events
 
@@ -327,11 +346,22 @@ python tests/wifi_pair.py --case csa
 ```
 
 For the `csa` case, CedarMAC runs the AP and ESP-IDF runs the station.
-To test the CedarMAC station too, install the CedarMAC pair build on
-both boards, then run `python tests/wifi_pair.py --case csa-cedar`.
-Restore the separate reference build on the second board for the other
-cases. Each channel change test moves from channel 6 to 1 and back and
-checks the association ID, channel event and pings in both directions.
+Each channel change test moves from channel 6 to 1 and back and checks
+the association ID, channel event and pings in both directions. To test
+the CedarMAC station too, install the CedarMAC pair build on **both**
+boards and run these cases.
+
+```sh
+cedarmac_pair_build -p /dev/ttyUSB1 -b 115200 flash
+python tests/wifi_pair.py --case csa-cedar
+python tests/wifi_pair.py --case roam
+```
+
+The [roaming test](scan.md#roaming) changes the AP's address while
+the station is surveying for a new BSSID. It times the last reply
+before the move and the first reply afterwards using the station's
+clock. Restore the separate reference build on the second board
+before running the stock-driver cases again.
 
 On an original M5StickC with DIO flash and no accessories, optionally
 enable `CONFIG_CEDARMAC_STICKC_QUIET` and
