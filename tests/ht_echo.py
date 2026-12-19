@@ -17,16 +17,40 @@ from benchmark import board_lines, radio_summary, ready, require_mode
 # Exercise all four alignments up to a full 1500-byte IPv4 packet.
 SIZES = (1472, 1471, 1470, 1469, 128, 512, 961, 1202)
 TOTAL = 360
+FINAL_WAIT = 0.8
 
 
-def echo(sock, burst_size=6, count=TOTAL, poll=None, interval=None):
+def sleep_budget(radio):
+    # Minimum sleep is capped at 512 ms. Maximum sleep can last up to
+    # five seconds, rounded down to whole beacon periods by ps_beacon().
+    if radio.get("sleep_policy") != "max":
+        return 0
+    beacon_us = radio["beacon_tu"] * 1024
+    if not beacon_us:
+        return 0
+    periods = min(radio["listen_interval"], 5_000_000 // beacon_us)
+    return periods * beacon_us / 1_000_000
+
+
+def echo(sock, burst_size=6, count=TOTAL, poll=None, interval=None, extra_wait=0):
     sent = {}
     received = set()
     bursts = count // burst_size
     # The sleep check spaces individual requests over multiple DTIMs.
     gap = burst_size / 60 if interval is None else interval
-    for burst in range(bursts + 1):
-        deadline = time.monotonic() + (gap if burst < bursts else 0.8)
+    late = 0
+    # Preserve the normal observation window. If replies are still
+    # outstanding, allow one scheduled nap without sending any retries.
+    for burst in range(bursts + 2):
+        if burst < bursts:
+            wait = gap
+        elif burst == bursts:
+            wait = FINAL_WAIT
+        elif extra_wait and len(received) < count:
+            wait = extra_wait
+        else:
+            break
+        deadline = time.monotonic() + wait
         if poll:
             poll()
         if burst < bursts:
@@ -49,7 +73,12 @@ def echo(sock, burst_size=6, count=TOTAL, poll=None, interval=None):
             if seq in received:
                 raise RuntimeError(f"Duplicate reply {seq}")
             received.add(seq)
+            if burst > bursts:
+                late += 1
     missing = Counter(len(sent[i]) for i in sent.keys() - received)
+    if late:
+        noun = "reply" if late == 1 else "replies"
+        print(f"Received {late} late {noun} during the extra modem sleep interval")
     print(f"Verified {len(received)} of {len(sent)} replies. Missing by payload size {dict(missing)}")
     if missing:
         print("First missing sequences", sorted(sent.keys() - received)[:24])
@@ -81,13 +110,15 @@ def run(args):
     with serial.Serial(args.port, 115200, timeout=0.25, exclusive=True) as port:
         port.dtr = False
         target = ready(port)
-        if args.count / 60 + 18 > target["window"]:
-            raise RuntimeError("Echo test exceeds the receiver window. Reduce --count.")
         radio = target["radio"]
+        extra_wait = sleep_budget(radio)
+        if args.count / 60 + 18 + extra_wait > target["window"]:
+            raise RuntimeError("Echo test exceeds the receiver window. Reduce --count.")
         before = radio.get("tx_members_acked", 0)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_ICMP) as sock:
             sock.connect((target["ip"], 0))
-            lost = echo(sock, args.burst, args.count, lambda: check_status(port, radio))
+            lost = echo(sock, args.burst, args.count, lambda: check_status(port, radio),
+                        extra_wait=extra_wait)
         check_status(port, radio, final=True)
         print(radio_summary(radio))
         require_mode(radio, "both-ampdu", args.require_width)

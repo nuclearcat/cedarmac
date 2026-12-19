@@ -259,6 +259,15 @@ two minutes and requires HT20. The test reads serial status between
 bursts and waits for a final counter report. Loss, duplicates and altered
 payloads are reported separately. The default loss allowance is zero.
 
+With maximum modem sleep the last burst can still be buffered at the AP
+when the 800 ms final wait expires. The test keeps listening for one
+additional scheduled interval if replies are outstanding, capped at five
+seconds. It reports late replies and checks their bytes and sequence
+numbers in the same way. It sends each request once. On an M5StickC
+with a 100 TU beacon interval and a listen interval of ten, ten of 288
+replies across 24 short runs arrived after the original deadline.
+All ten arrived intact, with the latest about 1.21 s after the last send.
+
 These tests exposed a queue limit. With an immediate return on a full
 eight-entry queue, three runs lost 15, 33 and 21 replies respectively.
 The lwIP handoff drop counter matched each loss count. A 20 ms wait

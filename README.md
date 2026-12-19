@@ -442,7 +442,10 @@ to increase queue pressure from the default six requests per burst while
 keeping the same average of 60 requests per second. For a two-minute
 test use `python tests/ht_echo.py --burst 24 --count 7200`. The count
 must be a multiple of the burst size. The test reads serial status
-between bursts and stops if the station disconnects.
+between bursts and stops if the station disconnects. With maximum modem
+sleep it allows one extra listen interval for outstanding replies after
+the usual 800 ms wait. It reports late replies separately and never
+resends a probe.
 
 Run `./tests/run.sh` on Linux with a C compiler, zlib development headers
 and Python 3. The host tests

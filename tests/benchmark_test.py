@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark import board_lines, radio_event, radio_summary, require_mode, summarize, udp_counts
-from ht_echo import check_status, echo
+from ht_echo import check_status, echo, sleep_budget
 
 
 def check_echo():
@@ -35,6 +35,25 @@ def check_echo():
         def recv(self, size):
             return self.queue.pop()[:size]  # Exercise reordering in every burst.
 
+    class Buffered(Replies):
+        sends = polls = 0
+        fault = None
+
+        def send(self, packet):
+            super().send(packet)
+            self.sends += 1
+            if self.sends == 12:
+                self.last = self.queue.pop()
+
+        def poll(self):
+            self.polls += 1
+            if self.polls == 4:  # Two bursts and the usual final wait have passed.
+                if self.fault == "duplicate":
+                    self.queue.append(self.last)
+                if self.fault == "damage":
+                    self.last = self.last[:-1] + bytes([self.last[-1] ^ 1])
+                self.queue.append(self.last)
+
     with patch("ht_echo.select.select", lambda r, w, x, t: (r[0].queue, [], [])), redirect_stdout(StringIO()):
         for size in (6, 12, 24):
             assert echo(Replies(), size) == 0
@@ -43,14 +62,28 @@ def check_echo():
         assert echo(Replies(), 24, 7200, lambda: polls.append(1)) == 0
         assert len(polls) == 301
         assert echo(Replies("drop")) == 1
+        assert echo(Replies("drop"), count=12, extra_wait=1.024) == 1
+        a = Buffered()
+        assert echo(a, count=12, poll=a.poll) == 1 and a.polls == 3
+        b = Buffered()
+        with redirect_stdout(StringIO()) as report:
+            assert echo(b, count=12, poll=b.poll, extra_wait=1.024) == 0
+        assert b.sends == 12 and b.polls == 4 and "1 late reply during" in report.getvalue()
+        polls.clear()
+        assert echo(Replies(), count=12, poll=lambda: polls.append(1), extra_wait=1.024) == 0
+        assert len(polls) == 3
         for error in ("duplicate", "damage"):
-            try:
-                echo(Replies(error))
-            except RuntimeError as exc:
-                assert error in str(exc).lower()
-            else:
-                raise AssertionError(f"Missed {error}")
+            delayed = Buffered()
+            delayed.fault = error
+            for peer, poll in ((Replies(error), None), (delayed, delayed.poll)):
+                try:
+                    echo(peer, count=12, poll=poll, extra_wait=1.024)
+                except RuntimeError as exc:
+                    assert error in str(exc).lower()
+                else:
+                    raise AssertionError(f"Missed {error}")
     print("PASS  Echo bursts check full payloads, MTU, reordering, loss, duplicates and corruption")
+    print("PASS  Late echo replies get one bounded modem sleep interval without retransmission")
 
 
 def check_echo_status():
@@ -97,6 +130,15 @@ def check_radio():
     else:
         raise AssertionError("A link loss during measurement should fail")
     radio = {}
+    assert sleep_budget(radio) == 0
+    for policy, beacon, listen, expected in (("off", 100, 10, 0), ("min", 100, 10, 0),
+                                              ("max", 100, 10, 1.024), ("max", 0, 10, 0),
+                                              ("max", 100, 65535, 4.9152)):
+        radio_event(radio, f"cedarmac: Modem sleep {policy}, beacon interval {beacon} TU, "
+                           f"listen interval {listen}")
+        assert sleep_budget(radio) == expected
+    radio_event(radio, "cedarmac: Found test")
+    assert sleep_budget(radio) == 0
     for line in ("HT20 negotiated, AP MCS mask 0xff", "HT RX delivered MCS0, 20 MHz, long GI",
                  "HT TX acknowledged MCS3", "RX Block ACK TID 0, window 8"):
         radio_event(radio, line)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reset an CedarMAC station, run laptop-to-board iPerf 2 tests, and read receiver results."""
+"""Reset a CedarMAC station, run laptop-to-board iPerf 2 tests, and read receiver results."""
 import argparse
 import csv
 import ipaddress
@@ -16,6 +16,8 @@ def radio_event(radio, line):
     """Keep the latest radio evidence for this association, without addresses."""
     if "cedarmac: Found " in line:
         radio.clear()
+    elif match := re.search(r"Modem sleep (off|min|max), beacon interval (\d+) TU, listen interval (\d+)", line):
+        radio.update(sleep_policy=match[1], beacon_tu=int(match[2]), listen_interval=int(match[3]))
     elif match := re.search(r"data rate ([\d.]+) Mbps, TX (\d+), retries (\d+), unconfirmed (\d+)", line):
         radio.update(rate_mbps=float(match[1]), tx_frames=int(match[2]), tx_retries=int(match[3]),
                      tx_unconfirmed=int(match[4]))
