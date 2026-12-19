@@ -561,14 +561,24 @@ typedef struct {
 
 // ESP-IDF 6.1.1 sends a base RSNE before the authenticated FT RSNE.
 // The former can advertise optional SPP A-MSDU support. Require the
-// same version, ciphers and AKM, no required capabilities, and one
+// same version, ciphers, AKM and management frame protection, and one
 // PMKID in the FT element. Hostap verifies the complete FT exchange.
 static bool ft_rsn_pair(const uint8_t *base, const uint8_t *ft)
 {
-    enum { SPP_CAPABLE = 1 << 10 };
-    return base[1] == 20 && ft[1] == 38 && !memcmp(base + 2, ft + 2, 18) &&
-           le16(ft + 8) == 1 && le16(ft + 14) == 1 && !(le16(base + 20) & ~SPP_CAPABLE) &&
-           !le16(ft + 20) && le16(ft + 22) == 1;
+    enum { MFPC = 1 << 7, SPP_CAPABLE = 1 << 10 };
+    bool pmf = base[1] == 26 && ft[1] == 42;
+    if (pmf) {
+        if (le16(base + 22) || memcmp(base + 24, "\x00\x0f\xac\x06", 4) ||
+            memcmp(base + 24, ft + 40, 4)) {
+            return false;
+        }
+    } else if (base[1] != 20 || ft[1] != 38) {
+        return false;
+    }
+    unsigned caps = pmf ? MFPC : 0;
+    return !memcmp(base + 2, ft + 2, 18) && le16(ft + 8) == 1 && le16(ft + 14) == 1 &&
+           (le16(base + 20) & ~SPP_CAPABLE) == caps && le16(ft + 20) == caps &&
+           le16(ft + 22) == 1;
 }
 
 static bool parse(request_t *r, const uint8_t *p, size_t len, bool ft_reassoc)

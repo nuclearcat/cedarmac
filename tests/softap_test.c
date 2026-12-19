@@ -1485,38 +1485,55 @@ static void mobility_domain(void)
     puts("PASS  FT-PSK initial mobility domain association, ordinary PSK clients and networks");
 }
 
-typedef enum { FT_VALID, FT_ASSISTED, FT_IDF_PAIR, FT_NO_AUTH_IES, FT_NO_ASSOC_IES, FT_LATE } ft_test_t;
+typedef enum {
+    FT_VALID, FT_ASSISTED, FT_IDF_PAIR, FT_IDF_PMF, FT_NO_AUTH_IES, FT_NO_ASSOC_IES, FT_LATE
+} ft_test_t;
 
 static size_t idf_ft_pair(softap_t *target, size_t len, int64_t us)
 {
-    // ESP-IDF includes the original 20-byte RSN body in addition to the
+    // ESP-IDF includes the original RSN body in addition to the
     // FT element carrying the PMKID. Leave the latter intact for hostap.
     const size_t fixed = HEADER + 10;
     ie_reader_t r = {uplink + fixed, len - fixed - STA_FCS};
     const uint8_t *ft;
     while ((ft = ie_next(&r)) && ft[0] != 48) {
     }
-    assert(ft && ft[1] == 38 && len + 44 <= sizeof(uplink));
+    assert(ft && (ft[1] == 38 || ft[1] == 42));
+    bool pmf = ft[1] == 42;
+    size_t size = pmf ? 28 : 22;
+    assert(len + 2 * size <= sizeof(uplink));
     uint8_t *base = uplink + (ft - uplink);
     size_t remaining = len - (ft - uplink);
-    memmove(base + 22, base, remaining);
-    base[1] = 20;
-    len += 22;
+    memmove(base + size, base, remaining);
+    base[1] = size - 2;
+    len += size;
+    if (pmf) {
+        put16(base + 22, 0);
+        memcpy(base + 24, base + size + 40, 4);
+        base[27] ^= 1;
+        softap_receive(target, uplink, len, 0, us);
+        assert(!next(target, us));
+        base[27] ^= 1;
+    }
 
     // Different security parameters or a third element are ambiguous.
     // Neither should consume the pending authenticated transaction.
-    put16(base + 20, 1 << 11); // SPP required cannot be discarded.
+    uint16_t caps = le16(base + 20);
+    put16(base + 20, caps ^ (1 << 7)); // Disagree on PMF.
     softap_receive(target, uplink, len, 0, us);
     assert(!next(target, us));
-    put16(base + 20, 1 << 10); // SPP capable as sent by ESP-IDF 6.1.1.
+    put16(base + 20, caps | (1 << 11)); // SPP required cannot be discarded.
+    softap_receive(target, uplink, len, 0, us);
+    assert(!next(target, us));
+    put16(base + 20, caps | (1 << 10)); // SPP capable as sent by ESP-IDF 6.1.1.
     base[19] ^= 1;
     softap_receive(target, uplink, len, 0, us);
     assert(!next(target, us));
     base[19] ^= 1;
-    memmove(base + 22, base, remaining + 22);
-    softap_receive(target, uplink, len + 22, 0, us);
+    memmove(base + size, base, remaining + size);
+    softap_receive(target, uplink, len + size, 0, us);
     assert(!next(target, us));
-    memmove(base, base + 22, remaining + 22);
+    memmove(base, base + size, remaining + size);
     return len;
 }
 
@@ -1564,7 +1581,7 @@ static void complete_ft(station_t *s, softap_t *target, int64_t ms, ft_test_t te
     len = sta_request(s, uplink);
     assert(len && uplink[0] == FC_REASSOC_REQ && same(uplink + HEADER + 4, s->previous_ap));
     ++ms;
-    if (test == FT_IDF_PAIR) {
+    if (test == FT_IDF_PAIR || test == FT_IDF_PMF) {
         len = idf_ft_pair(target, len, ms * 1000);
     }
     if (test == FT_LATE) {
@@ -1629,6 +1646,7 @@ static void fast_transition(ft_test_t test)
     cfg.mobility_domain = domain;
     cfg.pmk = key;
     cfg.wmm = cfg.ht20 = true;
+    cfg.pmf = test == FT_IDF_PMF ? CEDAR_PMF_OPTIONAL : CEDAR_PMF_OFF;
     softap_t *first = softap_create(&cfg);
     station_t s;
     unsigned options = USE_FT;
@@ -1676,9 +1694,11 @@ static void fast_transition(ft_test_t test)
         assert(!s.rrm.channels && !s.rrm.supported && !s.btm.supported);
         assert(same(s.bssid, destination.bssid) && s.channel == destination.channel);
         puts("PASS  802.11k neighbor feeds an 802.11v query and acknowledged move using 802.11r FT-PSK");
-    } else if (test == FT_IDF_PAIR) {
+    } else if (test == FT_IDF_PAIR || test == FT_IDF_PMF) {
         assert(same(s.bssid, destination.bssid));
-        puts("PASS  ESP-IDF FT reassociation accepts matching RSN parameters and rejects ambiguous pairs");
+        assert(personal_uses_pmf(s.security) == (test == FT_IDF_PMF));
+        puts(test == FT_IDF_PMF ? "PASS  ESP-IDF FT reassociation retains matching PMF and group cipher" :
+                                 "PASS  ESP-IDF FT reassociation rejects ambiguous RSN pairs");
     } else {
         assert(s.phase == STA_SCANNING && !s.fast_transition && !personal_has_ptk(s.security));
         assert(!personal_uses_ft(s.security) && !personal_ready(s.security) && !up);
@@ -1756,6 +1776,7 @@ int main(void)
     fast_transition(FT_VALID);
     fast_transition(FT_ASSISTED);
     fast_transition(FT_IDF_PAIR);
+    fast_transition(FT_IDF_PMF);
     ft_departure(false);
     ft_departure(true);
     fast_transition(FT_NO_AUTH_IES);
