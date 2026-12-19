@@ -406,13 +406,16 @@ void idf_connected(const station_t *sta)
                      personal_uses_ft(sta->security) ? CEDARMAC_FT_INITIAL : CEDARMAC_FT_NONE;
     association.phy = sta->ht.mcs ? (sta->ht.secondary ? WIFI_PHY_MODE_HT40 : WIFI_PHY_MODE_HT20)
                            : (sta->supported_rates & 0xff00 ? WIFI_PHY_MODE_11G : WIFI_PHY_MODE_11B);
-    // A transition BSS advertises two suites. Keep its scan record intact
-    // and report the suite actually negotiated in the connection event.
-    wifi_auth_mode_t auth = personal_uses_sae(sta->security) ? WIFI_AUTH_WPA3_PSK :
-                            idf.profiles[WIFI_IF_STA].auth;
+    // The connection event reports the selected suite. On a transition
+    // AP, ESP-IDF also narrows the connected AP record after PMF opt-out.
+    const idf_profile_t *profile = &idf.profiles[WIFI_IF_STA];
+    wifi_auth_mode_t auth = personal_uses_sae(sta->security) ? WIFI_AUTH_WPA3_PSK : profile->auth;
     if (!same(association.ap.bssid, sta->bssid) || association.ap.primary != sta->channel) {
         association.ap.country = (wifi_country_t){0};
         association.ap.authmode = auth;
+    } else if (association.ap.authmode == WIFI_AUTH_WPA2_WPA3_PSK &&
+               auth == WIFI_AUTH_WPA2_PSK && !profile->config.sta.pmf_cfg.capable) {
+        association.ap.authmode = WIFI_AUTH_WPA2_PSK;
     }
     association.ap.primary = sta->channel;
     association.ap.second = sta->ht.secondary == 3 ? WIFI_SECOND_CHAN_BELOW :
