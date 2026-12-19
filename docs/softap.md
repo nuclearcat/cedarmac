@@ -148,9 +148,14 @@ To return to the existing station profile and build directory, run
   with a separate four-frame group queue.
 - [The authenticator](../components/cedarmac_wpa/ap_auth.c) uses the
   hostapd sources shipped in the [pinned Hostap release](../README.md#source-dependency).
-  In WPA2 mode, clients must complete the four-way handshake before
-  exchanging normal data. Each has a distinct CCMP pairwise key slot.
-  Hostapd schedules group key renewal hourly and after a client leaves.
+  WPA2 clients complete a four-way handshake on the first join.
+  With an optional [mobility domain](api.md#fast-transitions), an FT-PSK
+  client can receive new keys during reassociation. Each client has a
+  distinct CCMP pairwise key slot.
+  Hostapd renews the group key hourly. When a client leaves, the AP
+  moves renewal forward to within 500 ms for the remaining clients.
+  If the last client leaves, the AP renews the key immediately, before
+  another client can join.
 - Authentication entries expire after 5 seconds without association.
   The handshake has a 12-second timeout. An online client with no received
   traffic for five minutes releases its slot. The AP keeps its own radio

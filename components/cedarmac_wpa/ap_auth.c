@@ -6,6 +6,7 @@
 #include "ap/vlan.h"
 #include "ap_auth.h"
 #include "frame_cipher.h"
+#include "port.h"
 #include "wmac.h"
 
 typedef struct {
@@ -24,6 +25,7 @@ typedef struct {
 
 struct ap_auth {
     struct wpa_authenticator *wpa;
+    eloop_timeout_handler renew_group;
     uint8_t pmk[32], mac[6], group_id;
     bool ft;
     peer_t peers[WMAC_AP_CLIENTS];
@@ -226,7 +228,12 @@ ap_auth_t *ap_auth_create(const uint8_t mac[6], const uint8_t pmk[32], const cha
     memcpy(a->mac, mac, 6);
     memcpy(a->pmk, pmk, 32);
     a->wpa = wpa_init(mac, &config, &callbacks, a);
-    if (!a->wpa || wpa_init_keys(a->wpa) || !a->group_id) {
+    // The pinned hostap schedules one hourly GTK timer on this BSS.
+    // Keep the callback so an empty BSS can run the same renewal early.
+    if (a->wpa) {
+        a->renew_group = cedar_timer_handler(a->wpa, config.wpa_group_rekey);
+    }
+    if (!a->renew_group || wpa_init_keys(a->wpa) || !a->group_id) {
         ap_auth_destroy(a);
         return NULL;
     }
@@ -242,10 +249,30 @@ void ap_auth_cancel_ft(ap_auth_t *a, unsigned aid)
     }
 }
 
+static void member_left(ap_auth_t *a)
+{
+    for (unsigned i = 0; i < WMAC_AP_CLIENTS; ++i) {
+        if (a->peers[i].sm) {
+            // A fast association receives the GTK in its reassociation
+            // response, outside hostap's four-way handshake. Schedule
+            // the same strict rekey for either kind of departing peer.
+            if (eloop_deplete_timeout(0, 500000, a->renew_group, a->wpa, NULL) < 0) {
+                eloop_register_timeout(0, 500000, a->renew_group, a->wpa, NULL);
+            }
+            return;
+        }
+    }
+    // No stations remain to notify. Finish the renewal before the next
+    // join can receive the old GTK. Hostap rearms its regular timer.
+    eloop_cancel_timeout(a->renew_group, a->wpa, NULL);
+    a->renew_group(a->wpa, NULL);
+}
+
 void ap_auth_drop(ap_auth_t *a, unsigned aid)
 {
     peer_t *p = peer(a, aid);
     if (p) {
+        bool member = p->authorized || p->ptk.alg == WPA_ALG_CCMP;
         ap_auth_cancel_ft(a, aid);
         if (p->sm) {
             wpa_auth_sta_deinit(p->sm);
@@ -254,11 +281,15 @@ void ap_auth_drop(ap_auth_t *a, unsigned aid)
         wmac_remove_ap_key(ESP32_WMAC, WMAC_PAIRWISE_SLOT + aid - 1);
 #endif
         forced_memzero(p, sizeof(*p));
+        if (member && a->renew_group) {
+            member_left(a);
+        }
     }
 }
 
 void ap_auth_destroy(ap_auth_t *a)
 {
+    a->renew_group = NULL;
     for (unsigned i = 1; i <= WMAC_AP_CLIENTS; ++i) {
         ap_auth_drop(a, i);
     }

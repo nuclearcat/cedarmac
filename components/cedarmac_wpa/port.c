@@ -2,7 +2,7 @@
 // Small single-threaded port of the hostap OS and timer interfaces.
 #include "includes.h"
 #include "common.h"
-#include "eloop.h"
+#include "port.h"
 #include "personal.h"
 #include <sys/time.h>
 #ifdef ESP_PLATFORM
@@ -78,6 +78,7 @@ typedef struct {
     int64_t deadline;
     eloop_timeout_handler handler;
     void *ctx, *data;
+    unsigned seconds;
 } wpa_timer_t;
 
 // One task owns the timers. The AP also has per-client handshake timers,
@@ -88,13 +89,28 @@ static wpa_timer_t timers[24];
 static wpa_timer_t timers[4];
 #endif
 
+eloop_timeout_handler cedar_timer_handler(void *owner, unsigned seconds)
+{
+    eloop_timeout_handler match = NULL;
+    for (size_t i = 0; i < ARRAY_SIZE(timers); ++i) {
+        const wpa_timer_t *t = &timers[i];
+        if (t->handler && t->ctx == owner && !t->data && seconds && t->seconds == seconds) {
+            if (match) {
+                return NULL;
+            }
+            match = t->handler;
+        }
+    }
+    return match;
+}
+
 int eloop_register_timeout(unsigned int secs, unsigned int usecs, eloop_timeout_handler fn,
                            void *ctx, void *data)
 {
     for (size_t i = 0; i < ARRAY_SIZE(timers); ++i) {
         if (!timers[i].handler) {
             timers[i] = (wpa_timer_t){monotonic_us() + (int64_t)secs * 1000000 + usecs,
-                                      fn, ctx, data};
+                                      fn, ctx, data, usecs ? 0 : secs};
             return 0;
         }
     }

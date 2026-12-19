@@ -692,6 +692,36 @@ static void ht_clients(void)
     puts("PASS  SoftAP WPA2 HT20 full-MTU protected QoS on uplink and downlink");
 }
 
+static void leave(softap_t *ap, station_t *s, int64_t us)
+{
+    uint8_t *body = dot11_start(s, uplink, FC_DISASSOC, 0, s->bssid);
+    put16(body, 8);
+    softap_receive(ap, uplink, dot11_end(uplink, body + 2), 0, us);
+}
+
+static void check_renewal(softap_t *ap, station_t *stay, station_t *depart, int64_t us)
+{
+    // The 500 ms strict GTK renewal timer uses the host's monotonic clock.
+    unsigned old_slot = meta.key_slot, epoch = softap_epoch(ap);
+    leave(ap, depart, us);
+    assert(softap_epoch(ap) == epoch + 1);
+    assert(usleep(520000) == 0);
+    us += 523000;
+    softap_tick(ap, us);
+    assert(next(ap, us) && downlink[0] == FC_BEACON);
+    size_t len = next(ap, us);
+    assert(len && downlink[0] == FC_DATA && (downlink[1] & PROTECTED));
+    assert(sta_receive(stay, downlink, len, us / 1000) == STA_IDLE);
+    assert(up && (uplink[1] & PROTECTED));
+    softap_receive(ap, uplink, up, 0, us + 1000);
+    up = 0;
+    softap_tick(ap, us + 2000);
+    len = exchange(ap, stay, us + 3000);
+    assert(meta.key_slot != old_slot);
+    assert(sta_receive(depart, downlink, len, us / 1000 + 3) == STA_IDLE);
+    assert(!delivered.bytes);
+}
+
 static void secure(void)
 {
     const uint8_t pmk[32] = {1, 3, 5, 7, 9};
@@ -734,27 +764,7 @@ static void secure(void)
     memcpy(uplink + TA, second, 6);
     softap_receive(ap, uplink, len, 0, 16000);
     assert(!delivered.bytes);
-    // A departure schedules hostapd's strict GTK renewal after 500 ms.
-    // Its event loop uses the monotonic host clock, independent of the AP clock.
-    unsigned old_slot = meta.key_slot;
-    uint8_t *body = dot11_start(&b, uplink, FC_DISASSOC, 0, lab.mac);
-    put16(body, 8);
-    softap_receive(ap, uplink, dot11_end(uplink, body + 2), 0, 17000);
-    assert(softap_epoch(ap) == 1);
-    assert(usleep(520000) == 0);
-    softap_tick(ap, 540000);
-    assert(next(ap, 540000) && downlink[0] == FC_BEACON);
-    len = next(ap, 540000);
-    assert(len && downlink[0] == FC_DATA && (downlink[1] & PROTECTED));
-    assert(sta_receive(&a, downlink, len, 540) == STA_IDLE);
-    assert(up && (uplink[1] & PROTECTED));
-    softap_receive(ap, uplink, up, 0, 541000);
-    up = 0;
-    softap_tick(ap, 542000);
-    len = exchange(ap, &a, 543000);
-    assert(meta.key_slot != old_slot);
-    assert(sta_receive(&b, downlink, len, 543) == STA_IDLE);
-    assert(!delivered.bytes);
+    check_renewal(ap, &a, &b, 17000);
     puts("PASS  WPA2 SoftAP refreshes the group key when a client leaves");
     sta_deinit(&a);
     sta_deinit(&b);
@@ -1263,6 +1273,7 @@ static void fast_transition(ft_test_t test)
         softap_destroy(ineligible);
     }
     exchange(first, &s, 7000);
+    unsigned first_slot = meta.key_slot;
     cfg.mobility_domain = domain;
     softap_t *target = softap_create(&cfg);
     if (test == FT_ASSISTED) {
@@ -1274,9 +1285,11 @@ static void fast_transition(ft_test_t test)
     }
     if (test == FT_VALID) {
         assert(same(s.bssid, cfg.mac));
+        unsigned second_slot = meta.key_slot;
         visit(&s, first, lab.channel, 110, test);
-        assert(same(s.bssid, lab.mac));
+        assert(same(s.bssid, lab.mac) && meta.key_slot != first_slot);
         visit(&s, target, 11, 220, test);
+        assert(meta.key_slot != second_slot);
         puts("PASS  802.11r FT-PSK repeated handoffs, lost replies and traffic without another EAPOL exchange");
     } else if (test == FT_ASSISTED) {
         assert(!s.rrm.channels && !s.rrm.supported && !s.btm.supported);
@@ -1292,6 +1305,43 @@ static void fast_transition(ft_test_t test)
     sta_deinit(&s);
     softap_destroy(first);
     softap_destroy(target);
+}
+
+static void ft_departure(void)
+{
+    const uint8_t key[32] = {91, 4, 31}, domain[] = {18, 52};
+    const uint8_t second[6] = {2, 1, 2, 3, 4, 99};
+    softap_config_t cfg = lab;
+    cfg.mobility_domain = domain;
+    cfg.pmk = key;
+    cfg.wmm = cfg.ht20 = true;
+    softap_t *first = softap_create(&cfg);
+    station_t a, b;
+    join_at(first, &a, phone, 1000, key, HT_PEER, TX_CCK_1, USE_FT);
+    handshake_at(first, &a, true, 2000);
+    exchange(first, &a, 3000);
+    unsigned old_slot = meta.key_slot;
+    leave(first, &a, 4000);
+    sta_deinit(&a);
+    join_at(first, &a, phone, 5000, key, HT_PEER, TX_CCK_1, USE_FT);
+    handshake_at(first, &a, true, 6000);
+    exchange(first, &a, 7000);
+    assert(old_slot != meta.key_slot);
+    puts("PASS  Empty WPA2 BSS renews GTK before an immediate reconnect");
+    join_at(first, &b, second, 8000, key, HT_PEER, TX_CCK_1, USE_FT);
+    handshake_at(first, &b, true, 9000);
+    cfg.channel = 11;
+    cfg.mac[5]++;
+    softap_t *target = softap_create(&cfg);
+    a.scan_fallback = b.scan_fallback = true;
+    visit(&a, target, 11, 10, FT_VALID);
+    visit(&b, target, 11, 115, FT_VALID);
+    check_renewal(target, &a, &b, 125000);
+    sta_deinit(&a);
+    sta_deinit(&b);
+    softap_destroy(first);
+    softap_destroy(target);
+    puts("PASS  Departing FT client triggers protected group key update for remaining FT client");
 }
 
 int main(void)
@@ -1315,6 +1365,7 @@ int main(void)
     fast_transition(FT_VALID);
     fast_transition(FT_ASSISTED);
     fast_transition(FT_IDF_PAIR);
+    ft_departure();
     fast_transition(FT_NO_AUTH_IES);
     fast_transition(FT_NO_ASSOC_IES);
     fast_transition(FT_LATE);
