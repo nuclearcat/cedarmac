@@ -114,8 +114,10 @@ static void exercise(unsigned iteration)
     check(esp_wifi_config_11b_rate(WIFI_IF_STA, true) == ESP_ERR_WIFI_NOT_INIT);
     check(esp_wifi_connectionless_module_set_wake_interval(100) == ESP_ERR_WIFI_NOT_INIT);
     check(esp_wifi_set_dynamic_cs(true) == ESP_ERR_WIFI_NOT_INIT);
+    check(esp_wifi_ftm_initiate_session(NULL) == ESP_ERR_WIFI_NOT_INIT);
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
     check(esp_wifi_set_dynamic_cs(true) == ESP_ERR_WIFI_NOT_STARTED);
+    check(esp_wifi_ftm_end_session() == ESP_ERR_WIFI_NOT_STARTED);
     ESP_ERROR_CHECK(esp_wifi_connectionless_module_set_wake_interval(100));
     ESP_ERROR_CHECK(esp_wifi_get_country(&country));
     check(esp_wifi_set_max_tx_power(40) == ESP_ERR_WIFI_NOT_STARTED);
@@ -139,6 +141,18 @@ static void exercise(unsigned iteration)
     wait_for(WINDOW);
     ESP_ERROR_CHECK(esp_wifi_set_dynamic_cs(true));
     ESP_ERROR_CHECK(esp_wifi_set_dynamic_cs(false));
+    wifi_ftm_initiator_cfg_t ranging = {.channel = 6};
+    wifi_ftm_report_entry_t report;
+    memset(&report, 0x42, sizeof(report));
+    check(esp_wifi_ftm_initiate_session(&ranging) == ESP_ERR_NOT_SUPPORTED);
+    check(esp_wifi_ftm_initiate_session(NULL) == ESP_ERR_INVALID_ARG);
+    check(esp_wifi_ftm_resp_set_offset(-1) == ESP_ERR_NOT_SUPPORTED);
+    check(esp_wifi_ftm_get_report(NULL, 0) == ESP_ERR_INVALID_ARG);
+    ESP_ERROR_CHECK(esp_wifi_ftm_get_report(&report, 1));
+    for (unsigned i = 0; i < sizeof(report); ++i) {
+        check(((uint8_t *)&report)[i] == 0x42);
+    }
+    ESP_ERROR_CHECK(esp_wifi_ftm_end_session());
 #ifdef CONFIG_CEDARMAC_LIGHT_SLEEP
     ESP_ERROR_CHECK(esp_pm_get_configuration(&current));
     check(current.light_sleep_enable && current.min_freq_mhz == before.min_freq_mhz &&

@@ -72,7 +72,10 @@ def main():
     for path in (doc, doc.parents[1] / "README.md", doc.parents[1] / "TODO.md"):
         if coverage not in path.read_text():
             raise SystemExit(f"Update {path.name} to report {coverage} Wi-Fi functions")
-    if f"These {len(sdk - actual)} declarations" not in text:
+    missing = len(sdk - actual)
+    description = ("No declarations are missing" if not missing else
+                   "One declaration is missing" if missing == 1 else f"These {missing} declarations")
+    if description not in text:
         raise SystemExit("Update the remaining esp_wifi.h count in docs/api.md")
     for heading, expected in (("API inventory", actual), ("Remaining gaps", sdk - actual)):
         section = text.partition(f"\n## {heading}\n")[2].partition("\n## ")[0]

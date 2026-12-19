@@ -975,6 +975,16 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
     switch (cmd->op) {
     case IDF_RAW_TX:
         return idf_tx_submit(cmd->role, cmd->input, idf.connected ? association.ap.bssid : NULL);
+    // The original ESP32 has no FTM engine. Match the v6.1.1
+    // lifecycle and argument checks without fabricating measurements.
+    case IDF_FTM_START:
+        return cmd->input ? ESP_ERR_NOT_SUPPORTED : ESP_ERR_INVALID_ARG;
+    case IDF_FTM_OFFSET:
+        return ESP_ERR_NOT_SUPPORTED;
+    case IDF_FTM_END:
+        return ESP_OK;
+    case IDF_FTM_REPORT:
+        return cmd->out ? ESP_OK : ESP_ERR_INVALID_ARG;
     case IDF_DYNAMIC_CS:
         // ESP-IDF accepts the request in other roles too. Do not
         // narrow an AP's receive range based on one station link.

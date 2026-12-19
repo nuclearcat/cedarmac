@@ -54,6 +54,6 @@ Original ESP32 with [ESP-IDF v6.1.1](https://docs.espressif.com/projects/esp-idf
 | [Transmit power control](docs/api.md#transmit-power) | ✅ | ✅ | Calibrated PHY limit and readback |
 | [Raw 802.11 transmission](docs/api.md#raw-80211-transmission) | ✅ | ✅ | Discovery, action and non-QoS data frames |
 | [Remain on channel and action TX](docs/api.md#off-channel-requests) | 🟡 | ✅ | Station visits up to 500 ms while connected, AP stays home |
-| [Wi-Fi API](docs/api.md#api-inventory) | 🟡 | ✅ | 84 of 89 `esp_wifi.h` functions, RAM profiles |
+| [Wi-Fi API](docs/api.md#api-inventory) | 🟡 | ✅ | 88 of 89 `esp_wifi.h` functions, RAM profiles |
 
 [Roadmap](TODO.md) · [Benchmarks](docs/guide.md#benchmark-laptop-to-esp32-throughput) · [Memory comparison](docs/sleep.md#automatic-sleep-results-on-the-m5stickc) · [Driver internals](docs/guide.md#what-runs-on-the-board) · [Attribution and licenses](NOTICE.md)

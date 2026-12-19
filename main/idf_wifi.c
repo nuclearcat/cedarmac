@@ -293,6 +293,16 @@ esp_err_t esp_wifi_set_storage(wifi_storage_t storage) { return set(IDF_STORAGE,
 esp_err_t esp_wifi_set_ps(wifi_ps_type_t ps) { return set(IDF_SET_PS, ps); }
 esp_err_t esp_wifi_get_ps(wifi_ps_type_t *ps) { return get(IDF_GET_PS, ps); }
 esp_err_t esp_wifi_set_dynamic_cs(bool enabled) { return set(IDF_DYNAMIC_CS, enabled); }
+esp_err_t esp_wifi_ftm_initiate_session(wifi_ftm_initiator_cfg_t *cfg)
+{
+    return submit((idf_command_t){.op = IDF_FTM_START, .input = cfg});
+}
+esp_err_t esp_wifi_ftm_end_session(void) { return run(IDF_FTM_END); }
+esp_err_t esp_wifi_ftm_resp_set_offset(int16_t offset_cm) { return set(IDF_FTM_OFFSET, offset_cm); }
+esp_err_t esp_wifi_ftm_get_report(wifi_ftm_report_entry_t *report, uint8_t count)
+{
+    return submit((idf_command_t){.op = IDF_FTM_REPORT, .out = report, .value = count});
+}
 esp_err_t esp_wifi_force_wakeup_acquire(void) { return run(IDF_WAKE); }
 esp_err_t esp_wifi_force_wakeup_release(void) { return run(IDF_RELEASE); }
 esp_err_t esp_wifi_connectionless_module_set_wake_interval(uint16_t ms)

@@ -1,6 +1,6 @@
 # Using ESP-IDF applications with CedarMAC
 
-The optional compatibility layer provides **84 of 89 functions** declared in
+The optional compatibility layer provides **88 of 89 functions** declared in
 [ESP-IDF v6.1.1's Wi-Fi header](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html)
 for the original ESP32 with the configuration below. It supports switching
 between station, SoftAP, APSTA and null mode at runtime. Applications use
@@ -509,6 +509,7 @@ and `esp_wnm.h` independently.
 | [Country](#country-settings) | `esp_wifi_set_country`, `esp_wifi_get_country`, `esp_wifi_set_country_code`, `esp_wifi_get_country_code` |
 | [Transmit power](#transmit-power) | `esp_wifi_set_max_tx_power`, `esp_wifi_get_max_tx_power` |
 | [Carrier sense](#dynamic-carrier-sense) | `esp_wifi_set_dynamic_cs` |
+| Fine timing measurement (compatibility only) | `esp_wifi_ftm_initiate_session`, `esp_wifi_ftm_end_session`, `esp_wifi_ftm_get_report`, `esp_wifi_ftm_resp_set_offset` |
 | [Raw frames](#raw-80211-transmission) | `esp_wifi_80211_tx`, `esp_wifi_register_80211_tx_cb`, `esp_wifi_config_80211_tx`, `esp_wifi_config_80211_tx_rate` |
 | [Temporary channel](#off-channel-requests) | `esp_wifi_remain_on_channel`, `esp_wifi_action_tx_req` |
 | Protocols, rates and width | `esp_wifi_set_protocol`, `esp_wifi_get_protocol`, `esp_wifi_set_protocols`, `esp_wifi_get_protocols`, `esp_wifi_config_11b_rate`, `esp_wifi_set_bandwidth`, `esp_wifi_get_bandwidth`, `esp_wifi_set_bandwidths`, `esp_wifi_get_bandwidths` |
@@ -521,13 +522,24 @@ and `esp_wnm.h` independently.
 | [Monitor](monitor.md) | `esp_wifi_set_promiscuous_rx_cb`, `esp_wifi_set_promiscuous`, `esp_wifi_get_promiscuous`, `esp_wifi_set_promiscuous_filter`, `esp_wifi_get_promiscuous_filter`, `esp_wifi_set_promiscuous_ctrl_filter`, `esp_wifi_get_promiscuous_ctrl_filter` |
 | [CSI](csi.md) | `esp_wifi_set_csi_rx_cb`, `esp_wifi_set_csi_config`, `esp_wifi_get_csi_config`, `esp_wifi_set_csi` |
 
+### Fine timing measurement
+
+The original ESP32 is absent from Espressif's
+[supported FTM targets](https://github.com/espressif/esp-idf/blob/v6.1.1/examples/wifi/ftm/README.md).
+CedarMAC follows the return values observed on ESP-IDF v6.1.1.
+All four calls require initialized, started Wi-Fi. Session initiation
+with a configuration and the responder offset setter return
+`ESP_ERR_NOT_SUPPORTED`. Ending a session succeeds. Reading a report
+with a non-null buffer succeeds and leaves the buffer unchanged.
+A null configuration or report returns `ESP_ERR_INVALID_ARG`.
+No measurements or `WIFI_EVENT_FTM_REPORT` events are produced.
+
 ## Remaining gaps
 
-These 5 declarations are missing from the tested ESP32 build.
+One declaration is missing from the tested ESP32 build.
 
 | Area | Missing functions |
 | --- | --- |
-| Fine timing measurement | `esp_wifi_ftm_initiate_session`, `esp_wifi_ftm_end_session`, `esp_wifi_ftm_get_report`, `esp_wifi_ftm_resp_set_offset` |
 | Protected management frames | `esp_wifi_disable_pmf_config` |
 
 Calling an unavailable function causes a link error. Unsupported

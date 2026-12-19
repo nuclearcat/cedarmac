@@ -300,6 +300,10 @@ static void lifecycle(void)
 {
     assert(call(IDF_INIT) == ESP_OK);
     assert(call(IDF_DYNAMIC_CS, .value = true) == ESP_ERR_WIFI_NOT_STARTED);
+    assert(call(IDF_FTM_START) == ESP_ERR_WIFI_NOT_STARTED);
+    assert(call(IDF_FTM_END) == ESP_ERR_WIFI_NOT_STARTED);
+    assert(call(IDF_FTM_REPORT) == ESP_ERR_WIFI_NOT_STARTED);
+    assert(call(IDF_FTM_OFFSET) == ESP_ERR_WIFI_NOT_STARTED);
     idf_stats_t stats;
     memset(&stats, 0xff, sizeof(stats));
     assert(call(IDF_GET_STATS, .out = &stats) == ESP_OK && !stats.rx_pool && !stats.channel);
@@ -365,6 +369,19 @@ static void lifecycle(void)
     uint8_t domain[] = {0x12, 0x34};
     assert(call(IDF_AP_DOMAIN, .input = domain) == ESP_ERR_NOT_SUPPORTED);
     assert(call(IDF_START) == ESP_OK && idf.home == 6);
+    wifi_ftm_initiator_cfg_t ftm = {.channel = 6};
+    wifi_ftm_report_entry_t report[2], saved[2];
+    memset(saved, 0xa5, sizeof(saved));
+    memcpy(report, saved, sizeof(report));
+    assert(call(IDF_FTM_START, .input = &ftm) == ESP_ERR_NOT_SUPPORTED);
+    assert(call(IDF_FTM_START) == ESP_ERR_INVALID_ARG);
+    assert(call(IDF_FTM_END) == ESP_OK && call(IDF_FTM_END) == ESP_OK);
+    assert(call(IDF_FTM_OFFSET, .value = -12) == ESP_ERR_NOT_SUPPORTED);
+    assert(call(IDF_FTM_REPORT) == ESP_ERR_INVALID_ARG);
+    assert(call(IDF_FTM_REPORT, .out = report) == ESP_OK);
+    assert(call(IDF_FTM_REPORT, .out = report, .value = 2) == ESP_OK);
+    assert(!memcmp(report, saved, sizeof(report)) && !events[WIFI_EVENT_FTM_REPORT]);
+    puts("PASS  Original ESP32 FTM return values preserve report storage and emit no ranging event");
     assert(call(IDF_DYNAMIC_CS, .value = true) == ESP_OK && !idf.dynamic_cs);
     assert(call(IDF_AP_SWITCH, .value = 1) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_AP_NEIGHBORS) == ESP_OK);
