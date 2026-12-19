@@ -23,4 +23,7 @@ void ps_beacon(power_save_t *ps, sta_tim_t tim, uint16_t listen_interval, int64_
 // Call only after draining the MAC. A send action reserves one transition
 // until ps_complete. A doze consumes the current beacon's sleep opportunity.
 ps_action_t ps_poll(power_save_t *ps, int64_t now, int64_t *wake_at);
+// Split an admitted doze at an earlier radio deadline. The original
+// beacon or keepalive must still be served after the temporary wake.
+int64_t ps_limit_doze(power_save_t *ps, int64_t now, int64_t wake_at, int64_t limit);
 void ps_complete(power_save_t *ps, bool acknowledged, int64_t now);

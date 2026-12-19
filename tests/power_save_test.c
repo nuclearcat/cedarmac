@@ -202,6 +202,28 @@ static void policy_changes(void)
     puts("PASS  Modem sleep policy changes discard old deadlines and restore DTIM listening");
 }
 
+static void shared_deadline(void)
+{
+    power_save_t p = begin();
+    ps_complete(&p, true, t + 51000);
+    assert(ps_poll(&p, t + 51000, &wake) == PS_DOZE && wake == t + 195800);
+    assert(ps_limit_doze(&p, t + 51000, wake, t + 95000) == t + 95000);
+    assert(ps_poll(&p, t + 95000, &wake) == PS_DOZE && wake == t + 195800);
+    assert(!ps_limit_doze(&p, t + 95000, wake, 0)); // Window opening.
+    assert(ps_poll(&p, t + 120000, &wake) == PS_DOZE && wake == t + 195800);
+    assert(ps_limit_doze(&p, t + 120000, wake, t + 201000) == t + 195800);
+    assert(!p.wake_at && ps_poll(&p, t + 196000, &wake) == PS_WAIT);
+    assert(ps_poll(&p, t + 228800, &wake) == PS_SEND_WAKE && p.missed == 1);
+
+    p = begin();
+    ps_complete(&p, true, t + 51000);
+    assert(ps_poll(&p, t + 51000, &wake) == PS_DOZE);
+    assert(!ps_limit_doze(&p, t + 51000, wake, t + 54000));
+    ps_activity(&p, t + 53000);
+    assert(ps_poll(&p, t + 53000, &wake) == PS_SEND_WAKE);
+    puts("PASS  ESP-NOW windows split a doze without losing the TIM, local traffic or missed-beacon recovery");
+}
+
 static void traffic(void)
 {
     power_save_t p = buffered();
@@ -261,6 +283,7 @@ int main(void)
     bounds();
     all_intervals();
     policy_changes();
+    shared_deadline();
     traffic();
     failures();
 }

@@ -109,10 +109,23 @@ ps_action_t ps_poll(power_save_t *ps, int64_t now, int64_t *wake_at)
         ps->mode = PS_ENTERING;
         return PS_SEND_SLEEP;
     }
-    // Do not sleep twice on one TIM, including after an early task wake.
+    // Consume the TIM. Only an explicit split at an earlier scheduled
+    // radio deadline can leave part of the same opportunity available.
     *wake_at = until;
     ps->wake_at = 0;
     return PS_DOZE;
+}
+
+int64_t ps_limit_doze(power_save_t *ps, int64_t now, int64_t wake_at, int64_t limit)
+{
+    if (limit >= wake_at) {
+        return wake_at;
+    }
+    if (ps->mode != PS_BUFFERED || ps->wake_requested) {
+        return 0;
+    }
+    ps->wake_at = wake_at;
+    return limit >= now + MIN_DOZE_US ? limit : 0;
 }
 
 void ps_complete(power_save_t *ps, bool acknowledged, int64_t now)
