@@ -5,7 +5,6 @@
 #include <string.h>
 
 #include "freertos/FreeRTOS.h"
-#include "freertos/queue.h"
 #include "freertos/task.h"
 #include "esp_attr.h"
 #include "esp_check.h"
@@ -23,6 +22,7 @@
 #include "power_save.h"
 #endif
 #include "esp32_radio.h"
+#include "net_port.h"
 #include "station.h"
 #include "tx_dma.h"
 
@@ -77,9 +77,7 @@ static uint32_t control_epoch;
 static unsigned control_attempt, key_retries;
 static bool initial_key_reply;
 static int64_t next_noise_us;
-static TaskHandle_t worker;
-static QueueHandle_t outbound;
-static esp_netif_t *netif;
+static net_port_t port;
 static bool link_up;
 static uint8_t tuned_channel;
 static int64_t next_scan_log, scan_started_ms;
@@ -89,8 +87,6 @@ static int64_t next_dhcp_check;
 static unsigned rx_frames, rx_beacons, tx_frames, tx_failed;
 static unsigned rx_protected, rx_delivered, rx_netif_drops;
 static unsigned tx_retries, tx_collisions, tx_timeouts, power_checks;
-// Written by the lwIP task, read by the radio task for diagnostics.
-static atomic_uint tx_handoff_drops, tx_handoff_waits;
 static unsigned ht_acked, ht_rx, ht_missed, ht_rx_mcs, ht_tx_mcs;
 static unsigned rx_ampdu, rx_amsdu, rx_chains, rx_invalid;
 static intr_handle_t mac_interrupt;
@@ -119,11 +115,11 @@ static const char *policy_name(cedarmac_ps_t policy)
 
 static void ip_status(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
-    if (id == IP_EVENT_STA_GOT_IP && ((ip_event_got_ip_t *)data)->esp_netif == netif) {
+    if (id == IP_EVENT_STA_GOT_IP && ((ip_event_got_ip_t *)data)->esp_netif == port.iface) {
         atomic_store(&has_ip, true);
     } else if (id == IP_EVENT_STA_LOST_IP) {
         atomic_store(&has_ip, false);
-        xTaskNotify(worker, 0, eNoAction);
+        xTaskNotify(port.worker, 0, eNoAction);
     }
 }
 
@@ -135,51 +131,13 @@ static void delivery_beacon(sta_tim_t tim)
 
 static void wake_radio(void *arg)
 {
-    xTaskNotify(worker, 0, eNoAction);
+    xTaskNotify(port.worker, 0, eNoAction);
 }
 #endif
 
 static int64_t now_ms(void)
 {
     return esp_timer_get_time() / 1000;
-}
-
-static esp_err_t transmit(void *handle, void *buffer, size_t len)
-{
-    if (len < 14 || len > STA_MAX_ETHERNET) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    // lwIP may release its pbuf as soon as the callback returns.
-    sta_ethernet_t packet = {.bytes = malloc(len), .len = len};
-    if (!packet.bytes) {
-        atomic_fetch_add_explicit(&tx_handoff_drops, 1, memory_order_relaxed);
-        return ESP_ERR_NO_MEM;
-    }
-    memcpy(packet.bytes, buffer, len);
-    if (xQueueSend(outbound, &packet, 0) != pdTRUE) {
-        // A receive burst can generate more immediate replies than fit
-        // in the TX queue. Give the radio a bounded chance to drain it.
-        // Never wait for space from within the radio task itself.
-        atomic_fetch_add_explicit(&tx_handoff_waits, 1, memory_order_relaxed);
-        if (xTaskGetCurrentTaskHandle() == worker ||
-            xQueueSend(outbound, &packet, pdMS_TO_TICKS(TX_WAIT_MS)) != pdTRUE) {
-            atomic_fetch_add_explicit(&tx_handoff_drops, 1, memory_order_relaxed);
-            free(packet.bytes);
-            return ESP_ERR_NO_MEM;
-        }
-    }
-    xTaskNotify(worker, 0, eNoAction);
-    return ESP_OK;
-}
-
-static esp_err_t transmit_wrap(void *handle, void *buffer, size_t len, void *pbuf)
-{
-    return transmit(handle, buffer, len);
-}
-
-static void free_rx(void *handle, void *buffer)
-{
-    free(buffer);
 }
 
 static void prepare_rx(void)
@@ -356,10 +314,10 @@ static bool submit_protocol(const uint8_t *frame, size_t len)
 
 static bool next_data(tx_frame_t *frame, uint8_t *buf)
 {
-    sta_ethernet_t eth;
-    while (xQueueReceive(outbound, &eth, 0)) {
-        size_t len = sta_encapsulate(&sta, eth.bytes, eth.len, buf + TX_DELIMITER);
-        free(eth.bytes);
+    net_packet_t *packet;
+    while ((packet = net_port_take(&port))) {
+        size_t len = sta_encapsulate(&sta, packet->bytes, packet->length, buf + TX_DELIMITER);
+        free(packet);
         if (len) {
             *frame = (tx_frame_t){
                 .payload = buf + TX_DELIMITER, .len = len,
@@ -425,7 +383,7 @@ static void queue_data(void)
     }
     // Negotiate during an idle gap. A lost response should not leave a
     // burst of already queued packets waiting behind the ADDBA timer.
-    if (ht_acked && sta.tx_ba.state == BA_IDLE && !uxQueueMessagesWaiting(outbound) &&
+    if (ht_acked && sta.tx_ba.state == BA_IDLE && !net_port_pending(&port) &&
         sta_start_tx_ba(&sta, tx.seq.qos[0], now_ms())) {
         ESP_LOGI(CLIENT_TAG, "TX Block ACK requested for TID 0");
         return;
@@ -514,8 +472,8 @@ static void maintain_phy(void)
             .rate = tx_tenths_mbps(data_rates.rate[0], tuned_secondary != 0),
             .frames = tx_frames, .retries = tx_retries, .failed = tx_failed,
             .collisions = tx_collisions, .timeouts = tx_timeouts, .key_retries = key_retries,
-            .drops = atomic_load_explicit(&tx_handoff_drops, memory_order_relaxed),
-            .waits = atomic_load_explicit(&tx_handoff_waits, memory_order_relaxed),
+            .drops = atomic_load_explicit(&port.drops, memory_order_relaxed),
+            .waits = atomic_load_explicit(&port.waits, memory_order_relaxed),
             .ht = sta.ht.mcs != 0, .acked = ht_acked, .missed = ht_missed, .rx = ht_rx,
             .rx_mcs = ht_rx_mcs, .tx_mcs = ht_tx_mcs, .ampdu = rx_ampdu, .amsdu = rx_amsdu,
             .window = w->size, .delayed = w->delayed, .duplicate = w->duplicate,
@@ -544,11 +502,8 @@ static void resume_scan(void)
 #endif
     if (link_up) {
         link_up = false;
-        esp_netif_action_disconnected(netif, NULL, 0, NULL);
-        sta_ethernet_t packet;
-        while (xQueueReceive(outbound, &packet, 0)) {
-            free(packet.bytes);
-        }
+        esp_netif_action_disconnected(port.iface, NULL, 0, NULL);
+        net_port_flush(&port);
     }
     wmac_filter(ESP32_WMAC, sta.mac, NULL);
     next_scan_log = 0;
@@ -651,7 +606,7 @@ static void handle_event(sta_event_t event)
 #endif
         link_up = true;
         next_dhcp_check = now_ms() + 15000;
-        esp_netif_action_connected(netif, NULL, 0, NULL);
+        esp_netif_action_connected(port.iface, NULL, 0, NULL);
         break;
     case STA_REJECTED:
     case STA_DISCONNECTED:
@@ -669,8 +624,7 @@ static void handle_event(sta_event_t event)
 
 static void deliver(sta_ethernet_t eth)
 {
-    // wlanif_input releases the buffer through free_rx even on failure.
-    if (esp_netif_receive(netif, eth.bytes, eth.len, eth.bytes) == ESP_OK) {
+    if (net_port_input(&port, eth.bytes, eth.len)) {
         ++rx_delivered;
     } else {
         ++rx_netif_drops;
@@ -758,7 +712,7 @@ static void drain_rx(void)
         ESP_ERROR_CHECK(esp32_radio_recycle(&rx_queue, count));
     }
     // Let TX and protocol timers run between batches, even at high RX load.
-    xTaskNotify(worker, 0, eNoAction);
+    xTaskNotify(port.worker, 0, eNoAction);
 }
 
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
@@ -799,7 +753,7 @@ static bool power_management(void)
         (void)esp_event_post(PS_REPORT, 0, &report, sizeof(report), 0);
         next_ps_log = now + 10000000;
     }
-    bool pending = uxQueueMessagesWaiting(outbound) || sta.ba.window.queued ||
+    bool pending = net_port_pending(&port) || sta.ba.window.queued ||
                    sta.tx_ba.state == BA_WAIT || tx.busy[TXQ_DATA];
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
     pending |= pair.retry_mask != 0;
@@ -842,7 +796,7 @@ static void modem_wait(uint32_t *cause)
     int64_t delay = until - esp_timer_get_time();
     cedarmac_ps_t scheduled = ps.maximum ? CEDARMAC_PS_MAX_MODEM : CEDARMAC_PS_MIN_MODEM;
     if (delay >= 4000 && atomic_load(&requested_policy) == scheduled && head && dma_idle(head) &&
-        !(WMAC_REG(ESP32_WMAC, WMAC_IRQ_STATUS) & WMAC_IRQ_MASK) && !uxQueueMessagesWaiting(outbound) &&
+        !(WMAC_REG(ESP32_WMAC, WMAC_IRQ_STATUS) & WMAC_IRQ_MASK) && !net_port_pending(&port) &&
         !xTaskNotifyWait(0, UINT32_MAX, cause, 0) &&
         esp_timer_start_once(wake_timer, delay) == ESP_OK) {
         // Follow the ESP32 adapter's order. Keep the MAC power domain,
@@ -862,7 +816,7 @@ static void modem_wait(uint32_t *cause)
             longest_us = on - off;
         }
         ++cycles;
-        local_wakes += uxQueueMessagesWaiting(outbound) != 0;
+        local_wakes += net_port_pending(&port);
     }
     esp32_radio_resume();
     ESP_ERROR_CHECK(esp_intr_enable(mac_interrupt));
@@ -871,7 +825,7 @@ static void modem_wait(uint32_t *cause)
 
 static void radio_task(void *arg)
 {
-    esp_netif_action_start(netif, NULL, 0, NULL);
+    esp_netif_action_start(port.iface, NULL, 0, NULL);
     ESP_ERROR_CHECK(esp32_radio_init());
     prepare_rx();
     resume_scan();
@@ -925,7 +879,7 @@ static void radio_task(void *arg)
             queue_data();
             if (next_dhcp_check && now_ms() >= next_dhcp_check) {
                 esp_netif_ip_info_t ip = {0};
-                esp_netif_get_ip_info(netif, &ip);
+                esp_netif_get_ip_info(port.iface, &ip);
                 if (!ip.ip.addr) {
                     ESP_LOGW(CLIENT_TAG, "Still waiting for DHCP. RX %u, beacons %u, "
                              "protected %u, delivered %u, TX %u, failed %u",
@@ -945,13 +899,13 @@ esp_err_t cedarmac_set_power_save(cedarmac_ps_t policy)
         policy != CEDARMAC_PS_MAX_MODEM) {
         return ESP_ERR_INVALID_ARG;
     }
-    if (!worker) {
+    if (!port.worker) {
         return ESP_ERR_INVALID_STATE;
     }
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
     // Wake the radio task so a shorter policy need not wait for a long nap.
     if (atomic_exchange(&requested_policy, policy) != policy) {
-        xTaskNotify(worker, 0, eNoAction);
+        xTaskNotify(port.worker, 0, eNoAction);
     }
     return ESP_OK;
 #else
@@ -975,7 +929,7 @@ esp_err_t cedarmac_start(void)
 
 esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
 {
-    if (worker) {
+    if (port.worker || port.iface) {
         return ESP_ERR_INVALID_STATE;
     }
     if (!beacons || beacons > UINT16_MAX) {
@@ -1015,28 +969,11 @@ esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
         return ESP_ERR_NO_MEM;
     }
 #endif
-    outbound = xQueueCreate(TX_DEPTH, sizeof(sta_ethernet_t));
-    if (!outbound) {
-        return ESP_ERR_NO_MEM;
+    esp_err_t err = net_port_open(&port, sta.mac, TX_DEPTH, pdMS_TO_TICKS(TX_WAIT_MS));
+    if (err != ESP_OK) {
+        sta_deinit(&sta);
+        return err;
     }
-
-    esp_netif_inherent_config_t base = ESP_NETIF_INHERENT_DEFAULT_WIFI_STA();
-    base.if_desc = "cedarmac";
-    const esp_netif_driver_ifconfig_t driver = {
-        .handle = &sta,
-        .transmit = transmit,
-        .transmit_wrap = transmit_wrap,
-        .driver_free_rx_buffer = free_rx,
-    };
-    const esp_netif_config_t config = {
-        .base = &base, .driver = &driver, .stack = ESP_NETIF_NETSTACK_DEFAULT_WIFI_STA,
-    };
-    netif = esp_netif_new(&config);
-    if (!netif) {
-        return ESP_ERR_NO_MEM;
-    }
-    ESP_RETURN_ON_ERROR(esp_netif_set_mac(netif, sta.mac), CLIENT_TAG, "Set MAC");
-    ESP_RETURN_ON_ERROR(esp_netif_set_hostname(netif, "cedarmac"), CLIENT_TAG, "Set hostname");
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
     sta.on_beacon = delivery_beacon;
     const esp_timer_create_args_t alarm = {.callback = wake_radio, .name = "cedarmac"};
@@ -1051,7 +988,7 @@ esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
                         CLIENT_TAG, "Register radio reporting");
 #endif
     ESP_LOGI(CLIENT_TAG, "ESP32 station " MACSTR, MAC2STR(sta.mac));
-    if (xTaskCreatePinnedToCore(radio_task, "cedarmac", 16384, NULL, 22, &worker, 0) != pdPASS) {
+    if (xTaskCreatePinnedToCore(radio_task, "cedarmac", 16384, NULL, 22, &port.worker, 0) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;

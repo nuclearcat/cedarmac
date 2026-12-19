@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: MIT
+#include "net_port.h"
+#include "station.h"
+#include <stdlib.h>
+#include <string.h>
+
+static bool enqueue(net_port_t *port, net_packet_t *packet)
+{
+    if (xQueueSendToBack(port->queue, &packet, 0) == pdPASS) {
+        return true;
+    }
+    // Only another task can wait for the radio to free a slot.
+    if (!port->max_wait || port->worker == xTaskGetCurrentTaskHandle()) {
+        return false;
+    }
+    atomic_fetch_add_explicit(&port->waits, 1, memory_order_relaxed);
+    return xQueueSendToBack(port->queue, &packet, port->max_wait) == pdPASS;
+}
+
+static esp_err_t send_frame(void *driver, void *data, size_t length, void *pbuf)
+{
+    (void)pbuf;
+    net_port_t *port = driver;
+    if (!data || length < 14 || length > STA_MAX_ETHERNET) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!port->worker) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    // wlanif may free or reuse the pbuf immediately after this call.
+    net_packet_t *packet = malloc(sizeof(*packet) + length);
+    if (packet) {
+        packet->length = length;
+        memcpy(packet->bytes, data, length);
+        if (enqueue(port, packet)) {
+            xTaskNotify(port->worker, 0, eNoAction);
+            return ESP_OK;
+        }
+        free(packet);
+    }
+    atomic_fetch_add_explicit(&port->drops, 1, memory_order_relaxed);
+    return ESP_ERR_NO_MEM;
+}
+
+static esp_err_t send_raw(void *driver, void *data, size_t length)
+{
+    return send_frame(driver, data, length, NULL);
+}
+
+static void release_input(void *driver, void *allocation)
+{
+    (void)driver;
+    free(allocation);
+}
+
+bool net_port_input(net_port_t *port, uint8_t *buffer, size_t length)
+{
+    // wlanif_input returns the final argument to release_input even if the
+    // interface is down, the pbuf allocation fails or lwIP rejects the frame.
+    return esp_netif_receive(port->iface, buffer, length, buffer) == ESP_OK;
+}
+
+net_packet_t *net_port_take(net_port_t *port)
+{
+    net_packet_t *packet;
+    return xQueueReceive(port->queue, &packet, 0) == pdPASS ? packet : NULL;
+}
+
+void net_port_flush(net_port_t *port)
+{
+    net_packet_t *packet;
+    while ((packet = net_port_take(port))) {
+        free(packet);
+    }
+}
+
+bool net_port_pending(const net_port_t *port)
+{
+    return uxQueueMessagesWaiting(port->queue) != 0;
+}
+
+esp_err_t net_port_open(net_port_t *port, const uint8_t mac[6], unsigned depth, TickType_t max_wait)
+{
+    if (!port || !mac || !depth) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (port->iface || port->queue) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    port->queue = xQueueCreate(depth, sizeof(net_packet_t *));
+    if (!port->queue) {
+        return ESP_ERR_NO_MEM;
+    }
+    port->max_wait = max_wait;
+    const esp_netif_driver_ifconfig_t ops = {
+        .handle = port,
+        .driver_free_rx_buffer = release_input,
+        .transmit_wrap = send_frame,
+        .transmit = send_raw,
+    };
+#ifdef CONFIG_CEDARMAC_SOFTAP
+    esp_netif_inherent_config_t settings = ESP_NETIF_INHERENT_DEFAULT_WIFI_AP();
+    settings.if_desc = "cedarmac-ap";
+    const esp_netif_netstack_config_t *stack = ESP_NETIF_NETSTACK_DEFAULT_WIFI_AP;
+#else
+    esp_netif_inherent_config_t settings = ESP_NETIF_INHERENT_DEFAULT_WIFI_STA();
+    settings.if_desc = "cedarmac";
+    const esp_netif_netstack_config_t *stack = ESP_NETIF_NETSTACK_DEFAULT_WIFI_STA;
+#endif
+    memcpy(settings.mac, mac, sizeof(settings.mac));
+    const esp_netif_config_t config = {.base = &settings, .stack = stack, .driver = &ops};
+    port->iface = esp_netif_new(&config);
+    // In IDF 6.1 the constructor initializes the ESP-NETIF copy only.
+    // The setter also fills lwIP's hwaddr before DHCP builds its first packet.
+    esp_err_t err = port->iface ? esp_netif_set_mac(port->iface, settings.mac) : ESP_ERR_NO_MEM;
+#ifndef CONFIG_CEDARMAC_SOFTAP
+    if (err == ESP_OK) {
+        err = esp_netif_set_hostname(port->iface, settings.if_desc);
+    }
+#endif
+    if (err != ESP_OK) {
+        if (port->iface) {
+            esp_netif_destroy(port->iface);
+            port->iface = NULL;
+        }
+        vQueueDelete(port->queue);
+        port->queue = NULL;
+    }
+    return err;
+}

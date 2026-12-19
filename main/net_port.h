@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+#include "esp_netif.h"
+
+// Each role owns one zero-initialized port. Publish its task handle before
+// starting the netif.
+typedef struct {
+    esp_netif_t *iface;
+    TaskHandle_t worker;
+    QueueHandle_t queue;
+    TickType_t max_wait;
+    atomic_uint drops, waits;
+} net_port_t;
+
+// The queue transfers one allocation per Ethernet frame to the radio task.
+typedef struct {
+    size_t length;
+    uint8_t bytes[];
+} net_packet_t;
+
+esp_err_t net_port_open(net_port_t *port, const uint8_t mac[6], unsigned depth, TickType_t max_wait);
+// The caller frees the returned packet after consuming its contents.
+net_packet_t *net_port_take(net_port_t *port);
+bool net_port_pending(const net_port_t *port);
+void net_port_flush(net_port_t *port);
+// Transfers ownership of the heap buffer to ESP-NETIF, including on failure.
+bool net_port_input(net_port_t *port, uint8_t *buffer, size_t length);

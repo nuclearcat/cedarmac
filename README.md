@@ -402,9 +402,12 @@ any subframes to lwIP. SoftAP currently uses legacy rates.
 
 ## What runs on the board
 
-- [CedarMAC](main/cedarmac.c) runs the radio task and connects it to
-  ESP-NETIF and lwIP. The [public header](main/cedarmac.h) exposes startup
+- [CedarMAC](main/cedarmac.c) runs the station radio task.
+  The [public header](main/cedarmac.h) exposes startup
   and runtime modem sleep control.
+- The [ESP-NETIF adapter](main/net_port.c) connects either role to lwIP.
+  It sets the interface address before DHCP starts and queues an owned copy
+  of each outgoing Ethernet frame for the radio task.
 - The [AP radio task](main/softap_radio.c) connects the
   [SoftAP state machine](main/softap.c) to ESP-NETIF, the DHCP server
   and the [WPA2 authenticator](components/cedarmac_wpa/ap_auth.c).

@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Original ESP32 SoftAP. The radio task owns the MAC and authenticator.
 #include <stdlib.h>
-#include <string.h>
 #include "freertos/FreeRTOS.h"
-#include "freertos/queue.h"
 #include "freertos/task.h"
 #include "esp_attr.h"
 #include "esp_check.h"
@@ -17,6 +15,7 @@
 #include "cedarmac.h"
 #include "dot11.h"
 #include "esp32_radio.h"
+#include "net_port.h"
 #include "softap.h"
 #include "tx_dma.h"
 
@@ -41,10 +40,9 @@ extern void noise_check_loop(int enable, int update);
 esp_err_t softap_page_start(void);
 #endif
 
+enum { AP_BACKLOG = 12 };
 static const char *TAG = "cedarmac-ap";
-static TaskHandle_t worker;
-static QueueHandle_t outbound;
-static esp_netif_t *netif;
+static net_port_t port;
 static softap_t *ap;
 static esp_timer_handle_t beacon_alarm;
 static DMA_ATTR rx_queue_t rx;
@@ -58,7 +56,7 @@ static unsigned retries, completions, beacons, probes, received, failures, dropp
 
 static void alarm_fired(void *arg)
 {
-    xTaskNotify(worker, 0, eNoAction);
+    xTaskNotify(port.worker, 0, eNoAction);
 }
 
 static void client_event(softap_event_t event, unsigned aid)
@@ -73,43 +71,14 @@ static void client_event(softap_event_t event, unsigned aid)
 static void lease(void *ctx, esp_event_base_t base, int32_t id, void *data)
 {
     const ip_event_assigned_ip_to_client_t *event = data;
-    if (event->esp_netif == netif) {
+    if (event->esp_netif == port.iface) {
         ESP_LOGI(TAG, "DHCP lease issued");
     }
 }
 
-static esp_err_t transmit(void *handle, void *buffer, size_t len)
-{
-    if (len < 14 || len > STA_MAX_ETHERNET) {
-        return ESP_ERR_INVALID_SIZE;
-    }
-    sta_ethernet_t packet = {.bytes = malloc(len), .len = len};
-    if (!packet.bytes) {
-        return ESP_ERR_NO_MEM;
-    }
-    memcpy(packet.bytes, buffer, len);
-    if (xQueueSend(outbound, &packet, 0) != pdTRUE) {
-        free(packet.bytes);
-        return ESP_ERR_NO_MEM;
-    }
-    xTaskNotify(worker, 0, eNoAction);
-    return ESP_OK;
-}
-
-static esp_err_t transmit_wrap(void *handle, void *buffer, size_t len, void *netstack_buffer)
-{
-    return transmit(handle, buffer, len);
-}
-
-static void free_rx(void *handle, void *buffer)
-{
-    free(buffer);
-}
-
 static void deliver(sta_ethernet_t eth)
 {
-    // ESP-NETIF takes ownership and releases through free_rx.
-    if (esp_netif_receive(netif, eth.bytes, eth.len, eth.bytes) != ESP_OK) {
+    if (!net_port_input(&port, eth.bytes, eth.len)) {
         ++dropped;
     }
 }
@@ -138,14 +107,17 @@ static void drain(void)
         drained += count;
     }
     if (drained >= RX_POOL) {
-        xTaskNotify(worker, 0, eNoAction);
+        xTaskNotify(port.worker, 0, eNoAction);
     }
-    sta_ethernet_t packet;
-    for (unsigned i = 0; i < 12 && xQueueReceive(outbound, &packet, 0); ++i) {
-        if (!softap_ethernet(ap, packet.bytes, packet.len)) {
+    for (unsigned i = 0; i < AP_BACKLOG; ++i) {
+        net_packet_t *packet = net_port_take(&port);
+        if (!packet) {
+            break;
+        }
+        if (!softap_ethernet(ap, packet->bytes, packet->length)) {
             ++dropped;
         }
-        free(packet.bytes);
+        free(packet);
     }
 }
 
@@ -228,9 +200,9 @@ static void radio(void *arg)
     WMAC_REG(ESP32_WMAC, WMAC_RX_BASE) = (uintptr_t)rx.head;
     intr_handle_t interrupt;
     ESP_ERROR_CHECK(esp32_radio_enable_rx(&interrupt));
-    esp_netif_action_start(netif, NULL, 0, NULL);
+    esp_netif_action_start(port.iface, NULL, 0, NULL);
     esp_netif_dhcp_status_t status;
-    ESP_ERROR_CHECK(esp_netif_dhcps_get_status(netif, &status));
+    ESP_ERROR_CHECK(esp_netif_dhcps_get_status(port.iface, &status));
     ESP_ERROR_CHECK(status == ESP_NETIF_DHCP_STARTED ? ESP_OK : ESP_FAIL);
 #ifdef CONFIG_CEDARMAC_AP_PAGE
     ESP_ERROR_CHECK(softap_page_start());
@@ -267,34 +239,16 @@ static void radio(void *arg)
 
 esp_err_t cedarmac_softap_start(void)
 {
-    if (worker || netif) {
+    if (port.worker || port.iface) {
         return ESP_ERR_INVALID_STATE;
     }
     ESP_RETURN_ON_ERROR(esp_read_mac(profile.mac, ESP_MAC_WIFI_SOFTAP), TAG, "Read AP MAC");
-    outbound = xQueueCreate(12, sizeof(sta_ethernet_t));
-    if (!outbound) {
-        return ESP_ERR_NO_MEM;
-    }
-    esp_netif_inherent_config_t base = ESP_NETIF_INHERENT_DEFAULT_WIFI_AP();
-    base.if_desc = "cedarmac-ap";
-    const esp_netif_driver_ifconfig_t driver = {
-        .handle = &profile, .transmit = transmit, .transmit_wrap = transmit_wrap,
-        .driver_free_rx_buffer = free_rx,
-    };
-    const esp_netif_config_t config = {
-        .base = &base, .driver = &driver, .stack = ESP_NETIF_NETSTACK_DEFAULT_WIFI_AP,
-    };
-    netif = esp_netif_new(&config);
-    if (!netif) {
-        vQueueDelete(outbound);
-        return ESP_ERR_NO_MEM;
-    }
+    ESP_RETURN_ON_ERROR(net_port_open(&port, profile.mac, AP_BACKLOG, 0), TAG, "Create AP interface");
     esp_timer_create_args_t alarm = {.callback = alarm_fired, .name = "ap-beacon"};
     ESP_RETURN_ON_ERROR(esp_timer_create(&alarm, &beacon_alarm), TAG, "Create AP timer");
-    ESP_RETURN_ON_ERROR(esp_netif_set_mac(netif, profile.mac), TAG, "Set AP MAC");
     ESP_RETURN_ON_ERROR(esp_event_handler_register(IP_EVENT, IP_EVENT_ASSIGNED_IP_TO_CLIENT,
                                                   lease, NULL), TAG, "Register lease event");
-    if (xTaskCreatePinnedToCore(radio, "cedarmac-ap", 16384, NULL, 22, &worker, 0) != pdPASS) {
+    if (xTaskCreatePinnedToCore(radio, "cedarmac-ap", 16384, NULL, 22, &port.worker, 0) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;
