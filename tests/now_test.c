@@ -118,6 +118,10 @@ static void peers(void)
     uint8_t custom[3] = {2, 55, 66}, oui[3];
     assert(esp_now_set_user_oui(custom) == ESP_OK);
     assert(esp_now_get_user_oui(oui) == ESP_OK && !memcmp(custom, oui, 3));
+    assert(esp_now_set_user_oui(NULL) == ESP_OK);
+    assert(esp_now_get_user_oui(oui) == ESP_OK && !memcmp(now_oui, oui, 3));
+    assert(esp_now_get_user_oui(NULL) == ESP_ERR_ESPNOW_ARG);
+    assert(esp_now_set_user_oui(custom) == ESP_OK);
     assert(esp_now_deinit() == ESP_OK && esp_now_init() == ESP_OK);
     assert(esp_now_get_user_oui(oui) == ESP_OK && !memcmp(now_oui, oui, 3));
     assert(esp_now_set_wake_window(UINT16_MAX) == ESP_OK);
@@ -149,6 +153,8 @@ static void queue(void)
         assert(esp_now_send(plain, &copy, 1) == ESP_OK);
     }
     assert(esp_now_send(plain, payload, 1) == ESP_ERR_ESPNOW_NO_MEM);
+    assert(esp_now_set_user_oui(NULL) == ESP_ERR_INVALID_STATE);
+    assert(esp_now_set_user_oui((uint8_t[3]){2, 0, 1}) == ESP_ERR_INVALID_STATE);
     assert(esp_now_del_peer(plain) == ESP_ERR_INVALID_STATE);
     now_tx_t tx;
     for (unsigned n = 0; n < 8; ++n) {

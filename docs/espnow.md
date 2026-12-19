@@ -61,6 +61,16 @@ The checker requires the receiving application to report the correct
 source, broadcast destination, PHY rate, length and contents. A missed
 message stops the test.
 
+Use `--oui` to check a custom three-byte vendor identifier in both
+clear and encrypted unicast. The checker first sets the same identifier
+on both boards, then restores the standard value and repeats all 13
+sizes. This adds 104 deliveries. CedarMAC follows the
+[documented reset behavior](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_now.html#_CPPv420esp_now_set_user_ouiP7uint8_t)
+of `esp_now_set_user_oui(NULL)`. The ESP-IDF v6.1.1 board retained the
+custom value when passed `NULL` and continued exchanging messages with
+the custom identifier. The checker sets the standard value explicitly
+on that board.
+
 ### Board results
 
 Two M5StickC boards with ESP32-PICO-D4 chips completed
@@ -86,6 +96,10 @@ In a separate check of six passes over the 13 sizes, the reference
 received 76 of 78 broadcasts and CedarMAC received 74 of 78. That
 check counted individual losses and continued without retries.
 
+The same application passed `--oui --rates --csi` with all 340
+deliveries, including the 104 identifier checks. Two earlier runs
+stopped on missing unicast acknowledgments at 250 and 1,000 bytes.
+
 ## Using the API
 
 In a standalone application, call `cedarmac_esp_now_start(channel)`
@@ -102,6 +116,7 @@ channel. ESP-NOW keeps the radio awake until deinitialization.
 | Sending | Register a peer before sending. Channel zero follows the home channel. An explicit channel must match. The default rate is 1 Mbit/s. Per-peer rates cover 802.11b/g and one-stream HT20. |
 | Broadcast | Add the all-ones address as a clear peer. Passing `NULL` to `esp_now_send` sends to every registered peer. Broadcast has no receiver ACK. |
 | Messages | Receive v1 and v2. Send v2 with up to six vendor elements. Keep messages at or below 250 bytes for older peers. |
+| Vendor identifier | Set the three-byte OUI with `esp_now_set_user_oui()` while the queue is empty. Pass `NULL` to restore the default. The OUI is public and provides no authentication. |
 | Callbacks | Register or remove send and receive callbacks. They run on the radio task without the peer lock. Copy any data you need before returning. |
 | Queue | Eight pending requests, each with one owned payload copy. Wait for the send callback before deleting or modifying a busy peer. |
 | Power and channels | The continuous wake window is supported. Shorter windows, off-channel transmissions and remain-on-channel operations return `ESP_ERR_NOT_SUPPORTED`. |

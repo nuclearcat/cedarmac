@@ -283,6 +283,7 @@ print("PASS  Monitor serial check requires fresh counters with the default filte
 
 class Link:
     def __init__(self, role, number):
+        self.role = role
         self.mac = b"02000000000" + str(number).encode()
         self.lines = [b"PAIR READY " + role.encode() + b" 2 6 " + self.mac]
         self.packets = 0
@@ -292,6 +293,8 @@ class Link:
         self.rx_ok = True
         self.broadcast = False
         self.broadcasts = 0
+        self.custom = False
+        self.oui_packets = 0
 
     def reset_input_buffer(self):
         pass
@@ -306,11 +309,15 @@ class Link:
             assert line == b"C0b\n" and not self.keys
         elif line.startswith(b"B"):
             assert line[1:13] == self.other.mac and len(line) in (14, 78)
-            assert not self.broadcast
+            assert not self.broadcast and not self.custom
             self.keys.append(line[13:-1])
         elif line.startswith(b"G"):
             assert self.keys == [b""] and line == (b"G0\n" if self.broadcast else b"G1\n")
             self.broadcast = not self.broadcast
+        elif line.startswith(b"O"):
+            default = b"O0\n" if self.role == "cedar" else b"O2\n"
+            assert not self.broadcast and line == (default if self.custom else b"O1\n")
+            self.custom = not self.custom
         elif line.startswith(b"R"):
             self.rate = int(line[1:-1])
         elif line.startswith(b"I"):
@@ -320,6 +327,10 @@ class Link:
             n = int(line[3:-1], 16)
             self.packets += 1
             assert self.broadcast == self.other.broadcast
+            assert self.custom == self.other.custom
+            if self.custom:
+                assert len(self.keys) in (1, 4) and n == SIZES[self.oui_packets % len(SIZES)]
+                self.oui_packets += 1
             if self.broadcast:
                 assert self.keys == [b""] and n == SIZES[self.broadcasts]
                 self.broadcasts += 1
@@ -345,9 +356,11 @@ with patch("espnow_pair.time.sleep"), patch("espnow_pair.time.monotonic",
     first.lines[0] = first.lines[0].replace(b" 6 ", b" 11 ")
     first.other, second.other = second, first
     left, right = Board(first, "cedar"), Board(second, "idf")
-    pair(left, right, 4, rates=True, csi=True, broadcast=True)
+    pair(left, right, 4, rates=True, csi=True, broadcast=True, oui=True)
     assert first.broadcasts == second.broadcasts == len(SIZES)
-    assert first.packets == 16 * len(SIZES) + 1
+    assert first.oui_packets == second.oui_packets == 2 * len(SIZES)
+    assert not first.custom and not second.custom
+    assert first.packets == 20 * len(SIZES) + 1
     assert second.packets == first.packets + 80
     assert not first.keys[0] and not second.keys[0]
     assert len(first.keys) == len(second.keys) == 4

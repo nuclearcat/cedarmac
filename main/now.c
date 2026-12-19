@@ -512,10 +512,10 @@ esp_err_t esp_now_set_user_oui(uint8_t *oui)
     if (!acquire()) {
         return ESP_ERR_ESPNOW_NOT_INIT;
     }
-    if (!oui || ctx.count) {
-        return result(oui ? ESP_ERR_INVALID_STATE : ESP_ERR_ESPNOW_ARG);
+    if (ctx.count) {
+        return result(ESP_ERR_INVALID_STATE);
     }
-    memcpy(ctx.oui, oui, 3);
+    memcpy(ctx.oui, oui ? oui : now_oui, sizeof(ctx.oui));
     return result(ESP_OK);
 }
 

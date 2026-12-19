@@ -131,7 +131,7 @@ def check_sizes(name, directions, token, rate=0):
     return token
 
 
-def pair(cedar, reference, rounds, rates=False, csi=False, broadcast=False):
+def pair(cedar, reference, rounds, rates=False, csi=False, broadcast=False, oui=False):
     cedar.boot()
     reference.boot()
     if cedar.mac == reference.mac:
@@ -156,6 +156,14 @@ def pair(cedar, reference, rounds, rates=False, csi=False, broadcast=False):
             for board in (cedar, reference):
                 board.set_broadcast(False)
             print(f"PASS  broadcast, {len(SIZES)} checked payloads in each direction", flush=True)
+        if oui and name in ("clear", "fresh CCMP keys"):
+            # The v6.1.1 reference retained its custom OUI on NULL.
+            # Test NULL on CedarMAC against the explicit standard value.
+            for setting, label in ((b"O1", "custom"), (b"O0", "default")):
+                cedar.command(setting)
+                reference.command(b"O2" if setting == b"O0" else setting)
+                token = check_sizes(f"{name}, {label} OUI", directions, token)
+                print(f"PASS  {name}, {label} OUI, {len(SIZES)} payloads in each direction", flush=True)
         if name == "CCMP":
             reject_mismatch(cedar, reference)
     if rates:
@@ -180,6 +188,7 @@ def main():
     parser.add_argument("--rates", action="store_true", help="also verify 6 Mbit/s and HT20 rates")
     parser.add_argument("--csi", action="store_true", help="verify the CedarMAC CSI build")
     parser.add_argument("--broadcast", action="store_true", help="send clear test broadcasts in both directions")
+    parser.add_argument("--oui", action="store_true", help="verify custom and restored vendor identifiers")
     args = parser.parse_args()
     if args.rounds < 1 or args.cedar == args.reference:
         parser.error("select distinct ports and a positive number of rounds")
@@ -190,7 +199,7 @@ def main():
             return Board(port, role)
         a, b = board(args.cedar, "cedar"), board(args.reference, "idf")
         try:
-            pair(a, b, args.rounds, args.rates, args.csi, args.broadcast)
+            pair(a, b, args.rounds, args.rates, args.csi, args.broadcast, args.oui)
         finally:
             # Drop any volatile test keys even if an exchange failed.
             for endpoint in (a, b):

@@ -159,6 +159,21 @@ static esp_err_t set_broadcast(bool enable)
     return err;
 }
 
+static esp_err_t set_test_oui(char setting)
+{
+    uint8_t test[3] = {2, 0, 1}, value[3];
+    uint8_t standard[3] = {0x18, 0xfe, 0x34};
+    uint8_t *expected = setting == '1' ? test : standard;
+    esp_err_t err = esp_now_set_user_oui(setting == '0' ? NULL : expected);
+    if (err == ESP_OK) {
+        err = esp_now_get_user_oui(value);
+    }
+    if (err == ESP_OK && memcmp(value, expected, 3)) {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    return err;
+}
+
 static esp_err_t command(const char *s, test_tune_t tune)
 {
     if (pending) {
@@ -182,6 +197,9 @@ static esp_err_t command(const char *s, test_tune_t tune)
     }
     if (group && *s != 'T') {
         return ESP_ERR_INVALID_STATE;
+    }
+    if (*s == 'O' && strlen(s) == 2 && s[1] >= '0' && s[1] <= '2') {
+        return set_test_oui(s[1]);
     }
 #ifdef CONFIG_CEDARMAC_CSI
     if (*s == 'I' && strlen(s) == 2 && s[1] >= '0' && s[1] <= '4') {
