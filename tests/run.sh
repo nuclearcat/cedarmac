@@ -79,6 +79,8 @@ python3 tests/benchmark_test.py "$tmp/benchmark_host"
 
 "$cc" "${flags[@]}" -Wall -Wextra tests/power_save_test.c main/power_save.c -o "$tmp/power_save_test"
 "$tmp/power_save_test"
+"$cc" "${flags[@]}" -Wall -Wextra tests/now_window_test.c main/now_window.c -o "$tmp/now_window"
+"$tmp/now_window"
 
 # Compile against the installed IDF declarations, independent of the
 # board's generated sdkconfig and private network profile.
