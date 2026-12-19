@@ -90,11 +90,16 @@ idf.py -B build-life -D SDKCONFIG="$PWD/sdkconfig.life" \
   CedarMAC also treats the `WIFI_AUTH_WPA2_WPA3_PSK` station threshold as
   a WPA3 minimum. SAE needs the original password (1–63 bytes). With a
   WPA2 minimum, a passphrase enables SAE on transition networks and PSK
-  on WPA2 networks. A precomputed WPA2 key can only select PSK. Check
-  `WIFI_EVENT_STA_CONNECTED` or `esp_wifi_sta_get_ap_info()` for the negotiated mode.
-- The AP supports open and WPA2-Personal with CCMP, hidden names, 1–4
-  clients, a 100 TU beacon interval and DTIM period 1. WPA2 uses a
-  one-hour group rekey interval. Use `esp_wifi_ap_get_sta_aid()` to find
+  on WPA2 networks. A precomputed WPA2 key can only select PSK.
+  `WIFI_EVENT_STA_CONNECTED` reports the negotiated mode.
+  `esp_wifi_sta_get_ap_info()` normally reports a transition AP as
+  `WIFI_AUTH_WPA2_WPA3_PSK`. After [explicitly disabling PMF](#protected-management-frames),
+  the station joins with WPA2 and reports `WIFI_AUTH_WPA2_PSK`.
+  A separate scan still reports both suites.
+- The AP supports open, WPA2-Personal, WPA3-Personal and mixed WPA2/WPA3.
+  It supports hidden names, 1–4 clients, a 100 TU beacon interval and
+  DTIM period 1. Protected networks use CCMP and a one-hour group rekey
+  interval. Use `esp_wifi_ap_get_sta_aid()` to find
   an associated client's ID. An ID of zero in `esp_wifi_deauth_sta()`
   disconnects all clients of this local AP.
 - **Protect profile buffers.** `esp_wifi_get_config()` can return the
@@ -108,16 +113,34 @@ idf.py -B build-life -D SDKCONFIG="$PWD/sdkconfig.life" \
 
 ### WPA3-Personal
 
-SAE uses group 19 (P-256), CCMP and mandatory PMF. The driver selects
+Use `sta.threshold.authmode = WIFI_AUTH_WPA3_PSK` to require SAE on
+the station. For SoftAP, set `ap.authmode = WIFI_AUTH_WPA3_PSK` for
+SAE only or `WIFI_AUTH_WPA2_WPA3_PSK` to admit WPA2 clients as well.
+Use a 1–63 byte password for WPA3 only or 8–63 bytes for mixed mode.
+The mixed AP requires PMF for SAE and allows it for WPA2. Set
+`ap.pmf_cfg.required` to require it for WPA2 too.
+
+SAE uses group 19 (P-256), CCMP and mandatory PMF. The station selects
 hash-to-element when advertised and otherwise uses hunting-and-pecking.
 Set `sae_pwe_h2e` to `WPA3_SAE_PWE_HASH_TO_ELEMENT` or
 `WPA3_SAE_PWE_HUNT_AND_PECK` to restrict the method. The default and
-`WPA3_SAE_PWE_BOTH` permit both. SAE confirmation must succeed before
-association. A failed exchange does not trigger a PSK retry.
+`WPA3_SAE_PWE_BOTH` permit both. The station answers anti-clogging token
+requests. A failed SAE exchange does not trigger a PSK retry.
+FT-SAE, SAE-PK, password identifiers, extended-key SAE and RSN override
+are unsupported.
 
-The station answers anti-clogging token requests. Each reconnect starts
-a new exchange. FT-SAE, SAE-PK, password identifiers, extended-key SAE
-and RSN override are unsupported.
+### SAE session caching
+
+After a successful four-way handshake, CedarMAC keeps one PMKSA for the
+station and up to four for SoftAP in RAM. Each expires one hour after the
+original handshake. Reconnecting never extends that deadline. Replacing a
+profile, stopping Wi-Fi or resetting the board clears the corresponding cache.
+
+A returning station uses Open System authentication and includes its PMKID
+in the association request. The AP checks the station address, key ID,
+SAE and PMF. A matching session still needs a fresh four-way handshake
+before data can flow. The station retries full SAE if the AP rejects
+the cached key ID. The cache contains no traffic keys.
 
 ### Test a WPA3 station over USB
 
@@ -139,9 +162,10 @@ serial monitors and logging tools closed. The default country plan
 covers channels 1–11. For channel 12 or 13 where permitted, supply your
 local two-letter code with `--country-code` and a preferred `--channel`.
 
-Both joins require WPA3 in the connected event and AP record, a DHCP
-lease and ten replies from the local gateway. The app disconnects and
-deinitializes Wi-Fi after the test. A reboot requires fresh input.
+Both joins require a WPA3 connection event, an AP record advertising
+WPA3, a DHCP lease and ten replies from the local gateway. The app
+disconnects and deinitializes Wi-Fi after the test. A reboot requires
+fresh input.
 
 ### Protected management frames
 
@@ -533,8 +557,9 @@ statistics exclude the separate ESP-NOW queue.
 
 The [reference API](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html)
 defines `esp_wifi_clear_fast_connect()` as a no-op in this release.
-CedarMAC returns success and keeps the active link, configured channel
-and profile. It has no separate fast-connect cache.
+CedarMAC returns success and keeps the active link, configured channel,
+profile and [SAE session](#sae-session-caching). Stop Wi-Fi or replace
+the profile to clear the saved session.
 
 ### IPv4 startup traffic
 
@@ -663,6 +688,9 @@ python tests/wifi_pair.py --case ofdm
 python tests/wifi_pair.py --case power
 python tests/wifi_pair.py --case carrier
 python tests/wifi_pair.py --case pmf
+python tests/wifi_pair.py --case wpa3
+python tests/wifi_pair.py --case wpa3-cache
+python tests/wifi_pair.py --case wpa3-stress
 python tests/wifi_pair.py --case wake
 python tests/wifi_pair.py --case wake-idf
 python tests/wifi_pair.py --case offchannel
@@ -684,6 +712,16 @@ automatic policy after association, DHCP, ping and reset on disconnect.
 The `pmf` case requires management protection on both roles. Each station
 joins twice, obtains DHCP and exchanges pings in both directions. The
 station disconnects first. After reconnecting, the AP ends the link.
+
+The `wpa3` case checks both SAE methods and WPA2/WPA3 transition mode
+in both directions. Each station also joins a mixed AP with PMF
+disabled on its WPA2 profile. The CedarMAC station separately tests a
+precomputed WPA2 key. The CedarMAC AP checks the stock station's initial
+SAE exchange and its cached reconnect.
+Use `wpa3-station` or `wpa3-ap` for one role. The `wpa3-cache` case
+checks a fresh exchange, resumption and a new exchange after the
+reference AP resets. The `wpa3-stress` case creates 20 new profiles
+and tests hash-to-element with each one.
 
 The `carrier` case observes calls to the ESP32 PHY in the two test
 images. It checks that enabling dynamic carrier sense programs a
@@ -789,7 +827,7 @@ enable `CONFIG_CEDARMAC_STICKC_QUIET` and
 before building. Keep the reference build separate from the standard
 [ESP-NOW peer](espnow.md#two-board-test).
 
-The [runner](../tests/wifi_pair.py) creates fresh temporary WPA2 profiles
+The [runner](../tests/wifi_pair.py) creates fresh temporary profiles
 for each case and transfers them over USB. It prints test results without
 identifiers. Keep any raw serial captures private. The runner resets both
 boards on exit. The firmware also stops Wi-Fi after 90 seconds of inactivity.
@@ -893,6 +931,26 @@ frame and its channel estimate, then verifies that the PHY sleeps again.
 Use `--rounds 6` to extend the home-channel test.
 
 ## Hardware results
+
+Two M5StickCs exchanged station and AP roles. The full `wpa3` run
+returned 180 of 180 pings across 12 SAE joins and six WPA2 joins.
+Both SAE methods, transition mode and explicit WPA2 PMF opt-out worked
+in each direction. An earlier run lost one downlink ping. A separate
+mixed AP returned 20 of 20 gateway replies over two connections with
+the station set to require WPA3.
+
+The `wpa3-cache` run returned 30 of 30 pings across an initial SAE
+exchange, a cached reconnect and a full SAE retry after resetting the
+reference AP. The paired test checks which authentication requests the
+station sends on each join. In a stress run, one scan missed a newly
+started AP. A repeat completed all 20 fresh hash-to-element joins
+with DHCP.
+
+During rapid profile changes, the stock AP twice failed to report a
+departure within three seconds. A separate run checked 45 disassociations
+against the station's transmit results. The AP recorded all 45, including
+seven for which the station received no ACK. One join needed a second
+scan. These tests kept the original retry limit and timeouts.
 
 With WPA2 and PMF required, the CedarMAC and ESP-IDF v6.1.1 M5StickCs
 each acted as station and AP. Four joins obtained DHCP leases and

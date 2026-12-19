@@ -68,6 +68,10 @@ with `--security wpa` and rebuild. The client uses only the selected protocol.
 It prefers CCMP and supports TKIP for compatibility. Use WPA2 with CCMP when
 available. Legacy WPA and TKIP have weaker security.
 
+For WPA3, use the [RAM-only USB test](api.md#test-a-wpa3-station-over-usb)
+or a [station API profile](api.md#wpa3-personal). SAE needs the original
+password. The derived key in `wifi.local.h` selects WPA2 on a mixed network.
+
 ### Saved station networks
 
 Use `python3 tools/configure.py --append --channel 6` to add a fallback
@@ -494,8 +498,9 @@ SoftAP host tests cover discovery, association, power-save queues, client
 limits and WPA2 group key renewal. A phone joined an ESP32-PICO-D4 twice
 and fetched the test page on both connections.
 
-Both roles support [protected management frames](api.md#protected-management-frames).
-WPA3, Enterprise authentication, fragmented frames and A-MSDU transmission are
+Both roles support [WPA3-Personal](api.md#wpa3-personal) and
+[protected management frames](api.md#protected-management-frames) in the
+ESP-IDF API build. Enterprise authentication, fragmented frames and A-MSDU transmission are
 unsupported. The station receiver checks the complete A-MSDU before handing
 any subframes to lwIP. SoftAP supports legacy and HT20 clients together.
 
@@ -509,7 +514,7 @@ any subframes to lwIP. SoftAP supports legacy and HT20 clients together.
   of each outgoing Ethernet frame for the radio task.
 - The [AP radio task](../main/softap_radio.c) connects the
   [SoftAP state machine](../main/softap.c) to ESP-NETIF, the DHCP server
-  and the [WPA2 authenticator](../components/cedarmac_wpa/ap_auth.c).
+  and the [WPA2/WPA3 authenticator](../components/cedarmac_wpa/ap_auth.c).
 - The [passive radio task](../main/standalone_radio.c) and the networked roles
   share a [filtered receive callback](../main/promiscuous.c) and
   [ESP-IDF packet metadata](../main/rx_info.c).
@@ -532,6 +537,8 @@ any subframes to lwIP. SoftAP supports legacy and HT20 clients together.
   routines from [selected sources](../components/cedarmac_wpa/sources.txt).
   The client exchanges EAPOL frames, installs the negotiated keys and
   checks integrity and replay counters before delivering data.
+  [SAE](../components/cedarmac_wpa/sae_exchange.c) uses hostap and the
+  [ESP-IDF Mbed TLS adapters](../components/cedarmac_ecc).
 - [components/esp_wifi](../components/esp_wifi/CMakeLists.txt) exposes the
   ESP-IDF declarations and a CedarMAC initializer for API applications.
   [Wi-Fi API calls](../main/idf_wifi.c) submit commands to the

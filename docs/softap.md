@@ -6,6 +6,10 @@ The standalone AP excludes the station profile. A [combined build](#simultaneous
 lets the ESP32 use a separate upstream connection. The AP provides local
 access to the board without NAT or forwarding between clients.
 
+For a WPA3-only or mixed WPA2/WPA3 network, use the
+[ESP-IDF SoftAP API](api.md#wpa3-personal) and provide the password in
+RAM. The standalone example below stores a derived WPA2 key.
+
 ## Build a private AP
 
 Run these commands in Bash from the repository root. The example assumes
@@ -149,6 +153,9 @@ To return to the existing station profile and build directory, run
 - [The authenticator](../components/cedarmac_wpa/ap_auth.c) uses the
   hostapd sources shipped in the [pinned Hostap release](guide.md#source-dependency).
   WPA2 clients complete a four-way handshake on the first join.
+  WPA3 clients confirm SAE first. The AP keeps pending SAE exchanges
+  separate from active clients. A [cached session](api.md#sae-session-caching)
+  also requires a new four-way handshake.
   With an optional [mobility domain](api.md#fast-transitions), an FT-PSK
   client can receive new keys during reassociation. Each client has a
   distinct CCMP pairwise key slot.

@@ -20,7 +20,7 @@ ESP-IDF v6.1.1 reference build from those exercised on the board.
 | 802.11n | HT20 and HT40 verified on the board | HT20 and optional HT40 verified, MCS 0–7, short or long guard interval |
 | A-MPDU | TX and RX enabled, Block ACK window settings of six in both directions | One agreement per direction, up to eight outstanding frames per window. TX sends pairs on TID 0. Both directions verified. |
 | Power saving | Modem sleep available, disabled for the comparison | [Optional modem sleep](sleep.md), disabled for the comparison |
-| Authentication | WPA2 tested. WPA3-SAE and Enterprise enabled in the reference configuration. | Open, WPA-Personal and WPA2-Personal. HT on open and WPA2-CCMP links. |
+| Authentication | WPA2 tested. WPA3-SAE and Enterprise enabled in the reference configuration. | Open, WPA, WPA2 and [WPA3-Personal](api.md#wpa3-personal). HT on open, WPA2-CCMP and WPA3-CCMP links. |
 | Role | Station tested, SoftAP support enabled | Station only |
 
 The Block ACK window limits the number of outstanding frames. It does
@@ -65,7 +65,7 @@ python tools/benchmark.py --seconds 6 --repeat 3 --udp-size 1200 --udp-mbps 8 16
 Parameters in both the beacon and association response. The AP's receive
 MCS mask constrains local transmissions. Best-effort uses TID 0 and the
 AP's AIFSN and contention window. Management and EAPOL use a basic rate.
-The HT path requires an open network or WPA2 with pairwise CCMP.
+The HT path requires an open network or WPA2/WPA3 with pairwise CCMP.
 
 Initial unprotected EAPOL-Key replies use their own MAC retry counter.
 The radio keeps the control slot ahead of DHCP and reuses the identical

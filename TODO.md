@@ -26,10 +26,10 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 - [x] WPA-Personal and WPA2-Personal with CCMP/AES
 - [x] Pairwise and group keys, group key renewal and replay checks
 - [x] [Optional and required Protected Management Frames (PMF, 802.11w)](docs/api.md#protected-management-frames)
-- [ ] WPA3-Personal with SAE
+- [x] [WPA3-Personal with SAE](docs/api.md#wpa3-personal)
 - [ ] WPA2/WPA3-Enterprise with 802.1X/EAP
 - [ ] Enhanced Open with Opportunistic Wireless Encryption (OWE)
-- [ ] PMKSA caching across reconnects
+- [x] [SAE PMKSA caching across reconnects](docs/api.md#sae-session-caching)
 
 ### 📡 [Scanning and connections](#connection-management)
 
@@ -78,9 +78,11 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 - [x] [ESP-IDF `esp_wifi_*` compatibility layer](docs/api.md) for station, SoftAP, APSTA and null mode
 - [x] [Country settings and 802.11d](docs/api.md#country-settings)
 - [x] [Transmit power control](docs/api.md#transmit-power)
+- [x] [Dynamic carrier sense](docs/api.md#dynamic-carrier-sense)
 - [x] [Raw 802.11 transmission, rates and completion callback](docs/api.md#raw-80211-transmission)
 - [x] [Remain on channel and action frame requests](docs/api.md#off-channel-requests)
-- [ ] [Remaining ESP-IDF functions and behavior differences](docs/api.md#remaining-gaps)
+- [x] [All 89 public ESP32 Wi-Fi functions](docs/api.md#api-inventory), including FTM compatibility calls
+- [ ] [Remaining ESP-IDF options and behavior differences](docs/api.md#remaining-gaps)
 
 ### 🧪 Hardware validation
 
@@ -126,7 +128,7 @@ driver on the same board before tuning it.
 | 7 | Deep sleep and fast reconnection | Medium | Wake by timer, rejoin securely and obtain an IP address. Repeat after the AP changes channel. |
 | 8 | AP selection (done) | Medium | [Directed discovery and RSSI selection](docs/scan.md) tested with a hidden AP. Host tests compare several APs sharing an SSID. |
 | 9 | [Protected management frames](docs/api.md#protected-management-frames) (done) | High | Both boards joined with PMF required, exchanged 40 pings and disconnected. Host tests cover integrity, replay handling, SA Query and fast transitions. |
-| 10 | WPA3-Personal with SAE | High | Test WPA3-only and transition networks, invalid credentials, PMF negotiation and reconnects. |
+| 10 | [WPA3-Personal with SAE](docs/api.md#wpa3-personal) (done) | High | Both roles joined WPA3-only and mixed networks with PMF and DHCP. A separate mixed AP returned 20 gateway pings over two WPA3 connections. Host tests reject invalid credentials. |
 | 11 | [Standalone SoftAP](docs/softap.md) (done) | High | A phone joined with WPA2, acquired a DHCP lease and fetched the local page before and after reconnecting. |
 
 ## Power management
@@ -252,18 +254,16 @@ and 23.55 s for the earlier station in about 30 s. Both answered 10 of
 
 ### Station security
 
-The station supports open networks, WPA-Personal and WPA2-Personal with
+The station supports open networks and WPA, WPA2 and WPA3-Personal with
 CCMP/AES. It installs pairwise and group keys, renews group keys and checks
-for replays.
+for replays. [WPA3](docs/api.md#wpa3-personal) uses SAE group 19 and
+mandatory PMF in the ESP-IDF API build. The station and AP cache verified
+SAE sessions in RAM for up to one hour. Each reconnect uses new traffic keys.
 
 - Validate TKIP on hardware. The software tests cover TKIP, including
   key renewal and integrity failures. The hardware path is experimental.
-- Add WPA3-Personal with SAE and mandatory PMF.
 - Add WPA2/WPA3-Enterprise authentication with 802.1X/EAP.
 - Add Enhanced Open with Opportunistic Wireless Encryption (OWE).
-- Support PMKSA caching across reconnects, including expiry and
-  invalidation when credentials change. The current station recreates
-  the supplicant state on each join.
 
 See [ESP-IDF Wi-Fi security features](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-security.html)
 and the [in-memory authenticator tests](tests/personal_test.c).
@@ -316,7 +316,7 @@ and across channels while retaining the station's DHCP lease.
 
 The station supports 802.11b/g/n with single-stream HT20, optional HT40,
 MCS 0–7, short guard intervals, automatic rate adaptation and legacy
-fallback. HT requires WMM and an open or WPA2-CCMP link. The receiver
+fallback. HT requires WMM and an open, WPA2-CCMP or WPA3-CCMP link. The receiver
 validates each A-MSDU before delivering its subframes.
 
 - Add A-MSDU transmission.
@@ -339,7 +339,8 @@ See [HT negotiation and aggregation](docs/ht.md) and
 Station mode uses ESP-NETIF and lwIP. [SoftAP](docs/softap.md)
 supports WPA2-CCMP, an explicit open test mode, an optional hidden SSID,
 1–4 clients, per-client rate selection, WMM, HT20, DHCP and a local
-HTTP page. The [combined mode](docs/softap.md#simultaneous-station-and-ap)
+HTTP page. The API also accepts WPA3-only and WPA2/WPA3 transition AP
+profiles. The [combined mode](docs/softap.md#simultaneous-station-and-ap)
 uses one radio and keeps the AP on the same channel
 during station reconnects. The [passive monitor](docs/monitor.md)
 runs standalone or alongside either or both roles. It supports ESP-IDF
@@ -354,9 +355,10 @@ and local transmission between windows.
 enable and callback functions and the ESP32 first-word indicator.
 The [ESP-IDF application layer](docs/api.md) defines 89 of 89 public
 `esp_wifi.h` functions in the tested configuration. This includes the
-SDK's no-op fast-connect cleanup call. The same test
-application on two M5StickC boards verified both APSTA links and a
-station reconnect while its AP stayed up. Both boards also exchanged
+SDK's no-op fast-connect cleanup call and four [FTM compatibility calls](docs/api.md#fine-timing-measurement).
+Ranging is unavailable on the original ESP32. The same test application
+on two M5StickC boards verified both APSTA links and a station reconnect
+while its AP stayed up. Both boards also exchanged
 [vendor information elements](docs/api.md#vendor-information-elements)
 in beacons, probes and association frames. The same test markers let
 each board verify management frame rates with 11b transmission

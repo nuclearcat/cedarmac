@@ -45,7 +45,7 @@ Original ESP32 with [ESP-IDF v6.1.1](https://docs.espressif.com/projects/esp-idf
 | [Roaming](docs/scan.md#roaming) | 🟡 | ✅ | 802.11k neighbor reports, 11v BTM, 11r FT-PSK |
 | Open, WPA and WPA2-Personal | ✅ | ✅ | Legacy WPA on station only |
 | [Protected management frames](docs/api.md#protected-management-frames) | ✅ | ✅ | Optional or required, CCMP and BIP-CMAC-128 |
-| [WPA3-Personal](docs/api.md#wpa3-personal) | ✅ | ✅ | ESP-IDF station API, SAE group 19, PMF |
+| [WPA3-Personal](docs/api.md#wpa3-personal) | ✅ | ✅ | Station and SoftAP APIs, SAE group 19, PMF, WPA2/WPA3 transition mode |
 | [Enterprise and OWE](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-security.html) | ❌ | ✅ | |
 | [Modem sleep and DFS](docs/sleep.md) | ✅ | ✅ | Minimum, maximum and configurable listen interval |
 | [Automatic light sleep while connected](docs/sleep.md#automatic-light-sleep) | ✅ | ✅ | Opt-in with minimum or maximum modem sleep after DHCP |
@@ -54,6 +54,8 @@ Original ESP32 with [ESP-IDF v6.1.1](https://docs.espressif.com/projects/esp-idf
 | [Scheduled ESP-NOW wake windows](docs/espnow.md#scheduled-receive-windows) | ✅ | ✅ | Standalone or station, millisecond interval and receive window |
 | [Country settings](docs/api.md#country-settings) | ✅ | ✅ | Channels 1–13, automatic or manual, RAM only |
 | [Transmit power control](docs/api.md#transmit-power) | ✅ | ✅ | Calibrated PHY limit and readback |
+| [Dynamic carrier sense](docs/api.md#dynamic-carrier-sense) | ✅ | ✅ | Station sensitivity follows the AP beacon signal |
+| [FTM ranging](docs/api.md#fine-timing-measurement) | ❌ | ❌ | Original ESP32, compatible return values only |
 | [Raw 802.11 transmission](docs/api.md#raw-80211-transmission) | ✅ | ✅ | Discovery, action and non-QoS data frames |
 | [Remain on channel and action TX](docs/api.md#off-channel-requests) | 🟡 | ✅ | Station visits up to 500 ms while connected, AP stays home |
 | [Wi-Fi API](docs/api.md#api-inventory) | 🟡 | ✅ | 89 of 89 `esp_wifi.h` functions, RAM profiles, partial option support |
