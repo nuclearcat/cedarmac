@@ -68,6 +68,12 @@ def check_scan_wait(line, expected_ms):
         raise RuntimeError(f'expected a {expected_ms} ms scan wait with the PHY disabled')
 
 
+def light_sleep_counts(line):
+    """Only the SDK success counter proves the CPU actually slept."""
+    match = re.fullmatch(r'light_sleep_counts:(\d+)\s+light_sleep_reject_counts:(\d+)', line.strip())
+    return tuple(map(int, match.groups())) if match else None
+
+
 class DfsCheck:
     """Compare complete ESP-IDF profiler snapshots from the current lease."""
 
@@ -119,7 +125,7 @@ class DfsCheck:
 
 
 def monitor(port, expect, timeout, security=None, sleep_policy=None, listen_interval=None,
-            require_probe=False, require_scan_sleep=False, require_dfs=False):
+            require_probe=False, require_scan_sleep=False, require_dfs=False, require_light_sleep=False):
     port.reset_input_buffer()
     port.rts = True
     time.sleep(0.12)
@@ -138,6 +144,7 @@ def monitor(port, expect, timeout, security=None, sleep_policy=None, listen_inte
     scan_waits = 0
     checking_scans = expect == 'scan-sleep' or require_scan_sleep
     dfs = None
+    first_sleep = last_sleep = None
     while time.monotonic() < end:
         line = port.readline().decode('utf-8', errors='replace').rstrip()
         if not line:
@@ -159,6 +166,14 @@ def monitor(port, expect, timeout, security=None, sleep_policy=None, listen_inte
             raise RuntimeError('station rejoined during the sleep check')
         if dfs and leased:
             dfs.feed(line)
+        if require_light_sleep and leased and before:
+            counts = light_sleep_counts(line)
+            if counts:
+                if last_sleep and any(a < b for a, b in zip(counts, last_sleep)):
+                    raise RuntimeError('CPU sleep counters reset during the test')
+                if first_sleep is None:
+                    first_sleep = counts
+                last_sleep = counts
         found = 'cedarmac: Found ' in line
         if checking_scans:
             if 'cedarmac: Scan wait' in line:
@@ -260,6 +275,11 @@ def monitor(port, expect, timeout, security=None, sleep_policy=None, listen_inte
                     if full_nap:
                         if dfs:
                             dfs.verify()
+                        if require_light_sleep:
+                            if not first_sleep or last_sleep[0] <= first_sleep[0]:
+                                raise RuntimeError('no new CPU light sleep entries, check CONFIG_CEDARMAC_DFS_REPORT')
+                            print(f'CPU light sleep entries {last_sleep[0] - first_sleep[0]}, '
+                                  f'rejected {last_sleep[1] - first_sleep[1]}')
                         return
                     last = 'waiting for a full nap at the selected interval'
                 after = (cycles, off)
@@ -293,6 +313,8 @@ def main():
                         help='require at least two PHY-off waits before first discovery')
     parser.add_argument('--require-dfs', action='store_true',
                         help='verify CPU mode times and radio lock activity with --expect sleep')
+    parser.add_argument('--require-light-sleep', action='store_true',
+                        help='require successful CPU sleeps during the buffered traffic check')
     parser.add_argument('--sleep-policy', choices=('min', 'max'),
                         help='check the reported policy and longest nap with --expect sleep')
     parser.add_argument('--listen-interval', type=int,
@@ -302,7 +324,8 @@ def main():
     if options.timeout is None:
         options.timeout = 110 if options.expect in ('sleep', 'scan-sleep') or options.require_scan_sleep else 45
     if options.expect != 'sleep' and (
-            options.require_dfs or options.sleep_policy or options.listen_interval is not None):
+            options.require_dfs or options.require_light_sleep or options.sleep_policy or
+            options.listen_interval is not None):
         parser.error('sleep options require --expect sleep')
     if options.listen_interval is not None and not 1 <= options.listen_interval <= 65535:
         parser.error('listen interval must be 1 through 65535')
@@ -318,7 +341,7 @@ def main():
             port.dtr = False
             monitor(port, options.expect, options.timeout, options.security,
                     options.sleep_policy, options.listen_interval, options.require_probe,
-                    options.require_scan_sleep, options.require_dfs)
+                    options.require_scan_sleep, options.require_dfs, options.require_light_sleep)
     except (RuntimeError, OSError, ValueError) as error:
         sys.exit(f'FAIL  {error}')
     print(f'PASS  CedarMAC {options.expect}')

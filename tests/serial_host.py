@@ -265,6 +265,31 @@ with patch("serial_test.probe_sleep"):
             raise AssertionError("DFS check accepted stale counters or an invalid lock or clock")
 print("PASS  DFS proof needs fresh time in all three modes and repeated radio APB lock acquisitions")
 
+
+def sleeps(success, rejected):
+    return ["Sleep stats:", f"light_sleep_counts:{success}  light_sleep_reject_counts:{rejected}"]
+
+
+with patch("serial_test.probe_sleep"):
+    baseline = lease + initial + sleeps(4, 2) + active
+    assert reached(baseline + sleeps(15, 3) + asleep, "sleep", require_light_sleep=True)
+    for bad in ([], first_clocks, ["SLEEP 40 M 9000000 50%"], sleeps(4, 2), sleeps(4, 10),
+                sleeps(3, 2), sleeps(10, 1), sleeps(5, 2) + sleeps(1, 0) + sleeps(10, 3)):
+        try:
+            reached(baseline + bad + asleep, "sleep", require_light_sleep=True)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("CPU sleep check accepted stale, rejected or reset counters")
+    try:
+        reached(boot + sleeps(0, 0) + lease[1:] + initial + active + sleeps(5, 0) + asleep,
+                "sleep", require_light_sleep=True)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("CPU sleep check accepted a counter from before DHCP")
+print("PASS  CPU sleep proof requires successful light sleep entries during the current traffic test")
+
 start = "wifi-test: CedarMAC for ESP32"
 sample = "wifi-test: Monitor counts mgmt 4, ctrl 0, data 5, misc 0"
 more = sample.replace("data 5", "data 6")
