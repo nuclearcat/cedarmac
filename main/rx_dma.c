@@ -61,7 +61,7 @@ mac_desc_t *rx_successor(rx_queue_t *q, uintptr_t address)
     return NULL;
 }
 
-unsigned rx_collect(const mac_desc_t *first, uint8_t scratch[RX_MAX_PPDU],
+unsigned rx_collect(const mac_desc_t *first, uint8_t scratch[RX_DMA_MAX],
                     uint8_t **bytes, size_t *len)
 {
     *bytes = NULL;
@@ -86,7 +86,7 @@ unsigned rx_collect(const mac_desc_t *first, uint8_t scratch[RX_MAX_PPDU],
         unsigned size = word & DMA_CAPACITY_MASK;
         unsigned used = (word >> 12) & DMA_CAPACITY_MASK;
         if (!d->buffer || !used || used > size || size > RX_BUFFER_SIZE ||
-            (d != last && used != size) || used > RX_MAX_PPDU - total) {
+            (d != last && used != size) || used > RX_DMA_MAX - total) {
             return count;
         }
         if (count > 1) {

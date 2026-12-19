@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include <stdint.h>
+#include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include "esp_wifi_types.h"
 
 // The radio task refreshes this on channel changes and periodic PHY checks.

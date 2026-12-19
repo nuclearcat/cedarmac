@@ -26,7 +26,7 @@ static void wake(void)
 
 static void drain(uint8_t channel)
 {
-    static uint8_t scratch[RX_MAX_PPDU];
+    static uint8_t scratch[RX_DMA_MAX];
     for (unsigned used = 0; used < RX_POOL; ) {
         uint8_t *bytes;
         size_t len;

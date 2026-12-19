@@ -16,6 +16,10 @@ typedef struct {
 #define ESP32_WMAC ((wmac_t *)0x3ff73000u)
 #define WMAC_REG(r, offset) ((r)->words[(offset) / 4u])
 
+// Enable channel estimates and optionally receive ACKs on the two
+// network interfaces. The monitor owns its own filter bank.
+void wmac_csi(wmac_t *mac, bool enabled, bool ack);
+
 enum {
     WMAC_RX_CONTROL = 0x084,
     WMAC_RX_BASE    = 0x088,

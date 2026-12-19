@@ -111,7 +111,7 @@ static void prepare_receiver(wmac_t *r)
         WMAC_REG(r, BSSID + 0x24 + 8 * n) &= ~FILTER_ENABLE;
     }
     WMAC_REG(r, 0x080) &= ~0x200000ffu;
-    WMAC_REG(r, 0x09c) = (WMAC_REG(r, 0x09c) & ~0xffu) | 0x08000002u;
+    WMAC_REG(r, 0x09c) = (WMAC_REG(r, 0x09c) & ~(0xffu | (1u << 23))) | 0x08000002u;
     // Keep CedarMAC's receive setting (20 in bits 20..27).
     WMAC_REG(r, 0x114) = (WMAC_REG(r, 0x114) & ~(0xffu << 20)) | (1u << 31) | (20u << 20);
 
@@ -173,6 +173,16 @@ static void start_tsf(wmac_t *r)
     WMAC_REG(r, TSF_HIGH) = 0;
     WMAC_REG(r, 0x2010) |= 1u << 7;
     WMAC_REG(r, TSF_CONTROL) |= run;
+}
+
+void wmac_csi(wmac_t *r, bool enabled, bool ack)
+{
+    const uint32_t estimates = 1u << 23, ack_type = 1u << 29;
+    for (unsigned i = 0; i < 2; ++i) {
+        unsigned reg = RX_OPTIONS + 4 * i;
+        WMAC_REG(r, reg) = (WMAC_REG(r, reg) & ~ack_type) | (enabled && ack ? ack_type : 0);
+    }
+    WMAC_REG(r, 0x09c) = (WMAC_REG(r, 0x09c) & ~estimates) | (enabled ? estimates : 0);
 }
 
 void wmac_configure(wmac_t *r)

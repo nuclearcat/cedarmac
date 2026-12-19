@@ -6,6 +6,9 @@
 #ifdef CONFIG_CEDARMAC_RX_INFO
 #include "rx_info.h"
 #endif
+#ifdef CONFIG_CEDARMAC_CSI
+#include "csi.h"
+#endif
 
 #include "esp_log.h"
 #include "esp_phy_init.h"
@@ -191,6 +194,9 @@ esp_err_t esp32_radio_tune(uint8_t primary, uint8_t secondary)
     disable_wifi_agc();
     esp32_radio_resume();
     enable_wifi_agc();
+#ifdef CONFIG_CEDARMAC_CSI
+    csi_retune();
+#endif
 #ifdef CONFIG_CEDARMAC_RX_INFO
     sample_noise();
 #endif

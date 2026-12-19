@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: MIT
+#include "csi.h"
+#include "esp_wifi.h"
+#include "rx_dma.h"
+#include "rx_info.h"
+#include <stdatomic.h>
+#include <string.h>
+
+#ifdef ESP_PLATFORM
+#include "freertos/FreeRTOS.h"
+static portMUX_TYPE guard = portMUX_INITIALIZER_UNLOCKED;
+static void lock(void) { portENTER_CRITICAL(&guard); }
+static void unlock(void) { portEXIT_CRITICAL(&guard); }
+#else
+#include <pthread.h>
+static pthread_mutex_t guard = PTHREAD_MUTEX_INITIALIZER;
+static void lock(void) { pthread_mutex_lock(&guard); }
+static void unlock(void) { pthread_mutex_unlock(&guard); }
+#endif
+
+// The ESP32 PHY exports these alongside its channel and noise controls.
+extern void phy_chan_dump_cfg(int manual, int shift, int legacy, int ht, int stbc);
+extern void phy_chan_filt_set(int filter, int merge);
+
+static const wifi_csi_config_t defaults = {
+    .lltf_en = true, .htltf_en = true, .stbc_htltf2_en = true,
+    .ltf_merge_en = true, .channel_filter_en = true,
+};
+static atomic_bool ready, enabled, pending;
+static void (*wake)(void);
+static wifi_csi_config_t config;
+static wifi_csi_cb_t callback;
+static void *context;
+
+void csi_init(void (*notify)(void))
+{
+    wake = notify;
+    config = defaults;
+    callback = NULL;
+    context = NULL;
+    atomic_store(&pending, false);
+    atomic_store(&enabled, false);
+    atomic_store(&ready, true);
+}
+
+bool csi_enabled(void)
+{
+    return atomic_load(&enabled);
+}
+
+static void update(void)
+{
+    atomic_store(&pending, true);
+    wake();
+}
+
+esp_err_t esp_wifi_set_csi_rx_cb(wifi_csi_cb_t cb, void *ctx)
+{
+    if (!atomic_load(&ready)) {
+        return ESP_ERR_WIFI_NOT_INIT;
+    }
+    lock();
+    callback = cb;
+    context = cb ? ctx : NULL;
+    unlock();
+    return ESP_OK;
+}
+
+esp_err_t esp_wifi_set_csi_config(const wifi_csi_config_t *params)
+{
+    if (!atomic_load(&ready)) {
+        return ESP_ERR_WIFI_NOT_INIT;
+    }
+    if (!params || params->shift > 15 ||
+        !(params->lltf_en || params->htltf_en || params->stbc_htltf2_en)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    lock();
+    config = *params;
+    unlock();
+    if (csi_enabled()) {
+        update();
+    }
+    return ESP_OK;
+}
+
+esp_err_t esp_wifi_get_csi_config(wifi_csi_config_t *out)
+{
+    if (!atomic_load(&ready)) {
+        return ESP_ERR_WIFI_NOT_INIT;
+    }
+    if (!out) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    lock();
+    *out = config;
+    unlock();
+    return ESP_OK;
+}
+
+esp_err_t esp_wifi_set_csi(bool en)
+{
+    if (!atomic_load(&ready)) {
+        return ESP_ERR_WIFI_NOT_INIT;
+    }
+    if (atomic_exchange(&enabled, en) != en) {
+        update();
+    }
+    return ESP_OK;
+}
+
+void csi_retune(void)
+{
+    if (csi_enabled()) {
+        atomic_store(&pending, true);
+    }
+}
+
+void csi_sync(wmac_t *mac)
+{
+    if (!atomic_exchange(&pending, false)) {
+        return;
+    }
+    bool on = csi_enabled();
+    lock();
+    wifi_csi_config_t c = on ? config : defaults;
+    unlock();
+    // Only the radio task touches the PHY. Restore the usual channel
+    // filter on disable, including after a manual scale configuration.
+    wmac_csi(mac, false, false);
+    phy_chan_dump_cfg(c.manu_scale, c.shift, c.lltf_en, c.htltf_en, c.stbc_htltf2_en);
+    phy_chan_filt_set(c.channel_filter_en, c.ltf_merge_en);
+    if (on) {
+        wmac_csi(mac, true, c.dump_ack_en);
+    }
+}
+
+// A receive status contains two 12-bit lengths. They may differ by
+// the integrity trailer that the hardware removed after decryption.
+static bool status_word(const uint8_t *word)
+{
+    unsigned wire = rx_wire_length(word);
+    unsigned stored = (word[1] >> 4) | ((unsigned)word[2] << 4);
+    return stored >= 14 && (wire == stored || wire == stored + 4 || wire == stored + 8);
+}
+
+static void report(const uint8_t *b, size_t n, int8_t *values, size_t size, bool invalid,
+                   uint8_t channel, uint8_t secondary)
+{
+    rx_layout_t layout;
+    if (!rx_layout(b, n, &layout)) {
+        return;
+    }
+    const uint8_t *record = b + RX_PREFIX;
+    const uint8_t *frame = record + 4;
+    unsigned type = (frame[0] >> 2) & 3;
+    bool control = type == WIFI_PKT_CTRL;
+    bool short_header = control && (frame[0] == 0xc4 || frame[0] == 0xd4);
+    unsigned header = control ? (short_header ? 10 : 16) : 24;
+    unsigned wire = rx_wire_length(record);
+    if (record[3] || (frame[0] & 3) || type == WIFI_PKT_MISC ||
+        wire < header + 4 || n < RX_PREFIX + 4 + header) {
+        return;
+    }
+    lock();
+    wifi_csi_cb_t cb = callback;
+    void *ctx = context;
+    bool ack = config.dump_ack_en;
+    unlock();
+    if (!cb || !csi_enabled() || (frame[0] == 0xd4 && !ack)) {
+        return;
+    }
+    // Report one estimate per PPDU. Never pass DMA pointers or decrypted
+    // application payloads through the channel measurement callback.
+    wifi_csi_info_t info = {
+        .buf = values, .len = size, .first_word_invalid = invalid,
+        .rx_seq = control ? UINT16_MAX : (frame[22] >> 4) | (frame[23] << 4),
+    };
+    rx_info(&info.rx_ctrl, b, channel, secondary, layout.count);
+    info.rx_ctrl.sig_len = wire;
+    memcpy(info.dmac, frame + 4, 6);
+    if (!short_header) {
+        memcpy(info.mac, frame + 10, 6);
+    }
+    cb(ctx, &info);
+}
+
+void csi_receive(uint8_t **bytes, size_t *len, uint8_t channel, uint8_t secondary)
+{
+    // With channel estimates enabled the DMA order is a 24-byte vector,
+    // word-aligned samples and then the regular MPDU records. A completion
+    // queued just before disable still has this layout.
+    uint8_t *v = *bytes;
+    if (!v || *len < RX_PREFIX || *len > RX_DMA_MAX) {
+        goto drop;
+    }
+    unsigned raw = v[21] | ((v[22] & 3u) << 8);
+    if (!raw) {
+        if (*len > RX_MAX_PPDU) {
+            goto drop;
+        }
+        return;
+    }
+    size_t size = (raw + 3u) & ~3u;
+    if (raw < 124 || (raw & 1) || size > RX_CSI_MAX || *len < RX_PREFIX + 4) {
+        goto drop;
+    }
+    uint8_t *samples = v + RX_PREFIX;
+    bool first = status_word(samples);
+    if (*len < RX_PREFIX + size + 4 || *len - size > RX_MAX_PPDU) {
+        goto drop;
+    }
+    uint8_t *status = samples + size;
+    // On ESP32-PICO-D4 the MAC can write the status over the first
+    // four bytes and leave only the wire length in the usual position.
+    bool damaged = first && rx_wire_length(status) == rx_wire_length(samples);
+    if (damaged) {
+        memcpy(status, samples, 4);
+    } else if (!status_word(status)) {
+        goto drop;
+    }
+    static _Alignas(4) int8_t values[RX_CSI_MAX];
+    bool publish = csi_enabled();
+    if (publish) {
+        memcpy(values, samples, raw);
+        if (damaged) {
+            memset(values, 0, 4);
+        }
+        memset(values + raw, 0, size - raw);
+    }
+    // Move only the vector. Even a multi-descriptor aggregate needs
+    // no second payload copy. The new view is private to the RX worker.
+    memcpy(v + size, v, RX_PREFIX);
+    *bytes = v + size;
+    *len -= size;
+    (*bytes)[21] = 0;
+    (*bytes)[22] &= ~3u;
+    if (publish) {
+        report(*bytes, *len, values, size, damaged, channel, secondary);
+    }
+    return;
+drop:
+    *bytes = NULL;
+    *len = 0;
+}

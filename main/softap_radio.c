@@ -123,7 +123,7 @@ static void notify_radio(void)
 
 static void drain_rx(void)
 {
-    static uint8_t scratch[RX_MAX_PPDU];
+    static uint8_t scratch[RX_DMA_MAX];
     unsigned drained = 0;
     while (drained < RX_POOL) {
         uint8_t *bytes;

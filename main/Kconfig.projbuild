@@ -60,9 +60,18 @@ menu "CedarMAC Wi-Fi test"
             as the station or AP. Calling esp_now_init keeps the radio
             awake until esp_now_deinit.
 
+    config CEDARMAC_CSI
+        bool "Build the Channel State Information API"
+        default n
+        help
+            Allow applications to request subcarrier measurements from
+            the ESP32 PHY with esp_wifi_set_csi. Acquisition starts off.
+            It keeps the radio awake while enabled. No packet contents
+            are delivered to the measurement callback.
+
     config CEDARMAC_RX_INFO
         bool
-        default y if CEDARMAC_PROMISCUOUS || CEDARMAC_ESPNOW
+        default y if CEDARMAC_PROMISCUOUS || CEDARMAC_ESPNOW || CEDARMAC_CSI
 
     if !CEDARMAC_MONITOR && !CEDARMAC_NOW_ONLY
     config CEDARMAC_SOFTAP
