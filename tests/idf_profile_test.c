@@ -22,6 +22,7 @@ static void keys(void)
     wifi_config_t cfg = {.sta = {.ssid = "public-test", .password = "example-pass"}};
     assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
     assert(profile.auth == WIFI_AUTH_WPA2_PSK && profile.config.sta.listen_interval == 3);
+    assert(profile.pwe == CEDAR_SAE_BOTH);
     assert(idf_profile_pmf(&profile.config.sta.pmf_cfg) == CEDAR_PMF_OPTIONAL);
     cfg.sta.pmf_cfg.required = true;
     assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
@@ -34,6 +35,7 @@ static void keys(void)
     cfg.sta.threshold.authmode = WIFI_AUTH_WPA_WPA2_PSK;
     assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
     assert(profile.auth == WIFI_AUTH_WPA2_PSK && profile.config.sta.listen_interval == UINT16_MAX);
+    assert(profile.pwe == CEDAR_SAE_OFF);
     assert(!memcmp(profile.config.sta.password, hex, sizeof(cfg.sta.password)));
     assert(!memcmp(expected, profile.pmk, sizeof(expected)));
     cfg.sta.ft_enabled = true;
@@ -55,7 +57,7 @@ static void keys(void)
     cfg.sta.password[0] = 0;
     reject(WIFI_IF_STA, &cfg, ESP_ERR_WIFI_PASSWORD);
     cfg.sta.threshold.authmode = WIFI_AUTH_WPA3_PSK;
-    reject(WIFI_IF_STA, &cfg, ESP_ERR_NOT_SUPPORTED);
+    reject(WIFI_IF_STA, &cfg, ESP_ERR_WIFI_PASSWORD);
     cfg = (wifi_config_t){.ap = {.ssid = "public-test", .password = "example-pass",
                                 .authmode = WIFI_AUTH_WPA2_PSK}};
     assert(idf_profile_prepare(WIFI_IF_AP, &cfg, &profile) == ESP_OK);
@@ -72,6 +74,40 @@ static void keys(void)
     cfg.ap.pairwise_cipher = WIFI_CIPHER_TYPE_TKIP;
     reject(WIFI_IF_AP, &cfg, ESP_ERR_NOT_SUPPORTED);
     puts("PASS  ESP-IDF station and AP key formats, strict security choices and error cleanup");
+}
+
+static void sae_station(void)
+{
+    wifi_config_t cfg = {.sta = {.ssid = "group19", .password = "test phrase",
+                                 .threshold.authmode = WIFI_AUTH_WPA3_PSK}};
+    for (int i = 0; i <= WPA3_SAE_PWE_BOTH; ++i) {
+        cfg.sta.sae_pwe_h2e = i;
+        assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
+        assert(profile.auth == WIFI_AUTH_WPA3_PSK && profile.config.sta.pmf_cfg.required);
+        assert(profile.pwe == (i ? (cedar_sae_pwe_t)i : CEDAR_SAE_BOTH));
+        assert(!memcmp(profile.pmk, (uint8_t[32]){0}, 32));
+    }
+    cfg.sta.threshold.authmode = WIFI_AUTH_WPA2_WPA3_PSK;
+    cfg.sta.password[5] = 0;
+    assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
+    assert(profile.auth == WIFI_AUTH_WPA3_PSK && profile.config.sta.pmf_cfg.required);
+    cfg.sta.sae_pwe_h2e = (wifi_sae_pwe_method_t)99;
+    reject(WIFI_IF_STA, &cfg, ESP_ERR_INVALID_ARG);
+    cfg.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
+    cfg.sta.sae_pk_mode = WPA3_SAE_PK_MODE_ONLY;
+    reject(WIFI_IF_STA, &cfg, ESP_ERR_NOT_SUPPORTED);
+    cfg.sta.sae_pk_mode = WPA3_SAE_PK_MODE_DISABLED;
+    cfg.sta.sae_h2e_identifier[0] = 'p';
+    reject(WIFI_IF_STA, &cfg, ESP_ERR_NOT_SUPPORTED);
+    cfg.sta.sae_h2e_identifier[0] = 0;
+    cfg.sta.ft_enabled = true;
+    reject(WIFI_IF_STA, &cfg, ESP_ERR_NOT_SUPPORTED);
+    cfg.sta.ft_enabled = false;
+    memset(cfg.sta.password, 'a', 64);
+    reject(WIFI_IF_STA, &cfg, ESP_ERR_WIFI_PASSWORD);
+    cfg.sta.password[63] = 0;
+    assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
+    puts("PASS  SAE station thresholds require PMF and a password, reject unsupported extensions and raw PSKs");
 }
 
 static void profiles(void)
@@ -154,6 +190,7 @@ static void reused_buffers(void)
 int main(void)
 {
     keys();
+    sae_station();
     profiles();
     reused_buffers();
 }

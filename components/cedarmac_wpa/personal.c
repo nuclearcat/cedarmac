@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Use upstream hostap's RSN supplicant directly, with CedarMAC as the driver.
 #include "private.h"
+#include "common/ieee802_11_defs.h"
 
 static void set_state(void *arg, enum wpa_states state)
 {
@@ -145,17 +146,21 @@ static int set_key(void *arg, int link, enum wpa_alg alg, const uint8_t *addr, i
 personal_t *personal_create(personal_mode_t mode, const uint8_t pmk[32], bool allow_ft,
                             personal_send_t send, void *ctx)
 {
-    if (!pmk || !send || (mode != PERSONAL_WPA && mode != PERSONAL_WPA2)) {
+    if (!send || (unsigned)mode > PERSONAL_WPA3 ||
+        (mode == PERSONAL_WPA3 && allow_ft) || (mode != PERSONAL_WPA3 && !pmk)) {
         return NULL;
     }
     personal_t *p = calloc(1, sizeof(*p));
     if (p) {
         p->mode = mode;
-        p->pmf_policy = mode == PERSONAL_WPA2 ? CEDAR_PMF_OPTIONAL : CEDAR_PMF_OFF;
+        p->pmf_policy = mode == PERSONAL_WPA3 ? CEDAR_PMF_REQUIRED :
+                        mode == PERSONAL_WPA2 ? CEDAR_PMF_OPTIONAL : CEDAR_PMF_OFF;
         p->allow_ft = allow_ft;
         p->send = send;
         p->ctx = ctx;
-        memcpy(p->pmk, pmk, 32);
+        if (mode != PERSONAL_WPA3) {
+            memcpy(p->pmk, pmk, sizeof(p->pmk));
+        }
     }
     return p;
 }
@@ -170,6 +175,7 @@ void personal_reset(personal_t *p)
         wmac_clear_keys(ESP32_WMAC);
     }
 #endif
+    cedar_sae_destroy(p->exchange);
     wpa_sm_deinit(p->sm);
     // Retain the configured network and TKIP countermeasure times only.
     forced_memzero(&p->sm, sizeof(*p) - offsetof(personal_t, sm));
@@ -179,6 +185,9 @@ void personal_select(personal_t *p, personal_mode_t mode, const uint8_t pmk[32])
 {
     personal_reset(p);
     p->mode = mode;
+    forced_memzero(p->password, sizeof(p->password));
+    p->password_len = 0;
+    p->pwe = CEDAR_SAE_OFF;
     p->pmf_policy = mode == PERSONAL_WPA2 ? CEDAR_PMF_OPTIONAL : CEDAR_PMF_OFF;
     memcpy(p->pmk, pmk, 32);
 }
@@ -186,10 +195,25 @@ void personal_select(personal_t *p, personal_mode_t mode, const uint8_t pmk[32])
 bool personal_set_pmf(personal_t *p, cedar_pmf_t policy)
 {
     if (!p || p->sm || (unsigned)policy > CEDAR_PMF_REQUIRED ||
+        (p->mode == PERSONAL_WPA3 && policy != CEDAR_PMF_REQUIRED) ||
+        (p->pwe && policy == CEDAR_PMF_OFF) ||
         (p->mode == PERSONAL_WPA && policy != CEDAR_PMF_OFF)) {
         return false;
     }
     p->pmf_policy = policy;
+    return true;
+}
+
+bool personal_set_sae(personal_t *p, cedar_sae_pwe_t pwe, const uint8_t *password, size_t len)
+{
+    if (!p || p->sm || !p->pmf_policy || !pwe || (unsigned)pwe > CEDAR_SAE_BOTH ||
+        !password || !len || len > sizeof(p->password)) {
+        return false;
+    }
+    forced_memzero(p->password, sizeof(p->password));
+    memcpy(p->password, password, len);
+    p->password_len = len;
+    p->pwe = pwe;
     return true;
 }
 
@@ -222,9 +246,14 @@ static bool can_protect(const personal_t *p, const struct wpa_ie_data *rsn)
            rsn->mgmt_group_cipher == WPA_CIPHER_AES_128_CMAC;
 }
 
+static bool advertises_h2e(const personal_ies_t *ies)
+{
+    return ies->rsnxe && ies->rsnxe[1] && (ies->rsnxe[2] & BIT(WLAN_RSNX_CAPAB_SAE_H2E));
+}
+
 static bool parse_suites(const personal_t *p, const personal_ies_t *ies, struct wpa_ie_data *parsed)
 {
-    bool rsn = p->mode == PERSONAL_WPA2;
+    bool rsn = p->mode != PERSONAL_WPA;
     const uint8_t *ie = rsn ? ies->rsn : ies->wpa;
     if (!ie || wpa_parse_wpa_ie(ie, ie_size(ie), parsed) ||
         (unsigned)parsed->proto != (rsn ? WPA_PROTO_RSN : WPA_PROTO_WPA)) {
@@ -235,7 +264,17 @@ static bool parse_suites(const personal_t *p, const personal_ies_t *ies, struct 
          (rsn && (parsed->capabilities & WPA_CAPABILITY_MFPR))) && !pmf) {
         return false;
     }
-    return ((parsed->key_mgmt & WPA_KEY_MGMT_PSK) || ft_suites(p, ies, parsed) ||
+    if (p->pwe && (parsed->key_mgmt & WPA_KEY_MGMT_SAE)) {
+        // A failed SAE negotiation never authorizes a PSK retry on this offer.
+        const uint8_t *ext = ies->rsnxe;
+        if (!pmf || (ext && (!ext[1] || ext[1] != 1 + (ext[2] & 15)))) {
+            return false;
+        }
+        bool hash = advertises_h2e(ies) && (p->pwe & CEDAR_SAE_H2E);
+        return hash || (!ies->h2e_only && (p->pwe & CEDAR_SAE_HUNT));
+    }
+    return p->mode != PERSONAL_WPA3 && !p->sae &&
+           ((parsed->key_mgmt & WPA_KEY_MGMT_PSK) || ft_suites(p, ies, parsed) ||
             (pmf && (parsed->key_mgmt & WPA_KEY_MGMT_PSK_SHA256))) &&
            (parsed->pairwise_cipher & (WPA_CIPHER_CCMP | WPA_CIPHER_TKIP)) &&
            (parsed->group_cipher == WPA_CIPHER_CCMP || parsed->group_cipher == WPA_CIPHER_TKIP);
@@ -313,7 +352,7 @@ bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t ma
                       const uint8_t ap[6], const uint8_t *ssid, size_t ssid_len)
 {
     personal_reset(p);
-    bool rsn = p->mode == PERSONAL_WPA2;
+    bool rsn = p->mode != PERSONAL_WPA;
     struct wpa_ie_data parsed;
     if (ssid_len > 32 || !parse_suites(p, ies, &parsed)) {
         return false;
@@ -337,9 +376,11 @@ bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t ma
         return false;
     }
     memcpy(p->ap, ap, 6);
-    p->ft = ft_suites(p, ies, &parsed);
+    p->sae = p->pwe && (parsed.key_mgmt & WPA_KEY_MGMT_SAE);
+    p->h2e = p->sae && (p->pwe & CEDAR_SAE_H2E) && advertises_h2e(ies);
+    p->ft = !p->sae && ft_suites(p, ies, &parsed);
     p->pmf = can_protect(p, &parsed);
-    int akm = p->ft ? WPA_KEY_MGMT_FT_PSK :
+    int akm = p->sae ? WPA_KEY_MGMT_SAE : p->ft ? WPA_KEY_MGMT_FT_PSK :
               p->pmf && (parsed.key_mgmt & WPA_KEY_MGMT_PSK_SHA256) ?
               WPA_KEY_MGMT_PSK_SHA256 : WPA_KEY_MGMT_PSK;
     p->pairwise = (parsed.pairwise_cipher & WPA_CIPHER_CCMP) ? WPA_CIPHER_CCMP : WPA_CIPHER_TKIP;
@@ -350,11 +391,14 @@ bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t ma
     };
     wpa_sm_set_config(p->sm, &config);
     wpa_sm_set_own_addr(p->sm, mac);
-    wpa_sm_set_pmk(p->sm, p->pmk, 32, NULL, NULL);
+    if (!p->sae) {
+        wpa_sm_set_pmk(p->sm, p->pmk, 32, NULL, NULL);
+    }
+    unsigned mfp = p->sae ? CEDAR_PMF_REQUIRED : p->pmf ? p->pmf_policy : 0;
     p->ie_len = sizeof(p->assoc_ie);
     if (wpa_sm_set_param(p->sm, WPA_PARAM_PROTO, parsed.proto) ||
         wpa_sm_set_param(p->sm, WPA_PARAM_KEY_MGMT, akm) ||
-        wpa_sm_set_param(p->sm, WPA_PARAM_MFP, p->pmf ? p->pmf_policy : 0) ||
+        wpa_sm_set_param(p->sm, WPA_PARAM_MFP, mfp) ||
         wpa_sm_set_param(p->sm, WPA_PARAM_MGMT_GROUP, p->pmf ? WPA_CIPHER_AES_128_CMAC : 0) ||
         wpa_sm_set_param(p->sm, WPA_PARAM_PAIRWISE, p->pairwise) ||
         wpa_sm_set_param(p->sm, WPA_PARAM_GROUP, p->group) ||
@@ -363,6 +407,21 @@ bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t ma
         wpa_sm_set_assoc_wpa_ie_default(p->sm, p->assoc_ie, &p->ie_len)) {
         personal_reset(p);
         return false;
+    }
+    if (p->sae) {
+        size_t room = sizeof(p->assoc_ie) - p->ie_len;
+        int method = p->h2e ? SAE_PWE_HASH_TO_ELEMENT : SAE_PWE_HUNT_AND_PECK;
+        if (wpa_sm_set_param(p->sm, WPA_PARAM_SAE_PWE, method) ||
+            wpa_sm_set_assoc_rsnxe_default(p->sm, p->assoc_ie + p->ie_len, &room)) {
+            personal_reset(p);
+            return false;
+        }
+        p->ie_len += room;
+        p->exchange = cedar_sae_start(mac, ap, ssid, ssid_len, p->password, p->password_len, p->h2e);
+        if (!p->exchange) {
+            personal_reset(p);
+            return false;
+        }
     }
     if (p->ft) {
         if (wpa_sm_set_ft_params(p->sm, ies->mdie, ie_size(ies->mdie)) ||
@@ -376,9 +435,47 @@ bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t ma
     return true;
 }
 
+bool personal_uses_sae(const personal_t *p)
+{
+    return p && p->sae;
+}
+
+unsigned personal_sae_sequence(const personal_t *p)
+{
+    return p && p->exchange ? (p->confirming ? 2 : 1) : 0;
+}
+
+size_t personal_sae_request(const personal_t *p, uint8_t *body, size_t capacity)
+{
+    return p ? cedar_sae_write(p->exchange, personal_sae_sequence(p), body, capacity) : 0;
+}
+
+bool personal_sae_response(personal_t *p, unsigned status, const uint8_t *payload, size_t len)
+{
+    if (!p || !p->exchange) {
+        return false;
+    }
+    if (!p->confirming) {
+        if (status == CEDAR_SAE_TOKEN) {
+            return cedar_sae_token(p->exchange, payload, len);
+        }
+        p->confirming = status == (p->h2e ? CEDAR_SAE_HASH : 0) &&
+                        cedar_sae_commit(p->exchange, payload, len);
+        return p->confirming;
+    }
+    if (status || !cedar_sae_confirm(p->exchange, payload, len)) {
+        return false;
+    }
+    const cedar_sae_keys_t *keys = cedar_sae_keys(p->exchange);
+    wpa_sm_set_pmk(p->sm, keys->pmk, sizeof(keys->pmk), keys->pmkid, p->ap);
+    cedar_sae_destroy(p->exchange);
+    p->exchange = NULL;
+    return true;
+}
+
 size_t personal_assoc_ie(const personal_t *p, uint8_t *dest, size_t capacity)
 {
-    if (!p->sm || p->ie_len > capacity || p->ie_len > sizeof(p->assoc_ie)) {
+    if (!p->sm || p->exchange || p->ie_len > capacity || p->ie_len > sizeof(p->assoc_ie)) {
         return 0;
     }
     memcpy(dest, p->assoc_ie, p->ie_len);
@@ -392,6 +489,9 @@ bool personal_uses_ft(const personal_t *p)
 
 bool personal_associated(personal_t *p, const uint8_t *ies, size_t len)
 {
+    if (p->exchange) {
+        return false;
+    }
     if (p->ft) {
         struct wpa_ft_ies info = {0};
         if (wpa_ft_parse_ies(ies, len, &info, WPA_KEY_MGMT_FT_PSK, false)) {
@@ -485,7 +585,7 @@ int64_t personal_blocked_until(const personal_t *p)
 
 bool personal_allows_ht(const personal_t *p)
 {
-    return p->mode == PERSONAL_WPA2 && p->pairwise == WPA_CIPHER_CCMP;
+    return p->mode != PERSONAL_WPA && p->pairwise == WPA_CIPHER_CCMP;
 }
 
 const char *personal_cipher(const personal_t *p, bool group)

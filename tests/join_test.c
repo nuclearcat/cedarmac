@@ -245,6 +245,70 @@ static void ranked_wpa2(void)
     puts("PASS  Ranked WPA2 filters malformed offers and honors disabled and required PMF");
 }
 
+static void sae_join(bool h2e, bool mismatch)
+{
+    const uint8_t password[] = "test phrase";
+    uint8_t f[STA_MAX_TX], request[STA_MAX_TX];
+    station_t s;
+    assert(sta_init(&s, local, "lab", 6));
+    assert(sta_secure(&s, PERSONAL_WPA3, NULL, capture_probe));
+    assert(!personal_set_pmf(s.security, CEDAR_PMF_OPTIONAL));
+    assert(personal_set_sae(s.security, CEDAR_SAE_BOTH, password, sizeof(password) - 1));
+    assert(sta_tick(&s, 0) == STA_TUNE);
+    beacon(f);
+    f[34] |= 16;
+    const uint8_t tags[] = {1,1,12, 48,20,1,0,0,15,172,4,1,0,0,15,172,4,1,0,0,15,172,2,128,0,
+                            244,1,32};
+    memcpy(f + 44, tags, sizeof(tags));
+    size_t len = 44 + sizeof(tags) + STA_FCS - (h2e ? 0 : 3);
+    assert(sta_receive(&s, f, len, 1) == STA_INCOMPATIBLE); // WPA2 only
+    f[66] = 8;
+    f[67] = 0;
+    assert(sta_receive(&s, f, len, 1) == STA_INCOMPATIBLE); // SAE without PMF
+    f[67] = 128;
+    if (h2e) {
+        f[71] = 33; // Inconsistent RSNXE length
+        assert(sta_receive(&s, f, len, 1) == STA_INCOMPATIBLE);
+        f[71] = 32;
+    }
+    assert(sta_receive(&s, f, len, 2) == STA_FOUND);
+    assert(personal_uses_sae(s.security) && !personal_assoc_ie(s.security, f, sizeof(f)));
+    assert(sta_tick(&s, 3) == STA_SEND_REQUEST);
+    size_t n = sta_request(&s, request);
+    assert(n == 30 + CEDAR_SAE_COMMIT_LEN + STA_FCS && request[24] == 3 && request[26] == 1);
+    assert(request[28] == (h2e ? CEDAR_SAE_HASH : 0));
+    header(f, 0xb0, local);
+    f[26] = 2;
+    ignored(&s, f, 30); // Open System
+    f[24] = 3;
+    ignored(&s, f, 30 + CEDAR_SAE_CONFIRM_LEN); // Premature confirmation
+    cedar_sae_t *peer = cedar_sae_start(ap, local, s.ssid, s.ssid_len,
+                                        password, sizeof(password) - 1 - mismatch, h2e);
+    assert(peer && cedar_sae_commit(peer, request + 30, n - 30 - STA_FCS));
+    n = cedar_sae_write(peer, 1, f + 24, sizeof(f) - 24);
+    assert(sta_receive(&s, f, 24 + n + STA_FCS, 13) == STA_IDLE);
+    assert(sta_tick(&s, 14) == STA_SEND_REQUEST);
+    n = sta_request(&s, request);
+    assert(n == 30 + CEDAR_SAE_CONFIRM_LEN + STA_FCS && request[26] == 2);
+    assert(cedar_sae_confirm(peer, request + 30, n - 30 - STA_FCS) == !mismatch);
+    n = cedar_sae_write(peer, 2, f + 24, sizeof(f) - 24);
+    sta_event_t event = sta_receive(&s, f, 24 + n + STA_FCS, 15);
+    if (mismatch) {
+        assert(event == STA_KEY_FAILED && s.phase == STA_SCANNING);
+        assert(!sta_request(&s, request) && !personal_has_ptk(s.security));
+    } else {
+        assert(event == STA_IDLE && s.phase == STA_ASSOCIATING);
+        assert(sta_tick(&s, 16) == STA_SEND_REQUEST && sta_request(&s, request));
+        assert(request[0] == 0 && !personal_has_ptk(s.security));
+        n = personal_assoc_ie(s.security, f, sizeof(f));
+        assert(n >= 22 && f[0] == 48 && f[19] == 8 && (f[20] & 192) == 192);
+        assert(n == 2u + f[1] + (h2e ? 3 : 0));
+        assert(!h2e || (f[n - 3] == 244 && (f[n - 1] & 32)));
+    }
+    cedar_sae_destroy(peer);
+    sta_deinit(&s);
+}
+
 static void scan_sleep(void)
 {
     static const unsigned gaps[] = {1000, 2000, 4000, 8000, 8000};
@@ -820,6 +884,11 @@ int main(void)
     scan();
     ranked();
     ranked_wpa2();
+    for (int h2e = 0; h2e <= 1; ++h2e) {
+        sae_join(h2e, false);
+        sae_join(h2e, true);
+    }
+    puts("PASS  WPA3 station requires SAE and PMF, verifies confirmation before association and rejects mismatches");
     scan_sleep();
     scan_recovery();
     rejection_wait();

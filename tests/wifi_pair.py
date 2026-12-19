@@ -766,6 +766,27 @@ def protected_link(ap, station, ap_mode="G", sta_mode="g", name="WPA2 with requi
     ap.command("Q")
 
 
+def sae_restarts(ap, station):
+    # Exercise a new H2E mapping on each run, including mixed APs.
+    for i in range(20):
+        auth = profiles()
+        ap.command("3" if i % 2 else "2", auth)
+        station.command("6", auth)
+        station.command("C")
+        ap.command("L")
+        if i % 5 == 0:
+            station.command("U")
+            ap.command("P")
+        station.command("D")
+        joins, leaves, _, _ = ap.command("E")
+        if (joins, leaves) != (1, 1):
+            raise RuntimeError("unexpected SAE client count")
+        station.command("Q")
+        ap.command("Q")
+        print(f"PASS  WPA3 H2E {station.name} station, fresh network {i + 1}/20, DHCP and departure",
+              flush=True)
+
+
 def carrier_sense(ap, station):
     auth = profiles()
     ap.command("A", auth)
@@ -825,6 +846,12 @@ def run(cedar, reference, case, country_code=None):
         if case == "pmf":
             protected_link(reference, cedar)
             protected_link(cedar, reference)
+        if case in ("wpa3", "wpa3-station"):
+            protected_link(reference, cedar, "1", "5", "WPA3 SAE hunting-and-pecking")
+            protected_link(reference, cedar, "2", "6", "WPA3 SAE hash-to-element")
+            protected_link(reference, cedar, "3", "7", "WPA3 preferred on a transition network")
+        if case == "wpa3-stress":
+            sae_restarts(reference, cedar)
         if case == "offchannel":
             offchannel(reference, cedar)
             offchannel(cedar, reference)
@@ -898,7 +925,8 @@ def main():
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
-                                           "stats", "ofdm", "strongest", "country", "power", "carrier", "pmf", "offchannel",
+                                           "stats", "ofdm", "strongest", "country", "power", "carrier", "pmf",
+                                           "wpa3", "wpa3-station", "wpa3-stress", "offchannel",
                                            "offchannel-repeat", "disconnect", "light-sleep", "light-sleep-idf",
                                            "wake", "wake-idf", "wake-light-sleep", "csa", "csa-cedar",
                                            "roam", "roam-busy", "roam-repeat", "rrm", "rrm-idf", "btm", "btm-idf",

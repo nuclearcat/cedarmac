@@ -30,6 +30,10 @@ static void collect_rates(elements_t *ap, const uint8_t *ie)
 {
     for (unsigned i = 0; i < ie[1]; ++i) {
         uint8_t code = ie[2 + i];
+        if (code == (0x80 | 123)) { // SAE H2E-only BSS membership selector
+            ap->security.h2e_only = true;
+            continue;
+        }
         uint16_t bit = tx_rate_mask(code & 0x7f);
         ap->rates |= bit;
         if (code & 0x80) {
@@ -253,6 +257,15 @@ bool join_reply(const station_t *s, const uint8_t *f, size_t len, join_reply_t *
     }
     const uint8_t *body = f + HEADER;
     if (s->phase == STA_AUTHENTICATING) {
+        unsigned seq = personal_sae_sequence(s->security);
+        if (seq) {
+            if (f[0] != FC_AUTH || le16(body) != 3 || le16(body + 2) != seq) {
+                return false;
+            }
+            // Commit and confirm bodies contain binary data, not an IE list.
+            *out = (join_reply_t){.status = le16(body + 4), .ies = f + fixed, .ies_len = len - fixed};
+            return true;
+        }
         // Open System authentication is also the first step for WPA/WPA2.
         if (f[0] != FC_AUTH || le16(body) != (s->fast_transition ? 2 : 0) || le16(body + 2) != 2) {
             return false;
@@ -364,6 +377,10 @@ size_t sta_request(const station_t *s, uint8_t out[STA_MAX_TX])
 {
     if (s->phase == STA_AUTHENTICATING) {
         uint8_t *auth = dot11_start(s, out, FC_AUTH, 0, s->bssid);
+        if (personal_uses_sae(s->security)) {
+            size_t n = personal_sae_request(s->security, auth, STA_MAX_TX - HEADER - STA_FCS);
+            return n ? dot11_end(out, auth + n) : 0;
+        }
         put16(auth, s->fast_transition ? 2 : 0);
         put16(auth + 2, 1);
         put16(auth + 4, 0);

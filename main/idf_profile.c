@@ -35,6 +35,17 @@ cedar_pmf_t idf_profile_pmf(const wifi_pmf_config_t *pmf)
     return pmf->required ? CEDAR_PMF_REQUIRED : pmf->capable ? CEDAR_PMF_OPTIONAL : CEDAR_PMF_OFF;
 }
 
+static cedar_sae_pwe_t password_method(wifi_sae_pwe_method_t method)
+{
+    switch (method) {
+    case WPA3_SAE_PWE_HUNT_AND_PECK: return CEDAR_SAE_HUNT;
+    case WPA3_SAE_PWE_HASH_TO_ELEMENT: return CEDAR_SAE_H2E;
+    case WPA3_SAE_PWE_UNSPECIFIED:
+    case WPA3_SAE_PWE_BOTH: return CEDAR_SAE_BOTH;
+    default: return CEDAR_SAE_OFF;
+    }
+}
+
 static esp_err_t station(idf_profile_t *p, const wifi_sta_config_t *in)
 {
     size_t n = strnlen((const char *)in->ssid, sizeof(in->ssid));
@@ -48,7 +59,7 @@ static esp_err_t station(idf_profile_t *p, const wifi_sta_config_t *in)
         return ESP_ERR_WIFI_MAC;
     }
     if ((in->pmf_cfg.required && (!in->password[0] || in->threshold.authmode == WIFI_AUTH_WPA_PSK)) ||
-        in->owe_enabled ||
+        in->owe_enabled || in->sae_pk_mode == WPA3_SAE_PK_MODE_ONLY || in->sae_h2e_identifier[0] ||
         (in->ft_enabled && (!in->password[0] || in->threshold.authmode == WIFI_AUTH_WPA_PSK)) ||
         (in->btm_enabled && in->bssid_set) || in->mbo_enabled || in->transition_disable ||
         (in->scan_method != WIFI_FAST_SCAN &&
@@ -57,8 +68,12 @@ static esp_err_t station(idf_profile_t *p, const wifi_sta_config_t *in)
         return ESP_ERR_NOT_SUPPORTED;
     }
     wifi_auth_mode_t requested = in->threshold.authmode;
-    if (requested != WIFI_AUTH_OPEN && requested != WIFI_AUTH_WPA_PSK &&
-        requested != WIFI_AUTH_WPA2_PSK && requested != WIFI_AUTH_WPA_WPA2_PSK) {
+    // Both WPA3 thresholds have the same rank in ESP-IDF. A WPA2 minimum
+    // accepts both generations and prefers SAE when the AP advertises it.
+    bool strict = requested == WIFI_AUTH_WPA3_PSK || requested == WIFI_AUTH_WPA2_WPA3_PSK;
+    if ((strict && in->ft_enabled) ||
+        (!strict && requested != WIFI_AUTH_OPEN && requested != WIFI_AUTH_WPA_PSK &&
+         requested != WIFI_AUTH_WPA2_PSK && requested != WIFI_AUTH_WPA_WPA2_PSK)) {
         return ESP_ERR_NOT_SUPPORTED;
     }
     p->config.sta = *in;
@@ -72,12 +87,23 @@ static esp_err_t station(idf_profile_t *p, const wifi_sta_config_t *in)
     } else {
         // A password never falls back to an open network. Legacy WPA
         // requires an explicit choice even on a mixed-mode network.
-        p->auth = requested == WIFI_AUTH_WPA_PSK ? WIFI_AUTH_WPA_PSK : WIFI_AUTH_WPA2_PSK;
-        if (!profile_key(p->ssid, in->password, p->pmk)) {
+        p->auth = strict ? WIFI_AUTH_WPA3_PSK :
+                  requested == WIFI_AUTH_WPA_PSK ? WIFI_AUTH_WPA_PSK : WIFI_AUTH_WPA2_PSK;
+        size_t len = strnlen((const char *)in->password, sizeof(in->password));
+        if (strict ? len == 64 : !profile_key(p->ssid, in->password, p->pmk)) {
             return ESP_ERR_WIFI_PASSWORD;
         }
+        if (p->auth != WIFI_AUTH_WPA_PSK && len < 64) {
+            p->pwe = password_method(in->sae_pwe_h2e);
+            if (!p->pwe || (unsigned)in->sae_pk_mode > WPA3_SAE_PK_MODE_DISABLED) {
+                return ESP_ERR_INVALID_ARG;
+            }
+        }
     }
-    p->config.sta.pmf_cfg.capable = p->auth == WIFI_AUTH_WPA2_PSK;
+    if (strict) {
+        p->config.sta.pmf_cfg.required = true;
+    }
+    p->config.sta.pmf_cfg.capable = strict || p->auth == WIFI_AUTH_WPA2_PSK;
     if (!in->listen_interval) {
         p->config.sta.listen_interval = 3;
     }

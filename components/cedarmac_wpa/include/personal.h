@@ -4,8 +4,9 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "pmf.h"
+#include "sae_exchange.h"
 
-typedef enum { PERSONAL_WPA2, PERSONAL_WPA } personal_mode_t;
+typedef enum { PERSONAL_WPA2, PERSONAL_WPA, PERSONAL_WPA3 } personal_mode_t;
 enum { CEDARMAC_MAX_AMSDU = 3839 };
 typedef struct personal personal_t;
 typedef bool (*personal_send_t)(void *ctx, const uint8_t *eapol, size_t length);
@@ -13,12 +14,20 @@ typedef bool (*personal_send_t)(void *ctx, const uint8_t *eapol, size_t length);
 // Each non-NULL element includes its ID, checked length byte and complete value.
 typedef struct {
     const uint8_t *wpa, *rsn, *rsnxe, *mdie;
+    bool h2e_only;
 } personal_ies_t;
 
 personal_t *personal_create(personal_mode_t mode, const uint8_t pmk[32], bool allow_ft,
                             personal_send_t send, void *ctx);
 void personal_reset(personal_t *p);
 bool personal_set_pmf(personal_t *p, cedar_pmf_t policy);
+// A passphrase enables SAE on a transition network. PERSONAL_WPA3
+// additionally requires it on every selected BSS.
+bool personal_set_sae(personal_t *p, cedar_sae_pwe_t pwe, const uint8_t *password, size_t len);
+bool personal_uses_sae(const personal_t *p);
+unsigned personal_sae_sequence(const personal_t *p);
+size_t personal_sae_request(const personal_t *p, uint8_t *body, size_t capacity);
+bool personal_sae_response(personal_t *p, unsigned status, const uint8_t *payload, size_t len);
 bool personal_uses_pmf(const personal_t *p);
 size_t personal_protect_mgmt(personal_t *p, uint8_t *frame, size_t len, size_t capacity);
 const uint8_t *personal_open_mgmt(personal_t *p, const uint8_t *frame, size_t *len,

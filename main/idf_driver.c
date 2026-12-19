@@ -413,7 +413,8 @@ void idf_connected(const station_t *sta)
     association.ap.second = sta->ht.secondary == 3 ? WIFI_SECOND_CHAN_BELOW :
                      sta->ht.secondary == 1 ? WIFI_SECOND_CHAN_ABOVE : WIFI_SECOND_CHAN_NONE;
     association.ap.bandwidth = sta->ht.secondary ? WIFI_BW40 : WIFI_BW20;
-    association.ap.authmode = idf.profiles[WIFI_IF_STA].auth;
+    association.ap.authmode = personal_uses_sae(sta->security) ? WIFI_AUTH_WPA3_PSK :
+                              idf.profiles[WIFI_IF_STA].auth;
     memcpy(association.ap.bssid, sta->bssid, 6);
     memcpy(association.ap.ssid, sta->ssid, sta->ssid_len);
     if (apply_country(&idf.configured) != ESP_OK) {
@@ -621,6 +622,7 @@ static esp_err_t configure(idf_command_t *cmd)
             return ESP_ERR_WIFI_STATE;
         }
         *pmf = (wifi_pmf_config_t){0};
+        p->pwe = CEDAR_SAE_OFF;
         return ESP_OK;
     }
     if (cmd->op == IDF_SET_11B) {

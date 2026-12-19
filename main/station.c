@@ -58,8 +58,7 @@ bool sta_share_channel(station_t *s, uint8_t channel)
 
 bool sta_secure(station_t *s, personal_mode_t mode, const uint8_t pmk[32], sta_submit_t submit)
 {
-    if (!s || !pmk || !submit || s->phase != STA_SCANNING || s->security ||
-        (mode != PERSONAL_WPA2 && mode != PERSONAL_WPA)) {
+    if (!s || !submit || s->phase != STA_SCANNING || s->security) {
         return false;
     }
     personal_t *session = personal_create(mode, pmk, s->ft_enabled, dot11_eapol, s);
@@ -546,7 +545,7 @@ sta_event_t sta_tick(station_t *s, int64_t now)
             return leave(s, STA_NO_RESPONSE, 0, now);
         }
         ++s->attempts;
-        s->deadline_ms = now + RESPONSE_MS;
+        s->deadline_ms = now + (personal_sae_sequence(s->security) ? 1000 : RESPONSE_MS);
         return STA_SEND_REQUEST;
     case STA_SECURING:
         return leave(s, STA_KEY_FAILED, 0, now);
@@ -710,6 +709,22 @@ static sta_event_t handle_reply(station_t *s, const uint8_t *f, size_t len, int6
 {
     join_reply_t reply;
     if (!join_reply(s, f, len, &reply)) {
+        return STA_IDLE;
+    }
+    if (s->phase == STA_AUTHENTICATING && personal_uses_sae(s->security)) {
+        if (reply.status && reply.status != CEDAR_SAE_HASH && reply.status != CEDAR_SAE_TOKEN) {
+            return leave(s, STA_REJECTED, reply.status, now);
+        }
+        if (!personal_sae_response(s->security, reply.status, reply.ies, reply.ies_len)) {
+            return leave(s, STA_KEY_FAILED, 0, now);
+        }
+        if (reply.status == CEDAR_SAE_TOKEN) {
+            // Keep the request count bounded across repeated token challenges.
+            s->deadline_ms = now;
+        } else {
+            request_phase(s, personal_sae_sequence(s->security) ? STA_AUTHENTICATING :
+                                                                 STA_ASSOCIATING, now);
+        }
         return STA_IDLE;
     }
     if (reply.status == 30 && s->phase == STA_ASSOCIATING && s->attempts < REQUEST_LIMIT) {

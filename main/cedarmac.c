@@ -52,7 +52,9 @@ static uint8_t tuned_secondary;
 #include "promiscuous.h"
 #include "esp_phy_init.h"
 #include "radio_phy.h"
-#define NETWORK_MODE (idf.profiles[WIFI_IF_STA].auth == WIFI_AUTH_WPA2_PSK ? "WPA2" : \
+#define NETWORK_MODE (personal_uses_sae(sta.security) || \
+                      idf.profiles[WIFI_IF_STA].auth == WIFI_AUTH_WPA3_PSK ? "WPA3" : \
+                      idf.profiles[WIFI_IF_STA].auth == WIFI_AUTH_WPA2_PSK ? "WPA2" : \
                       idf.profiles[WIFI_IF_STA].auth == WIFI_AUTH_WPA_PSK ? "WPA" : "open")
 static _Atomic(TaskHandle_t) radio_worker;
 #elif defined(CEDARMAC_PRIVATE_PROFILE)
@@ -1858,10 +1860,13 @@ esp_err_t idf_radio_join(void)
     sta.scan_mode = STA_SCAN_ACTIVE;
 #endif
     sta_set_inactive(&sta, idf.inactive[WIFI_IF_STA]);
+    personal_mode_t mode = p->auth == WIFI_AUTH_WPA3_PSK ? PERSONAL_WPA3 :
+                           p->auth == WIFI_AUTH_WPA_PSK ? PERSONAL_WPA : PERSONAL_WPA2;
     if (p->auth != WIFI_AUTH_OPEN &&
-        (!sta_secure(&sta, p->auth == WIFI_AUTH_WPA_PSK ? PERSONAL_WPA : PERSONAL_WPA2,
-                     p->pmk, submit_protocol) ||
-         !personal_set_pmf(sta.security, idf_profile_pmf(&c->pmf_cfg)))) {
+        (!sta_secure(&sta, mode, p->pmk, submit_protocol) ||
+         !personal_set_pmf(sta.security, idf_profile_pmf(&c->pmf_cfg)) ||
+         (p->pwe && !personal_set_sae(sta.security, p->pwe, c->password,
+                                       strnlen((const char *)c->password, sizeof(c->password)))))) {
         sta_deinit(&sta);
         sta.deadline_ms = INT64_MAX;
         return ESP_ERR_NO_MEM;

@@ -11,12 +11,16 @@ struct personal {
     personal_mode_t mode;
     bool allow_ft;
     cedar_pmf_t pmf_policy;
+    cedar_sae_pwe_t pwe;
+    uint8_t password[63], password_len;
     uint8_t pmk[32];
     personal_send_t send;
     void *ctx;
     int64_t last_mic_failure, blocked_until;
 
     struct wpa_sm *sm;
+    cedar_sae_t *exchange;
+    bool sae, h2e, confirming;
     uint8_t next_group;
     uint8_t ap[6];
     enum wpa_states state;

@@ -3,11 +3,13 @@
 
 #include "esp_wifi.h"
 #include "pmf.h"
+#include "sae_exchange.h"
 
 typedef struct {
     wifi_config_t config;
     char ssid[33];
     wifi_auth_mode_t auth;
+    cedar_sae_pwe_t pwe;
     uint8_t pmk[32];
     bool ap_ft;
     uint8_t domain[2];

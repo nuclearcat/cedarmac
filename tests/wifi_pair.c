@@ -51,6 +51,8 @@ static EventGroupHandle_t events;
 static atomic_uint reason, joined, left, probes, replies, client_ip;
 static atomic_uint switches, old_channel, new_channel;
 static atomic_uint associations, leases;
+static atomic_uint associated_auth;
+static wifi_auth_mode_t expected_auth;
 static atomic_uint neighbor_channel;
 static uint16_t joined_aid;
 enum { VISIT_DONE = 256 };
@@ -127,6 +129,7 @@ static void on_event(void *ctx, esp_event_base_t base, int32_t id, void *data)
         xEventGroupSetBits(events, REPORT);
 #endif
     } else if (id == WIFI_EVENT_STA_CONNECTED) {
+        associated_auth = ((wifi_event_sta_connected_t *)data)->authmode;
         ++associations;
     } else if (id == WIFI_EVENT_CONNECTIONLESS_MODULE_WAKE_INTERVAL_START) {
         window_at = esp_timer_get_time();
@@ -230,7 +233,7 @@ static esp_err_t set_profiles(const char *line)
         return ESP_ERR_NOT_SUPPORTED;
     }
 #endif
-    mode = strchr("SOK8tig", line[0]) ? WIFI_MODE_STA :
+    mode = strchr("SOK8tig567", line[0]) ? WIFI_MODE_STA :
            line[0] == 'B' ? WIFI_MODE_APSTA : WIFI_MODE_AP;
     neighbor_channel = staged ? CHANNEL : 11;
     esp_err_t err = esp_wifi_set_mode(mode);
@@ -260,8 +263,12 @@ static esp_err_t set_profiles(const char *line)
             wipe(key, sizeof(key));
         }
 #endif
-        cfg.ap.authmode = WIFI_AUTH_WPA2_PSK;
-        cfg.ap.pmf_cfg.required = line[0] == 'G';
+        bool pure = line[0] == '1' || line[0] == '2';
+        cfg.ap.authmode = pure ? WIFI_AUTH_WPA3_PSK :
+                          line[0] == '3' ? WIFI_AUTH_WPA2_WPA3_PSK : WIFI_AUTH_WPA2_PSK;
+        cfg.ap.pmf_cfg.required = pure || line[0] == 'G';
+        cfg.ap.sae_pwe_h2e = line[0] == '1' ? WPA3_SAE_PWE_HUNT_AND_PECK :
+                             line[0] == '2' ? WPA3_SAE_PWE_HASH_TO_ELEMENT : WPA3_SAE_PWE_BOTH;
         cfg.ap.pairwise_cipher = WIFI_CIPHER_TYPE_CCMP;
         cfg.ap.channel = CHANNEL;
         cfg.ap.csa_count = 5;
@@ -280,8 +287,12 @@ static esp_err_t set_profiles(const char *line)
         unsigned peer = line[0] == '8' || line[0] == 't' ? LOCAL : OTHER;
         snprintf((char *)cfg.sta.ssid, sizeof(cfg.sta.ssid), "link-%u-%.8s", peer, line + 1);
         memcpy(cfg.sta.password, line + (peer == 4 ? 9 : 33), 24);
-        cfg.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
-        cfg.sta.pmf_cfg.required = line[0] == 'g';
+        bool strict = line[0] == '5' || line[0] == '6';
+        expected_auth = strict || line[0] == '7' ? WIFI_AUTH_WPA3_PSK : WIFI_AUTH_WPA2_PSK;
+        cfg.sta.threshold.authmode = strict ? WIFI_AUTH_WPA3_PSK : WIFI_AUTH_WPA2_PSK;
+        cfg.sta.pmf_cfg.required = strict || line[0] == 'g';
+        cfg.sta.sae_pwe_h2e = line[0] == '5' ? WPA3_SAE_PWE_HUNT_AND_PECK :
+                              line[0] == '6' ? WPA3_SAE_PWE_HASH_TO_ELEMENT : WPA3_SAE_PWE_BOTH;
         cfg.sta.scan_method = line[0] == 'O' ? WIFI_ALL_CHANNEL_SCAN : WIFI_FAST_SCAN;
         cfg.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
         cfg.sta.channel = CHANNEL;
@@ -387,11 +398,15 @@ static esp_err_t connect_station(void)
 {
     reason = 0;
     xEventGroupClearBits(events, GOT_IP | LOST);
+    associated_auth = WIFI_AUTH_UNKNOWN;
     esp_err_t err = esp_wifi_connect();
     if (err != ESP_OK) {
         return err;
     }
     EventBits_t bits = xEventGroupWaitBits(events, GOT_IP | LOST, pdTRUE, pdFALSE, pdMS_TO_TICKS(16000));
+    if (!bits && associated_auth != WIFI_AUTH_UNKNOWN) {
+        return ESP_ERR_WIFI_CONN; // Associated, still waiting for DHCP.
+    }
     if ((bits & (GOT_IP | LOST)) != GOT_IP) {
         return ESP_ERR_TIMEOUT;
     }
@@ -401,7 +416,8 @@ static esp_err_t connect_station(void)
     wifi_bandwidths_t widths = {0};
     wifi_phy_mode_t phy;
     if (esp_wifi_sta_get_ap_info(&r) != ESP_OK || r.primary != CHANNEL ||
-        r.authmode != WIFI_AUTH_WPA2_PSK || esp_wifi_sta_get_aid(&aid) != ESP_OK || !aid ||
+        r.authmode != expected_auth || associated_auth != expected_auth ||
+        esp_wifi_sta_get_aid(&aid) != ESP_OK || !aid ||
         esp_wifi_sta_get_negotiated_phymode(&phy) != ESP_OK || phy != WIFI_PHY_MODE_HT20 ||
         esp_wifi_get_protocols(WIFI_IF_STA, &protocols) != ESP_OK ||
         !(protocols.ghz_2g & WIFI_PROTOCOL_11N) ||
@@ -1165,7 +1181,7 @@ static esp_err_t command(const char *line)
         disable_b = line[1] - '0';
         return ESP_OK;
     }
-    if (line[0] && line[1] && strchr("SHABOK80ftijGg", line[0])) {
+    if (line[0] && line[1] && strchr("SHABOK80ftijGg123567", line[0])) {
         return start(line);
     }
     if (!strcmp(line, "Z")) {
