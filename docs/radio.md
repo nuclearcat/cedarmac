@@ -61,10 +61,15 @@ key material and packet data.
 - The idle ESP-IDF station left all eight transmit antenna words at zero.
   CedarMAC sets the selected slot's antenna field when
   [launching a frame](../main/tx_dma.c). Startup leaves these words alone.
-- CedarMAC keeps its tested receive policy of `0x7045` at offsets
+- At startup CedarMAC uses receive policy `0x7045` at offsets
   `0xd8` through `0xe4` and `0x81400000` at `0x114`. The idle ESP-IDF
   values were `0x7065` and `0x81b00000`. The effect of those differences
   is unverified.
+- The [passive monitor](monitor.md) controls bank 3 separately. The
+  ESP-IDF v6.1.1 reference in null mode changed offset `0xe4` to
+  `0xf0e0` while listening and `0x700f` on disable. At `0x104`, bits
+  23–31 selected control subtypes 7–15. CedarMAC keeps the station and
+  AP banks and their automatic responses independent of this filter.
 - The other differences were the interrupt mask at `0xc40` and timestamp
   control at `0x205c`. CedarMAC starts its timestamp counter during setup
   and enables interrupts only after installing the handler and RX queue.

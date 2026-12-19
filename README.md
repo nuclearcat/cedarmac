@@ -6,6 +6,8 @@ obtains an IPv4 address over DHCP, pings the gateway three times and reconnects
 after link loss or reset. [SoftAP](#softap) creates a local Wi-Fi network
 with WPA2-Personal, a DHCP server and an optional connectivity test page.
 Both roles can [share one channel](docs/softap.md#simultaneous-station-and-ap).
+The [passive monitor](docs/monitor.md) counts frames without joining a
+network. Applications can also enable receive callbacks in either role.
 
 The station supports 802.11b/g/n, open networks, WPA2-Personal and legacy
 WPA-Personal. See [802.11n](#80211n) for the HT20 and HT40 options.
@@ -111,6 +113,15 @@ select `CONFIG_CEDARMAC_APSTA` in a station build. This uses both local
 profiles, a single 20 MHz channel and separate DHCP client and server
 interfaces. The AP stays active during station reconnects.
 
+### Monitor
+
+The [receive-only example](docs/monitor.md) uses a separate configuration
+and prints cumulative frame counts every five seconds. It omits both
+network profiles, the WPA component and the transmit path. The optional
+`CONFIG_CEDARMAC_PROMISCUOUS` setting adds the ESP-IDF receive and
+filter APIs to a station, AP or combined build. Delivery starts disabled
+in those builds.
+
 ### Open station network
 
 Without a local profile, the default target is an open AP named `meshtest`.
@@ -154,13 +165,13 @@ See [scan behavior and hardware results](docs/scan.md).
 
 ### Source dependency
 
-The first build or host test downloads
+The first station or SoftAP build or host test downloads
 [wpa_supplicant 2.12.2](https://w1.fi/releases/wpa_supplicant-2.12.2.tar.gz).
 This release also contains the hostapd authenticator used by SoftAP.
 [prepare_wpa.py](tools/prepare_wpa.py) verifies its pinned SHA-256 digest
 before extracting source files into `.deps/`. Later builds reuse the cache.
 For an offline first build, set `CEDARMAC_WPA_ARCHIVE` to the absolute path
-of the same release tarball.
+of the same release tarball. The standalone monitor builds without it.
 
 ## Check the station connection
 
@@ -401,7 +412,8 @@ test use `python tests/ht_echo.py --burst 24 --count 7200`. The count
 must be a multiple of the burst size. The test reads serial status
 between bursts and stops if the station disconnects.
 
-Run `./tests/run.sh` on Linux with a C compiler and Python 3. The host tests
+Run `./tests/run.sh` on Linux with a C compiler, zlib development headers
+and Python 3. The host tests
 use lwIP from `IDF_PATH` or `../esp-idf` for DHCP, ARP and ICMP. Another test
 runs the real hostapd authenticator and the station in memory, including
 wrong keys, missed key replies, the four-way handshake, key renewal,
@@ -445,6 +457,9 @@ any subframes to lwIP. SoftAP supports legacy and HT20 clients together.
 - The [AP radio task](main/softap_radio.c) connects the
   [SoftAP state machine](main/softap.c) to ESP-NETIF, the DHCP server
   and the [WPA2 authenticator](components/cedarmac_wpa/ap_auth.c).
+- The [passive radio task](main/monitor_radio.c) and the networked roles
+  share a [filtered receive callback](main/promiscuous.c) and
+  [ESP-IDF packet metadata](main/rx_info.c).
 - The [ESP32 radio driver](main/esp32_radio.c) starts the PHY, tunes channels,
   handles interrupts and runs PHY maintenance for both roles.
   The [PHY controls](main/radio_phy.c) hold the APB lock across radio use.

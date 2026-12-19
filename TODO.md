@@ -70,7 +70,7 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 - [x] SoftAP WMM
 - [x] SoftAP HT20
 - [x] Simultaneous SoftAP and station mode
-- [ ] Monitor mode and a promiscuous receive API
+- [x] Monitor mode and a promiscuous receive API
 - [ ] ESP-NOW compatibility
 - [ ] Channel State Information (CSI) reporting
 - [ ] ESP-IDF `esp_wifi_*` API compatibility
@@ -313,14 +313,17 @@ supports WPA2-CCMP, an explicit open test mode, an optional hidden SSID,
 1–4 clients, per-client rate selection, WMM, HT20, DHCP and a local
 HTTP page. The [combined mode](docs/softap.md#simultaneous-station-and-ap)
 uses one radio on channels 1–11 and keeps the AP on the same channel
-during station reconnects.
+during station reconnects. The [passive monitor](docs/monitor.md)
+runs standalone or alongside either or both roles. It supports ESP-IDF
+receive callbacks and type and control-subtype filters.
 
 - Test multiple physical clients together, including a sleeping client,
   group rekey after departure and recovery when all slots are occupied.
   The first board test used one phone.
 - Verify legacy and HT20 clients together on the radio and measure
   beacon timing with mixed traffic.
-- Add monitor mode and a promiscuous receive API.
+- Test attached monitoring with multiple AP clients on hardware. Verify
+  long A-MPDUs and control traffic against an independent receiver.
 - Support ESP-NOW.
 - Report Channel State Information (CSI).
 - Add an `esp_wifi_*` compatibility layer for applications. Keep the
