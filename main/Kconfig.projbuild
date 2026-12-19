@@ -95,6 +95,17 @@ menu "CedarMAC Wi-Fi test"
             Configure WPA2 with tools/configure.py --softap. Station
             credentials are excluded from this build. No internet routing.
 
+    config CEDARMAC_ARP_QUEUE_LEN
+        int "IPv4 packets to hold per unresolved neighbor"
+        depends on CEDARMAC_IDF_API
+        range 3 16
+        default 3
+        help
+            lwIP normally holds three outgoing packets while waiting
+            for an ARP reply. A larger queue can absorb a burst just
+            after DHCP or reconnect. Each pending packet can retain a
+            full MTU of heap. The setting applies to all lwIP netifs.
+
     config CEDARMAC_APSTA
         bool "Run a SoftAP alongside the station"
         depends on !CEDARMAC_SOFTAP && !CEDARMAC_IDF_API
