@@ -187,6 +187,39 @@ def single(ap, station, hidden=False, strongest=False):
     ap.command("Q")
 
 
+def disconnect_after_sleep(ap, station):
+    auth = profiles()
+    ap.command("A", auth)
+    station.command("S", auth)
+    station.command("s")  # 260 ms discovery dwell on each join
+    # Wake at different points in the eight-beacon listen interval.
+    for index, delay in enumerate((1.25, 1.5, 1.75, 2.0) * 3, 1):
+        station.command("C")
+        joined, left, _, _ = ap.command("L")
+        if (joined, left) != (index, index - 1):
+            raise RuntimeError("unexpected AP join or leave count")
+        station.command("M")
+        time.sleep(delay)
+        # Initial DHCP traffic and PM retries can delay the first nap.
+        deadline = time.monotonic() + 5
+        while True:
+            stats = {}
+            station.command("T5", stats=stats)
+            sleep = stats.get("sleep", {})
+            if sleep.get("effective") == 2 and sleep.get("naps") and sleep.get("off_us"):
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError("station did not enter maximum modem sleep before disconnect")
+            time.sleep(0.4)
+        station.command("D")
+        joined, left, _, _ = ap.command("E")
+        if (joined, left) != (index, index):
+            raise RuntimeError("AP retained the departing station")
+        print(f"PASS  Station disconnect after maximum modem sleep {index}/12", flush=True)
+    station.command("Q")
+    ap.command("Q")
+
+
 def country(ap, station, code):
     auth = profiles()
     ap.command("c" + code)
@@ -590,6 +623,8 @@ def run(cedar, reference, case, country_code=None):
             offchannel(cedar, reference)
         if case == "offchannel-repeat":
             offchannel(reference, cedar, repeat=True)
+        if case == "disconnect":
+            disconnect_after_sleep(reference, cedar)
         if case in ("all", "ap"):
             single(cedar, reference)
         if case == "hidden-ap":
@@ -651,7 +686,7 @@ def main():
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
                                            "stats", "ofdm", "strongest", "country", "power", "offchannel",
-                                           "offchannel-repeat", "csa", "csa-cedar",
+                                           "offchannel-repeat", "disconnect", "csa", "csa-cedar",
                                            "roam", "roam-busy", "roam-repeat", "rrm", "rrm-idf", "btm", "btm-idf",
                                            "ft", "ft-idf", "ft-stress", "ft-btm", "all"),
                         default="all")

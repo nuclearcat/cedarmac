@@ -574,6 +574,7 @@ python tests/wifi_pair.py --case ofdm
 python tests/wifi_pair.py --case power
 python tests/wifi_pair.py --case offchannel
 python tests/wifi_pair.py --case offchannel-repeat
+python tests/wifi_pair.py --case disconnect
 python tests/wifi_pair.py --case strongest
 python tests/wifi_pair.py --case csa
 python tests/wifi_pair.py --case rrm-idf
@@ -598,6 +599,16 @@ station's sleep cycle. Three consecutive M5StickC runs completed
 all 48 cycles. The station reasserts buffering directly when it
 wakes for a visit and retries a missing power-management ACK after
 20 ms and 40 ms before giving up.
+
+For `disconnect`, the CedarMAC station joins the same WPA2 AP 12 times
+with a 260 ms discovery dwell covering two beacon periods.
+Each cycle checks that the radio entered maximum modem sleep, requests
+a disconnect and verifies that the AP removed the station within 3 s.
+The station retries a missed disassociation ACK up to three times.
+In a separate M5StickC test build, we simulated a timeout before
+each first transmission. The AP recorded all 12 departures on retry.
+With the shorter 90 ms scan minimum, some runs missed the AP during
+discovery before they could complete all 12 cycles.
 
 For `power`, keep both boards stationary with enough separation to avoid
 receiver saturation. Each AP selects high, medium, low and high ceilings.

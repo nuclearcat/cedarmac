@@ -1000,6 +1000,12 @@ static esp_err_t command(const char *line)
         return err == ESP_OK ? closed : err;
     }
     case 'F': return scan(NULL);
+    case 's': {
+        // The disconnect stress case needs at least two beacon periods
+        // for discovery even when the probe response is lost.
+        wifi_scan_default_params_t times = {.scan_time.active.max = 260};
+        return esp_wifi_set_scan_parameters(&times);
+    }
     case 'C': return connect_station();
     case 'L': return client();
     case 'U': return ping(false);

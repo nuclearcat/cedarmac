@@ -280,7 +280,9 @@ static void finish_tx(void)
             // needs confirmation before the next power transition.
             bool retry = initial_key_reply || sta_roam_null(&sta) || sta.btm.phase == BTM_ACK;
 #ifdef CONFIG_CEDARMAC_IDF_API
-            retry |= idf_visit_null();
+            // After waking for disconnect, a lost disassociation can
+            // leave the AP buffering traffic for a departed station.
+            retry |= idf_visit_null() || control_frame.payload[0] == FC_DISASSOC;
 #endif
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
             retry |= null_pending;
