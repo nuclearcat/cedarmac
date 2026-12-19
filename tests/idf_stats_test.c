@@ -18,8 +18,8 @@ static void check(uint32_t mask)
         "CedarMAC traffic sta_rx 5 sta_tx 6 sta_retries 7 ap_rx 8 ap_tx_done 9 beacons 10\n",
         "CedarMAC radio channel 11 secondary 1 tx_busy 2 rx_invalid 12 rx_chains 13\n",
         "CedarMAC errors sta_failed 14 collisions 15 timeouts 16 ap_failed 17 ap_discarded 18\n",
-        "CedarMAC sleep policy 2 effective 0 locks 1 naps 23 buffered 21 missed 22 "
-        "off_us 4294967555 longest_us 921234\n",
+        ("CedarMAC sleep policy 2 effective 0 locks 1 naps 23 buffered 21 missed 22 "
+         "off_us 4294967555 longest_us 921234\n"),
     };
     FILE *file = tmpfile();
     assert(file && idf_stats_write(file, mask, &s) == ESP_OK);
