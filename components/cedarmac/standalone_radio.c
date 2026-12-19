@@ -18,7 +18,7 @@ static esp_timer_handle_t alarm_timer;
 #include "freertos/task.h"
 
 static DMA_ATTR rx_queue_t rx;
-static DMA_ATTR uint8_t buffers[RX_POOL][RX_BUFFER_SIZE];
+static WORD_ALIGNED_ATTR uint8_t buffers[RX_POOL][RX_BUFFER_SIZE];
 static TaskHandle_t worker;
 
 static void wake(void)

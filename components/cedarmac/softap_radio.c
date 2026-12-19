@@ -60,10 +60,10 @@ static esp_timer_handle_t beacon_alarm;
 static int64_t next_report;
 #ifdef CONFIG_CEDARMAC_SOFTAP
 static DMA_ATTR rx_queue_t rx;
-static DMA_ATTR uint8_t rx_buffers[RX_POOL][RX_BUFFER_SIZE];
+static WORD_ALIGNED_ATTR uint8_t rx_buffers[RX_POOL][RX_BUFFER_SIZE];
 #endif
 static DMA_ATTR tx_dma_t tx;
-static DMA_ATTR uint8_t frame[1600];
+static WORD_ALIGNED_ATTR uint8_t frame[1600];
 _Static_assert(sizeof(frame) >= STA_MAX_TX + TX_TAILROOM, "AP TX tailroom");
 static tx_frame_t current;
 static softap_tx_t meta;

@@ -18,7 +18,7 @@ ESP_EVENT_DEFINE_BASE(WIFI_EVENT);
 #endif
 
 static DMA_ATTR tx_dma_t tx;
-static DMA_ATTR uint8_t frame[NOW_MAX_WIRE + TX_TAILROOM];
+static WORD_ALIGNED_ATTR uint8_t frame[NOW_MAX_WIRE + TX_TAILROOM];
 static now_tx_t current;
 static unsigned attempt;
 static int64_t retry_at;

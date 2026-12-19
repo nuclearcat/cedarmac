@@ -91,13 +91,16 @@ _Static_assert(TEST_CHANNEL <= STA_SCAN_CHANNELS,
 #endif
 
 // DMA buffers and their descriptors must remain in internal, word-aligned RAM.
+// Static payload buffers live in the original ESP32's internal DRAM
+// .bss. They need word alignment for DMA. DMA_ATTR would also put
+// their zero-filled contents in the application image.
 static DMA_ATTR rx_queue_t rx_queue;
-static DMA_ATTR uint8_t rx_buf[RX_POOL][RX_BUFFER_SIZE];
+static WORD_ALIGNED_ATTR uint8_t rx_buf[RX_POOL][RX_BUFFER_SIZE];
 static DMA_ATTR tx_dma_t tx;
-static DMA_ATTR uint8_t control_buf[DMA_BUFFER_SIZE];
-static DMA_ATTR uint8_t data_buf[TX_DELIMITER + DMA_BUFFER_SIZE];
+static WORD_ALIGNED_ATTR uint8_t control_buf[DMA_BUFFER_SIZE];
+static WORD_ALIGNED_ATTR uint8_t data_buf[TX_DELIMITER + DMA_BUFFER_SIZE];
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
-static DMA_ATTR uint8_t second_buf[TX_DELIMITER + DMA_BUFFER_SIZE];
+static WORD_ALIGNED_ATTR uint8_t second_buf[TX_DELIMITER + DMA_BUFFER_SIZE];
 static DMA_ATTR mac_desc_t second_desc;
 static tx_frame_t second_frame;
 static tx_pairs_t pair;
