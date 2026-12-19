@@ -377,7 +377,7 @@ size_t sta_request(const station_t *s, uint8_t out[STA_MAX_TX])
 {
     if (s->phase == STA_AUTHENTICATING) {
         uint8_t *auth = dot11_start(s, out, FC_AUTH, 0, s->bssid);
-        if (personal_uses_sae(s->security)) {
+        if (personal_sae_sequence(s->security)) {
             size_t n = personal_sae_request(s->security, auth, STA_MAX_TX - HEADER - STA_FCS);
             return n ? dot11_end(out, auth + n) : 0;
         }

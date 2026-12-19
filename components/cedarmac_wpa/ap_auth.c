@@ -564,7 +564,7 @@ static void remember_sae(ap_auth_t *a, peer_t *p)
     }
     memcpy(a->cached[i], p->mac, 6);
     wpa_auth_pmksa_add2(a->wpa, p->mac, p->keys.pmk, sizeof(p->keys.pmk),
-                        p->keys.pmkid, 3600, WPA_KEY_MGMT_SAE, NULL, false);
+                        p->keys.pmkid, CEDAR_SAE_LIFETIME_S, WPA_KEY_MGMT_SAE, NULL, false);
     p->cache_after_join = false;
 }
 

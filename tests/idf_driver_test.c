@@ -771,6 +771,8 @@ static void mixed_record(void)
         assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &p) == ESP_OK);
         assert(call(IDF_SET_CONFIG, .input = &p, .profile_generation = idf_profile_generation()) == ESP_OK);
         idf_profile_clear(&p);
+        cedar_pmksa_t *session = &idf.profiles[WIFI_IF_STA].session;
+        assert(!memcmp(session, &(cedar_pmksa_t){0}, sizeof(*session)));
         assert(call(IDF_CONNECT) == ESP_OK && sta_tick(&sta, 100) == STA_TUNE);
         assert(idf_receive(&sta, f, 36 + sizeof(tags), -50));
         sta.aid = 9;
@@ -779,10 +781,23 @@ static void mixed_record(void)
         wifi_ap_record_t info;
         assert(call(IDF_AP_INFO, .out = &info) == ESP_OK);
         assert(negotiated == mode && info.authmode == WIFI_AUTH_WPA2_WPA3_PSK);
+        memset(session, 0x23, sizeof(*session));
         assert(call(IDF_DISCONNECT) == ESP_OK);
+        assert(session->expires && session->keys.pmk[0] == 0x23);
+        if (i) {
+            session->expires = 150;
+            idf_join_tick(&sta, 149999);
+            assert(session->expires == 150);
+            idf_join_tick(&sta, 150000);
+            assert(!memcmp(session, &(cedar_pmksa_t){0}, sizeof(*session)));
+            memset(session, 0x23, sizeof(*session));
+        }
     }
-    assert(call(IDF_STOP) == ESP_OK && call(IDF_DEINIT) == ESP_OK);
+    assert(call(IDF_STOP) == ESP_OK);
+    assert(!memcmp(&idf.profiles[WIFI_IF_STA].session, &(cedar_pmksa_t){0}, sizeof(cedar_pmksa_t)));
+    assert(call(IDF_DEINIT) == ESP_OK);
     puts("PASS  Transition BSS reports both suites in the AP record and the selected one in the event");
+    puts("PASS  Disconnect retains SAE, expiry, profile replacement and Wi-Fi shutdown erase it");
 }
 
 static unsigned markers;

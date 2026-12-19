@@ -533,6 +533,10 @@ void idf_disconnected(unsigned reason)
 
 bool idf_join_tick(const station_t *sta, int64_t now)
 {
+    cedar_pmksa_t *session = &idf.profiles[WIFI_IF_STA].session;
+    if (session->expires && now / 1000 >= session->expires) {
+        cedar_pmksa_clear(session);
+    }
     // If a fading link stops delivering beacons, recover sensitivity
     // before the link watchdog ends the association.
     if (carrier.applied && idf_clock_us() - carrier.last_us >= 3 * CS_PERIOD_US) {
@@ -585,6 +589,7 @@ static esp_err_t stop(void)
     end_scan(ESP_ERR_WIFI_NOT_STARTED);
     idf_visit_abort();
     idf_disconnected(WIFI_REASON_ASSOC_LEAVE);
+    cedar_pmksa_clear(&idf.profiles[WIFI_IF_STA].session);
     idf.dynamic_cs = false;
     esp_err_t result = idf_radio_stop();
     idf.ap_target = 0;
@@ -626,6 +631,7 @@ static esp_err_t configure(idf_command_t *cmd)
         }
         *pmf = (wifi_pmf_config_t){0};
         p->pwe = CEDAR_SAE_OFF;
+        cedar_pmksa_clear(&p->session);
         return ESP_OK;
     }
     if (cmd->op == IDF_SET_11B) {

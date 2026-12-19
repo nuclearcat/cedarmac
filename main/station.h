@@ -143,7 +143,7 @@ typedef struct {
     sta_btm_t btm;
     bool scan_sleep;
     uint16_t scan_backoff_ms;
-    bool probe_sent, joined_by_probe;
+    bool probe_sent, joined_by_probe, retrying_sae;
     bool scan_fallback, ht_enabled, allow_ht40, allow_sgi, disable_11b;
     ht_link_t ht; // AP offer while joining, confirmed settings after association
     int64_t legacy_until_ms, ht20_until_ms;

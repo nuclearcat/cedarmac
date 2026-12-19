@@ -1822,7 +1822,7 @@ bool idf_radio_btm(const idf_btm_query_t *query)
 
 esp_err_t idf_radio_join(void)
 {
-    const idf_profile_t *p = &idf.profiles[WIFI_IF_STA];
+    idf_profile_t *p = &idf.profiles[WIFI_IF_STA];
     const wifi_sta_config_t *c = &p->config.sta;
     if (tx.busy[TXQ_DATA] || tx.busy[TXQ_CTRL]) {
         finish_tx();
@@ -1866,7 +1866,8 @@ esp_err_t idf_radio_join(void)
         (!sta_secure(&sta, mode, p->pmk, submit_protocol) ||
          !personal_set_pmf(sta.security, idf_profile_pmf(&c->pmf_cfg)) ||
          (p->pwe && !personal_set_sae(sta.security, p->pwe, c->password,
-                                       strnlen((const char *)c->password, sizeof(c->password)))))) {
+                                       strnlen((const char *)c->password, sizeof(c->password)),
+                                       &p->session)))) {
         sta_deinit(&sta);
         sta.deadline_ms = INT64_MAX;
         return ESP_ERR_NO_MEM;

@@ -794,15 +794,20 @@ static void check_renewal(softap_t *ap, station_t *stay, station_t *depart, int6
 
 static const uint8_t lab_password[] = "station lab";
 
-static void sae_client(softap_t *ap, station_t *s, bool h2e, bool mismatch)
+static void sae_start(station_t *s, bool mismatch, cedar_pmksa_t *session)
 {
     assert(sta_init(s, phone, lab.ssid, lab.channel));
     s->ht_enabled = s->allow_sgi = true;
     s->deliver = delivery;
     assert(sta_secure(s, PERSONAL_WPA3, NULL, send));
     assert(personal_set_sae(s->security, CEDAR_SAE_BOTH, lab_password,
-                            sizeof(lab_password) - 1 - mismatch));
+                            sizeof(lab_password) - 1 - mismatch, session));
     assert(sta_tick(s, 0) == STA_TUNE);
+}
+
+static void sae_client(softap_t *ap, station_t *s, bool h2e, bool mismatch, cedar_pmksa_t *session)
+{
+    sae_start(s, mismatch, session);
     size_t n = next(ap, 1000);
     assert(n && downlink[0] == FC_BEACON && sta_receive(s, downlink, n, 1) == STA_FOUND);
     assert(personal_uses_sae(s->security));
@@ -921,6 +926,83 @@ static void sae_cache(softap_t *ap, station_t *sta, const softap_config_t *cfg)
     softap_destroy(restart);
 }
 
+static void sae_reconnects(const softap_config_t *cfg)
+{
+    softap_t *ap = softap_create(cfg);
+    cedar_pmksa_t session = {0};
+    station_t sta;
+    assert(ap);
+    sae_client(ap, &sta, cfg->pwe == CEDAR_SAE_H2E, false, &session);
+    assert(session.expires > 0 && !memcmp(sae_pmkid, session.keys.pmkid, 16));
+    leave(ap, &sta, 7000);
+    sta_deinit(&sta);
+    enum { RESUME, RESTART, DEAUTH, BOTH, EXPIRE, DIFFERENT_AP, DIFFERENT_MAC, DIFFERENT_SSID, OTHER_PWE };
+    for (unsigned test = RESUME; test <= OTHER_PWE; ++test) {
+        const int64_t us = (test + 1) * SOFTAP_BEACON_US + 2000;
+        int64_t ms = us / 1000;
+        if (test >= RESTART && test <= BOTH) {
+            softap_destroy(ap);
+            ap = softap_create(cfg);
+            assert(ap);
+        }
+        if (test == DIFFERENT_MAC) session.local[5] ^= 1;
+        if (test == DIFFERENT_AP) session.ap[5] ^= 1;
+        if (test == DIFFERENT_SSID) session.ssid[0] ^= 1;
+        if (test == OTHER_PWE) session.h2e = !session.h2e;
+        int64_t limit = session.expires;
+        uint8_t previous[16];
+        memcpy(previous, session.keys.pmkid, 16);
+        advance_sec += test == EXPIRE ? 3600 : 60;
+        sae_start(&sta, false, &session);
+        size_t n = next(ap, us);
+        assert(n && downlink[0] == FC_BEACON && sta_receive(&sta, downlink, n, ms) == STA_FOUND);
+        assert(!memcmp(&session, &(cedar_pmksa_t){0}, sizeof(session)));
+        unsigned open = 0, commits = 0, rejected = 0;
+        for (unsigned i = 0; i < 5; ++i) {
+            assert(sta_tick(&sta, ms) == STA_SEND_REQUEST);
+            n = sta_request(&sta, uplink);
+            assert(n);
+            if (uplink[0] == FC_AUTH) {
+                open += le16(uplink + HEADER) == 0;
+                commits += le16(uplink + HEADER) == 3 && le16(uplink + HEADER + 2) == 1;
+            }
+            softap_receive(ap, uplink, n, 0, us);
+            n = next(ap, us);
+            assert(n);
+            if (downlink[0] == FC_ASSOC_RESP && le16(downlink + HEADER + 2) == 53) {
+                ++rejected;
+                if (test == BOTH) {
+                    assert(sta_receive(&sta, downlink, n, ms) == STA_IDLE && sta.retrying_sae);
+                }
+                if (test == DEAUTH || test == BOTH) {
+                    downlink[0] = FC_DEAUTH;
+                    put16(downlink + HEADER, 49);
+                    n = HEADER + 2 + STA_FCS;
+                }
+            }
+            sta_event_t event = sta_receive(&sta, downlink, n, ms);
+            if (event == STA_HANDSHAKE) {
+                break;
+            }
+            assert(event == STA_IDLE);
+        }
+        assert(open == (test <= BOTH) && commits == (test != RESUME));
+        assert(rejected == (test >= RESTART && test <= BOTH) && !sta.retrying_sae);
+        assert(sta.phase == STA_SECURING && !session.expires);
+        handshake_at(ap, &sta, true, us + 1000);
+        assert(personal_uses_sae(sta.security) && personal_uses_pmf(sta.security));
+        assert(session.expires > 0 && !memcmp(sae_pmkid, session.keys.pmkid, 16));
+        assert((session.expires == limit) == (test == RESUME));
+        assert(!memcmp(previous, sae_pmkid, 16) == (test == RESUME));
+        exchange(ap, &sta, us + 3000);
+        leave(ap, &sta, us + 4000);
+        sta_deinit(&sta);
+    }
+    advance_sec = 0;
+    cedar_pmksa_clear(&session);
+    softap_destroy(ap);
+}
+
 static void sae_ap(void)
 {
     softap_config_t cfg = lab;
@@ -936,7 +1018,7 @@ static void sae_ap(void)
         softap_t *ap = softap_create(&cfg);
         assert(ap);
         station_t sta;
-        sae_client(ap, &sta, i != 0, i == 2);
+        sae_client(ap, &sta, i != 0, i == 2, NULL);
         if (i < 2) {
             leave(ap, &sta, 7000);
             softap_client_t client;
@@ -945,9 +1027,13 @@ static void sae_ap(void)
         }
         sta_deinit(&sta);
         softap_destroy(ap);
+        if (i < 2) {
+            sae_reconnects(&cfg);
+        }
     }
     puts("PASS  WPA3 SoftAP, SAE methods, exact retries, invalid credentials, PMF and protected traffic");
     puts("PASS  SAE resumption checks PMKID, peer, expiration and AP lifetime before a new handshake");
+    puts("PASS  Station resumes SAE once, renews after AP restart and skips expired or unrelated sessions");
 
     cfg.pwe = CEDAR_SAE_BOTH;
     cfg.pmf = CEDAR_PMF_OPTIONAL;
@@ -955,7 +1041,7 @@ static void sae_ap(void)
     station_t sae, psk;
     softap_t *ap = softap_create(&cfg);
     assert(ap);
-    sae_client(ap, &sae, true, false);
+    sae_client(ap, &sae, true, false, NULL);
     join_at(ap, &psk, (const uint8_t[6]){2, 8, 9}, 7000, cfg.pmk, HT_PEER, TX_CCK_1, DISABLE_PMF);
     handshake_at(ap, &psk, true, 8000);
     assert(!personal_uses_sae(psk.security) && !personal_uses_pmf(psk.security));

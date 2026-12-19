@@ -253,7 +253,7 @@ static void sae_join(bool h2e, bool mismatch)
     assert(sta_init(&s, local, "lab", 6));
     assert(sta_secure(&s, PERSONAL_WPA3, NULL, capture_probe));
     assert(!personal_set_pmf(s.security, CEDAR_PMF_OPTIONAL));
-    assert(personal_set_sae(s.security, CEDAR_SAE_BOTH, password, sizeof(password) - 1));
+    assert(personal_set_sae(s.security, CEDAR_SAE_BOTH, password, sizeof(password) - 1, NULL));
     assert(sta_tick(&s, 0) == STA_TUNE);
     beacon(f);
     f[34] |= 16;

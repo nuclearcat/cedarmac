@@ -22,8 +22,12 @@ personal_t *personal_create(personal_mode_t mode, const uint8_t pmk[32], bool al
 void personal_reset(personal_t *p);
 bool personal_set_pmf(personal_t *p, cedar_pmf_t policy);
 // A passphrase enables SAE on a transition network. PERSONAL_WPA3
-// additionally requires it on every selected BSS.
-bool personal_set_sae(personal_t *p, cedar_sae_pwe_t pwe, const uint8_t *password, size_t len);
+// additionally requires it on every selected BSS. The optional session
+// must be cleared when replacing the profile, even for the same SSID.
+bool personal_set_sae(personal_t *p, cedar_sae_pwe_t pwe, const uint8_t *password, size_t len,
+                      cedar_pmksa_t *session);
+void personal_save_sae(personal_t *p, const uint8_t mac[6], const uint8_t *ssid, size_t ssid_len);
+bool personal_retry_sae(personal_t *p, const uint8_t mac[6], const uint8_t *ssid, size_t ssid_len);
 bool personal_uses_sae(const personal_t *p);
 unsigned personal_sae_sequence(const personal_t *p);
 size_t personal_sae_request(const personal_t *p, uint8_t *body, size_t capacity);

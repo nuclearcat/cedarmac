@@ -11,6 +11,7 @@ typedef struct {
     wifi_auth_mode_t auth;
     cedar_sae_pwe_t pwe;
     uint8_t pmk[32];
+    cedar_pmksa_t session;
     bool ap_ft;
     uint8_t domain[2];
 } idf_profile_t;

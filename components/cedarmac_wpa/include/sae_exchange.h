@@ -15,6 +15,7 @@ typedef enum {
 
 enum {
     CEDAR_SAE_GROUP = 19,
+    CEDAR_SAE_LIFETIME_S = 3600,
     CEDAR_SAE_TOKEN = 76,
     CEDAR_SAE_HASH = 126,
     CEDAR_SAE_COMMIT_LEN = 98, // Group 19, no password identifier or rejected groups.
@@ -26,6 +27,15 @@ typedef struct cedar_sae cedar_sae_t;
 typedef struct {
     uint8_t pmk[32], pmkid[16];
 } cedar_sae_keys_t;
+
+// Owned by a single station profile. No traffic keys survive disconnect.
+typedef struct {
+    int64_t expires;
+    cedar_sae_keys_t keys;
+    uint8_t local[6], ap[6], ssid[32], ssid_len;
+    bool h2e;
+} cedar_pmksa_t;
+void cedar_pmksa_clear(cedar_pmksa_t *session);
 
 // One association attempt owns one exchange. Never reuse one for a new peer.
 cedar_sae_t *cedar_sae_start(const uint8_t local[6], const uint8_t peer[6],

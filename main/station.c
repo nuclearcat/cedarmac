@@ -364,6 +364,7 @@ sta_event_t sta_link_lost(station_t *s, int64_t now)
 
 static sta_event_t connected(station_t *s, int64_t now)
 {
+    personal_save_sae(s->security, s->mac, s->ssid, s->ssid_len);
     memset(s->last_seq, 0xff, sizeof(s->last_seq));
     s->phase = STA_ASSOCIATED;
     if (s->mobility.next_ms < now + 5000) {
@@ -471,6 +472,25 @@ static void query_action(station_t *s, int64_t now, const uint8_t *body, size_t 
     }
 }
 
+static void request_phase(station_t *s, sta_phase_t phase, int64_t now)
+{
+    s->phase = phase;
+    s->deadline_ms = now;
+    s->attempts = 0;
+    s->reason = 0;
+    s->retrying_sae = false;
+}
+
+static bool restart_sae(station_t *s, int64_t now)
+{
+    if (!personal_retry_sae(s->security, s->mac, s->ssid, s->ssid_len)) {
+        return false;
+    }
+    request_phase(s, STA_AUTHENTICATING, now);
+    s->retrying_sae = true;
+    return true;
+}
+
 sta_event_t sta_tick(station_t *s, int64_t now)
 {
     if (s->sa_query.until_ms) {
@@ -541,7 +561,7 @@ sta_event_t sta_tick(station_t *s, int64_t now)
         return STA_TUNE;
     case STA_AUTHENTICATING:
     case STA_ASSOCIATING:
-        if (s->attempts >= REQUEST_LIMIT) {
+        if (s->attempts >= REQUEST_LIMIT && !restart_sae(s, now)) {
             return leave(s, STA_NO_RESPONSE, 0, now);
         }
         ++s->attempts;
@@ -553,14 +573,6 @@ sta_event_t sta_tick(station_t *s, int64_t now)
         return leave(s, STA_DISCONNECTED, 0, now);
     }
     return STA_IDLE;
-}
-
-static void request_phase(station_t *s, sta_phase_t phase, int64_t now)
-{
-    s->phase = phase;
-    s->deadline_ms = now;
-    s->attempts = 0;
-    s->reason = 0;
 }
 
 static sta_event_t accept_offer(station_t *s, const join_offer_t *ap, int64_t now)
@@ -711,7 +723,7 @@ static sta_event_t handle_reply(station_t *s, const uint8_t *f, size_t len, int6
     if (!join_reply(s, f, len, &reply)) {
         return STA_IDLE;
     }
-    if (s->phase == STA_AUTHENTICATING && personal_uses_sae(s->security)) {
+    if (s->phase == STA_AUTHENTICATING && personal_sae_sequence(s->security)) {
         if (reply.status && reply.status != CEDAR_SAE_HASH && reply.status != CEDAR_SAE_TOKEN) {
             return leave(s, STA_REJECTED, reply.status, now);
         }
@@ -741,6 +753,10 @@ static sta_event_t handle_reply(station_t *s, const uint8_t *f, size_t len, int6
         }
     }
     if (reply.status) {
+        if ((reply.status == 53 || reply.status == 40 ||
+             (s->phase == STA_AUTHENTICATING && reply.status == 13)) && restart_sae(s, now)) {
+            return STA_IDLE;
+        }
         return leave(s, STA_REJECTED, reply.status, now);
     }
     if (s->phase == STA_AUTHENTICATING) {
@@ -965,6 +981,14 @@ static sta_event_t management(station_t *s, const uint8_t *f, size_t len, int64_
                 block_ack(s, f, len, now);
             }
         } else if (ours || is_broadcast(f + RA)) {
+            // ESP-IDF may send both status 53 and reason 49 for a stale
+            // PMKID. Ignore the duplicate only during the replacement commit.
+            if (ours && le16(f + HEADER) == 49) {
+                if ((s->phase == STA_AUTHENTICATING && s->retrying_sae) ||
+                    (s->phase == STA_ASSOCIATING && s->attempts && restart_sae(s, now))) {
+                    return STA_IDLE;
+                }
+            }
             return leave(s, STA_DISCONNECTED, le16(f + HEADER), now);
         }
         break;
