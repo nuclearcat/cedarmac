@@ -76,6 +76,7 @@ unsigned idf_scan_wait(int64_t now);
 void idf_join_dwell(station_t *sta, int64_t now, bool active);
 bool idf_receive(station_t *sta, const uint8_t *f, size_t n, int8_t rssi);
 void idf_connected(const station_t *sta);
+void idf_switched(const station_t *sta);
 void idf_sync_clock(uint64_t timestamp);
 void idf_disconnected(unsigned reason);
 bool idf_join_tick(const station_t *sta, int64_t now);

@@ -206,6 +206,9 @@ static bool configure_ba(const uint8_t *peer, uint8_t tid, uint16_t start)
 
 static bool start_tx(tx_queue_t queue, const tx_frame_t *frame, unsigned attempt)
 {
+    if (sta_tx_paused(&sta, now_ms())) {
+        return false;
+    }
     return tx_dma_start(ESP32_WMAC, &tx, queue, frame, &sta.ht, attempt, esp_random());
 }
 
@@ -598,6 +601,30 @@ static bool tune(uint8_t secondary)
 
 static void handle_event(sta_event_t event)
 {
+    if (event == STA_SWITCH_CHANNEL) {
+        if (tx.busy[TXQ_CTRL] || tx.busy[TXQ_DATA]) {
+            return;
+        }
+#ifdef CONFIG_CEDARMAC_ESPNOW
+        if (!now_radio_idle()) {
+            return;
+        }
+#endif
+        uint8_t previous = sta.channel;
+        bool tuned = tune_channel(sta.csa.target, 0) == ESP_OK;
+        event = sta_switched(&sta, tuned, now_ms());
+        if (tuned) {
+            data_rates = tx_select_rates(sta.supported_rates, sta.rate);
+            if (sta.ht.mcs) {
+                data_rates = tx_link_rates(&sta.ht, 3, data_rates);
+            }
+            feedback = (tx_feedback_t){0};
+#ifdef CONFIG_CEDARMAC_IDF_API
+            idf_switched(&sta);
+#endif
+            ESP_LOGI(CLIENT_TAG, "Channel switch %u to %u, waiting for beacon", previous, sta.channel);
+        }
+    }
     switch (event) {
     case STA_TUNE:
         if (!tune(0)) {
@@ -922,7 +949,7 @@ static bool power_management(void)
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
     pending |= pair.retry_mask != 0;
 #endif
-    if (pending || policy == CEDARMAC_PS_NONE || !atomic_load(&has_ip) ||
+    if (pending || sta.csa.target || policy == CEDARMAC_PS_NONE || !atomic_load(&has_ip) ||
         (tx.busy[TXQ_CTRL] && !null_pending)) {
         ps_activity(&ps, now);
     }
@@ -1040,10 +1067,10 @@ static uint32_t wait_for_work(void)
     }
 #endif
     TickType_t wait = pdMS_TO_TICKS(sta.ba.window.queued ? 10 : 50);
-    if (sta.phase == STA_SCANNING) {
-        int64_t left = sta.deadline_ms - now_ms();
+    if (sta.phase == STA_SCANNING || sta.csa.target) {
+        int64_t left = (sta.csa.target ? sta.csa.due_ms : sta.deadline_ms) - now_ms();
         if (left < 50) {
-            wait = left > 0 ? pdMS_TO_TICKS(left - 1) + 1 : 0;
+            wait = left > 0 ? pdMS_TO_TICKS(left - 1) + 1 : sta.csa.target ? 1 : 0;
         }
     }
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
@@ -1110,19 +1137,26 @@ static void radio_step(void)
 #else
     handle_event(sta_tick(&sta, now));
 #endif
+    bool paused = sta_tx_paused(&sta, now_ms());
 #ifdef CONFIG_CEDARMAC_ESPNOW
     tx_sequences_t *ap_seq = NULL;
 #ifdef WITH_SOFTAP
     ap_seq = softap_radio_sequences();
 #endif
 #ifdef CONFIG_CEDARMAC_IDF_API
-    bool home = !idf.connecting && tuned_channel == idf.home;
+    bool home = !paused && !idf.connecting && tuned_channel == idf.home;
     now_home(home ? tuned_channel : 0, home && idf_station(), home && idf_ap());
 #else
-    now_home(link_up || ap_seq ? tuned_channel : 0, link_up, ap_seq != NULL);
+    now_home(!paused && (link_up || ap_seq) ? tuned_channel : 0, !paused && link_up, ap_seq != NULL);
 #endif
     now_radio_service(&tx.seq, ap_seq);
 #endif
+    if (paused) {
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+        ps_activity(&ps, esp_timer_get_time());
+#endif
+        return;
+    }
     if (link_up) {
         maintain_phy();
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
@@ -1519,6 +1553,7 @@ esp_err_t idf_radio_join(void)
     sta.ht_enabled = idf.protocol[WIFI_IF_STA] & WIFI_PROTOCOL_11N;
     sta.allow_ht40 = !idf_ap() && idf.width[WIFI_IF_STA] == WIFI_BW40;
     sta.scan_fallback = !idf_ap() && channel;
+    sta.shared_channel = idf_ap();
     sta.strongest = c->scan_method == WIFI_ALL_CHANNEL_SCAN;
 #ifdef CONFIG_CEDARMAC_DIRECTED_SCAN
     sta.scan_mode = STA_SCAN_DIRECTED;

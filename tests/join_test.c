@@ -673,6 +673,101 @@ static void ofdm(void)
     puts("PASS  Station excludes 11b-only offers and retries, preserving OFDM basic rates on rejoin");
 }
 
+static station_t active_link(void)
+{
+    station_t s;
+    assert(sta_init(&s, local, "lab", 6));
+    s.scan_fallback = true;
+    assert(sta_tick(&s, 0) == STA_TUNE);
+    s.phase = STA_ASSOCIATED;
+    s.beacon_interval_tu = 100;
+    s.deadline_ms = 10000;
+    s.tx_epoch = 11;
+    s.aid = 9;
+    memcpy(s.bssid, ap, 6);
+    return s;
+}
+
+static void switches(void)
+{
+    station_t s = active_link();
+    uint8_t buf[72], *p = buf + 1;
+    beacon(p);
+    memcpy(p + 44, (uint8_t[]){37, 3, 0, 1, 3, 60, 4, 0, 81, 1, 3}, 11);
+    p[25] = 16; // 4096 us into the current interval
+    assert(sta_receive(&s, p, 55 + STA_FCS, 1000) == STA_IDLE);
+    assert(s.csa.target == 1 && s.csa.due_ms == 1304 && !sta_tx_paused(&s, 1303));
+    assert(sta_receive(&s, p, 55 + STA_FCS, 1009) == STA_IDLE && s.csa.due_ms == 1304);
+    p[46] = 1;
+    assert(sta_receive(&s, p, 49 + STA_FCS, 1020) == STA_IDLE && sta_tx_paused(&s, 1020));
+    p[46] = 0;
+    p[48] = 1;
+    assert(sta_receive(&s, p, 49 + STA_FCS, 1100) == STA_IDLE && sta_tx_paused(&s, 1100));
+    assert(sta_tick(&s, 1198) == STA_IDLE && sta_tick(&s, 1199) == STA_SWITCH_CHANNEL);
+    assert(s.channel == 6 && s.csa.target == 1);
+    s.ht.secondary = 1;
+    s.ht.short40 = true;
+    assert(sta_switched(&s, true, 1199) == STA_IDLE && s.channel == 1);
+    assert(!s.ht.secondary && !s.ht.short40 && s.aid == 9 && s.tx_epoch == 11);
+    assert(sta_tx_paused(&s, 1200));
+    assert(sta_receive(&s, p, 44 + STA_FCS, 1201) == STA_IDLE && s.csa.verify_ms);
+    assert(sta_receive(&s, p, 41 + STA_FCS, 1202) == STA_IDLE && s.csa.verify_ms);
+    p[43] = 1;
+    assert(sta_receive(&s, p, 44 + STA_FCS, 1203) == STA_IDLE && !s.csa.verify_ms);
+    assert(!sta_tx_paused(&s, 1203) && s.phase == STA_ASSOCIATED && s.deadline_ms == 11203);
+    puts("PASS  CSA countdown, quiet mode, primary confirmation and preservation of association state");
+
+    s = active_link();
+    header(p, 0xd0, local);
+    memcpy(p + 24, (uint8_t[]){0, 4, 37, 3, 1, 11, 0}, 7);
+    for (unsigned n = 24; n < 31; ++n) {
+        ignored(&s, p, n);
+    }
+    for (unsigned i = 4; i < 22; ++i) {
+        p[i] ^= 1;
+        ignored(&s, p, 31);
+        p[i] ^= 1;
+    }
+    p[29] = 13;
+    ignored(&s, p, 31);
+    s.configured_channel = 13;
+    assert(sta_receive(&s, p, 31 + STA_FCS, 21) == STA_IDLE && sta_tx_paused(&s, 21));
+    assert(sta_tick(&s, 21) == STA_SWITCH_CHANNEL && s.csa.target == 13);
+    assert(sta_switched(&s, true, 21) == STA_IDLE && s.channel == 13);
+    assert(sta_tick(&s, 521) == STA_DISCONNECTED && !s.csa.verify_ms);
+    assert(sta_tick(&s, 521) == STA_TUNE && s.channel == 13);
+    s = active_link();
+    header(p, 0xd0, all);
+    memcpy(p + 24, (uint8_t[]){4, 4, 0, 81, 11, 1}, 6);
+    assert(sta_receive(&s, p, 30 + STA_FCS, 200) == STA_IDLE);
+    assert(!sta_tx_paused(&s, 302) && sta_tx_paused(&s, 303));
+    assert(sta_tick(&s, 303) == STA_SWITCH_CHANNEL && s.csa.target == 11);
+    assert(sta_switched(&s, false, 303) == STA_DISCONNECTED && !s.csa.target);
+    puts("PASS  Unicast and broadcast action switches, missing target, failed retune and explicit channel 13");
+
+    s = active_link();
+    beacon(p);
+    const uint8_t bad[][11] = {
+        {37,3,2,1,1}, {37,3,1,0,1}, {37,3,1,14,1}, {37,3,1,6,1},
+        {60,4,1,115,1,1}, {60,4,1,84,4,1}, {60,4,1,83,10,1},
+        {37,3,1,1,1,37,3,1,1,1}, {37,3,1,1,1,60,4,1,81,11,1},
+        {37,3,1,1,1,62,1,3}, {37,3,1,1,1,62,1,2},
+    };
+    const size_t sizes[] = {5,5,5,5,6,6,6,10,11,8,8};
+    for (unsigned i = 0; i < sizeof(sizes)/sizeof(*sizes); ++i) {
+        memcpy(p + 44, bad[i], sizes[i]);
+        assert(sta_receive(&s, p, 44 + sizes[i] + STA_FCS, 200) == STA_IDLE && !s.csa.target);
+    }
+    memcpy(p + 44, (uint8_t[]){60,4,1,81,1,1}, 6);
+    s.scan_fallback = false;
+    assert(sta_receive(&s, p, 50 + STA_FCS, 300) == STA_IDLE && !s.csa.target);
+    assert(sta_share_channel(&s, 6));
+    assert(sta_receive(&s, p, 50 + STA_FCS, 400) == STA_IDLE && !s.csa.target);
+    s = active_link();
+    assert(sta_receive(&s, p, 50 + STA_FCS, 500) == STA_IDLE && s.csa.target == 1);
+    puts("PASS  CSA rejects malformed and conflicting offers, unsupported channels and APSTA moves");
+}
+
 static void shared_radio(void)
 {
     for (uint8_t channel = 1; channel <= STA_SCAN_CHANNELS; ++channel) {
@@ -712,6 +807,7 @@ static void shared_radio(void)
 int main(void)
 {
     shared_radio();
+    switches();
     ofdm();
     scan();
     ranked();

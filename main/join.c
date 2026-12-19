@@ -178,6 +178,7 @@ static bool offer(const station_t *s, const uint8_t *f, size_t len, join_offer_t
     *out = (join_offer_t){
         .peer = f + TA, .name = ap.name, .security = ap.security, .rates = ap.rates, .basic = ap.basic,
         .interval = interval, .privacy = caps & PRIVACY,
+        .primary_known = ap.channel || ap.operation,
         .tim = traffic(&ap, s->aid, interval),
     };
     if (match && (s->ht_enabled || s->ht.mcs)) {

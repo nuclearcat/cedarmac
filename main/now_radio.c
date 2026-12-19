@@ -33,6 +33,11 @@ static bool launch(void)
                       current.key_slot, attempt, esp_random());
 }
 
+bool now_radio_idle(void)
+{
+    return !tx.busy[TXQ_NOW];
+}
+
 void now_radio_service(tx_sequences_t *station, tx_sequences_t *ap)
 {
     tx_completion_t status;

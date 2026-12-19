@@ -122,6 +122,30 @@ empty or filled with zeros from that same BSSID. Those beacons refresh
 the link timer and provide Traffic Indication Map (TIM) information for
 [modem sleep](sleep.md). A late Probe Response can do neither.
 
+## Channel switches
+
+While associated, the station accepts Channel Switch Announcements
+(CSA) and Extended CSA from its current AP in validated beacons and
+in spectrum management or public action frames. It follows the target
+primary at 20 MHz. A fixed channel or an active local AP keeps the
+station on its configured channel. Channels 12 and 13 still require
+explicit selection. Conflicting elements, invalid targets and waits
+longer than 30 seconds are ignored.
+
+The [countdown](../main/channel_switch.c) uses the AP's beacon interval.
+Count 1 means the next beacon boundary and count 0 allows an immediate
+move. Mode 1 suspends new transmissions while counting down. The station
+stays awake and waits for outstanding DMA to finish before retuning.
+It keeps its AID, encryption keys, replay counters and DHCP lease.
+The new primary must be confirmed by a matching beacon within four
+beacon intervals (at least 500 ms), subject to the link timeout.
+Otherwise normal link loss handling takes over.
+
+The [application API](api.md#radio-and-events) reports
+`WIFI_EVENT_HOME_CHANNEL_CHANGE` at retune. Its TSF estimate restarts
+on the next accepted beacon. Management frames are unauthenticated.
+Address and consistency checks cannot establish the sender's identity.
+
 ## Verification
 
 `./tests/run.sh` checks the request bytes, channel order, passive-only

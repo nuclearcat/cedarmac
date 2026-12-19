@@ -14,7 +14,8 @@ read -ra extra <<< "${CFLAGS:-}"
 flags=(-std=gnu17 -g -ffunction-sections -fdata-sections -fno-strict-aliasing "${extra[@]}"
        -I"$base/include" -I"$hardware/include" -I"$PWD/main")
 upstream=(-include "$base/config.h" -I"$src" -I"$src/utils")
-station=(main/station.c main/candidates.c main/dot11.c main/join.c main/ht.c main/tx_control.c main/rx_window.c)
+station=(main/station.c main/candidates.c main/channel_switch.c main/dot11.c main/join.c
+         main/ht.c main/tx_control.c main/rx_window.c)
 mapfile -t sources < "$base/sources.txt"
 (
     cd "$tmp"

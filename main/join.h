@@ -8,7 +8,7 @@ typedef struct {
     const uint8_t *peer, *name;
     personal_ies_t security;
     uint16_t rates, basic, interval;
-    bool privacy;
+    bool privacy, primary_known;
     ht_link_t ht;
     sta_tim_t tim;
 } join_offer_t;

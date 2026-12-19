@@ -29,6 +29,11 @@ void idf_event(wifi_event_t event, const void *p, size_t n)
 {
     assert((unsigned)event < WIFI_EVENT_MAX);
     ++events[event];
+    if (event == WIFI_EVENT_HOME_CHANNEL_CHANGE) {
+        const wifi_event_home_channel_change_t *e = p;
+        assert(n == sizeof(*e) && e->old_chan == 6 && e->new_chan == 1);
+        assert(e->old_snd == WIFI_SECOND_CHAN_NONE && e->new_snd == WIFI_SECOND_CHAN_NONE);
+    }
     if (event == WIFI_EVENT_STA_DISCONNECTED) {
         assert(n == sizeof(wifi_event_sta_disconnected_t));
         reason = ((const wifi_event_sta_disconnected_t *)p)->reason;
@@ -344,6 +349,15 @@ static void connection(void)
     assert(call(IDF_RSSI, .out = &rssi) == ESP_OK && rssi == -48);
     assert(call(IDF_RSSI_THRESHOLD, .value = -50) == ESP_OK);
     assert(beacon(-51) && beacon(-52) && events[WIFI_EVENT_STA_BSS_RSSI_LOW] == 1);
+    sta.channel = 1;
+    idf_switched(&sta);
+    assert(idf.connected && events[WIFI_EVENT_HOME_CHANNEL_CHANGE] == 1 && leaves == 1);
+    assert(call(IDF_GET_TSF, .out = &timestamp) == ESP_OK && !timestamp);
+    wifi_ap_record_t info;
+    assert(call(IDF_AP_INFO, .out = &info) == ESP_OK && info.primary == 1);
+    assert(idf.current == 1 && idf.home == 1 && info.bandwidth == WIFI_BW20);
+    assert(call(IDF_STA_AID, .out = &aid) == ESP_OK && aid == 9);
+    puts("PASS  ESP-IDF channel event updates AP and home channel, retains AID and resets TSF");
     assert(call(IDF_SCAN) == ESP_ERR_WIFI_STATE);
     assert(call(IDF_DISCONNECT) == ESP_OK && leaves == 2 && reason == WIFI_REASON_ASSOC_LEAVE);
     assert(call(IDF_GET_TSF, .out = &timestamp) == ESP_OK && !timestamp);

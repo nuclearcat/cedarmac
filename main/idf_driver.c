@@ -280,6 +280,24 @@ void idf_connected(const station_t *sta)
     idf_event(WIFI_EVENT_STA_CONNECTED, &event, sizeof(event));
 }
 
+void idf_switched(const station_t *sta)
+{
+    wifi_event_home_channel_change_t event = {
+        .old_chan = idf.home, .old_snd = association.ap.second,
+        .new_chan = sta->channel, .new_snd = WIFI_SECOND_CHAN_NONE,
+    };
+    // A connected scan can only have been visiting the old home channel.
+    end_scan(ESP_ERR_WIFI_STATE);
+    idf.current = idf.home = association.ap.primary = sta->channel;
+    association.ap.second = WIFI_SECOND_CHAN_NONE;
+    association.ap.bandwidth = WIFI_BW20;
+    if (association.phy == WIFI_PHY_MODE_HT40) {
+        association.phy = WIFI_PHY_MODE_HT20;
+    }
+    association.synchronized = false;
+    idf_event(WIFI_EVENT_HOME_CHANNEL_CHANGE, &event, sizeof(event));
+}
+
 void idf_sync_clock(uint64_t timestamp)
 {
     if (idf.connected && timestamp <= INT64_MAX) {

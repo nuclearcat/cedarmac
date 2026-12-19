@@ -296,6 +296,7 @@ static sta_event_t leave(station_t *s, sta_event_t cause, uint16_t reason, int64
     s->channel = 0;
     ++s->tx_epoch;
     s->candidates = (sta_candidates_t){0};
+    s->csa = (channel_switch_t){0};
     stop_ba(s);
     s->tx_ba = (sta_tx_ba_t){.token = s->tx_ba.token};
     personal_reset(s->security);
@@ -351,6 +352,66 @@ static uint8_t following_channel(const station_t *s)
            ? s->configured_channel : 1;
 }
 
+bool sta_channel_allowed(const station_t *s, uint8_t channel)
+{
+    if (!channel || channel > STA_MAX_CHANNEL) {
+        return false;
+    }
+    if (s->shared_channel || (s->configured_channel && !s->scan_fallback)) {
+        return channel == s->configured_channel;
+    }
+    return channel <= STA_SCAN_CHANNELS || channel == s->configured_channel;
+}
+
+static void announce(station_t *s, const uint8_t *f, size_t len, int64_t now)
+{
+    channel_switch_t next;
+    if (s->phase != STA_ASSOCIATED || s->shared_channel || s->csa.verify_ms ||
+        !channel_announcement(&next, f + HEADER, len - HEADER, f[0] == FC_BEACON,
+                              s->beacon_interval_tu, now) ||
+        next.target == s->channel || !sta_channel_allowed(s, next.target)) {
+        return;
+    }
+    if (s->csa.target) {
+        if (next.target != s->csa.target) {
+            return;
+        }
+        // Repeated announcements cannot postpone the switch or end
+        // a quiet period early. A count of zero can bring it forward.
+        next.quiet |= s->csa.quiet;
+        if (next.due_ms > s->csa.due_ms) {
+            next.due_ms = s->csa.due_ms;
+        }
+    }
+    s->csa = next;
+}
+
+bool sta_tx_paused(const station_t *s, int64_t now)
+{
+    return s->csa.verify_ms || (s->csa.target && (s->csa.quiet || now >= s->csa.due_ms));
+}
+
+sta_event_t sta_switched(station_t *s, bool tuned, int64_t now)
+{
+    if (s->phase != STA_ASSOCIATED || !s->csa.target || now < s->csa.due_ms) {
+        return STA_IDLE;
+    }
+    if (!tuned) {
+        return leave(s, STA_DISCONNECTED, 0, now);
+    }
+    s->channel = s->next_channel = s->csa.target;
+    // Preserve AID, replay windows, key material and packet numbers.
+    // A new primary alone is insufficient to authorize a secondary.
+    s->ht.secondary = 0;
+    s->ht.short40 = false;
+    int64_t grace = (s->beacon_interval_tu * 4096u + 999) / 1000;
+    if (grace < 500) {
+        grace = 500;
+    }
+    s->csa = (channel_switch_t){.verify_ms = now + grace};
+    return STA_IDLE;
+}
+
 bool sta_pass_complete(const station_t *s, int64_t now)
 {
     if (s->phase != STA_SCANNING || !s->channel || now < s->deadline_ms) {
@@ -369,6 +430,14 @@ sta_event_t sta_tick(station_t *s, int64_t now)
         personal_poll();
         if (personal_failed(s->security)) {
             return leave(s, STA_KEY_FAILED, 0, now);
+        }
+    }
+    if (s->phase == STA_ASSOCIATED) {
+        if (s->csa.verify_ms && now >= s->csa.verify_ms) {
+            return leave(s, STA_DISCONNECTED, 0, now);
+        }
+        if (s->csa.target && now >= s->csa.due_ms && now < s->deadline_ms) {
+            return STA_SWITCH_CHANNEL;
         }
     }
     if (now < s->deadline_ms) {
@@ -503,7 +572,14 @@ static sta_event_t handle_offer(station_t *s, const uint8_t *f, size_t len, int6
         return STA_IDLE;
     }
     if (!scanning) {
+        if (s->csa.verify_ms && !ap.primary_known) {
+            return STA_IDLE;
+        }
         sta_event_t result = refresh_link(s, &ap, now);
+        if (result == STA_IDLE) {
+            s->csa.verify_ms = 0;
+            announce(s, f, len, now);
+        }
         if (result == STA_IDLE && s->sync_clock) {
             // Only a validated beacon of the associated BSS sets TSF.
             uint64_t timestamp = 0;
@@ -722,6 +798,9 @@ static sta_event_t management(station_t *s, const uint8_t *f, size_t len, int64_
         }
         bool ours = same(f + RA, s->mac);
         if (f[0] == FC_ACTION) {
+            if ((ours || is_broadcast(f + RA)) && (f[HEADER] == 0 || f[HEADER] == 4)) {
+                announce(s, f, len, now);
+            }
             if (ours && s->phase == STA_ASSOCIATED && s->ht.mcs && s->submit && f[HEADER] == 3) {
                 block_ack(s, f, len, now);
             }

@@ -142,6 +142,10 @@ idf.py -B build-life -D SDKCONFIG="$PWD/sdkconfig.life" \
 
 ### Radio and events
 
+- A station following its AP's [channel switch](scan.md#channel-switches)
+  updates the home channel and AP record, then posts
+  `WIFI_EVENT_HOME_CHANNEL_CHANGE`. It cancels an ongoing home-channel
+  scan. A successful switch keeps the network interface up.
 - The original ESP32 uses 2.4 GHz. Set an idle radio to channel 1–11 at
   20 MHz. Supported protocol sets are b/g and, with HT enabled, b/g/n.
   The plural API also accepts the highest generation. HT40 requires

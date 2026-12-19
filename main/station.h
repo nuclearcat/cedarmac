@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include "personal.h"
 #include "candidates.h"
+#include "channel_switch.h"
 #include "ht.h"
 #include "rx_window.h"
 
@@ -42,6 +43,7 @@ typedef enum {
 typedef enum {
     STA_IDLE,
     STA_TUNE,
+    STA_SWITCH_CHANNEL,
     STA_PROTECTED,
     STA_INCOMPATIBLE,
     STA_FOUND,
@@ -119,6 +121,7 @@ typedef struct {
     sta_candidates_t candidates;
     sta_networks_t networks;
     bool shared_channel;
+    channel_switch_t csa;
     bool scan_sleep;
     uint16_t scan_backoff_ms;
     bool probe_sent, joined_by_probe;
@@ -156,6 +159,10 @@ void sta_set_inactive(station_t *sta, uint16_t seconds);
 void sta_set_scan_sleep(station_t *sta, bool enabled);
 // Includes the final confirmation dwell for signal-ranked joins.
 bool sta_pass_complete(const station_t *sta, int64_t now_ms);
+bool sta_channel_allowed(const station_t *sta, uint8_t channel);
+// Retune outside RX processing, with all DMA transmit slots idle.
+sta_event_t sta_switched(station_t *sta, bool tuned, int64_t now_ms);
+bool sta_tx_paused(const station_t *sta, int64_t now_ms);
 sta_event_t sta_tick(station_t *sta, int64_t now_ms);
 // Call once after STA_TUNE, with RX ready on the new channel. If the
 // control queue is busy, keep listening for beacons for the full dwell.
