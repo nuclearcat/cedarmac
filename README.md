@@ -15,6 +15,19 @@ idf.py -B build-cedar -D SDKCONFIG="$PWD/sdkconfig.cedar" \
 
 Look for `CedarMAC link check passed`. [More build options](docs/integration.md)
 
+## Patch ESP-IDF (optional)
+
+After cloning, install once for **all original ESP32 projects** using the active SDK.
+The [installer](docs/integration.md#install-in-a-dedicated-sdk-checkout) renames the stock Wi-Fi archives.
+
+```sh
+python3 ../cedarmac/tools/patch_idf.py install
+idf.py build
+```
+
+Restore stock Wi-Fi with
+`python3 ../cedarmac/tools/patch_idf.py remove`.
+
 ## Standalone run
 
 Use a 4 MB ESP32, a USB data cable and a 2.4 GHz WPA2-Personal network.
