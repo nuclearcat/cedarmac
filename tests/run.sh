@@ -123,6 +123,30 @@ echo 'int64_t esp_timer_get_time(void);' > "$tmp/driver/esp_timer.h"
     main/{now_radio,now_frame,tx_dma,tx_control,wmm}.c "$hardware"/{wmac,keys}.c \
     -Wl,--gc-sections -o "$tmp/now_radio"
 "$tmp/now_radio"
+# Exercise timed waits on the same simulated register bank.
+mkdir "$tmp/driver/freertos"
+cat > "$tmp/driver/freertos/FreeRTOS.h" <<'EOF'
+#pragma once
+typedef unsigned TickType_t;
+typedef int BaseType_t;
+#define pdTRUE 1
+#define configTICK_RATE_HZ 100
+#define pdMS_TO_TICKS(ms) ((ms) / 10)
+EOF
+echo 'BaseType_t xTaskNotifyWait(uint32_t, uint32_t, uint32_t *, TickType_t);' > "$tmp/driver/freertos/task.h"
+cat >> "$tmp/driver/esp_timer.h" <<'EOF'
+typedef void *esp_timer_handle_t;
+esp_err_t esp_timer_start_once(esp_timer_handle_t, uint64_t);
+esp_err_t esp_timer_stop(esp_timer_handle_t);
+EOF
+cat >> "$tmp/driver/esp_intr_alloc.h" <<'EOF'
+esp_err_t esp_intr_enable(intr_handle_t);
+esp_err_t esp_intr_disable(intr_handle_t);
+EOF
+"$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_LIGHT_SLEEP=1 \
+    -DCONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=1 -I"$tmp/driver" \
+    -include "$tmp/driver/mmio.h" tests/radio_wait_test.c main/radio_wait.c -o "$tmp/radio_wait"
+"$tmp/radio_wait"
 (
     cd "$tmp"
     "$cc" "${flags[@]}" "${upstream[@]}" -c "$base/now_key.c" "$src"/crypto/{aes-wrap,aes-encblock}.c
@@ -145,12 +169,12 @@ country=(main/idf_country.c "$tmp/domains.o")
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_HT=1 -DCONFIG_CEDARMAC_MODEM_SLEEP=1 \
     -DCONFIG_CEDARMAC_HT40=1 -DCONFIG_CEDARMAC_IDF_API=1 \
     tests/idf_driver_test.c main/{idf_driver,idf_scan,idf_profile,idf_vendor,idf_btm,idf_tx,idf_offchannel}.c "${station[@]}" "${country[@]}" \
-    main/{now,now_frame}.c "$hardware"/{wmac,keys}.c "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o} \
+    main/{now,now_frame,now_window}.c "$hardware"/{wmac,keys}.c "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o} \
     "$tmp"/{scan_auth.o,profile_key.o,sha1-pbkdf2.o,cedarmac_wpa.a} -pthread -Wl,--gc-sections -o "$tmp/idf_driver"
 "$tmp/idf_driver"
 for mode in APSTA NOW_ONLY; do
     "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra "-DCONFIG_CEDARMAC_${mode}=1" \
-        tests/now_test.c main/{now,now_frame}.c "$hardware"/{wmac,keys}.c \
+        tests/now_test.c main/{now,now_frame,now_window}.c "$hardware"/{wmac,keys}.c \
         "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o,cedarmac_wpa.a} -pthread -Wl,--gc-sections -o "$tmp/now"
     "$tmp/now"
 done

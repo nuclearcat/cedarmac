@@ -9,7 +9,7 @@ static int64_t gate_phy(const radio_wait_t *wait, int64_t until, uint32_t *cause
     // Recheck DMA, IRQs and notifications after quiescing. Work
     // arriving after the final check interrupts the wait below.
     int64_t delay = until - esp_timer_get_time();
-    if (delay < 4000 || !wait->head || !dma_idle(wait->head) ||
+    if (delay < RADIO_MIN_NAP_US || !wait->head || !dma_idle(wait->head) ||
         (WMAC_REG(ESP32_WMAC, WMAC_IRQ_STATUS) & WMAC_IRQ_MASK) ||
         xTaskNotifyWait(0, UINT32_MAX, cause, 0) ||
         esp_timer_start_once(wait->timer, delay) != ESP_OK) {
@@ -51,4 +51,25 @@ int64_t radio_wait_off(const radio_wait_t *wait, int64_t until, uint32_t *cause)
     esp32_radio_resume();
     ESP_ERROR_CHECK(esp_intr_enable(wait->interrupt));
     return elapsed;
+}
+
+void radio_wait_on(esp_timer_handle_t timer, int64_t edge, TickType_t ticks, uint32_t *cause)
+{
+    bool armed = false;
+    if (timer && edge && ticks) {
+        int64_t left = edge - esp_timer_get_time();
+        if (left <= 0) {
+            return;
+        }
+        if (left <= (int64_t)ticks * 1000000 / configTICK_RATE_HZ) {
+            armed = esp_timer_start_once(timer, left) == ESP_OK;
+            if (!armed) {
+                ticks = 1;
+            }
+        }
+    }
+    xTaskNotifyWait(0, UINT32_MAX, cause, ticks);
+    if (armed) {
+        (void)esp_timer_stop(timer);
+    }
 }
