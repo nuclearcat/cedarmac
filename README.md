@@ -29,7 +29,7 @@ idf.py -p /dev/ttyUSB0 -b 115200 flash monitor
 Look for `DHCP address` and `Gateway ping received`. Exit with **Ctrl+]**.
 **Keep `wifi.local.h` and builds private.** The derived key is readable from unencrypted flash.
 
-[Scan without credentials](docs/api.md#try-a-passive-scan) · [Troubleshooting](docs/guide.md#check-the-station-connection) · [Build and test guide](docs/guide.md)
+[Test WPA3 over USB](docs/api.md#test-a-wpa3-station-over-usb) · [Scan without credentials](docs/api.md#try-a-passive-scan) · [Troubleshooting](docs/guide.md#check-the-station-connection) · [Build and test guide](docs/guide.md)
 
 ## Feature comparison
 
@@ -45,7 +45,8 @@ Original ESP32 with [ESP-IDF v6.1.1](https://docs.espressif.com/projects/esp-idf
 | [Roaming](docs/scan.md#roaming) | 🟡 | ✅ | 802.11k neighbor reports, 11v BTM, 11r FT-PSK |
 | Open, WPA and WPA2-Personal | ✅ | ✅ | Legacy WPA on station only |
 | [Protected management frames](docs/api.md#protected-management-frames) | ✅ | ✅ | Optional or required, CCMP and BIP-CMAC-128 |
-| [WPA3, Enterprise and OWE](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-security.html) | ❌ | ✅ | |
+| [WPA3-Personal](docs/api.md#wpa3-personal) | ✅ | ✅ | ESP-IDF station API, SAE group 19, PMF |
+| [Enterprise and OWE](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-security.html) | ❌ | ✅ | |
 | [Modem sleep and DFS](docs/sleep.md) | ✅ | ✅ | Minimum, maximum and configurable listen interval |
 | [Automatic light sleep while connected](docs/sleep.md#automatic-light-sleep) | ✅ | ✅ | Opt-in with minimum or maximum modem sleep after DHCP |
 | [Monitor](docs/monitor.md) and [CSI](docs/csi.md) | ✅ | ✅ | Receive filters and channel estimates |

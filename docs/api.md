@@ -83,10 +83,15 @@ idf.py -B build-life -D SDKCONFIG="$PWD/sdkconfig.life" \
 - Zero-initialize `wifi_config_t`. Use one SSID of 1–32 bytes per role.
   The station name ends at the first zero or the end of the field.
   The AP also accepts an explicit `ssid_len`. Embedded zeros are unsupported.
-- Provide an 8–63 byte passphrase or exactly 64 hexadecimal PSK digits.
-  The station selects WPA2-Personal for password-protected networks.
-  Set `sta.threshold.authmode = WIFI_AUTH_WPA_PSK` explicitly for legacy
-  WPA. An open network uses `WIFI_AUTH_OPEN` and an empty password.
+- WPA and WPA2 take an 8–63 byte passphrase or 64 hexadecimal PSK digits.
+  Set `sta.threshold.authmode = WIFI_AUTH_WPA_PSK` explicitly for legacy WPA.
+  An open network uses `WIFI_AUTH_OPEN` and an empty password.
+- For a **WPA3-only station**, set `sta.threshold.authmode = WIFI_AUTH_WPA3_PSK`.
+  CedarMAC also treats the `WIFI_AUTH_WPA2_WPA3_PSK` station threshold as
+  a WPA3 minimum. SAE needs the original password (1–63 bytes). With a
+  WPA2 minimum, a passphrase enables SAE on transition networks and PSK
+  on WPA2 networks. A precomputed WPA2 key can only select PSK. Check
+  `WIFI_EVENT_STA_CONNECTED` or `esp_wifi_sta_get_ap_info()` for the negotiated mode.
 - The AP supports open and WPA2-Personal with CCMP, hidden names, 1–4
   clients, a 100 TU beacon interval and DTIM period 1. WPA2 uses a
   one-hour group rekey interval. Use `esp_wifi_ap_get_sta_aid()` to find
@@ -100,6 +105,43 @@ idf.py -B build-life -D SDKCONFIG="$PWD/sdkconfig.life" \
   stale submission returns `ESP_ERR_WIFI_STATE`. Clear application copies
   as well. `WIFI_STORAGE_FLASH` is unsupported. A credential compiled into
   an application remains readable from the firmware.
+
+### WPA3-Personal
+
+SAE uses group 19 (P-256), CCMP and mandatory PMF. The driver selects
+hash-to-element when advertised and otherwise uses hunting-and-pecking.
+Set `sae_pwe_h2e` to `WPA3_SAE_PWE_HASH_TO_ELEMENT` or
+`WPA3_SAE_PWE_HUNT_AND_PECK` to restrict the method. The default and
+`WPA3_SAE_PWE_BOTH` permit both. SAE confirmation must succeed before
+association. A failed exchange does not trigger a PSK retry.
+
+The station answers anti-clogging token requests. Each reconnect starts
+a new exchange. FT-SAE, SAE-PK, password identifiers, extended-key SAE
+and RSN override are unsupported.
+
+### Test a WPA3 station over USB
+
+Use a trusted board and a direct cable. The [test application](../tests/wpa3_station.c)
+starts in RAM-only mode and waits for a profile. This build ignores the
+local profile headers. Check the port before replacing its firmware.
+
+```sh
+idf.py -B build-wpa3 -D SDKCONFIG="$PWD/sdkconfig.wpa3" \
+    -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.api.defaults" \
+    -D CEDARMAC_IDF_APP="$PWD/tests/wpa3_station.c" \
+    -p /dev/ttyUSB0 -b 115200 flash
+python tests/wpa3_station.py --port /dev/ttyUSB0
+```
+
+The [runner](../tests/wpa3_station.py) prompts privately for the SSID
+and SAE password. The serial link carries them unencrypted. Keep other
+serial monitors and logging tools closed. The default country plan
+covers channels 1–11. For channel 12 or 13 where permitted, supply your
+local two-letter code with `--country-code` and a preferred `--channel`.
+
+Both joins require WPA3 in the connected event and AP record, a DHCP
+lease and ten replies from the local gateway. The app disconnects and
+deinitializes Wi-Fi after the test. A reboot requires fresh input.
 
 ### Protected management frames
 
@@ -554,7 +596,7 @@ No measurements or `WIFI_EVENT_FTM_REPORT` events are produced.
 
 No declarations are missing from the tested ESP32 build. This count
 measures link compatibility. Some settings return `ESP_ERR_NOT_SUPPORTED`.
-Flash-backed profiles, WPA3 and enterprise authentication remain
+Flash-backed profiles, enterprise authentication and OWE remain
 outside the supported subset.
 
 ## Two-board radio test

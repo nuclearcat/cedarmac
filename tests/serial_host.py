@@ -10,6 +10,7 @@ from serial_lines import read_port
 from monitor_serial import verify as verify_counts
 from espnow_pair import Board, SIZES, pair
 from wifi_pair import Board as WifiBoard, check_sleep_steps, roam, sleep_snapshot, window_timing
+from wpa3_station import results as sae_results, send_profile
 
 
 class Log:
@@ -21,6 +22,51 @@ class Log:
 
     def readline(self):
         return next(self.lines).encode()
+
+
+class SaeConsole(Log):
+    def __init__(self, lines):
+        super().__init__(lines)
+        self.received = bytearray()
+
+    def write(self, data):
+        self.received.extend(data)
+        return len(data)
+
+    def flush(self):
+        pass
+
+
+def check_sae_console():
+    name, phrase = b"example name", b"a test phrase"
+    ready = "W3 READY RAM 1"
+    checks = ["W3 LEASE 1", "W3 REPLIES 1 10", "W3 LEASE 2", "W3 REPLIES 2 10", "W3 PASS"]
+    output = StringIO()
+    with patch("wpa3_station.time.sleep"), redirect_stdout(output):
+        board = SaeConsole([ready, phrase.decode(), *checks])
+        send_profile(board, name, phrase)
+        assert board.received[:8] == b"01000c0d"
+        assert bytes.fromhex(board.received[8:].decode()) == name + phrase
+        sae_results(board)
+        other = SaeConsole(["WIRE READY cedar"])
+        with patch("wpa3_station.time.monotonic", side_effect=[1, 11]):
+            try:
+                send_profile(other, name, phrase)
+                raise AssertionError("accepted unexpected test app")
+            except RuntimeError:
+                assert not other.received
+        for invalid in (checks[:2] + checks[-1:], ["W3 LEASE 1", "W3 REPLIES 1 9"],
+                        ["W3 FAIL 201"], [ready], ["W3 " + phrase.decode()]):
+            try:
+                sae_results(Log(invalid))
+                raise AssertionError("accepted incomplete WPA3 proof")
+            except RuntimeError as error:
+                assert phrase.decode() not in str(error)
+    assert phrase.decode() not in output.getvalue() and phrase.hex() not in output.getvalue()
+    print("PASS  Private WPA3 serial test gates USB writes, redacts input and checks two complete leases")
+
+
+check_sae_console()
 
 
 def reached(lines, expect="ht", **options):
