@@ -117,7 +117,9 @@ done
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/idf_profile_test.c main/idf_profile.c \
     "$tmp"/{profile_key.o,sha1-pbkdf2.o,cedarmac_wpa.a} -Wl,--gc-sections -o "$tmp/idf_profile"
 "$tmp/idf_profile"
-"$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/idf_scan_test.c main/{idf_scan,idf_profile}.c \
+"$cc" "${flags[@]}" "${wifi[@]}" -c "$idf/esp_wifi/regulatory/esp_wifi_regulatory.c" -o "$tmp/domains.o"
+country=(main/idf_country.c "$tmp/domains.o")
+"$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/idf_scan_test.c main/{idf_scan,idf_profile}.c "${country[@]}" \
     "${station[@]}" "$tmp"/{scan_auth.o,cedarmac_wpa.a} -Wl,--gc-sections -o "$tmp/idf_scan"
 "$tmp/idf_scan"
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/idf_vendor_test.c \
@@ -126,7 +128,7 @@ done
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/idf_stats_test.c main/idf_stats.c -o "$tmp/idf_stats"
 "$tmp/idf_stats"
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_HT=1 -DCONFIG_CEDARMAC_MODEM_SLEEP=1 \
-    tests/idf_driver_test.c main/{idf_driver,idf_scan,idf_profile,idf_vendor,idf_btm}.c "${station[@]}" \
+    tests/idf_driver_test.c main/{idf_driver,idf_scan,idf_profile,idf_vendor,idf_btm}.c "${station[@]}" "${country[@]}" \
     "$tmp"/{scan_auth.o,profile_key.o,sha1-pbkdf2.o,cedarmac_wpa.a} -Wl,--gc-sections -o "$tmp/idf_driver"
 "$tmp/idf_driver"
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_APSTA=1 \

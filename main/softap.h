@@ -18,6 +18,7 @@ typedef struct {
     const uint8_t *pmk; // 32 bytes for WPA2-CCMP. NULL selects an open AP.
     const uint8_t *mobility_domain; // Optional two-byte domain, copied at creation.
     unsigned channel, max_clients;
+    uint16_t channels; // Zero selects the standalone channel range.
     bool hidden, wmm, ht20, disable_11b;
     sta_deliver_t deliver;
     void (*event)(softap_event_t event, unsigned aid);
@@ -49,6 +50,7 @@ bool softap_set_btm(softap_t *ap, bool enabled);
 bool softap_transition(softap_t *ap, unsigned aid, int64_t now);
 bool softap_transition_result(softap_t *ap, unsigned aid, cedarmac_transition_t *result);
 void softap_set_inactive(softap_t *ap, uint16_t seconds);
+void softap_set_country(softap_t *ap, uint16_t channels, const uint8_t *country_ie);
 void softap_tick(softap_t *ap, int64_t now);
 // Schedule once, then poll until the requested TBTT. Retune while
 // the transmit slot is idle and confirm the result before pumping TX.

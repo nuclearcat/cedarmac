@@ -49,10 +49,10 @@ Original ESP32 with [ESP-IDF v6.1.1](https://docs.espressif.com/projects/esp-idf
 | [Automatic light sleep while connected](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/low-power-mode/low-power-mode-wifi.html) | ❌ | ✅ | |
 | [Monitor](docs/monitor.md) and [CSI](docs/csi.md) | ✅ | ✅ | Receive filters and channel estimates |
 | [ESP-NOW](docs/espnow.md) | ✅ | ✅ | v1/v2, broadcast and encrypted unicast |
-| Country settings | ❌ | ✅ | |
+| [Country settings](docs/api.md#country-settings) | ✅ | ✅ | Channels 1–13, automatic or manual, RAM only |
 | Transmit power control | ❌ | ✅ | |
 | Raw 802.11 transmission | ❌ | ✅ | |
 | Remain on channel and action TX | ❌ | ✅ | |
-| [Wi-Fi API](docs/api.md#api-inventory) | 🟡 | ✅ | 70 of 89 `esp_wifi.h` functions, RAM profiles |
+| [Wi-Fi API](docs/api.md#api-inventory) | 🟡 | ✅ | 74 of 89 `esp_wifi.h` functions, RAM profiles |
 
 [Roadmap](TODO.md) · [Benchmarks](docs/guide.md#benchmark-laptop-to-esp32-throughput) · [Driver internals](docs/guide.md#what-runs-on-the-board) · [Attribution and licenses](NOTICE.md)

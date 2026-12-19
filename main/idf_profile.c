@@ -83,7 +83,7 @@ static esp_err_t access_point(idf_profile_t *p, const wifi_ap_config_t *in)
     if (!n || n > sizeof(in->ssid) || memchr(in->ssid, 0, n)) {
         return ESP_ERR_WIFI_SSID;
     }
-    if (in->channel > STA_SCAN_CHANNELS || in->max_connection > SOFTAP_MAX_CLIENTS ||
+    if (in->channel > STA_MAX_CHANNEL || in->max_connection > SOFTAP_MAX_CLIENTS ||
         in->ssid_hidden > 1) {
         return ESP_ERR_INVALID_ARG;
     }

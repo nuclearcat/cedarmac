@@ -430,7 +430,7 @@ esp_err_t cedarmac_roaming(bool *in_progress)
 
 esp_err_t cedarmac_ap_switch_channel(unsigned channel)
 {
-    if (!channel || channel > STA_SCAN_CHANNELS) {
+    if (!channel || channel > STA_MAX_CHANNEL) {
         return ESP_ERR_INVALID_ARG;
     }
     return submit((idf_command_t){.op = IDF_AP_SWITCH, .value = channel});
@@ -541,6 +541,28 @@ esp_err_t esp_wifi_get_bandwidths(wifi_interface_t role, wifi_bandwidths_t *bw)
         *bw = (wifi_bandwidths_t){.ghz_2g = width};
     }
     return err;
+}
+
+esp_err_t esp_wifi_set_country(const wifi_country_t *country)
+{
+    return country ? submit((idf_command_t){.op = IDF_SET_COUNTRY, .input = country}) :
+                     ESP_ERR_INVALID_ARG;
+}
+
+esp_err_t esp_wifi_get_country(wifi_country_t *country)
+{
+    return get(IDF_GET_COUNTRY, country);
+}
+
+esp_err_t esp_wifi_set_country_code(const char *code, bool ieee80211d_enabled)
+{
+    return code ? submit((idf_command_t){.op = IDF_SET_COUNTRY_CODE, .input = code,
+                                         .value = ieee80211d_enabled}) : ESP_ERR_INVALID_ARG;
+}
+
+esp_err_t esp_wifi_get_country_code(char *code)
+{
+    return get(IDF_GET_COUNTRY_CODE, code);
 }
 
 esp_err_t esp_wifi_set_channel(uint8_t primary, wifi_second_chan_t second)

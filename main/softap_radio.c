@@ -274,6 +274,17 @@ static void probe_event(const uint8_t mac[6])
     idf_event(WIFI_EVENT_AP_PROBEREQRECVED, &event, sizeof(event));
 }
 
+void idf_ap_country(void)
+{
+    const wifi_country_t *c = &idf.country;
+    unsigned count = c->nchan;
+    if (c->schan + count > STA_MAX_CHANNEL + 1) {
+        count = STA_MAX_CHANNEL + 1 - c->schan;
+    }
+    uint8_t body[] = {c->cc[0], c->cc[1], c->cc[2], c->schan, count, c->max_tx_power};
+    softap_set_country(ap, idf.channels, memcmp(c->cc, "01", 2) ? body : NULL);
+}
+
 net_port_t *idf_ap_port(void)
 {
     return &port;
@@ -417,6 +428,7 @@ esp_err_t softap_radio_prepare(void)
         .ssid = p->ssid, .pmk = p->auth == WIFI_AUTH_OPEN ? NULL : p->pmk,
         .mobility_domain = p->ap_ft ? p->domain : NULL,
         .channel = p->config.ap.channel, .max_clients = p->config.ap.max_connection,
+        .channels = idf.channels,
         .hidden = p->config.ap.ssid_hidden, .wmm = true,
         .ht20 = idf.protocol[WIFI_IF_AP] & WIFI_PROTOCOL_11N,
         .disable_11b = idf.disable_11b[WIFI_IF_AP],
@@ -447,7 +459,8 @@ esp_err_t softap_radio_start(uint8_t channel)
     if (ap) {
         return profile.channel == channel ? ESP_OK : ESP_ERR_INVALID_STATE;
     }
-    if (!channel || channel > STA_SCAN_CHANNELS || !port.iface) {
+    if (!sta_in_channels(profile.channels ? profile.channels : STA_DEFAULT_CHANNELS, channel) ||
+        !port.iface) {
         return ESP_ERR_INVALID_ARG;
     }
     port.worker = xTaskGetCurrentTaskHandle();
@@ -458,6 +471,7 @@ esp_err_t softap_radio_start(uint8_t channel)
         return ESP_FAIL;
     }
 #ifdef CONFIG_CEDARMAC_IDF_API
+    idf_ap_country();
     softap_set_inactive(ap, idf.inactive[WIFI_IF_AP]);
 #endif
 #if defined(CONFIG_CEDARMAC_APSTA) || defined(CONFIG_CEDARMAC_IDF_API)

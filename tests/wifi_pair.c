@@ -308,7 +308,7 @@ static esp_err_t start(const char *line)
     return ESP_OK;
 }
 
-static esp_err_t scan(void)
+static esp_err_t scan(const char *country)
 {
     wifi_config_t cfg;
     esp_err_t err = esp_wifi_get_config(WIFI_IF_STA, &cfg);
@@ -325,6 +325,9 @@ static esp_err_t scan(void)
         if (err == ESP_OK && (memcmp(r.ssid, cfg.sta.ssid, sizeof(cfg.sta.ssid)) ||
                              r.primary != CHANNEL || r.authmode != WIFI_AUTH_WPA2_PSK)) {
             err = ESP_FAIL;
+        }
+        if (err == ESP_OK && country && memcmp(r.country.cc, country, 2)) {
+            err = ESP_ERR_INVALID_RESPONSE;
         }
         esp_wifi_clear_ap_list();
     }
@@ -788,6 +791,19 @@ static esp_err_t vendor_test(char op)
 
 static esp_err_t command(const char *line)
 {
+    if (strlen(line) == 3 && strchr("cgp", line[0])) {
+        if (line[0] == 'c') {
+            return esp_wifi_set_country_code(line + 1, !strcmp(line + 1, "01"));
+        }
+        if (line[0] == 'p') {
+            return scan(line + 1);
+        }
+        char code[3];
+        wifi_country_t info;
+        return esp_wifi_get_country_code(code) == ESP_OK && esp_wifi_get_country(&info) == ESP_OK &&
+               !memcmp(code, line + 1, 2) && !memcmp(info.cc, code, 3) && info.schan <= CHANNEL &&
+               info.schan + info.nchan > CHANNEL ? ESP_OK : ESP_FAIL;
+    }
     if (!running && (!strcmp(line, "G1") || !strcmp(line, "G0"))) {
         disable_b = line[1] - '0';
         return ESP_OK;
@@ -838,7 +854,7 @@ static esp_err_t command(const char *line)
     case 'V': case 'J': case 'Y': return vendor_test(line[0]);
     case 'R': vendor_seen = 0; return ESP_OK;
     case 'W': return ESP_OK;
-    case 'F': return scan();
+    case 'F': return scan(NULL);
     case 'C': return connect_station();
     case 'L': return client();
     case 'U': return ping(false);

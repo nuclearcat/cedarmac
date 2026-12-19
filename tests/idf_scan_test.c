@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "idf_scan.h"
+#include "idf_country.h"
 #include "dot11.h"
 #include <assert.h>
 #include <stdio.h>
@@ -64,6 +65,12 @@ static void announce(void)
     assert(idf_scan_record(&sta, f, n, -40, &r));
     assert(!strcmp((const char *)r.ssid, "test") && !memcmp(r.bssid, bssid, 6) &&
            r.phy_11b && r.phy_11g && !r.phy_11n && r.wps && r.authmode == WIFI_AUTH_OPEN);
+    uint8_t country[] = {7, 6, 'D', 'E', 'I', 1, 13, 20};
+    memcpy(f + n, country, sizeof(country));
+    assert(idf_scan_record(&sta, f, n + 8, -40, &r));
+    assert(!memcmp(r.country.cc, "DEI", 3) && r.country.nchan == 13 && r.country.max_tx_power == 20);
+    memcpy(f + n + 8, country, sizeof(country));
+    assert(idf_scan_record(&sta, f, n + 16, -40, &r) && !r.country.nchan);
     f[0] = FC_PROBE_RESP;
     assert(!idf_scan_record(&sta, f, n, -40, &r));
     memcpy(f + RA, address, 6);
@@ -99,6 +106,47 @@ static void announce(void)
     assert(idf_scan_record(&sta, f, n + 52, -41, &r) && r.phy_11n &&
            r.second == WIFI_SECOND_CHAN_BELOW && r.bandwidth == WIFI_BW40);
     puts("PASS  ESP-IDF beacon and probe validation, security records, malformed tags and HT40");
+}
+
+static void countries(void)
+{
+    wifi_country_t c;
+    assert(!idf_country_code(NULL, true, &c));
+    assert(!idf_country_code("", true, &c) && !idf_country_code("J", true, &c));
+    assert(!idf_country_code("##", true, &c) && !idf_country_code("de", true, &c));
+    assert(idf_country_code("US?", false, &c) && !memcmp(c.cc, "US ", 3));
+    assert(idf_country_channels(&c) == 0x0ffe && c.max_tx_power == 30);
+    assert(idf_country_code("JP", true, &c) && c.nchan == 14 && idf_country_channels(&c) == 0x3ffe);
+    assert(idf_country_code("KR", false, &c) && c.max_tx_power == 23 && idf_country_ht40(&c));
+    assert(idf_country_code("DEO", true, &c) && c.nchan == 13 && c.cc[2] == 'O');
+    wifi_country_t user = c;
+    user.schan = 0;
+    assert(!idf_country_config(&user, &c));
+    user.schan = 1;
+    user.nchan = 0;
+    assert(!idf_country_config(&user, &c));
+    user.nchan = 14;
+    assert(!idf_country_config(&user, &c));
+    user.schan = user.nchan = 255;
+    assert(!idf_country_config(&user, &c));
+    user = c;
+    user.policy = (wifi_country_policy_t)2;
+    assert(!idf_country_config(&user, &c));
+    uint8_t body[] = {'D', 'E', 'X', 1, 5, 18, 6, 8, 16, 0};
+    assert(idf_country_record(body, sizeof(body), 6, &c));
+    assert(c.schan == 6 && c.nchan == 8 && c.max_tx_power == 16);
+    for (unsigned i = 0; i < sizeof(body); ++i) {
+        assert(!idf_country_record(body, i, 6, &c));
+    }
+    body[9] = 1;
+    assert(!idf_country_record(body, sizeof(body), 6, &c));
+    body[9] = 0;
+    body[6] = 5;
+    assert(!idf_country_record(body, sizeof(body), 6, &c));
+    body[6] = 36;
+    assert(!idf_country_record(body, sizeof(body), 6, &c));
+    assert(idf_country_record(body, sizeof(body), 1, &c));
+    puts("PASS  SDK regulatory ranges, bounded custom plans and malformed Country IE triplets");
 }
 
 static void records(void)
@@ -151,6 +199,7 @@ static void records(void)
 int main(void)
 {
     plans();
+    countries();
     announce();
     records();
 }

@@ -553,7 +553,13 @@ static esp_err_t available(const peer_t *p)
     if (!(radio.online & (1u << p->role))) {
         return ESP_ERR_ESPNOW_IF;
     }
-    if (!radio.channel || radio.channel > 11 || (p->channel && p->channel != radio.channel)) {
+    // The API radio publishes a home channel only inside its country plan.
+#ifdef CONFIG_CEDARMAC_IDF_API
+    const unsigned last = 13;
+#else
+    const unsigned last = 11;
+#endif
+    if (!radio.channel || radio.channel > last || (p->channel && p->channel != radio.channel)) {
         return ESP_ERR_ESPNOW_CHAN;
     }
     return ESP_OK;

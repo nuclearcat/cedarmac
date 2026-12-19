@@ -43,7 +43,8 @@ bool sta_init(station_t *s, const uint8_t mac[6], const char *ssid, unsigned cha
 
 bool sta_share_channel(station_t *s, uint8_t channel)
 {
-    if (!s || !channel || channel > STA_SCAN_CHANNELS || s->ht.secondary ||
+    if (!s || !sta_in_channels(s->channels ? s->channels : STA_DEFAULT_CHANNELS, channel) ||
+        s->ht.secondary ||
         (s->channel && s->channel != channel)) {
         return false;
     }
@@ -379,23 +380,26 @@ static uint8_t following_channel(const station_t *s)
     if (s->configured_channel && !s->scan_fallback) {
         return s->configured_channel;
     }
-    // Channels 12 and 13 are eligible individually, by explicit selection.
-    if (s->channel < STA_SCAN_CHANNELS) {
-        return s->channel + 1;
+    uint16_t allowed = s->channels;
+    if (!allowed) {
+        allowed = STA_DEFAULT_CHANNELS;
+        if (s->configured_channel) {
+            allowed |= 1u << s->configured_channel;
+        }
     }
-    return s->channel == STA_SCAN_CHANNELS && s->configured_channel > STA_SCAN_CHANNELS
-           ? s->configured_channel : 1;
+    unsigned following = allowed & ~((1u << (s->channel + 1)) - 1u);
+    return __builtin_ctz(following ? following : allowed);
 }
 
 bool sta_channel_allowed(const station_t *s, uint8_t channel)
 {
-    if (!channel || channel > STA_MAX_CHANNEL) {
+    if (!channel || channel > STA_MAX_CHANNEL || (s->channels && !sta_in_channels(s->channels, channel))) {
         return false;
     }
     if (s->shared_channel || (s->configured_channel && !s->scan_fallback)) {
         return channel == s->configured_channel;
     }
-    return channel <= STA_SCAN_CHANNELS || channel == s->configured_channel;
+    return s->channels || channel <= STA_SCAN_CHANNELS || channel == s->configured_channel;
 }
 
 static void announce(station_t *s, const uint8_t *f, size_t len, int64_t now)

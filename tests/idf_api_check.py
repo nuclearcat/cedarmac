@@ -68,6 +68,12 @@ def main():
     # Keep the inventory usable when adding functions or updating ESP-IDF.
     doc = Path(__file__).resolve().parents[1] / "docs/api.md"
     text = doc.read_text()
+    coverage = f"{len(actual)} of {len(sdk)}"
+    for path in (doc, doc.parents[1] / "README.md", doc.parents[1] / "TODO.md"):
+        if coverage not in path.read_text():
+            raise SystemExit(f"Update {path.name} to report {coverage} Wi-Fi functions")
+    if f"These {len(sdk - actual)} declarations" not in text:
+        raise SystemExit("Update the remaining esp_wifi.h count in docs/api.md")
     for heading, expected in (("API inventory", actual), ("Remaining gaps", sdk - actual)):
         section = text.partition(f"\n## {heading}\n")[2].partition("\n## ")[0]
         if not section:

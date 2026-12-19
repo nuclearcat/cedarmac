@@ -114,6 +114,57 @@ static void discovery(void)
     puts("PASS  SoftAP channel limits, hidden beacons, directed discovery and catch-up scheduling");
 }
 
+static void check_country(size_t n, const uint8_t *body)
+{
+    assert(n >= HEADER + 12 + STA_FCS);
+    ie_reader_t tags = {downlink + HEADER + 12, n - HEADER - 12 - STA_FCS};
+    unsigned count = 0;
+    const uint8_t *p;
+    while ((p = ie_next(&tags))) {
+        if (p[0] == 7) {
+            assert(body && p[1] == 6 && !memcmp(p + 2, body, 6));
+            ++count;
+        }
+    }
+    assert(!tags.left && count == (body != NULL));
+}
+
+static void country(void)
+{
+    softap_config_t cfg = lab;
+    cfg.channels = (1u << 12) | (1u << 13);
+    assert(!softap_create(&cfg));
+    cfg.channel = 13;
+    softap_t *ap = softap_create(&cfg);
+    assert(ap);
+    check_country(next(ap, 0), NULL);
+    const uint8_t body[] = {'D', 'E', 'I', 12, 2, 20};
+    softap_set_country(ap, cfg.channels, body);
+    check_country(next(ap, SOFTAP_BEACON_US), body);
+    assert(!softap_switch_due(ap, 6, 1, SOFTAP_BEACON_US));
+    station_t s;
+    assert(sta_init(&s, phone, lab.ssid, 13));
+    s.channels = s.probe_channels = cfg.channels;
+    s.scan_mode = STA_SCAN_ACTIVE;
+    s.scan_fallback = true;
+    s.submit = send;
+    assert(sta_tick(&s, 0) == STA_TUNE && s.channel == 13 && s.next_channel == 12);
+    assert(!sta_channel_allowed(&s, 1) && sta_channel_allowed(&s, 12));
+    assert(sta_probe(&s, 1));
+    softap_receive(ap, uplink, up, 0, SOFTAP_BEACON_US + 1);
+    up = 0;
+    size_t n = next(ap, SOFTAP_BEACON_US + 2);
+    assert(n && downlink[0] == FC_PROBE_RESP);
+    check_country(n, body);
+    s.probe_channels = 0;
+    assert(sta_tick(&s, 400) == STA_TUNE && s.channel == 12 && s.next_channel == 13);
+    assert(!sta_probe(&s, 401) && sta_pass_complete(&s, 800));
+    softap_set_country(ap, cfg.channels, NULL);
+    check_country(next(ap, 2 * SOFTAP_BEACON_US), NULL);
+    softap_destroy(ap);
+    puts("PASS  Restricted join cycle and Country IE in SoftAP beacons and probe responses");
+}
+
 static bool parameters(size_t len, size_t start)
 {
     static const uint8_t expected[] = {
@@ -1529,6 +1580,7 @@ static void ft_departure(void)
 int main(void)
 {
     discovery();
+    country();
     clients();
     admission();
     rate_selection();

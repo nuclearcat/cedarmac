@@ -38,8 +38,9 @@ if(CONFIG_CEDARMAC_IDF_API)
     else()
         list(APPEND role "idf_example.c")
     endif()
+    set(country_data "$ENV{IDF_PATH}/components/esp_wifi/regulatory/esp_wifi_regulatory.c")
     list(APPEND role "idf_wifi.c" "idf_driver.c" "idf_profile.c" "idf_scan.c" "idf_vendor.c"
-                     "idf_stats.c" "idf_btm.c")
+                     "idf_stats.c" "idf_btm.c" "idf_country.c" "${country_data}")
 else()
     list(APPEND role "main.c")
 endif()
@@ -48,6 +49,9 @@ idf_component_register(SRCS ${role} "esp32_radio.c" "radio_phy.c" "ht.c" "rx_dma
                                      esp_timer esp_wifi lwip nvs_flash esp_driver_i2c esp_driver_gpio)
 
 if(CONFIG_CEDARMAC_IDF_API)
+    # The SDK stores ISO codes as fixed two-byte fields.
+    set_source_files_properties("${country_data}" PROPERTIES
+                                COMPILE_OPTIONS -Wno-unterminated-string-initialization)
     # Use the SDK's public roaming declarations. The MAC owns the
     # implementation and keeps the IDF supplicant out of the image.
     target_include_directories(${COMPONENT_LIB} PRIVATE

@@ -24,8 +24,8 @@ static const uint8_t broadcast[6] = {255, 255, 255, 255, 255, 255};
 static const uint8_t rates[] = {0x82, 0x84, 0x8b, 0x96, 12, 18, 24, 36};
 static const uint8_t extended[] = {48, 72, 96, 108};
 static const uint8_t snap[] = {0xaa, 0xaa, 3, 0, 0, 0};
-// Fixed fields, SSID, rates, DS, TIM, CSA, ERP, RSN, extended rates and WMM.
-_Static_assert(HEADER + 12 + 2 + STA_MAX_SSID + 2 + sizeof(rates) + 3 + 6 + 5 + 3 +
+// Fixed fields, SSID, rates, DS, TIM, Country, CSA, ERP, RSN, extended rates and WMM.
+_Static_assert(HEADER + 12 + 2 + STA_MAX_SSID + 2 + sizeof(rates) + 3 + 6 + 8 + 5 + 3 +
                MAX_RSN + 2 + sizeof(extended) + HT_BSS_LEN + RM_IE_LEN + BTM_IE_LEN +
                WMM_PARAM_LEN <= MGMT_LEN,
                "AP management frame too large");
@@ -68,6 +68,8 @@ typedef struct packet {
 
 struct softap {
     uint8_t mac[6], ssid[STA_MAX_SSID], ssid_len, channel, limit;
+    uint16_t channels;
+    uint8_t country[6];
     bool hidden, wmm, ht20, disable_11b, ft;
     ap_auth_t *auth;
     const uint8_t *rsn;
@@ -98,7 +100,8 @@ static bool unicast(const uint8_t *a)
 softap_t *softap_create(const softap_config_t *cfg)
 {
     if (!cfg || !unicast(cfg->mac) || !cfg->ssid || !cfg->ssid[0] ||
-        !cfg->channel || cfg->channel > STA_SCAN_CHANNELS || (cfg->mobility_domain && !cfg->pmk) ||
+        !sta_in_channels(cfg->channels ? cfg->channels : STA_DEFAULT_CHANNELS, cfg->channel) ||
+        (cfg->mobility_domain && !cfg->pmk) ||
         !cfg->max_clients || cfg->max_clients > SOFTAP_MAX_CLIENTS) {
         return NULL;
     }
@@ -112,6 +115,7 @@ softap_t *softap_create(const softap_config_t *cfg)
         memcpy(ap->ssid, cfg->ssid, len);
         ap->ssid_len = len;
         ap->channel = cfg->channel;
+        ap->channels = cfg->channels ? cfg->channels : STA_DEFAULT_CHANNELS;
         ap->limit = cfg->max_clients;
         ap->inactive_us = IDLE_US;
         ap->hidden = cfg->hidden;
@@ -381,9 +385,27 @@ static bool mixed_bss(const softap_t *ap)
     return false;
 }
 
+void softap_set_country(softap_t *ap, uint16_t channels, const uint8_t *country_ie)
+{
+    ap->channels = channels;
+    if (country_ie) {
+        memcpy(ap->country, country_ie, sizeof(ap->country));
+    } else {
+        memset(ap->country, 0, sizeof(ap->country));
+    }
+    // A queued response could still advertise the previous country.
+    for (packet_t **at = &ap->queue; *at;) {
+        if ((*at)->bytes[0] == FC_PROBE_RESP) {
+            discard(ap, at);
+        } else {
+            at = &(*at)->next;
+        }
+    }
+}
+
 bool softap_switch_due(softap_t *ap, uint8_t channel, uint8_t count, int64_t now)
 {
-    if (!channel || channel > STA_SCAN_CHANNELS || channel == ap->channel) {
+    if (!sta_in_channels(ap->channels, channel) || channel == ap->channel) {
         return false;
     }
     if (!ap->target) {
@@ -476,10 +498,13 @@ static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t n
         }
         p = tag(p, 5, tim, sizeof(tim));
         ap->group_ready = ap->pending[0];
-        if (ap->target && ap->switch_at > now) {
-            uint8_t count = (ap->switch_at - now + SOFTAP_BEACON_US - 1) / SOFTAP_BEACON_US;
-            p = tag(p, 37, (uint8_t[]){0, ap->target, count}, 3);
-        }
+    }
+    if (ap->country[0]) {
+        p = tag(p, 7, ap->country, sizeof(ap->country));
+    }
+    if (beacon && ap->target && ap->switch_at > now) {
+        uint8_t count = (ap->switch_at - now + SOFTAP_BEACON_US - 1) / SOFTAP_BEACON_US;
+        p = tag(p, 37, (uint8_t[]){0, ap->target, count}, 3);
     }
     p = tag(p, 42, (const uint8_t[]){0}, 1); // ERP, no protection required
     if (ap->auth) {

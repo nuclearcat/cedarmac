@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "idf_scan.h"
+#include "idf_country.h"
 #include "idf_profile.h"
 #include "dot11.h"
 #include "ie.h"
@@ -55,7 +56,7 @@ esp_err_t idf_scan_plan(const wifi_scan_default_params_t *defaults,
         return ESP_ERR_INVALID_ARG;
     }
     *plan = (idf_scan_plan_t){
-        .channels = c->channel ? 1u << c->channel : (mask ? mask : 0x0ffe),
+        .channels = c->channel ? 1u << c->channel : (mask ? mask : STA_DEFAULT_CHANNELS),
         .time = c->scan_time, .show_hidden = c->show_hidden,
         .active = c->scan_type == WIFI_SCAN_TYPE_ACTIVE,
         .by_bssid = c->bssid != NULL,
@@ -152,8 +153,14 @@ bool idf_scan_record(const station_t *sta, const uint8_t *f, size_t n, int8_t rs
     suites(&ap, out);
     ie_reader_t ies = {f + HEADER + 12, n - HEADER - 12};
     const uint8_t *ie;
+    bool country_seen = false;
     while ((ie = ie_next(&ies))) {
-        if (ie[0] == 45 && ie[1] == 26) {
+        if (ie[0] == 7) {
+            if (country_seen || !idf_country_record(ie + 2, ie[1], sta->channel, &out->country)) {
+                out->country = (wifi_country_t){0};
+            }
+            country_seen = true;
+        } else if (ie[0] == 45 && ie[1] == 26) {
             out->phy_11n = 1;
         } else if (ie[0] == 61 && ie[1] == 22) {
             unsigned side = ie[3] & 7;

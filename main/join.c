@@ -149,6 +149,10 @@ static ht_link_t capabilities(const station_t *s, const uint8_t *tags, size_t le
     // A scan fallback must not expand the allowed channel range.
     bool unscanned = channel != s->configured_channel && ht.secondary == 1 &&
                      channel + 4 > STA_SCAN_CHANNELS;
+    if (s->channels && ht.secondary) {
+        unsigned other = ht.secondary == 1 ? channel + 4 : channel - 4;
+        unscanned = !sta_in_channels(s->channels, other);
+    }
     if (!s->allow_ht40 || unscanned) {
         ht.secondary = 0;
     }
@@ -324,7 +328,7 @@ bool join_probe(const station_t *s, uint8_t channel)
 {
     if (!s->submit ||
         (s->scan_mode != STA_SCAN_ACTIVE && s->scan_mode != STA_SCAN_DIRECTED) ||
-        !channel || channel > STA_SCAN_CHANNELS ||
+        !sta_in_channels(s->channels ? s->probe_channels : STA_DEFAULT_CHANNELS, channel) ||
         (!s->ssid_len && s->scan_mode == STA_SCAN_DIRECTED) ||
         s->ssid_len > STA_MAX_SSID) {
         return false;

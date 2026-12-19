@@ -104,7 +104,9 @@ static void profiles(void)
     cfg.ap.ssid_len = 32;
     reject(WIFI_IF_AP, &cfg, ESP_ERR_WIFI_SSID);
     cfg.ap.ssid_len = 0;
-    cfg.ap.channel = 12;
+    cfg.ap.channel = 13;
+    assert(idf_profile_prepare(WIFI_IF_AP, &cfg, &profile) == ESP_OK);
+    cfg.ap.channel = 14;
     reject(WIFI_IF_AP, &cfg, ESP_ERR_INVALID_ARG);
     cfg.ap.channel = 11;
     cfg.ap.max_connection = 5;

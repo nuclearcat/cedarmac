@@ -46,6 +46,61 @@ static bool available(wifi_interface_t role)
     return role == WIFI_IF_STA ? idf_station() : role == WIFI_IF_AP && idf_ap();
 }
 
+static esp_err_t apply_country(const wifi_country_t *local)
+{
+    wifi_country_t c = idf_country_effective(local, idf.connected ? &association.ap.country : NULL);
+    uint16_t channels = idf_country_channels(&c);
+    bool move = !sta_in_channels(channels, idf.home);
+    if (idf.started) {
+        if (move && (idf.connected || idf_ap() || idf_now_busy())) {
+            return ESP_ERR_WIFI_STATE;
+        }
+        if (idf.connected && association.ap.second != WIFI_SECOND_CHAN_NONE) {
+            int other = idf.home + (association.ap.second == WIFI_SECOND_CHAN_ABOVE ? 4 : -4);
+            if (!sta_in_channels(channels, other) || !idf_country_ht40(&c)) {
+                return ESP_ERR_WIFI_STATE;
+            }
+        }
+        esp_err_t err = idf_radio_country(&c);
+        if (err != ESP_OK) {
+            return err;
+        }
+        if (move) {
+            err = idf_radio_tune(c.schan);
+            if (err != ESP_OK) {
+                idf_radio_country(&idf.country);
+                return err;
+            }
+        }
+    }
+    if (move) {
+        idf.current = idf.home = c.schan;
+    }
+    idf.configured = *local;
+    idf.country = c;
+    idf.channels = channels;
+    idf.probe_channels = c.policy == WIFI_COUNTRY_POLICY_AUTO ? channels & STA_DEFAULT_CHANNELS : channels;
+    if (idf.started && idf_ap()) {
+        idf_ap_country();
+    }
+    return ESP_OK;
+}
+
+static esp_err_t set_country(const idf_command_t *cmd)
+{
+    wifi_country_t c;
+    bool valid = cmd->op == IDF_SET_COUNTRY_CODE ? idf_country_code(cmd->input, cmd->value, &c) :
+                                                  idf_country_config(cmd->input, &c);
+    if (!valid) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (idf.connecting || idf.scanning || idf.roaming || idf.ap_target ||
+        (idf.started && idf_now_busy())) {
+        return ESP_ERR_WIFI_STATE;
+    }
+    return apply_country(&c);
+}
+
 static void clear(void)
 {
     atomic_fetch_add(&profile_generation, 1);
@@ -72,6 +127,11 @@ static esp_err_t reset(void)
     idf.mode = WIFI_MODE_STA;
     idf.event_mask = WIFI_EVENT_MASK_AP_PROBEREQRECVED;
     idf.home = idf.current = 1;
+    wifi_country_t initial;
+    if (!idf_country_code("01", true, &initial)) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    apply_country(&initial);
     idf.inactive[WIFI_IF_STA] = 6;
     idf.inactive[WIFI_IF_AP] = 300;
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
@@ -127,6 +187,16 @@ static esp_err_t begin_scan(const wifi_scan_config_t *input, void *waiter)
     esp_err_t err = idf_scan_plan(&idf.times, input, &plan);
     if (err != ESP_OK) {
         return err;
+    }
+    if (!input || (!input->channel && !input->channel_bitmap.ghz_2_channels)) {
+        plan.channels = idf.channels;
+    } else if (plan.channels & ~idf.channels) {
+        // Keep explicit receive-only surveys of 12/13 in the default
+        // world profile. Neither a probe nor a connection is authorized.
+        if (memcmp(idf.country.cc, "01", 2) || idf.country.policy != WIFI_COUNTRY_POLICY_AUTO ||
+            idf.channels != STA_DEFAULT_CHANNELS) {
+            return ESP_ERR_INVALID_ARG;
+        }
     }
     // Do not leave an active BSS to search other channels.
     if ((idf.connected || idf_ap() || idf_now_busy()) && plan.channels != (1u << idf.home)) {
@@ -187,12 +257,14 @@ void idf_scan_tick(int64_t now)
         idf.current = channel;
     }
     const idf_scan_plan_t *p = &survey.records.plan;
-    bool active = p->active && channel <= STA_SCAN_CHANNELS;
+    bool active = p->active && sta_in_channels(idf.probe_channels, channel);
     survey.deadline = dwell(&p->time, now, active, &survey.dwell_limit);
     station_t *s = &survey.receiver;
     memset(s, 0, sizeof(*s));
     memcpy(s->mac, idf.mac[WIFI_IF_STA], 6);
     s->channel = s->next_channel = channel;
+    s->channels = idf.channels;
+    s->probe_channels = idf.probe_channels;
     if (active) {
         s->phase = STA_SCANNING;
         s->scan_mode = p->ssid[0] ? STA_SCAN_DIRECTED : STA_SCAN_ACTIVE;
@@ -285,6 +357,9 @@ void idf_connected(const station_t *sta)
                      personal_uses_ft(sta->security) ? CEDARMAC_FT_INITIAL : CEDARMAC_FT_NONE;
     association.phy = sta->ht.mcs ? (sta->ht.secondary ? WIFI_PHY_MODE_HT40 : WIFI_PHY_MODE_HT20)
                            : (sta->supported_rates & 0xff00 ? WIFI_PHY_MODE_11G : WIFI_PHY_MODE_11B);
+    if (!same(association.ap.bssid, sta->bssid) || association.ap.primary != sta->channel) {
+        association.ap.country = (wifi_country_t){0};
+    }
     association.ap.primary = sta->channel;
     association.ap.second = sta->ht.secondary == 3 ? WIFI_SECOND_CHAN_BELOW :
                      sta->ht.secondary == 1 ? WIFI_SECOND_CHAN_ABOVE : WIFI_SECOND_CHAN_NONE;
@@ -292,6 +367,10 @@ void idf_connected(const station_t *sta)
     association.ap.authmode = idf.profiles[WIFI_IF_STA].auth;
     memcpy(association.ap.bssid, sta->bssid, 6);
     memcpy(association.ap.ssid, sta->ssid, sta->ssid_len);
+    if (apply_country(&idf.configured) != ESP_OK) {
+        idf_disconnected(WIFI_REASON_CONNECTION_FAIL);
+        return;
+    }
     wifi_event_sta_connected_t event = {
         .ssid_len = sta->ssid_len, .channel = sta->channel, .aid = sta->aid,
         .authmode = association.ap.authmode,
@@ -390,6 +469,7 @@ void idf_disconnected(unsigned reason)
     idf.connecting = idf.connected = false;
     idf_radio_leave();
     memset(&association, 0, sizeof(association));
+    apply_country(&idf.configured);
     idf_event(WIFI_EVENT_STA_DISCONNECTED, &event, sizeof(event));
 }
 
@@ -410,6 +490,9 @@ static esp_err_t start(void)
         const idf_profile_t *ap = &idf.profiles[WIFI_IF_AP];
         if (!ap->ssid[0]) {
             return ESP_ERR_WIFI_SSID;
+        }
+        if (!sta_in_channels(idf.channels, ap->config.ap.channel)) {
+            return ESP_ERR_INVALID_ARG;
         }
         idf.home = ap->config.ap.channel;
     }
@@ -486,13 +569,19 @@ static esp_err_t configure(idf_command_t *cmd)
     case IDF_GET_CONFIG:
         *(wifi_config_t *)cmd->out = idf.profiles[role].config;
         return ESP_OK;
-    case IDF_SET_CONFIG:
+    case IDF_SET_CONFIG: {
         if (busy || cmd->profile_generation != idf_profile_generation()) {
             return ESP_ERR_WIFI_STATE;
         }
+        const idf_profile_t *profile = cmd->input;
+        uint8_t ch = role == WIFI_IF_AP ? profile->config.ap.channel : profile->config.sta.channel;
+        if (ch && !sta_in_channels(idf.channels, ch)) {
+            return ESP_ERR_INVALID_ARG;
+        }
         idf_profile_clear(&idf.profiles[role]);
-        idf.profiles[role] = *(const idf_profile_t *)cmd->input;
+        idf.profiles[role] = *profile;
         return ESP_OK;
+    }
     case IDF_SET_PROTOCOL:
         if (busy) {
             return ESP_ERR_WIFI_STATE;
@@ -518,7 +607,8 @@ static esp_err_t configure(idf_command_t *cmd)
         }
         if (cmd->value != WIFI_BW20
 #ifdef CONFIG_CEDARMAC_HT40
-            && !(cmd->value == WIFI_BW40 && idf.mode == WIFI_MODE_STA && idf.protocol[role] == HT)
+            && !(cmd->value == WIFI_BW40 && idf.mode == WIFI_MODE_STA && idf.protocol[role] == HT &&
+                 idf_country_ht40(&idf.country))
 #endif
         ) {
             return ESP_ERR_NOT_SUPPORTED;
@@ -615,7 +705,7 @@ static esp_err_t station_command(idf_command_t *cmd)
         if (idf_ap() || idf.profiles[WIFI_IF_STA].config.sta.bssid_set) {
             return ESP_ERR_NOT_SUPPORTED;
         }
-        if (cmd->value < 0 || cmd->value > STA_MAX_CHANNEL ||
+        if ((cmd->value && !sta_in_channels(idf.channels, cmd->value)) ||
             (cmd->input && (!idf_unicast(cmd->input) || same(cmd->input, association.ap.bssid)))) {
             return ESP_ERR_INVALID_ARG;
         }
@@ -695,6 +785,14 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         return reset();
     case IDF_START: return start();
     case IDF_STOP: return stop();
+    case IDF_SET_COUNTRY: case IDF_SET_COUNTRY_CODE:
+        return set_country(cmd);
+    case IDF_GET_COUNTRY:
+        *(wifi_country_t *)cmd->out = idf.country;
+        return ESP_OK;
+    case IDF_GET_COUNTRY_CODE:
+        memcpy(cmd->out, idf.country.cc, sizeof(idf.country.cc));
+        return ESP_OK;
     case IDF_STORAGE:
         return cmd->value == WIFI_STORAGE_RAM ? ESP_OK :
                cmd->value == WIFI_STORAGE_FLASH ? ESP_ERR_NOT_SUPPORTED : ESP_ERR_INVALID_ARG;
@@ -813,7 +911,7 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         if (idf.mode != WIFI_MODE_AP) {
             return ESP_ERR_WIFI_MODE;
         }
-        if (cmd->value < 1 || cmd->value > STA_SCAN_CHANNELS || cmd->value == idf.home) {
+        if (!sta_in_channels(idf.channels, cmd->value) || cmd->value == idf.home) {
             return ESP_ERR_INVALID_ARG;
         }
         if (idf.ap_target || idf_now_busy()) {
@@ -822,7 +920,7 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         idf.ap_target = cmd->value;
         return ESP_OK;
     case IDF_SET_CHANNEL: {
-        if (cmd->value < 1 || cmd->value > STA_SCAN_CHANNELS) {
+        if (!sta_in_channels(idf.channels, cmd->value)) {
             return ESP_ERR_INVALID_ARG;
         }
         if (*(const wifi_second_chan_t *)cmd->input != WIFI_SECOND_CHAN_NONE) {

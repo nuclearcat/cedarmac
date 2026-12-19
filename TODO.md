@@ -74,6 +74,10 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 - [x] [ESP-NOW peers, on-channel messaging and CCMP](docs/espnow.md)
 - [x] [Channel State Information (CSI) reporting](docs/csi.md)
 - [x] [ESP-IDF `esp_wifi_*` compatibility layer](docs/api.md) for station, SoftAP, APSTA and null mode
+- [x] [Country settings and 802.11d](docs/api.md#country-settings)
+- [ ] Transmit power control
+- [ ] Raw 802.11 transmission, rates and completion callback
+- [ ] Remain on channel and action frame requests
 - [ ] [Remaining ESP-IDF functions and behavior differences](docs/api.md#remaining-gaps)
 
 ### 🧪 Hardware validation
@@ -332,7 +336,7 @@ Station mode uses ESP-NETIF and lwIP. [SoftAP](docs/softap.md)
 supports WPA2-CCMP, an explicit open test mode, an optional hidden SSID,
 1–4 clients, per-client rate selection, WMM, HT20, DHCP and a local
 HTTP page. The [combined mode](docs/softap.md#simultaneous-station-and-ap)
-uses one radio on channels 1–11 and keeps the AP on the same channel
+uses one radio and keeps the AP on the same channel
 during station reconnects. The [passive monitor](docs/monitor.md)
 runs standalone or alongside either or both roles. It supports ESP-IDF
 receive callbacks and type and control-subtype filters.
@@ -341,7 +345,7 @@ and combined mode. Two ESP32 boards verified clear broadcast,
 clear and protected unicast, key changes and 802.11b/g/n rates against ESP-IDF.
 [CSI reporting](docs/csi.md) supports the ESP-IDF configuration,
 enable and callback functions and the ESP32 first-word indicator.
-The [ESP-IDF application layer](docs/api.md) defines 70 of 89 public
+The [ESP-IDF application layer](docs/api.md) defines 74 of 89 public
 `esp_wifi.h` functions in the tested configuration. This includes the
 SDK's no-op fast-connect cleanup call. The same test
 application on two M5StickC boards verified both APSTA links and a

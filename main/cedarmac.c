@@ -46,6 +46,7 @@ static uint8_t tuned_secondary;
 
 #ifdef CONFIG_CEDARMAC_IDF_API
 #include "idf_driver.h"
+#include "esp_phy_init.h"
 #define NETWORK_MODE (idf.profiles[WIFI_IF_STA].auth == WIFI_AUTH_WPA2_PSK ? "WPA2" : \
                       idf.profiles[WIFI_IF_STA].auth == WIFI_AUTH_WPA_PSK ? "WPA" : "open")
 static _Atomic(TaskHandle_t) radio_worker;
@@ -778,6 +779,9 @@ static void handle_event(sta_event_t event)
         link_up = true;
 #ifdef CONFIG_CEDARMAC_IDF_API
         idf_connected(&sta);
+        if (!idf.connected) {
+            break;
+        }
         next_dhcp_check = now_ms() + 500;
 #else
         next_dhcp_check = now_ms() + 15000;
@@ -1504,6 +1508,21 @@ esp_err_t idf_radio_tune(uint8_t channel)
     return tune_channel(channel, 0);
 }
 
+esp_err_t idf_radio_country(const wifi_country_t *country)
+{
+    uint16_t channels = idf_country_channels(country);
+    if (sta.csa.target && !sta_in_channels(channels, sta.csa.target)) {
+        return ESP_ERR_WIFI_STATE;
+    }
+    esp_err_t err = esp_phy_update_country_info(country->cc);
+    if (err == ESP_OK) {
+        sta.channels = channels;
+        sta.probe_channels = country->policy == WIFI_COUNTRY_POLICY_AUTO ?
+                             channels & STA_DEFAULT_CHANNELS : channels;
+    }
+    return err;
+}
+
 bool idf_probe(const uint8_t *frame, size_t len)
 {
     return submit_protocol(frame, len);
@@ -1597,7 +1616,10 @@ esp_err_t idf_radio_start(void)
     rx_protected = rx_delivered = rx_invalid = rx_chains = 0;
     tx_retries = tx_collisions = tx_timeouts = 0;
     sta = (station_t){.deadline_ms = INT64_MAX};
-    err = idf_radio_tune(idf.home);
+    err = idf_radio_country(&idf.country);
+    if (err == ESP_OK) {
+        err = idf_radio_tune(idf.home);
+    }
     if (err != ESP_OK) {
         esp32_radio_close(NULL);
         release_roles();
@@ -1671,15 +1693,21 @@ esp_err_t idf_radio_join(void)
         }
     }
     uint8_t channel = idf_ap() ? idf.home : c->channel;
+    if (channel && !sta_in_channels(idf.channels, channel)) {
+        return ESP_ERR_INVALID_ARG;
+    }
     if (!sta_init(&sta, idf.mac[WIFI_IF_STA], p->ssid, channel)) {
         return ESP_ERR_INVALID_ARG;
     }
     bind_station();
     sta.listen_interval = c->listen_interval;
+    sta.channels = idf.channels;
+    sta.probe_channels = idf.probe_channels;
+    sta.next_channel = channel ? channel : idf.country.schan;
     sta.sync_clock = idf_sync_clock;
     sta.disable_11b = idf.disable_11b[WIFI_IF_STA];
     sta.ht_enabled = idf.protocol[WIFI_IF_STA] & WIFI_PROTOCOL_11N;
-    sta.allow_ht40 = !idf_ap() && idf.width[WIFI_IF_STA] == WIFI_BW40;
+    sta.allow_ht40 = !idf_ap() && idf.width[WIFI_IF_STA] == WIFI_BW40 && idf_country_ht40(&idf.country);
     sta.scan_fallback = !idf_ap() && channel;
     sta.shared_channel = idf_ap();
     sta.mobility.pinned = c->bssid_set;

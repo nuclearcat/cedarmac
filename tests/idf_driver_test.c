@@ -9,6 +9,7 @@
 
 static unsigned events[WIFI_EVENT_MAX], probes, starts, stops, signals, leaves;
 static uint8_t channel, failed_channel;
+static bool country_error;
 static unsigned reason;
 static esp_err_t start_error, join_error, signal_result;
 static bool busy;
@@ -75,6 +76,17 @@ esp_err_t idf_radio_tune(uint8_t next)
     return ESP_OK;
 }
 
+esp_err_t idf_radio_country(const wifi_country_t *country)
+{
+    assert(idf_country_channels(country));
+    return country_error ? ESP_FAIL : ESP_OK;
+}
+
+void idf_ap_country(void)
+{
+    assert(idf.started && idf_ap() && sta_in_channels(idf.channels, idf.home));
+}
+
 void idf_scan_signal(void *waiter, esp_err_t result)
 {
     assert(waiter == &signals);
@@ -84,7 +96,8 @@ void idf_scan_signal(void *waiter, esp_err_t result)
 
 bool idf_probe(const uint8_t *request, size_t n)
 {
-    assert(channel <= 11 && n >= HEADER + STA_FCS && request[0] == FC_PROBE_REQ);
+    assert(sta_in_channels(idf.probe_channels, channel) && n >= HEADER + STA_FCS &&
+           request[0] == FC_PROBE_REQ);
     assert(!memcmp(request + TA, idf.mac[WIFI_IF_STA], 6));
     ++probes;
     return true;
@@ -180,9 +193,9 @@ void idf_radio_stats(idf_stats_t *s)
     s->channel = channel;
 }
 
-static bool beacon(int rssi)
+static bool beacon_country(int rssi, const uint8_t *country)
 {
-    uint8_t f[50] = {FC_BEACON};
+    uint8_t f[60] = {FC_BEACON};
     memset(f + RA, 255, 6);
     memcpy(f + TA, bssid, 6);
     memcpy(f + ADDR3, bssid, 6);
@@ -190,7 +203,17 @@ static bool beacon(int rssi)
     f[34] = 1;
     const uint8_t tags[] = {0, 4, 't', 'e', 's', 't', 1, 2, 0x82, 12, 3, 1, 6};
     memcpy(f + 36, tags, sizeof(tags));
-    return idf_receive(&sta, f, 36 + sizeof(tags), rssi);
+    size_t n = 36 + sizeof(tags);
+    if (country) {
+        memcpy(f + n, country, 8);
+        n += 8;
+    }
+    return idf_receive(&sta, f, n, rssi);
+}
+
+static bool beacon(int rssi)
+{
+    return beacon_country(rssi, NULL);
 }
 
 static void lifecycle(void)
@@ -612,6 +635,81 @@ static void transition_list(void)
     puts("PASS  ESP-IDF BTM candidate text, numeric bounds and non-destructive scan merge");
 }
 
+static void country(void)
+{
+    assert(call(IDF_INIT) == ESP_OK);
+    char code[4] = {0, 0, 0, '.'};
+    wifi_country_t c;
+    assert(call(IDF_GET_COUNTRY, .out = &c) == ESP_OK);
+    assert(!memcmp(c.cc, "01 ", 3) && c.schan == 1 && c.nchan == 11 &&
+           c.policy == WIFI_COUNTRY_POLICY_AUTO && c.max_tx_power == 20);
+    assert(call(IDF_SET_COUNTRY_CODE, .input = "ZZ") == ESP_ERR_INVALID_ARG);
+    assert(call(IDF_SET_COUNTRY_CODE, .input = "DEI") == ESP_OK);
+    assert(call(IDF_GET_COUNTRY_CODE, .out = code) == ESP_OK && !memcmp(code, "DEI.", 4));
+    assert(call(IDF_START) == ESP_OK);
+    wifi_second_chan_t second = WIFI_SECOND_CHAN_NONE;
+    assert(call(IDF_SET_CHANNEL, .value = 13, .input = &second) == ESP_OK && channel == 13);
+    wifi_scan_config_t scan = {.channel = 13};
+    unsigned count = probes;
+    assert(call(IDF_SCAN, .input = &scan) == ESP_OK);
+    idf_scan_tick(0);
+    assert(probes == count + 1);
+    assert(call(IDF_SET_COUNTRY_CODE, .input = "US") == ESP_ERR_WIFI_STATE);
+    assert(call(IDF_CANCEL) == ESP_OK);
+    assert(call(IDF_SET_COUNTRY_CODE, .input = "DE", .value = 1) == ESP_OK);
+    assert(call(IDF_SCAN, .input = &scan) == ESP_OK);
+    idf_scan_tick(10);
+    assert(probes == count + 1);
+    assert(call(IDF_CANCEL) == ESP_OK);
+    country_error = true;
+    assert(call(IDF_SET_COUNTRY_CODE, .input = "US") == ESP_FAIL && idf.home == 13);
+    country_error = false;
+    failed_channel = 1;
+    assert(call(IDF_SET_COUNTRY_CODE, .input = "US") == ESP_ERR_TIMEOUT && idf.home == 13);
+    assert(call(IDF_GET_COUNTRY, .out = &c) == ESP_OK && c.nchan == 13);
+    failed_channel = 0;
+    assert(call(IDF_SET_COUNTRY_CODE, .input = "US") == ESP_OK && idf.home == 1 && channel == 1);
+    assert(call(IDF_SCAN, .input = &scan) == ESP_ERR_INVALID_ARG);
+    assert(call(IDF_SET_CHANNEL, .value = 13, .input = &second) == ESP_ERR_INVALID_ARG);
+    assert(call(IDF_SET_CHANNEL, .value = -1, .input = &second) == ESP_ERR_INVALID_ARG);
+    c = (wifi_country_t){.cc = "DE", .schan = 4, .nchan = 3, .max_tx_power = 99};
+    assert(call(IDF_SET_COUNTRY, .input = &c) == ESP_OK && idf.home == 4);
+    assert(idf.country.max_tx_power == 20 && idf.channels == 0x70);
+    assert(call(IDF_SCAN) == ESP_OK);
+    for (unsigned i = 0; i < 3; ++i) {
+        idf_scan_tick(1000 * i);
+        assert(channel == i + 4 && idf.home == 4);
+    }
+    idf_scan_tick(3000);
+    assert(!idf.scanning && channel == 4 && idf.current == 4);
+    puts("PASS  Country API channel plan, manual probes, automatic passive visits and rollback");
+
+    wifi_config_t config = {.sta = {.ssid = "test"}};
+    idf_profile_t p;
+    assert(idf_profile_prepare(WIFI_IF_STA, &config, &p) == ESP_OK);
+    assert(call(IDF_SET_CONFIG, .input = &p, .profile_generation = idf_profile_generation()) == ESP_OK);
+    assert(call(IDF_CONNECT) == ESP_OK && sta_tick(&sta, 1) == STA_TUNE);
+    assert(call(IDF_SET_COUNTRY_CODE, .input = "US") == ESP_ERR_WIFI_STATE);
+    uint8_t ie[] = {7, 6, 'U', 'S', ' ', 6, 6, 17};
+    assert(beacon_country(-44, ie) && !memcmp(idf.country.cc, "DE ", 3));
+    sta.aid = 9;
+    memcpy(sta.bssid, bssid, 6);
+    idf_connected(&sta);
+    assert(idf.connected && !memcmp(idf.country.cc, "US ", 3));
+    assert(idf.country.max_tx_power == 17 && idf.channels == (1u << 6));
+    c.schan = 7;
+    assert(call(IDF_SET_COUNTRY, .input = &c) == ESP_ERR_WIFI_STATE && idf.home == 6);
+    assert(call(IDF_SET_COUNTRY_CODE, .input = "DE") == ESP_OK && idf.channels == 0x3ffe);
+    assert(call(IDF_SET_COUNTRY_CODE, .input = "DE", .value = 1) == ESP_OK);
+    assert(idf.channels == 0x0fc0 && idf.country.max_tx_power == 17);
+    assert(call(IDF_DISCONNECT) == ESP_OK && idf.channels == 0x3ffe);
+    assert(!memcmp(idf.country.cc, "DE ", 3));
+    assert(call(IDF_STOP) == ESP_OK && call(IDF_RESTORE) == ESP_OK);
+    assert(!memcmp(idf.country.cc, "01 ", 3) && idf.channels == STA_DEFAULT_CHANNELS);
+    assert(call(IDF_DEINIT) == ESP_OK);
+    puts("PASS  Associated AP may narrow automatic country, manual override and disconnect restore");
+}
+
 int main(void)
 {
     lifecycle();
@@ -620,4 +718,5 @@ int main(void)
     connection();
     vendor_lifetime();
     transition_list();
+    country();
 }

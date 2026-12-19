@@ -28,8 +28,8 @@ tunes the primary channel and queues one broadcast Probe Request on
 channels 1–11. On channels 12 and 13 it only listens. Channel 14 is
 unsupported. This follows the channel split in the ESP-IDF
 [automatic country policy](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-driver/overview.html).
-CedarMAC uses a fixed channel policy and does not change it based on the
-country element in a beacon.
+These defaults describe the standalone station. The [ESP-IDF application
+API](api.md#country-settings) also accepts a country and channel range.
 
 The station can join as soon as it receives a matching offer. Otherwise
 it allows 120 ms after queuing a probe when changing channels, using the
@@ -128,8 +128,9 @@ While associated, the station accepts Channel Switch Announcements
 (CSA) and Extended CSA from its current AP in validated beacons and
 in spectrum management or public action frames. It follows the target
 primary at 20 MHz. A fixed channel or an active local AP keeps the
-station on its configured channel. Channels 12 and 13 still require
-explicit selection. Conflicting elements, invalid targets and waits
+station on its configured channel. Channels 12 and 13 require explicit
+selection in standalone builds or an applicable country setting in the
+API build. Conflicting elements, invalid targets and waits
 longer than 30 seconds are ignored.
 
 The [countdown](../main/channel_switch.c) uses the AP's beacon interval.

@@ -1,6 +1,6 @@
 # Using ESP-IDF applications with CedarMAC
 
-The optional compatibility layer provides **70 of 89 functions** declared in
+The optional compatibility layer provides **74 of 89 functions** declared in
 [ESP-IDF v6.1.1's Wi-Fi header](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html)
 for the original ESP32 with the configuration below. It supports switching
 between station, SoftAP, APSTA and null mode at runtime. Applications use
@@ -105,14 +105,13 @@ idf.py -B build-life -D SDKCONFIG="$PWD/sdkconfig.life" \
 
 - Station scans accept active or passive mode, SSID and BSSID filters,
   a channel or 2.4 GHz channel bitmap, dwell times and `show_hidden`.
-  The default covers channels 1–11. Channels 12 and 13 require an
-  explicit selection and use passive reception only. Use channels
-  permitted in your location.
+  The [country settings](#country-settings) control channel selection.
+  The default scans 1–11 and allows explicit passive visits to 12 and 13.
 - An active scan with an SSID sends that name over the air. For
   `esp_wifi_connect()` the default probe is a wildcard. Enable
   `CONFIG_CEDARMAC_DIRECTED_SCAN` to include the configured name when
   joining a hidden AP. A preferred channel is tried first, then the
-  remaining channels in 1–11. A failed attempt ends after one pass.
+  remaining allowed channels. A failed attempt ends after one pass.
   `WIFI_FAST_SCAN` joins the first compatible AP. For
   [signal selection](scan.md#signal-selection), set `scan_method` to
   `WIFI_ALL_CHANNEL_SCAN` and `sort_method` to `WIFI_CONNECT_AP_BY_SIGNAL`.
@@ -252,6 +251,29 @@ Both return the current association's `cedarmac_ft_status_t` value.
 | `CEDARMAC_FT_INITIAL` | FT-PSK negotiated in the four-way handshake |
 | `CEDARMAC_FT_HANDOFF` | Completed FT authentication and reassociation |
 
+### Country settings
+
+Call `esp_wifi_set_country_code(code, true)` after initialization with
+the uppercase two-letter code for your location. The [SDK table](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/regulatory/esp_wifi_regulatory.c)
+supplies the channel range and regulatory power limit. Use
+`esp_wifi_set_country()` to narrow that range. The power field is read-only.
+`esp_wifi_get_country_code()` writes exactly three bytes, including the
+environment byte (space, I, O or X). Provide a fourth zero byte for a C string.
+
+- **Automatic** mode listens passively above channel 11. An associated
+  AP's valid Country element can narrow the local range and power limit.
+  Disconnect restores the configured settings. Scan results alone never
+  change the radio policy.
+- **Manual** mode (`false`) keeps the local policy and allows active
+  probes on all permitted channels. The radio supports channels 1–13.
+  Channel 14 and rules requiring radar detection are unsupported.
+- The default is `01`, automatic, channels 1–11. SoftAP omits the Country
+  element for `01`. Other settings appear in beacons and probe responses.
+- Settings live in RAM across stop/start. Restore or reinitialize to
+  reset them. A change cannot invalidate a live link or interrupt a scan,
+  join, channel switch, roam or ESP-NOW session. An idle radio outside
+  the new range moves to its first channel.
+
 ### Radio and events
 
 - A station following its AP's [channel switch](scan.md#channel-switches)
@@ -260,13 +282,13 @@ Both return the current association's `cedarmac_ft_status_t` value.
   scan. A successful switch keeps the network interface up.
 - In AP-only mode, include [cedarmac.h](../main/cedarmac.h) and call
   `cedarmac_ap_switch_channel(primary)` to move an active SoftAP to a
-  different channel in 1–11. This CedarMAC extension schedules an
+  different permitted channel. This CedarMAC extension schedules an
   announcement for `wifi_ap_config_t.csa_count` beacon intervals
   (default 3). Wait for `WIFI_EVENT_HOME_CHANNEL_CHANGE` and check the
   current channel on timeout. Stopping the AP cancels a pending move.
   While ESP-NOW is active or a move is pending the call returns
   `ESP_ERR_WIFI_STATE`. APSTA keeps a fixed home channel.
-- The original ESP32 uses 2.4 GHz. Set an idle radio to channel 1–11 at
+- The original ESP32 uses 2.4 GHz. Set an idle radio to an allowed channel at
   20 MHz. Supported protocol sets are b/g and, with HT enabled, b/g/n.
   The plural API also accepts the highest generation. HT40 requires
   a station-only build with `CONFIG_CEDARMAC_HT40`. In APSTA mode
@@ -379,6 +401,7 @@ functions in the installed `esp_rrm.h` and `esp_wnm.h` independently.
 | Profiles and connections | `esp_wifi_connect`, `esp_wifi_disconnect`, `esp_wifi_set_config`, `esp_wifi_get_config`, `esp_wifi_set_mac`, `esp_wifi_get_mac` |
 | Power and inactivity | `esp_wifi_set_ps`, `esp_wifi_get_ps`, `esp_wifi_force_wakeup_acquire`, `esp_wifi_force_wakeup_release`, `esp_wifi_set_inactive_time`, `esp_wifi_get_inactive_time` |
 | Band and channel | `esp_wifi_set_band`, `esp_wifi_get_band`, `esp_wifi_set_band_mode`, `esp_wifi_get_band_mode`, `esp_wifi_set_channel`, `esp_wifi_get_channel`, `esp_wifi_get_home_channel`, `esp_wifi_get_tsf_time` |
+| [Country](#country-settings) | `esp_wifi_set_country`, `esp_wifi_get_country`, `esp_wifi_set_country_code`, `esp_wifi_get_country_code` |
 | Protocols, rates and width | `esp_wifi_set_protocol`, `esp_wifi_get_protocol`, `esp_wifi_set_protocols`, `esp_wifi_get_protocols`, `esp_wifi_config_11b_rate`, `esp_wifi_set_bandwidth`, `esp_wifi_get_bandwidth`, `esp_wifi_set_bandwidths`, `esp_wifi_get_bandwidths` |
 | Event filters | `esp_wifi_set_event_mask`, `esp_wifi_get_event_mask` |
 | [Diagnostics and compatibility](#diagnostics) | `esp_wifi_statis_dump`, `esp_wifi_clear_fast_connect` (SDK no-op) |
@@ -391,11 +414,11 @@ functions in the installed `esp_rrm.h` and `esp_wnm.h` independently.
 
 ## Remaining gaps
 
-These 19 declarations are missing from the tested ESP32 build.
+These 15 declarations are missing from the tested ESP32 build.
 
 | Area | Missing functions |
 | --- | --- |
-| Country and transmit power | `esp_wifi_set_country`, `esp_wifi_get_country`, `esp_wifi_set_country_code`, `esp_wifi_get_country_code`, `esp_wifi_set_max_tx_power`, `esp_wifi_get_max_tx_power` |
+| Transmit power | `esp_wifi_set_max_tx_power`, `esp_wifi_get_max_tx_power` |
 | Carrier sense | `esp_wifi_set_dynamic_cs` |
 | Frame transmission | `esp_wifi_80211_tx`, `esp_wifi_register_80211_tx_cb`, `esp_wifi_config_80211_tx`, `esp_wifi_config_80211_tx_rate`, `esp_wifi_action_tx_req` |
 | Connectionless operation | `esp_wifi_connectionless_module_set_wake_interval`, `esp_wifi_remain_on_channel` |
@@ -443,6 +466,11 @@ python tests/wifi_pair.py --case btm-idf
 python tests/wifi_pair.py --case ft-idf
 python tests/wifi_pair.py --case ft-stress
 ```
+
+For the country test, set `COUNTRY` to your local two-letter code. Run
+`python tests/wifi_pair.py --case country --country-code "$COUNTRY"`.
+Both boards use channel 6. They exchange roles to check the scan record,
+automatic policy after association, DHCP, ping and reset on disconnect.
 
 For the `csa` case, CedarMAC runs the AP and ESP-IDF runs the station.
 Each channel change test moves from channel 6 to 1 and back and checks
@@ -610,6 +638,12 @@ with `CEDARMAC_PEER_WIFI_TEST` off.
 The runner checks both roles before transferring any temporary keys.
 
 ## Hardware results
+
+The country test passed with each M5StickC acting as the AP in turn.
+CedarMAC and ESP-IDF v6.1.1 both reported the peer's Country element,
+adopted the code on association, completed DHCP and ping, and restored
+`01` on disconnect. The 12-cycle lifecycle test also checked a one-channel
+manual plan and restored the automatic plan while the radio was running.
 
 Two M5StickC boards with ESP32-PICO-D4 chips and ESP-IDF v6.1.1 ran
 the paired test with the checks from `12e2269`. The main suite received

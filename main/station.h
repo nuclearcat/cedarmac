@@ -18,6 +18,7 @@ enum {
     STA_MAX_NETWORKS = 4,
     STA_SCAN_CHANNELS = 11,
     STA_MAX_CHANNEL = 13,
+    STA_DEFAULT_CHANNELS = (1u << (STA_SCAN_CHANNELS + 1)) - 2u,
     STA_PASSIVE_DWELL_MS = 350,
     STA_ACTIVE_DWELL_MS = 120,
     STA_DEFAULT_LISTEN_INTERVAL = 10,
@@ -124,6 +125,8 @@ typedef struct {
     uint8_t previous_ap[6];
     uint8_t ssid[STA_MAX_SSID];
     uint8_t ssid_len, configured_channel, channel, next_channel, rate;
+    // A zero domain keeps the standalone profile's channel rules.
+    uint16_t channels, probe_channels;
     uint8_t attempts;
     uint16_t reason;
     uint16_t supported_rates; // One bit per ESP32 legacy PHY code
@@ -162,6 +165,11 @@ typedef struct {
     sta_tx_ba_t tx_ba;
     sta_phase_t phase;
 } station_t;
+
+static inline bool sta_in_channels(uint16_t channels, unsigned channel)
+{
+    return channel && channel <= STA_MAX_CHANNEL && (channels & (1u << channel));
+}
 
 bool sta_init(station_t *sta, const uint8_t mac[6], const char *ssid, unsigned channel);
 // Restrict all future station attempts to the active SoftAP channel.

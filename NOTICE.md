@@ -52,6 +52,8 @@ supplicant archives from the firmware. The separate
 Wi-Fi stack on a second board for interoperability testing.
 
 - ESP-IDF and ESP32 PHY support © 2015–2026 Espressif Systems (Shanghai) CO LTD.
+- The API build compiles the [regulatory data](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/regulatory/esp_wifi_regulatory.c)
+  from the installed SDK, © 2025–2026 Espressif Systems (Shanghai) CO LTD, Apache-2.0.
 - FreeRTOS Kernel and its Xtensa port include changes by Espressif.
 - [lwIP](https://savannah.nongnu.org/projects/lwip/) provides the TCP/IP stack.
 - The TLSF allocator © 2006–2016 Matthew Conte uses the

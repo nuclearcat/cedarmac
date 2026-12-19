@@ -179,6 +179,27 @@ def single(ap, station, hidden=False, strongest=False):
     ap.command("Q")
 
 
+def country(ap, station, code):
+    auth = profiles()
+    ap.command("c" + code)
+    ap.command("A", auth)
+    ap.command("g" + code)
+    station.command("c01")
+    station.command("S", auth)
+    station.command("p" + code)
+    station.command("g01")
+    station.command("C")
+    station.command("g" + code)
+    station.command("U")
+    station.command("D")
+    station.command("g01")
+    station.command("Q")
+    ap.command("Q")
+    ap.command("c01")
+    print(f"PASS  {station.name} station, {ap.name} AP, Country IE, 802.11d join, DHCP, ping and reset",
+          flush=True)
+
+
 def reports(ap, station):
     auth = profiles()
     ap.command("0", auth)
@@ -492,11 +513,14 @@ def diagnostics(cedar, reference):
               flush=True)
 
 
-def run(cedar, reference, case):
+def run(cedar, reference, case, country_code=None):
     try:
         cedar.boot()
         reference.boot()
         print("Both Wi-Fi test applications are ready", flush=True)
+        if case == "country":
+            country(reference, cedar, country_code)
+            country(cedar, reference, country_code)
         if case in ("all", "ap"):
             single(cedar, reference)
         if case == "hidden-ap":
@@ -557,11 +581,14 @@ def main():
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
-                                           "stats", "ofdm", "strongest", "csa", "csa-cedar",
+                                           "stats", "ofdm", "strongest", "country", "csa", "csa-cedar",
                                            "roam", "roam-busy", "roam-repeat", "rrm", "rrm-idf", "btm", "btm-idf",
                                            "ft", "ft-idf", "ft-stress", "ft-btm", "all"),
                         default="all")
+    parser.add_argument("--country-code", help="local two-letter country for --case country")
     args = parser.parse_args()
+    if args.case == "country" and not re.fullmatch(r"[A-Z]{2}", args.country_code or ""):
+        parser.error("specify your local two-letter --country-code for --case country")
     if Path(args.cedar).resolve() == Path(args.reference).resolve():
         parser.error("choose two distinct ports")
     with ExitStack() as stack:
@@ -570,7 +597,7 @@ def main():
                                                             exclusive=True)), name)
         paired = ("csa-cedar", "roam", "roam-busy", "roam-repeat", "rrm", "btm", "ft", "ft-btm")
         peer = "cedar" if args.case in paired else "idf"
-        run(board(args.cedar, "cedar"), board(args.reference, peer), args.case)
+        run(board(args.cedar, "cedar"), board(args.reference, peer), args.case, args.country_code)
 
 
 if __name__ == "__main__":

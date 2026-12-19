@@ -2,6 +2,7 @@
 #pragma once
 
 #include "idf_profile.h"
+#include "idf_country.h"
 #include "idf_scan.h"
 #include "idf_btm.h"
 #include "idf_stats.h"
@@ -16,6 +17,7 @@ typedef enum {
     IDF_SET_MODE, IDF_GET_MODE, IDF_STORAGE, IDF_SET_CONFIG, IDF_GET_CONFIG,
     IDF_SET_MAC, IDF_GET_MAC, IDF_SET_PROTOCOL, IDF_GET_PROTOCOL, IDF_SET_11B,
     IDF_SET_WIDTH, IDF_GET_WIDTH, IDF_SET_CHANNEL, IDF_GET_CHANNEL, IDF_GET_HOME, IDF_AP_SWITCH,
+    IDF_SET_COUNTRY, IDF_GET_COUNTRY, IDF_SET_COUNTRY_CODE, IDF_GET_COUNTRY_CODE,
     IDF_SET_PS, IDF_GET_PS, IDF_CONNECT, IDF_DISCONNECT,
     IDF_ROAM, IDF_ROAMING, IDF_RRM, IDF_BTM, IDF_AP_NEIGHBORS, IDF_AP_BTM, IDF_AP_TRANSITION,
     IDF_AP_DOMAIN, IDF_STA_FT, IDF_AP_FT,
@@ -45,6 +47,8 @@ typedef struct {
     uint32_t event_mask;
     uint8_t mac[2][6], protocol[2], home, current, ap_target;
     wifi_bandwidth_t width[2];
+    wifi_country_t configured, country;
+    uint16_t channels, probe_channels;
     wifi_scan_default_params_t times;
     idf_profile_t profiles[2];
     bool started, connecting, connected, scanning, roaming;
@@ -103,6 +107,8 @@ esp_err_t idf_ap_transition(unsigned aid, cedarmac_transition_t *result);
 esp_err_t idf_ap_ft(unsigned aid, cedarmac_ft_status_t *status);
 void idf_radio_leave(void);
 esp_err_t idf_radio_tune(uint8_t channel);
+esp_err_t idf_radio_country(const wifi_country_t *country);
+void idf_ap_country(void);
 bool idf_probe(const uint8_t *frame, size_t len);
 esp_err_t idf_clients(wifi_sta_list_t *list, const uint8_t *mac, uint16_t *aid);
 esp_err_t idf_disconnect_client(uint16_t aid);
