@@ -29,7 +29,8 @@
 #ifdef CONFIG_CEDARMAC_IDF_API
 #include <string.h>
 #include "idf_driver.h"
-#define AP_SECURITY (profile.pmk ? "WPA2-CCMP" : "open")
+#define AP_SECURITY (profile.pwe ? (profile.pmk ? "WPA2/WPA3" : "WPA3-SAE") : \
+                     profile.pmk ? "WPA2-CCMP" : "open")
 static int8_t client_rssi[SOFTAP_MAX_CLIENTS + 1], rx_rssi;
 #else
 #ifdef CONFIG_CEDARMAC_AP_OPEN
@@ -425,7 +426,9 @@ esp_err_t softap_radio_prepare(void)
 #ifdef CONFIG_CEDARMAC_IDF_API
     const idf_profile_t *p = &idf.profiles[WIFI_IF_AP];
     profile = (softap_config_t){
-        .ssid = p->ssid, .pmk = p->auth == WIFI_AUTH_OPEN ? NULL : p->pmk,
+        .ssid = p->ssid,
+        .pmk = p->auth == WIFI_AUTH_OPEN || p->auth == WIFI_AUTH_WPA3_PSK ? NULL : p->pmk,
+        .password = p->pwe ? p->config.ap.password : NULL, .pwe = p->pwe,
         .pmf = idf_profile_pmf(&p->config.ap.pmf_cfg),
         .mobility_domain = p->ap_ft ? p->domain : NULL,
         .channel = p->config.ap.channel, .max_clients = p->config.ap.max_connection,

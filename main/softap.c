@@ -26,7 +26,7 @@ static const uint8_t extended[] = {48, 72, 96, 108};
 static const uint8_t snap[] = {0xaa, 0xaa, 3, 0, 0, 0};
 // Fixed fields, SSID, rates, DS, TIM, Country, CSA, ERP, RSN, extended rates and WMM.
 _Static_assert(HEADER + 12 + 2 + STA_MAX_SSID + 2 + sizeof(rates) + 3 + 6 + 8 + 5 + 3 +
-               MAX_RSN + 2 + sizeof(extended) + HT_BSS_LEN + RM_IE_LEN + BTM_IE_LEN +
+               MAX_RSN + 2 + sizeof(extended) + 1 + HT_BSS_LEN + RM_IE_LEN + BTM_IE_LEN +
                WMM_PARAM_LEN <= MGMT_LEN,
                "AP management frame too large");
 _Static_assert(HEADER + 7 + CEDARMAC_MAX_NEIGHBORS * NEIGHBOR_MAX_LEN <= MGMT_LEN,
@@ -40,6 +40,14 @@ typedef struct {
     uint8_t type;
     uint8_t bytes[];
 } ft_exchange_t;
+
+// Pending SAE commits do not occupy AIDs or change live pairwise keys.
+typedef struct {
+    cedar_sae_t *exchange;
+    int64_t until;
+    uint8_t mac[6];
+    bool h2e;
+} sae_pending_t;
 
 typedef struct {
     uint8_t mac[6], aid;
@@ -72,6 +80,9 @@ struct softap {
     uint16_t channels;
     uint8_t country[6];
     bool hidden, wmm, ht20, disable_11b, ft;
+    bool sae_only;
+    cedar_sae_pwe_t pwe;
+    sae_pending_t pending_sae[SOFTAP_MAX_CLIENTS];
     ap_auth_t *auth;
     const uint8_t *rsn;
     size_t rsn_len;
@@ -103,7 +114,8 @@ softap_t *softap_create(const softap_config_t *cfg)
 {
     if (!cfg || !unicast(cfg->mac) || !cfg->ssid || !cfg->ssid[0] ||
         !sta_in_channels(cfg->channels ? cfg->channels : STA_DEFAULT_CHANNELS, cfg->channel) ||
-        ((cfg->mobility_domain || cfg->pmf) && !cfg->pmk) ||
+        (cfg->mobility_domain && (!cfg->pmk || cfg->pwe)) ||
+        (cfg->pmf && !cfg->pmk && !cfg->pwe) || (!!cfg->pwe != !!cfg->password) ||
         !cfg->max_clients || cfg->max_clients > SOFTAP_MAX_CLIENTS) {
         return NULL;
     }
@@ -128,10 +140,13 @@ softap_t *softap_create(const softap_config_t *cfg)
         ap->deliver = cfg->deliver;
         ap->event = cfg->event;
         ap->on_probe = cfg->on_probe;
-        if (cfg->pmk) {
+        ap->pwe = cfg->pwe;
+        ap->sae_only = cfg->pwe && !cfg->pmk;
+        if (cfg->pmk || cfg->pwe) {
             ap_auth_config_t policy = {
                 .mac = ap->mac, .pmk = cfg->pmk, .ssid = cfg->ssid,
                 .domain = cfg->mobility_domain, .pmf = cfg->pmf,
+                .pwe = cfg->pwe, .password = cfg->password,
             };
             ap->auth = ap_auth_create(&policy, send_key, ap);
             if (ap->auth) {
@@ -203,6 +218,31 @@ static void discard(softap_t *ap, packet_t **at)
     free(p);
 }
 
+static void clear_sae(sae_pending_t *slot)
+{
+    if (slot) {
+        cedar_sae_destroy(slot->exchange);
+        *slot = (sae_pending_t){0};
+    }
+}
+
+static sae_pending_t *pending_sae(softap_t *ap, const uint8_t mac[6], bool allocate, int64_t now)
+{
+    sae_pending_t *empty = NULL;
+    for (unsigned i = 0; i < ap->limit; ++i) {
+        sae_pending_t *slot = &ap->pending_sae[i];
+        if (slot->exchange && now >= slot->until) {
+            clear_sae(slot);
+        }
+        if (!slot->exchange) {
+            empty = slot;
+        } else if (same(mac, slot->mac)) {
+            return slot;
+        }
+    }
+    return allocate ? empty : NULL;
+}
+
 static void clear_exchange(client_t *c)
 {
     free(c->ft);
@@ -243,6 +283,7 @@ void softap_destroy(softap_t *ap)
         }
         for (unsigned i = 0; i < ap->limit; ++i) {
             clear_exchange(&ap->clients[i]);
+            clear_sae(&ap->pending_sae[i]);
         }
         while (ap->queue) {
             discard(ap, &ap->queue);
@@ -293,6 +334,9 @@ void softap_tick(softap_t *ap, int64_t now)
     }
     for (unsigned i = 0; i < ap->limit; ++i) {
         client_t *c = &ap->clients[i];
+        if (ap->pending_sae[i].exchange && now >= ap->pending_sae[i].until) {
+            clear_sae(&ap->pending_sae[i]);
+        }
         if (!c->aid) {
             continue;
         }
@@ -542,7 +586,12 @@ static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t n
         memcpy(p, ap->rsn, ap->rsn_len);
         p += ap->rsn_len;
     }
+    uint8_t *extra_rates = p;
     p = tag(p, 50, extended, sizeof(extended));
+    if (ap->sae_only && ap->pwe == CEDAR_SAE_H2E) {
+        ++extra_rates[1];
+        *p++ = 0x80 | 123; // SAE H2E-only BSS membership selector
+    }
     if (ap->ht20) {
         p += ht_bss20(p, ap->channel, mixed_bss(ap));
     }
@@ -554,7 +603,7 @@ static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t n
 }
 
 typedef struct {
-    const uint8_t *name, *rsn, *ht, *ext, *mdie, *ftie;
+    const uint8_t *name, *rsn, *rsnxe, *ht, *ext, *mdie, *ftie;
     bool wpa, have_rates, have_extended, wmm;
     uint16_t rates;
 } request_t;
@@ -634,6 +683,12 @@ static bool parse(request_t *r, const uint8_t *p, size_t len, bool ft_reassoc)
                 return false;
             }
             r->rsn = ie;
+            break;
+        case 244:
+            if (r->rsnxe || !ie[1] || ie[1] != 1 + (ie[2] & 15)) {
+                return false;
+            }
+            r->rsnxe = ie;
             break;
         case 221:
             if (ie[1] >= 4 && !memcmp(ie + 2, "\x00\x50\xf2\x01", 4)) {
@@ -725,17 +780,115 @@ static bool ft_repeat(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
     return (f[1] & RETRY) && x->seq == le16(f + SEQUENCE);
 }
 
+static client_t *admit(softap_t *ap, const uint8_t mac[6])
+{
+    client_t *c = find(ap, mac);
+    for (unsigned i = 0; !c && i < ap->limit; ++i) {
+        if (!ap->clients[i].aid) {
+            c = &ap->clients[i];
+            init_client(c, i + 1, mac);
+            notify(ap, c, AP_AUTHENTICATED);
+        }
+    }
+    return c;
+}
+
+static void sae_reject(softap_t *ap, const uint8_t mac[6], unsigned seq, unsigned status,
+                       unsigned group)
+{
+    uint8_t reply[HEADER + 8];
+    uint8_t *body = header(ap, reply, FC_AUTH, mac);
+    put16(body, 3);
+    put16(body + 2, seq);
+    put16(body + 4, status);
+    put16(body + 6, group);
+    enqueue(ap, 0, AP_CONTROL, reply, HEADER + (status == 77 ? 8 : 6));
+}
+
+static void sae_authenticate(softap_t *ap, const uint8_t *f, size_t len, int64_t now)
+{
+    const uint8_t *mac = f + TA, *payload = f + HEADER + 6;
+    size_t n = len - HEADER - 6;
+    unsigned seq = le16(f + HEADER + 2), status = le16(f + HEADER + 4);
+    bool hash = status == CEDAR_SAE_HASH;
+    if ((seq != 1 && seq != 2) || (status && !(seq == 1 && hash))) {
+        return;
+    }
+    if (seq == 1 && !(ap->pwe & (hash ? CEDAR_SAE_H2E : CEDAR_SAE_HUNT))) {
+        sae_reject(ap, mac, seq, 13, 0);
+        return;
+    }
+    sae_pending_t *slot = pending_sae(ap, mac, seq == 1, now);
+    if (seq == 1) {
+        if (n < 2) {
+            return;
+        }
+        if (le16(payload) != CEDAR_SAE_GROUP) {
+            sae_reject(ap, mac, seq, 77, le16(payload));
+            return;
+        }
+        if (n != CEDAR_SAE_COMMIT_LEN) {
+            return;
+        }
+        if (!slot) {
+            sae_reject(ap, mac, seq, 17, 0);
+            return;
+        }
+        if (slot->exchange) {
+            // Only an exact retry may reuse our earlier commit.
+            if (slot->h2e != hash || !cedar_sae_commit(slot->exchange, payload, n)) {
+                return;
+            }
+        } else {
+            slot->exchange = ap_auth_sae_begin(ap->auth, mac, ap->ssid, ap->ssid_len, hash);
+            if (!cedar_sae_commit(slot->exchange, payload, n)) {
+                clear_sae(slot);
+                return;
+            }
+            slot->h2e = hash;
+            memcpy(slot->mac, mac, 6);
+            slot->until = now + AUTH_US;
+        }
+    } else {
+        if (!slot || !cedar_sae_confirm(slot->exchange, payload, n)) {
+            return;
+        }
+        client_t *c = admit(ap, mac);
+        if (!c) {
+            clear_sae(slot);
+            sae_reject(ap, mac, seq, 17, 0);
+            return;
+        }
+        if (!c->associated) {
+            c->last_rx = now;
+        }
+    }
+    uint8_t reply[HEADER + 6 + CEDAR_SAE_COMMIT_LEN];
+    uint8_t *body = header(ap, reply, FC_AUTH, mac);
+    size_t used = cedar_sae_write(slot->exchange, seq, body, sizeof(reply) - HEADER);
+    if (used) {
+        enqueue(ap, 0, AP_CONTROL, reply, HEADER + used);
+    }
+}
+
 static void authenticate(softap_t *ap, const uint8_t *f, size_t len, int64_t now)
 {
-    if (len < HEADER + 6 || le16(f + HEADER + 2) != 1 || le16(f + HEADER + 4)) {
+    if (len < HEADER + 6) {
         return;
     }
     unsigned algorithm = le16(f + HEADER);
+    if (algorithm == 3 && ap->pwe) {
+        sae_authenticate(ap, f, len, now);
+        return;
+    }
+    if (le16(f + HEADER + 2) != 1 || le16(f + HEADER + 4)) {
+        return;
+    }
     bool fast = algorithm == 2 && ap->ft;
     if (fast && (len == HEADER + 6 || len > STA_MAX_TX)) {
         return;
     }
-    unsigned status = algorithm && !fast ? 13 : 0;
+    unsigned status = ap->sae_only || (algorithm && !fast) ? 13 : 0;
     client_t *c = find(ap, f + TA);
     if (!status) {
         if (!fast && c && c->associated && !(f[1] & RETRY) &&
@@ -743,12 +896,11 @@ static void authenticate(softap_t *ap, const uint8_t *f, size_t len, int64_t now
             forget(ap, c, REASON_PREVIOUS_AUTH);
             c = NULL;
         }
-        for (unsigned i = 0; !c && i < ap->limit; ++i) {
-            if (!ap->clients[i].aid) {
-                c = &ap->clients[i];
-                init_client(c, i + 1, f + TA);
-                notify(ap, c, AP_AUTHENTICATED);
-            }
+        if (ap->pwe) {
+            clear_sae(pending_sae(ap, f + TA, false, now));
+        }
+        if (!c) {
+            c = admit(ap, f + TA);
         }
         if (!c) {
             status = 17; // No free association IDs.
@@ -830,8 +982,11 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
         }
     }
     if (!status && !retry) {
+        sae_pending_t *slot = ap->pwe ? pending_sae(ap, c->mac, false, now) : NULL;
         ap_auth_request_t request = {
-            .rsn = r.rsn, .mdie = r.mdie, .ies = f + fixed, .len = len - fixed, .fast = fast,
+            .rsn = r.rsn, .rsnxe = r.rsnxe, .mdie = r.mdie, .ies = f + fixed,
+            .len = len - fixed, .fast = fast, .h2e = slot && slot->h2e,
+            .sae = slot ? cedar_sae_keys(slot->exchange) : NULL,
         };
         if (c->associated && !fast) {
             uint8_t aid = c->aid;
@@ -847,6 +1002,9 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
             uint8_t aid = c->aid;
             retire_client(ap, c, REASON_PREVIOUS_AUTH);
             init_client(c, aid, f + TA);
+        }
+        if (!status) {
+            clear_sae(slot);
         }
     }
     uint8_t reply[MGMT_LEN + AP_FT_IE_SPACE];

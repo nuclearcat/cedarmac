@@ -467,6 +467,12 @@ static void protection(void)
     assert(call(IDF_DISABLE_PMF) == ESP_OK);
     assert(call(IDF_GET_CONFIG, .out = &cfg) == ESP_OK);
     assert(!cfg.sta.pmf_cfg.capable && !cfg.sta.pmf_cfg.required && cfg.sta.disable_wpa3_compatible_mode);
+    assert(!idf.profiles[WIFI_IF_STA].pwe);
+    cfg.sta.threshold.authmode = WIFI_AUTH_WPA3_PSK;
+    assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &p) == ESP_OK);
+    assert(call(IDF_SET_CONFIG, .input = &p, .profile_generation = idf_profile_generation()) == ESP_OK);
+    assert(call(IDF_DISABLE_PMF) == ESP_ERR_INVALID_ARG);
+    assert(idf.profiles[WIFI_IF_STA].pwe && idf.profiles[WIFI_IF_STA].config.sta.pmf_cfg.required);
     assert(call(IDF_SET_MODE, .value = WIFI_MODE_AP) == ESP_OK);
     cfg = (wifi_config_t){.ap = {.ssid = "test", .password = "public-test",
                                 .authmode = WIFI_AUTH_WPA2_PSK, .pmf_cfg.required = true}};
@@ -479,6 +485,14 @@ static void protection(void)
     assert(call(IDF_DISABLE_PMF, .role = WIFI_IF_AP) == ESP_OK);
     assert(call(IDF_GET_CONFIG, .role = WIFI_IF_AP, .out = &cfg) == ESP_OK);
     assert(!cfg.ap.pmf_cfg.capable && !cfg.ap.pmf_cfg.required);
+    cfg.ap.authmode = WIFI_AUTH_WPA2_WPA3_PSK;
+    assert(idf_profile_prepare(WIFI_IF_AP, &cfg, &p) == ESP_OK);
+    assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &p,
+                .profile_generation = idf_profile_generation()) == ESP_OK);
+    assert(call(IDF_DISABLE_PMF, .role = WIFI_IF_AP) == ESP_ERR_INVALID_ARG);
+    assert(idf.profiles[WIFI_IF_AP].pwe && idf.profiles[WIFI_IF_AP].config.ap.pmf_cfg.capable);
+    assert(call(IDF_AP_DOMAIN, .input = (uint8_t[2]){1}) == ESP_ERR_NOT_SUPPORTED);
+    puts("PASS  WPA3 station and transition AP keep PMF enabled and reject FT-PSK overrides");
     idf_profile_clear(&p);
     assert(call(IDF_RESTORE) == ESP_OK);
     puts("PASS  PMF policy, explicit opt-out, compatibility settings and active AP protection");

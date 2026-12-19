@@ -110,6 +110,33 @@ static void sae_station(void)
     puts("PASS  SAE station thresholds require PMF and a password, reject unsupported extensions and raw PSKs");
 }
 
+static void sae_ap(void)
+{
+    wifi_config_t cfg = {.ap = {.ssid = "sae-ap", .password = "test",
+                                .authmode = WIFI_AUTH_WPA3_PSK}};
+    assert(idf_profile_prepare(WIFI_IF_AP, &cfg, &profile) == ESP_OK);
+    assert(profile.pwe == CEDAR_SAE_BOTH && profile.config.ap.pmf_cfg.required);
+    assert(profile.config.ap.pairwise_cipher == WIFI_CIPHER_TYPE_CCMP);
+    assert(!memcmp(profile.pmk, (uint8_t[32]){0}, 32));
+    cfg.ap.authmode = WIFI_AUTH_WPA2_WPA3_PSK;
+    reject(WIFI_IF_AP, &cfg, ESP_ERR_WIFI_PASSWORD);
+    memcpy(cfg.ap.password, "test phrase", 12);
+    cfg.ap.sae_pwe_h2e = WPA3_SAE_PWE_HASH_TO_ELEMENT;
+    assert(idf_profile_prepare(WIFI_IF_AP, &cfg, &profile) == ESP_OK);
+    assert(profile.pwe == CEDAR_SAE_H2E && !profile.config.ap.pmf_cfg.required);
+    assert(profile.config.ap.pmf_cfg.capable && memcmp(profile.pmk, (uint8_t[32]){0}, 32));
+    cfg.ap.pairwise_cipher = WIFI_CIPHER_TYPE_TKIP;
+    reject(WIFI_IF_AP, &cfg, ESP_ERR_NOT_SUPPORTED);
+    cfg.ap.pairwise_cipher = WIFI_CIPHER_TYPE_CCMP;
+    memset(cfg.ap.password, '1', 64);
+    reject(WIFI_IF_AP, &cfg, ESP_ERR_WIFI_PASSWORD);
+    cfg.ap.authmode = WIFI_AUTH_WPA3_PSK;
+    reject(WIFI_IF_AP, &cfg, ESP_ERR_WIFI_PASSWORD);
+    cfg.ap.password[0] = 0;
+    reject(WIFI_IF_AP, &cfg, ESP_ERR_WIFI_PASSWORD);
+    puts("PASS  WPA3 AP defaults to required PMF and CCMP, transition mode also prepares a PSK");
+}
+
 static void profiles(void)
 {
     wifi_config_t cfg = {0};
@@ -191,6 +218,7 @@ int main(void)
 {
     keys();
     sae_station();
+    sae_ap();
     profiles();
     reused_buffers();
 }

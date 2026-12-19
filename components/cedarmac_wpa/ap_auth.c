@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Adapt hostapd's authenticator to one local WPA2-Personal BSS.
+// Adapt hostapd's authenticator to one local WPA2/WPA3-Personal BSS.
 #include "includes.h"
 #include "common.h"
 #include "ap/wpa_auth.h"
@@ -19,6 +19,8 @@ typedef struct {
     struct wpa_state_machine *sm, *pending;
     uint8_t mac[6], aid;
     bool authorized, failed, fast, validated;
+    bool sae;
+    uint8_t sae_pmk[32];
     ft_reply_t *reply;
     struct temporal_key ptk;
 } peer_t;
@@ -27,6 +29,7 @@ struct ap_auth {
     struct wpa_authenticator *wpa;
     eloop_timeout_handler renew_group;
     uint8_t pmk[32], mac[6], group_id;
+    uint8_t password[63], password_len;
     bool ft;
     peer_t peers[WMAC_AP_CLIENTS];
     struct temporal_key gtk[WMAC_GROUP_KEYS];
@@ -79,7 +82,11 @@ static const uint8_t *psk(void *ctx, const uint8_t *addr, const uint8_t *p2p,
     if (len) {
         *len = sizeof(a->pmk);
     }
-    return prev || !lookup(a, addr) ? NULL : a->pmk;
+    peer_t *p = lookup(a, addr);
+    if (prev || !p) {
+        return NULL;
+    }
+    return p->sae ? p->sae_pmk : a->pmk;
 }
 
 // FT transfers per-station policy too. The Personal AP has one untagged
@@ -197,7 +204,10 @@ ap_auth_t *ap_auth_create(const ap_auth_config_t *cfg, ap_send_key_t send, void 
 {
     const uint8_t *mac = cfg->mac, *domain = cfg->domain;
     const char *ssid = cfg->ssid;
-    if ((unsigned)cfg->pmf > CEDAR_PMF_REQUIRED) {
+    if ((unsigned)cfg->pmf > CEDAR_PMF_REQUIRED || (unsigned)cfg->pwe > CEDAR_SAE_BOTH ||
+        (cfg->pwe && (!cfg->pmf || domain || !cfg->password || !cfg->password[0] ||
+                      strnlen((const char *)cfg->password, 64) > 63)) ||
+        (!cfg->pmk && (!cfg->pwe || cfg->pmf != CEDAR_PMF_REQUIRED))) {
         return NULL;
     }
     static const struct wpa_auth_callbacks callbacks = {
@@ -208,7 +218,7 @@ ap_auth_t *ap_auth_create(const ap_auth_config_t *cfg, ap_send_key_t send, void 
         .set_identity = no_identity, .set_radius_cui = no_identity,
     };
     struct wpa_auth_config config = {
-        .wpa = WPA_PROTO_RSN, .wpa_key_mgmt = WPA_KEY_MGMT_PSK,
+        .wpa = WPA_PROTO_RSN, .wpa_key_mgmt = cfg->pmk ? WPA_KEY_MGMT_PSK : 0,
         .wpa_group = WPA_CIPHER_CCMP, .wpa_pairwise = WPA_CIPHER_CCMP,
         .rsn_pairwise = WPA_CIPHER_CCMP, .eapol_version = 2,
         .wpa_group_update_count = 4, .wpa_pairwise_update_count = 4,
@@ -216,7 +226,13 @@ ap_auth_t *ap_auth_create(const ap_auth_config_t *cfg, ap_send_key_t send, void 
         .ieee80211w = (enum mfp_options)cfg->pmf,
         .group_mgmt_cipher = cfg->pmf ? WPA_CIPHER_AES_128_CMAC : 0,
     };
-    if (cfg->pmf == CEDAR_PMF_REQUIRED) {
+    if (cfg->pwe) {
+        config.wpa_key_mgmt |= WPA_KEY_MGMT_SAE;
+        config.sae_require_mfp = 1;
+        config.sae_pwe = cfg->pwe == CEDAR_SAE_BOTH ? SAE_PWE_BOTH :
+                         cfg->pwe == CEDAR_SAE_H2E ? SAE_PWE_HASH_TO_ELEMENT : SAE_PWE_HUNT_AND_PECK;
+    }
+    if (cfg->pmk && cfg->pmf == CEDAR_PMF_REQUIRED) {
         config.wpa_key_mgmt |= WPA_KEY_MGMT_PSK_SHA256;
     }
     if (domain) {
@@ -242,7 +258,13 @@ ap_auth_t *ap_auth_create(const ap_auth_config_t *cfg, ap_send_key_t send, void 
     a->ft = domain != NULL;
     a->ctx = ctx;
     memcpy(a->mac, mac, 6);
-    memcpy(a->pmk, cfg->pmk, 32);
+    if (cfg->pwe) {
+        a->password_len = strlen((const char *)cfg->password);
+        memcpy(a->password, cfg->password, a->password_len);
+    }
+    if (cfg->pmk) {
+        memcpy(a->pmk, cfg->pmk, sizeof(a->pmk));
+    }
 #ifdef ESP_PLATFORM
     if (cfg->pmf) {
         wmac_enable_pmf(ESP32_WMAC, WMAC_AP_INTERFACE);
@@ -330,6 +352,12 @@ const uint8_t *ap_auth_ie(ap_auth_t *a, size_t *len)
     return wpa_auth_get_wpa_ie(a->wpa, len);
 }
 
+cedar_sae_t *ap_auth_sae_begin(ap_auth_t *a, const uint8_t mac[6],
+                               const uint8_t *ssid, size_t ssid_len, bool h2e)
+{
+    return cedar_sae_start(a->mac, mac, ssid, ssid_len, a->password, a->password_len, h2e);
+}
+
 static bool init_peer(ap_auth_t *a, peer_t *p, unsigned aid, const uint8_t mac[6])
 {
     ap_auth_drop(a, aid);
@@ -389,7 +417,11 @@ bool ap_auth_prepare(ap_auth_t *a, unsigned aid, const uint8_t mac[6], unsigned 
 {
     peer_t *p = peer(a, aid);
     const uint8_t *rsn = request->rsn, *mdie = request->mdie;
-    if (!p || !rsn || rsn[0] != WLAN_EID_RSN) {
+    const uint8_t *ext = request->rsnxe;
+    bool sae = request->sae != NULL;
+    if (!p || !rsn || rsn[0] != WLAN_EID_RSN || (sae && request->fast) ||
+        (ext && (!ext[1] || ext[1] != 1 + (ext[2] & 15))) ||
+        (sae && request->h2e && (!ext || !(ext[2] & BIT(WLAN_RSNX_CAPAB_SAE_H2E))))) {
         return false;
     }
     if (request->fast) {
@@ -400,10 +432,13 @@ bool ap_auth_prepare(ap_auth_t *a, unsigned aid, const uint8_t mac[6], unsigned 
         return false;
     }
     struct wpa_state_machine *sm = request->fast ? p->pending : p->sm;
-    wpa_auth_set_auth_alg(sm, request->fast ? WLAN_AUTH_FT : WLAN_AUTH_OPEN);
-    if (wpa_validate_wpa_ie(a->wpa, sm, 2407 + 5 * channel, rsn, 2u + rsn[1], NULL, 0,
+    wpa_auth_set_auth_alg(sm, sae ? WLAN_AUTH_SAE : request->fast ? WLAN_AUTH_FT : WLAN_AUTH_OPEN);
+    if (wpa_validate_wpa_ie(a->wpa, sm, 2407 + 5 * channel, rsn, 2u + rsn[1],
+                            ext, ext ? 2u + ext[1] : 0,
                             mdie ? mdie + 2 : NULL, mdie ? mdie[1] : 0,
                             NULL, 0, NULL, false) != WPA_IE_OK ||
+        (wpa_auth_sta_key_mgmt(sm) == WPA_KEY_MGMT_SAE) != sae ||
+        (sae && !wpa_auth_uses_mfp(sm)) ||
         (request->fast && (wpa_auth_sta_key_mgmt(sm) != WPA_KEY_MGMT_FT_PSK ||
                            wpa_ft_validate_reassoc(sm, request->ies, request->len) != WLAN_STATUS_SUCCESS))) {
         if (request->fast) {
@@ -420,6 +455,11 @@ bool ap_auth_prepare(ap_auth_t *a, unsigned aid, const uint8_t mac[6], unsigned 
         p->fast = true;
         p->aid = aid;
         memcpy(p->mac, mac, 6);
+    }
+    if (sae) {
+        p->sae = true;
+        memcpy(p->sae_pmk, request->sae->pmk, sizeof(p->sae_pmk));
+        wpa_auth_add_sae_pmkid(sm, request->sae->pmkid);
     }
     p->validated = true;
     return true;

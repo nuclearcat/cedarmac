@@ -138,19 +138,31 @@ static esp_err_t access_point(idf_profile_t *p, const wifi_ap_config_t *in)
     out->dtim_period = 1;
     memcpy(p->ssid, in->ssid, n);
     p->auth = in->authmode;
-    out->pmf_cfg.capable = p->auth == WIFI_AUTH_WPA2_PSK;
+    bool pure = p->auth == WIFI_AUTH_WPA3_PSK;
+    bool transition = p->auth == WIFI_AUTH_WPA2_WPA3_PSK;
+    out->pmf_cfg.capable = p->auth == WIFI_AUTH_WPA2_PSK || pure || transition;
+    if (pure || transition) {
+        p->pwe = password_method(in->sae_pwe_h2e);
+        if (!p->pwe) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        if (!in->password[0] || strnlen((const char *)in->password, sizeof(in->password)) == 64) {
+            return ESP_ERR_WIFI_PASSWORD;
+        }
+        out->pmf_cfg.required |= pure;
+    }
     if (p->auth == WIFI_AUTH_OPEN) {
         if (in->password[0] || in->pairwise_cipher != WIFI_CIPHER_TYPE_NONE) {
             return ESP_ERR_WIFI_PASSWORD;
         }
-    } else if (p->auth == WIFI_AUTH_WPA2_PSK) {
+    } else if (p->auth == WIFI_AUTH_WPA2_PSK || pure || transition) {
         if (in->pairwise_cipher != WIFI_CIPHER_TYPE_NONE &&
             in->pairwise_cipher != WIFI_CIPHER_TYPE_CCMP) {
             return ESP_ERR_NOT_SUPPORTED;
         }
         out->pairwise_cipher = WIFI_CIPHER_TYPE_CCMP;
         out->gtk_rekey_interval = 3600;
-        if (!profile_key(p->ssid, in->password, p->pmk)) {
+        if (!pure && !profile_key(p->ssid, in->password, p->pmk)) {
             return ESP_ERR_WIFI_PASSWORD;
         }
     } else {

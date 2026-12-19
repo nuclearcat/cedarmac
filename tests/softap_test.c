@@ -782,6 +782,116 @@ static void check_renewal(softap_t *ap, station_t *stay, station_t *depart, int6
     assert(!delivered.bytes);
 }
 
+static const uint8_t lab_password[] = "station lab";
+
+static void sae_client(softap_t *ap, station_t *s, bool h2e, bool mismatch)
+{
+    assert(sta_init(s, phone, lab.ssid, lab.channel));
+    s->ht_enabled = s->allow_sgi = true;
+    s->deliver = delivery;
+    assert(sta_secure(s, PERSONAL_WPA3, NULL, send));
+    assert(personal_set_sae(s->security, CEDAR_SAE_BOTH, lab_password,
+                            sizeof(lab_password) - 1 - mismatch));
+    assert(sta_tick(s, 0) == STA_TUNE);
+    size_t n = next(ap, 1000);
+    assert(n && downlink[0] == FC_BEACON && sta_receive(s, downlink, n, 1) == STA_FOUND);
+    assert(personal_uses_sae(s->security));
+    softap_client_t client;
+    for (unsigned seq = 1; seq <= 2; ++seq) {
+        assert(sta_tick(s, seq) == STA_SEND_REQUEST);
+        size_t len = sta_request(s, uplink);
+        assert(len && uplink[0] == FC_AUTH && le16(uplink + HEADER) == 3);
+        assert(le16(uplink + HEADER + 2) == seq);
+        assert(le16(uplink + HEADER + 4) == (seq == 1 && h2e ? CEDAR_SAE_HASH : 0));
+        assert(!softap_client(ap, 1, &client));
+        if (seq == 1) {
+            put16(uplink + HEADER + 6, 20);
+            softap_receive(ap, uplink, len, 0, 1000);
+            assert(next(ap, 1000) && le16(downlink + HEADER + 4) == 77);
+            put16(uplink + HEADER + 6, 19);
+            softap_receive(ap, uplink, len - 1, 0, 1000);
+            assert(!next(ap, 1000));
+        }
+        softap_receive(ap, uplink, len, 0, 2000);
+        n = next(ap, 2000);
+        if (seq == 2 && mismatch) {
+            assert(!n && !softap_client(ap, 1, &client));
+            softap_tick(ap, 5003000);
+            assert(!softap_client(ap, 1, &client));
+            return;
+        }
+        assert(n == len && downlink[0] == FC_AUTH);
+        assert(le16(downlink + HEADER + 2) == seq);
+        uint8_t saved[STA_MAX_TX];
+        memcpy(saved, downlink, n);
+        uplink[1] |= RETRY;
+        uplink[len - STA_FCS - 1] ^= 1;
+        softap_receive(ap, uplink, len, 0, 2100);
+        assert(!next(ap, 2100));
+        uplink[len - STA_FCS - 1] ^= 1;
+        softap_receive(ap, uplink, len, 0, 2200);
+        assert(next(ap, 2200) == n && !memcmp(saved, downlink, n - STA_FCS));
+        assert(sta_receive(s, downlink, n, 2) == STA_IDLE);
+    }
+    assert(softap_client(ap, 1, &client) && !client.online);
+    assert(s->phase == STA_ASSOCIATING && sta_tick(s, 3) == STA_SEND_REQUEST);
+    size_t len = sta_request(s, uplink);
+    assert(len && uplink[0] == FC_ASSOC_REQ);
+    softap_receive(ap, uplink, len, 0, 3000);
+    n = next(ap, 3000);
+    assert(n && downlink[0] == FC_ASSOC_RESP && !le16(downlink + HEADER + 2));
+    assert(sta_receive(s, downlink, n, 3) == STA_HANDSHAKE);
+    handshake(ap, s, true);
+    assert(personal_uses_pmf(s->security) && s->ht.mcs);
+    assert(softap_client(ap, s->aid, &client) && client.online && client.pmf);
+    exchange(ap, s, 6000);
+}
+
+static void sae_ap(void)
+{
+    softap_config_t cfg = lab;
+    cfg.password = lab_password;
+    cfg.ht20 = cfg.wmm = true;
+    cfg.pwe = CEDAR_SAE_HUNT;
+    assert(!softap_create(&cfg)); // No PMF
+    cfg.pmf = CEDAR_PMF_OPTIONAL;
+    assert(!softap_create(&cfg)); // SAE-only requires PMF
+    cfg.pmf = CEDAR_PMF_REQUIRED;
+    for (unsigned i = 0; i < 3; ++i) {
+        cfg.pwe = i == 0 ? CEDAR_SAE_HUNT : CEDAR_SAE_H2E;
+        softap_t *ap = softap_create(&cfg);
+        assert(ap);
+        station_t sta;
+        sae_client(ap, &sta, i != 0, i == 2);
+        if (i < 2) {
+            leave(ap, &sta, 7000);
+            softap_client_t client;
+            assert(!softap_client(ap, sta.aid, &client));
+        }
+        sta_deinit(&sta);
+        softap_destroy(ap);
+    }
+    puts("PASS  WPA3 SoftAP, SAE methods, exact retries, invalid credentials, PMF and protected traffic");
+
+    cfg.pwe = CEDAR_SAE_BOTH;
+    cfg.pmf = CEDAR_PMF_OPTIONAL;
+    cfg.pmk = (uint8_t[32]){4, 9, 2};
+    station_t sae, psk;
+    softap_t *ap = softap_create(&cfg);
+    assert(ap);
+    sae_client(ap, &sae, true, false);
+    join_at(ap, &psk, (const uint8_t[6]){2, 8, 9}, 7000, cfg.pmk, HT_PEER, TX_CCK_1, DISABLE_PMF);
+    handshake_at(ap, &psk, true, 8000);
+    assert(!personal_uses_sae(psk.security) && !personal_uses_pmf(psk.security));
+    assert(psk.aid != sae.aid);
+    exchange(ap, &psk, 9000);
+    check_renewal(ap, &sae, &psk, 10000);
+    sta_deinit(&psk);
+    sta_deinit(&sae);
+    softap_destroy(ap);
+    puts("PASS  Transition SoftAP isolates WPA2 and SAE client keys and renews group keys on departure");
+}
+
 static void pmf_policy(void)
 {
     softap_config_t cfg = lab;
@@ -1761,6 +1871,7 @@ int main(void)
     ht_clients();
     ht_aggregate();
     secure();
+    sae_ap();
     pmf_policy();
     pmf_session();
     association_comeback();
