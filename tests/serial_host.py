@@ -65,6 +65,43 @@ for prefix in ([found.replace("probe response", "beacon")], [found.replace("prob
 print("PASS  Serial probe proof ties a response on a probed channel to the current association")
 
 
+def scan_wait(ms, elapsed=None, off=None):
+    if elapsed is None:
+        elapsed = ms * 1000 + 900
+    if off is None:
+        off = ms * 1000 - 800
+    return f"cedarmac: Scan wait, backoff {ms} ms, elapsed {elapsed} us, PHY off {off} us"
+
+
+waits = [scan_wait(ms) for ms in (1000, 2000, 4000, 8000, 8000)]
+assert reached(boot + waits, "scan-sleep")
+assert not reached(boot + waits[:-1], "scan-sleep")
+assert not reached(waits + boot + waits[:2], "scan-sleep")
+for bad in ([scan_wait(1000, off=0)], [scan_wait(1000, off=1_001_000)],
+            [scan_wait(1000, elapsed=1_100_000)], [scan_wait(1000, off=800_000)],
+            ["cedarmac: Scan wait"], [scan_wait(0)], waits[:2] + [scan_wait(2000)],
+            waits[:4] + [scan_wait(16000)], waits[:2] + join, waits[:2] + boot):
+    try:
+        reached(boot + bad, "scan-sleep")
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("Scan sleep check accepted a broken schedule or premature join")
+print("PASS  Serial scan sleep checks actual PHY-off time and two waits at the retry cap")
+
+assert reached(boot + waits[:2] + join + dhcp + ping, "ping", require_scan_sleep=True)
+assert reached(boot + waits + [found] + connection, "ping", require_scan_sleep=True, require_probe=True)
+assert not reached(boot + waits + join, "dhcp", require_scan_sleep=True)
+for bad in (join, waits[:1] + join, waits[:2] + join[1:], join + waits + join):
+    try:
+        reached(boot + bad + dhcp, "dhcp", require_scan_sleep=True)
+    except RuntimeError as error:
+        assert "scan waits" in str(error)
+    else:
+        raise AssertionError("Scan recovery check accepted early or missing discovery")
+print("PASS  Serial scan recovery requires two waits before discovery and the requested connection check")
+
+
 def ap_reached(lines, reconnect=False):
     check = Check(reconnect=reconnect)
     with redirect_stdout(StringIO()):

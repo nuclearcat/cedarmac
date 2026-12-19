@@ -56,8 +56,20 @@ def sleep_timing(line, beacon_us, policy, interval):
     return gap, not strict or (target > 0 and longest >= target - tolerance)
 
 
+def check_scan_wait(line, expected_ms):
+    report = re.search(r'Scan wait, backoff (\d+) ms, elapsed (\d+) us, PHY off (\d+) us', line)
+    if not report:
+        raise RuntimeError('invalid scan wait report')
+    delay, elapsed, off = map(int, report.groups())
+    target = expected_ms * 1000
+    # Allow a tick, MAC quiescence and PHY transitions. A delay with
+    # continuous reception must fail even if the retry cadence is right.
+    if delay != expected_ms or not target - 50_000 <= off <= elapsed <= target + 50_000:
+        raise RuntimeError(f'expected a {expected_ms} ms scan wait with the PHY disabled')
+
+
 def monitor(port, expect, timeout, security=None, sleep_policy=None, listen_interval=None,
-            require_probe=False):
+            require_probe=False, require_scan_sleep=False):
     port.reset_input_buffer()
     port.rts = True
     time.sleep(0.12)
@@ -73,6 +85,8 @@ def monitor(port, expect, timeout, security=None, sleep_policy=None, listen_inte
     before = after = None
     beacon_us = None
     address = None
+    scan_waits = 0
+    checking_scans = expect == 'scan-sleep' or require_scan_sleep
     while time.monotonic() < end:
         line = port.readline().decode('utf-8', errors='replace').rstrip()
         if not line:
@@ -93,6 +107,20 @@ def monitor(port, expect, timeout, security=None, sleep_policy=None, listen_inte
         if before and ('resuming scan' in line or 'cedarmac: Found ' in line):
             raise RuntimeError('station rejoined during the sleep check')
         found = 'cedarmac: Found ' in line
+        if checking_scans:
+            if 'cedarmac: Scan wait' in line:
+                check_scan_wait(line, 1000 << min(scan_waits, 3))
+                scan_waits += 1
+                if expect == 'scan-sleep' and scan_waits == 5:
+                    return
+                last = 'waiting for the next scan or discovery'
+                continue
+            if found:
+                if expect == 'scan-sleep' or scan_waits < 2:
+                    raise RuntimeError('network found before the required scan waits')
+                checking_scans = False
+            elif 'keys installed' in line or 'cedarmac: Associated' in line:
+                raise RuntimeError('missing discovery after scan waits')
         if (re.search(r'cedarmac: (?:Listening|Found) .*beacons [1-9]', line)
                 or 'cedarmac: First beacon after probe response' in line
                 or (found and 'via probe response' not in line)):
@@ -197,37 +225,40 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('-p', '--port', default='/dev/ttyUSB0')
-    parser.add_argument('--expect', choices=('beacons', 'keys', 'dhcp', 'ping', 'ht', 'sleep'),
-                        default='ping', help='sleep sends 10 spaced ICMP probes to the DHCP address')
+    parser.add_argument('--expect', choices=('beacons', 'keys', 'dhcp', 'ping', 'ht', 'sleep', 'scan-sleep'),
+                        default='ping', help='sleep sends 10 ICMP probes after DHCP, '
+                        'scan-sleep checks five PHY-off waits with the AP absent')
     parser.add_argument('--security', choices=('open', 'wpa', 'wpa2'),
                         help='require this security mode at association')
     parser.add_argument('--require-probe', action='store_true',
                         help='require the connection to start from a probe response')
+    parser.add_argument('--require-scan-sleep', action='store_true',
+                        help='require at least two PHY-off waits before first discovery')
     parser.add_argument('--sleep-policy', choices=('min', 'max'),
                         help='check the reported policy and longest nap with --expect sleep')
     parser.add_argument('--listen-interval', type=int,
                         help='require this many beacon periods with --expect sleep')
-    parser.add_argument('--timeout', type=float, help='seconds, default 110 for sleep and 45 otherwise')
+    parser.add_argument('--timeout', type=float, help='seconds, default 110 for sleep checks and 45 otherwise')
     options = parser.parse_args()
     if options.timeout is None:
-        options.timeout = 110 if options.expect == 'sleep' else 45
+        options.timeout = 110 if options.expect in ('sleep', 'scan-sleep') or options.require_scan_sleep else 45
     if (options.sleep_policy or options.listen_interval is not None) and options.expect != 'sleep':
         parser.error('sleep options require --expect sleep')
     if options.listen_interval is not None and not 1 <= options.listen_interval <= 65535:
         parser.error('listen interval must be 1 through 65535')
     if options.timeout <= 0:
         parser.error('timeout must be positive')
-    if options.security and options.expect == 'beacons':
-        parser.error('checking security requires at least association')
-    if options.require_probe and options.expect == 'beacons':
-        parser.error('checking probe discovery requires at least association')
+    if options.expect in ('beacons', 'scan-sleep') and (
+            options.security or options.require_probe or options.require_scan_sleep):
+        parser.error('security, probe and scan recovery checks require a connection')
     if options.security == 'open' and options.expect == 'keys':
         parser.error('open networks have no WPA keys')
     try:
         with serial.Serial(options.port, 115200, timeout=0.5, exclusive=True) as port:
             port.dtr = False
             monitor(port, options.expect, options.timeout, options.security,
-                    options.sleep_policy, options.listen_interval, options.require_probe)
+                    options.sleep_policy, options.listen_interval, options.require_probe,
+                    options.require_scan_sleep)
     except (RuntimeError, OSError, ValueError) as error:
         sys.exit(f'FAIL  {error}')
     print(f'PASS  CedarMAC {options.expect}')
