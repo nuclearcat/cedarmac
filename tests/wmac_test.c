@@ -196,6 +196,38 @@ static void broadcast_probe(void)
     puts("PASS  Broadcast probe uses the legacy control queue without waiting for an ACK");
 }
 
+static void protected_departure(void)
+{
+    memset(&r, 0, sizeof(r));
+    // A software-sealed disassociation. Only the retry bit may change
+    // after the first transmission, even when the sequence wraps.
+    _Alignas(4) uint8_t bytes[96] = {0xa0, 0x40, [4] = 2, [24] = 7, [27] = 0x20};
+    uint8_t expected[46];
+    for (unsigned i = 32; i < sizeof(expected) - 4; ++i) {
+        bytes[i] = i;
+    }
+    memcpy(expected, bytes, sizeof(expected));
+    expected[22] = 0xf0;
+    expected[23] = 0xff;
+    tx_dma_t tx = {.seq.legacy = 4095};
+    tx_frame_t frame = {bytes, sizeof(expected), TX_CCK_1};
+    for (unsigned attempt = 0; attempt <= TX_RETRY_LIMIT; ++attempt) {
+        assert(tx_dma_start(&r, &tx, TXQ_CTRL, &frame, &(ht_link_t){0}, attempt, UINT32_MAX));
+        assert(!tx.seq.legacy && !memcmp(bytes, expected, sizeof(expected)));
+        assert(REG(0x1258) == (3u << 23 | sizeof(expected)));
+        assert(REG(0xd20) & (1u << 24)); // Wait for the receiver's ACK.
+        expected[1] |= 8;
+        bool last = attempt == TX_RETRY_LIMIT;
+        REG(0x1270) = last ? 0 : 0x5064;
+        tx_completion_t c;
+        assert(tx_dma_finish(&r, &tx, TXQ_CTRL, (tx_events_t){.done = 1}, &c));
+        assert(tx_result(c.pmd, false, attempt, TX_RETRY_LIMIT, 2, 2) ==
+               (last ? TX_ACKED : TX_RETRY));
+        assert(tx_result(c.pmd, false, attempt, TX_RETRY_LIMIT, 2, 3) != TX_RETRY);
+    }
+    puts("PASS  Station PMF departure retries preserve the sequence, CCMP header, ciphertext and MIC");
+}
+
 static void ap_keys(void)
 {
     memset(&r, 0, sizeof(r));
@@ -319,6 +351,7 @@ int main(void)
     keys();
     single();
     broadcast_probe();
+    protected_departure();
     ap_keys();
     ap_wmm();
     pair();
