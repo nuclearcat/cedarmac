@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include "esp_now.h"
+#include <stddef.h>
+#include <stdint.h>
+
+// Management header followed by category, Espressif OUI, random value
+// and up to six vendor elements. The radio adds the FCS and optional CCMP.
+enum {
+    NOW_HEADER = 24, NOW_ACTION = 8, NOW_IE = 7,
+    NOW_ELEMENTS = (ESP_NOW_MAX_DATA_LEN_V2 + ESP_NOW_MAX_IE_DATA_LEN - 1) / ESP_NOW_MAX_IE_DATA_LEN,
+    NOW_BODY = NOW_ACTION + NOW_IE * NOW_ELEMENTS + ESP_NOW_MAX_DATA_LEN_V2,
+    NOW_FRAME = NOW_HEADER + NOW_BODY,
+};
+
+extern const uint8_t now_oui[3];
+extern const uint8_t now_broadcast[6];
+
+typedef struct {
+    uint32_t random;
+    size_t len;
+    uint8_t version;
+    uint8_t data[ESP_NOW_MAX_DATA_LEN_V2];
+} now_message_t;
+
+// Buffer lengths exclude the FCS. Sequence numbers and retries are owned
+// by the transmit queue. Applications cannot specify a raw frame.
+size_t now_encode(uint8_t *out, size_t capacity, const uint8_t source[6],
+                  const uint8_t dest[6], const uint8_t oui[3], uint32_t random,
+                  const uint8_t *data, size_t length);
+bool now_header(const uint8_t *frame, size_t len);
+// The body must already have passed any required integrity checks.
+bool now_decode(const uint8_t *body, size_t length, const uint8_t oui[3], now_message_t *message);

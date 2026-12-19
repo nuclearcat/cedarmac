@@ -88,6 +88,9 @@ wifi=(-DCONFIG_IDF_TARGET_ESP32=1 -DCONFIG_SOC_WIFI_ENABLED=1
     -DCONFIG_CEDARMAC_APSTA=1 tests/promiscuous_test.c main/{promiscuous,rx_info,rx_dma}.c \
     "$hardware"/{wmac,keys}.c -lz -o "$tmp/promiscuous"
 "$tmp/promiscuous"
+"$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/now_frame_test.c main/now_frame.c \
+    -o "$tmp/now_frame"
+"$tmp/now_frame"
 for pm in "" -DCONFIG_PM_ENABLE=1; do
     for sleep in "" -DCONFIG_CEDARMAC_MODEM_SLEEP=1; do
         "$cc" "${flags[@]}" -Wall -Wextra ${pm:+"$pm"} ${sleep:+"$sleep"} \
