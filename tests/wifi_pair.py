@@ -220,12 +220,48 @@ def transitions(ap, station):
     ap.command("Q")
 
 
-def roam(ap, station, cross_channel):
+def reference_ft(ap, station):
     auth = profiles()
-    ap.command("0", auth)
-    station.command("8", auth)
+    ap.command("f", auth)
+    station.command("i", auth)
+    for attempt, stage in enumerate(("initial join", "same AP FT reconnect", "new BSSID FT reconnect")):
+        if attempt == 2:
+            ap.command("4")
+            time.sleep(0.15)
+        station.command("C")
+        joined, left, _, _ = ap.command("L")
+        if (joined, left) != (attempt + 1, attempt):
+            raise RuntimeError("unexpected FT client event counts")
+        ap.command("h" if attempt else "u")
+        station.command("U")
+        ap.command("P")
+        station.command("D")
+        ap.command("E")
+        print(f"PASS  ESP-IDF station, FT-PSK {stage}, DHCP and ten pings", flush=True)
+    station.command("Q")
+    ap.command("Q")
+
+
+def roam(ap, station, cross_channel, ft=False):
+    auth = profiles()
+    ap.command("f" if ft else "0", auth)
+    assisted = ft and cross_channel
+    if assisted:
+        ap.command("k")
+        ap.command("b")
+    station.command("t" if ft else "8", auth)
     station.command("C")
     ap.command("L")
+    for board in (ap, station):
+        board.command("u" if ft else "o")
+    if assisted:
+        station.command("M")
+        time.sleep(2)
+        station.command("k")
+        station.command("v")
+        ap.command("r")
+        print("PASS  FT station received neighbor reports and declined the absent target in maximum modem sleep",
+              flush=True)
     station.command("U")
     station.command("2")
     station.command("U")
@@ -236,6 +272,8 @@ def roam(ap, station, cross_channel):
     ap.command("9" if cross_channel else "4")
     station.command("5")
     elapsed = time.monotonic() - start
+    for board in (ap, station):
+        board.command("h" if ft else "o")
     ap.command("P")
     station.port.write(b"-\n")
     result = re.fullmatch(rb"GAP (\d+) (\d+) (\d+)", station.wait())
@@ -247,7 +285,8 @@ def roam(ap, station, cross_channel):
     print(f"PASS  {received}/{sent} probes at 50 ms intervals, "
           f"{gap / 1000:.1f} ms between replies across the move", flush=True)
     station.command("U")
-    print(f"PASS  Second BSSID on channel {11 if cross_channel else 6}, WPA2, one lease and ten pings "
+    print(f"PASS  Second BSSID on channel {11 if cross_channel else 6}, "
+          f"{'FT-PSK handoff' if ft else 'WPA2'}, one lease and ten pings "
           f"({elapsed:.3f} s including serial commands and AP restart)", flush=True)
     station.command("D")
     station.command("Q")
@@ -403,9 +442,11 @@ def run(cedar, reference, case):
             channel_switch(cedar, reference)
         if case == "csa-cedar":
             channel_switch(reference, cedar)
-        if case == "roam":
-            roam(reference, cedar, False)
-            roam(reference, cedar, True)
+        if case in ("roam", "ft"):
+            roam(reference, cedar, False, ft=case == "ft")
+            roam(reference, cedar, True, ft=case == "ft")
+        if case == "ft-idf":
+            reference_ft(cedar, reference)
         if case == "rrm":
             reports(reference, cedar)
         if case == "rrm-idf":
@@ -443,7 +484,7 @@ def main():
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
                                            "stats", "ofdm", "strongest", "csa", "csa-cedar",
-                                           "roam", "rrm", "rrm-idf", "btm", "btm-idf", "all"),
+                                           "roam", "rrm", "rrm-idf", "btm", "btm-idf", "ft", "ft-idf", "all"),
                         default="all")
     args = parser.parse_args()
     if Path(args.cedar).resolve() == Path(args.reference).resolve():
@@ -452,7 +493,7 @@ def main():
         def board(port, name):
             return Board(stack.enter_context(serial.Serial(port, 115200, timeout=0.25,
                                                             exclusive=True)), name)
-        peer = "cedar" if args.case in ("csa-cedar", "roam", "rrm", "btm") else "idf"
+        peer = "cedar" if args.case in ("csa-cedar", "roam", "rrm", "btm", "ft") else "idf"
         run(board(args.cedar, "cedar"), board(args.reference, peer), args.case)
 
 

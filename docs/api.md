@@ -435,6 +435,7 @@ python tests/wifi_pair.py --case strongest
 python tests/wifi_pair.py --case csa
 python tests/wifi_pair.py --case rrm-idf
 python tests/wifi_pair.py --case btm-idf
+python tests/wifi_pair.py --case ft-idf
 ```
 
 For the `csa` case, CedarMAC runs the AP and ESP-IDF runs the station.
@@ -449,6 +450,7 @@ python tests/wifi_pair.py --case csa-cedar
 python tests/wifi_pair.py --case roam
 python tests/wifi_pair.py --case rrm
 python tests/wifi_pair.py --case btm
+python tests/wifi_pair.py --case ft
 ```
 
 The `rrm-idf` and `btm-idf` cases need `CONFIG_ESP_WIFI_11KV_SUPPORT=y` on the
@@ -468,6 +470,18 @@ the station is surveying for a new BSSID. It times the last reply
 before the move and the first reply afterwards using the station's
 clock. Restore the separate reference build on the second board
 before running the stock-driver cases again.
+
+The `ft` case repeats the same moves using [FT-PSK](#fast-transitions).
+Both boards check for an initial FT association before the survey and
+a completed FT handoff afterwards. In the cross-channel case the
+station also enables maximum modem sleep, requests two neighbor
+reports and declines an unavailable target before the move.
+The `roam` case requires an ordinary
+PSK connection at both stages. The `ft-idf` case uses an ESP-IDF
+station with `CONFIG_ESP_WIFI_11R_SUPPORT=y` in the reference build.
+The CedarMAC AP checks for an initial handshake, an FT reconnect
+to the same AP and an FT reconnect after a BSSID change. Each
+reference reconnect starts with an explicit disconnect.
 
 On an original M5StickC with DIO flash and no accessories, optionally
 enable `CONFIG_CEDARMAC_STICKC_QUIET` and
@@ -544,6 +558,13 @@ Both stations also sent an 802.11v query with reason 5 and one
 candidate. Both declined the missing target in the reply and in an
 unsolicited request. The original WPA2 association stayed up and
 all ten pings passed in each case.
+
+The `ft-idf` case passed all 30 pings with the ESP-IDF station.
+The CedarMAC AP reported the initial FT-PSK association and both
+fast reconnects. The station disconnected and rejoined the same AP
+immediately, then rejoined after a BSSID change. The separate
+[CedarMAC handoff test](scan.md#80211r-fast-bss-transitions)
+checked that a move without an explicit disconnect kept the lease.
 
 The `stats` case checked the five individual masks, all groups,
 zero and an unknown bit before start, in each role and after stop.

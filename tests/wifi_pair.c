@@ -28,6 +28,8 @@
 #include "profile_key.h"
 #define BOARD "cedar"
 enum { LOCAL = 4, OTHER = 5 };
+static const uint8_t domain[2] = {0x63, 0x6d};
+static bool domain_ap;
 #else
 #define BOARD "idf"
 enum { LOCAL = 5, OTHER = 4 };
@@ -172,7 +174,7 @@ static esp_err_t set_profiles(const char *line)
     if (strlen(line) != 57 || strspn(line + 1, "0123456789abcdef") != 56) {
         return ESP_ERR_INVALID_ARG;
     }
-    mode = strchr("SOK8", line[0]) ? WIFI_MODE_STA :
+    mode = strchr("SOK8ti", line[0]) ? WIFI_MODE_STA :
            line[0] == 'B' ? WIFI_MODE_APSTA : WIFI_MODE_AP;
     esp_err_t err = esp_wifi_set_mode(mode);
     wifi_config_t cfg = {0};
@@ -180,7 +182,8 @@ static esp_err_t set_profiles(const char *line)
         snprintf((char *)cfg.ap.ssid, sizeof(cfg.ap.ssid), "link-%u-%.8s", LOCAL, line + 1);
         memcpy(cfg.ap.password, line + (LOCAL == 4 ? 9 : 33), 24);
 #ifdef CONFIG_CEDARMAC_IDF_API
-        if (line[0] == '0') {
+        domain_ap = line[0] == 'f';
+        if (line[0] == '0' || domain_ap) {
             // The dedicated roaming fixture restarts as the second AP
             // during a single dwell. Derive its key before either join.
             static const char hex[] = "0123456789abcdef";
@@ -204,11 +207,16 @@ static esp_err_t set_profiles(const char *line)
         cfg.ap.ssid_hidden = line[0] == 'H';
         cfg.ap.max_connection = 1;
         err = esp_wifi_set_config(WIFI_IF_AP, &cfg);
+#ifdef CONFIG_CEDARMAC_IDF_API
+        if (err == ESP_OK && domain_ap) {
+            err = cedarmac_ap_set_mobility_domain(domain);
+        }
+#endif
         wipe(&cfg, sizeof(cfg));
     }
     if (err == ESP_OK && mode != WIFI_MODE_AP) {
         // Two copies of this exact CedarMAC image can also be paired.
-        unsigned peer = line[0] == '8' ? LOCAL : OTHER;
+        unsigned peer = line[0] == '8' || line[0] == 't' ? LOCAL : OTHER;
         snprintf((char *)cfg.sta.ssid, sizeof(cfg.sta.ssid), "link-%u-%.8s", peer, line + 1);
         memcpy(cfg.sta.password, line + (peer == 4 ? 9 : 33), 24);
         cfg.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
@@ -216,7 +224,8 @@ static esp_err_t set_profiles(const char *line)
         cfg.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
         cfg.sta.channel = CHANNEL;
         cfg.sta.listen_interval = 8;
-        cfg.sta.rm_enabled = line[0] == '8' || line[0] == 'K';
+        cfg.sta.ft_enabled = line[0] == 't' || line[0] == 'i';
+        cfg.sta.rm_enabled = line[0] == '8' || line[0] == 'K' || line[0] == 't';
         cfg.sta.btm_enabled = cfg.sta.rm_enabled;
         err = esp_wifi_set_config(WIFI_IF_STA, &cfg);
         wipe(&cfg, sizeof(cfg));
@@ -455,6 +464,24 @@ static esp_err_t transition_query(void)
 #endif
 
 #ifdef CONFIG_CEDARMAC_IDF_API
+static esp_err_t check_ft(cedarmac_ft_status_t expected)
+{
+    cedarmac_ft_status_t status;
+    esp_err_t err;
+    if (mode == WIFI_MODE_AP) {
+        wifi_sta_list_t list;
+        uint16_t aid;
+        if (esp_wifi_ap_get_sta_list(&list) != ESP_OK || list.num != 1 ||
+            esp_wifi_ap_get_sta_aid(list.sta[0].mac, &aid) != ESP_OK || !aid) {
+            return ESP_ERR_NOT_FOUND;
+        }
+        err = cedarmac_ap_get_ft_status(aid, &status);
+    } else {
+        err = cedarmac_sta_get_ft_status(&status);
+    }
+    return err != ESP_OK ? err : status == expected ? ESP_OK : ESP_FAIL;
+}
+
 static esp_err_t transition_result(bool query)
 {
     wifi_sta_list_t list;
@@ -557,6 +584,9 @@ static esp_err_t roam_test(char op)
             if (err == ESP_OK) {
                 cfg.ap.channel = 11;
                 err = esp_wifi_set_config(WIFI_IF_AP, &cfg);
+                if (err == ESP_OK && domain_ap) {
+                    err = cedarmac_ap_set_mobility_domain(domain);
+                }
             }
             wipe(&cfg, sizeof(cfg));
             if (err != ESP_OK) {
@@ -722,7 +752,7 @@ static esp_err_t command(const char *line)
         disable_b = line[1] - '0';
         return ESP_OK;
     }
-    if (line[0] && strchr("SHABOK80", line[0])) {
+    if (line[0] && line[1] && strchr("SHABOK80fti", line[0])) {
         return start(line);
     }
     if (!strcmp(line, "Z")) {
@@ -747,6 +777,9 @@ static esp_err_t command(const char *line)
 #endif
 #ifdef CONFIG_CEDARMAC_IDF_API
     case 'b': return cedarmac_ap_set_btm(true);
+    case 'u': return check_ft(CEDARMAC_FT_INITIAL);
+    case 'h': return check_ft(CEDARMAC_FT_HANDOFF);
+    case 'o': return check_ft(CEDARMAC_FT_NONE);
     case 'r': case 'a': return transition_result(line[0] == 'r');
     case '2': case '3': case '4': case '5': case '7': case '9': return roam_test(line[0]);
     case '+': return stream_start();

@@ -282,8 +282,8 @@ with the [same setup as the ordinary roaming test](#roaming).
 
 | Move | Replies to 40 probes spaced 50 ms apart | Gap across the move |
 | --- | --- | --- |
-| Channel 6 to 6 | 38 | 268.7 ms |
-| Channel 6 to 11 | 38 | 285.9 ms |
+| Channel 6 to 6 | 39 | 254.1 ms |
+| Channel 6 to 11 | 38 | 277.2 ms |
 
 The measured gap includes the AP restart, probe timing and queueing.
 It cannot isolate the cost of authentication. The test verifies
