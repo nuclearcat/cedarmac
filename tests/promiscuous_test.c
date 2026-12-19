@@ -178,6 +178,12 @@ static void aggregate(void)
     assert(esp_wifi_set_promiscuous(false) == ESP_OK);
     promiscuous_sync(&mac);
     assert(WMAC_REG(&mac, 0xe4) == 0x700f && !WMAC_REG(&mac, 0x104));
+    promiscuous_actions(&mac, true);
+    bool active = true;
+    assert(esp_wifi_get_promiscuous(&active) == ESP_OK && !active);
+    assert(WMAC_REG(&mac, 0xe4) == 0xf0e0 && !WMAC_REG(&mac, 0x104));
+    promiscuous_actions(&mac, false);
+    assert(WMAC_REG(&mac, 0xe4) == 0x700f);
     assert(esp_wifi_set_promiscuous_rx_cb(count) == ESP_OK);
     promiscuous_receive(v, len, 6, 0);
     assert(called[2] == data + 63);

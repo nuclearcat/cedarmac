@@ -40,7 +40,8 @@ if(CONFIG_CEDARMAC_IDF_API)
     endif()
     set(country_data "$ENV{IDF_PATH}/components/esp_wifi/regulatory/esp_wifi_regulatory.c")
     list(APPEND role "idf_wifi.c" "idf_driver.c" "idf_profile.c" "idf_scan.c" "idf_vendor.c"
-                     "idf_stats.c" "idf_btm.c" "idf_country.c" "idf_tx.c" "${country_data}")
+                     "idf_stats.c" "idf_btm.c" "idf_country.c" "idf_tx.c" "idf_offchannel.c"
+                     "${country_data}")
 else()
     list(APPEND role "main.c")
 endif()

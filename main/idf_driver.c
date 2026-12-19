@@ -47,13 +47,18 @@ static bool available(wifi_interface_t role)
     return role == WIFI_IF_STA ? idf_station() : role == WIFI_IF_AP && idf_ap();
 }
 
+static bool channel_reserved(void)
+{
+    return idf.transmitting || idf_visit_busy() || idf_now_busy();
+}
+
 static esp_err_t apply_country(const wifi_country_t *local)
 {
     wifi_country_t c = idf_country_effective(local, idf.connected ? &association.ap.country : NULL);
     uint16_t channels = idf_country_channels(&c);
     bool move = !sta_in_channels(channels, idf.home);
     if (idf.started) {
-        if (move && (idf.connected || idf_ap() || idf_now_busy())) {
+        if (move && (idf.connected || idf_ap() || channel_reserved())) {
             return ESP_ERR_WIFI_STATE;
         }
         if (idf.connected && association.ap.second != WIFI_SECOND_CHAN_NONE) {
@@ -96,7 +101,7 @@ static esp_err_t set_country(const idf_command_t *cmd)
         return ESP_ERR_INVALID_ARG;
     }
     if (idf.connecting || idf.scanning || idf.roaming || idf.ap_target ||
-        (idf.started && idf_now_busy())) {
+        (idf.started && channel_reserved())) {
         return ESP_ERR_WIFI_STATE;
     }
     return apply_country(&c);
@@ -182,7 +187,7 @@ static void end_scan(esp_err_t result)
 
 static esp_err_t begin_scan(const wifi_scan_config_t *input, void *waiter)
 {
-    if (idf.connecting || idf.scanning || idf.roaming || idf.transmitting) {
+    if (idf.connecting || idf.scanning || idf.roaming || idf.transmitting || idf_visit_busy()) {
         return ESP_ERR_WIFI_STATE;
     }
     idf_scan_plan_t plan;
@@ -466,6 +471,7 @@ void idf_disconnected(unsigned reason)
     if (!idf.connecting && !idf.connected) {
         return;
     }
+    idf_visit_abort();
     wifi_event_sta_disconnected_t event = disconnect_info(reason);
     idf.roaming = false;
     idf.connecting = idf.connected = false;
@@ -522,6 +528,7 @@ static esp_err_t stop(void)
         return ESP_ERR_WIFI_STATE;
     }
     end_scan(ESP_ERR_WIFI_NOT_STARTED);
+    idf_visit_abort();
     idf_disconnected(WIFI_REASON_ASSOC_LEAVE);
     esp_err_t result = idf_radio_stop();
     idf.ap_target = 0;
@@ -566,7 +573,8 @@ static esp_err_t configure(idf_command_t *cmd)
     if (!available(role)) {
         return ESP_ERR_WIFI_MODE;
     }
-    bool busy = idf.started && (role == WIFI_IF_AP || idf.connecting || idf.connected || idf.scanning);
+    bool busy = idf.started && (role == WIFI_IF_AP || idf.connecting || idf.connected ||
+                                idf.scanning || idf.transmitting || idf_visit_busy());
     switch (cmd->op) {
     case IDF_GET_CONFIG:
         *(wifi_config_t *)cmd->out = idf.profiles[role].config;
@@ -646,7 +654,7 @@ static esp_err_t station_command(idf_command_t *cmd)
     }
     switch (cmd->op) {
     case IDF_CONNECT: {
-        if (idf.connected || idf.connecting || idf.scanning || idf_now_busy()) {
+        if (idf.connected || idf.connecting || idf.scanning || channel_reserved()) {
             return ESP_ERR_WIFI_STATE;
         }
         if (!idf.profiles[WIFI_IF_STA].ssid[0]) {
@@ -675,7 +683,7 @@ static esp_err_t station_command(idf_command_t *cmd)
         if (!cmd->input) {
             return ESP_OK;
         }
-        if (idf.roaming || idf.scanning || idf_now_busy() || idf_ap()) {
+        if (idf.roaming || idf.scanning || channel_reserved() || idf_ap()) {
             return ESP_ERR_WIFI_STATE;
         }
         idf_btm_query_t query = *(const idf_btm_query_t *)cmd->input;
@@ -695,7 +703,7 @@ static esp_err_t station_command(idf_command_t *cmd)
         if (!idf.profiles[WIFI_IF_STA].config.sta.rm_enabled || !idf_radio_rrm(false)) {
             return ESP_ERR_NOT_SUPPORTED;
         }
-        return !cmd->value || (!idf.scanning && !idf.roaming && idf_radio_rrm(true)) ?
+        return !cmd->value || (!idf.scanning && !idf.roaming && !idf_visit_busy() && idf_radio_rrm(true)) ?
                ESP_OK : ESP_ERR_WIFI_STATE;
     case IDF_ROAMING:
         *(bool *)cmd->out = idf.roaming;
@@ -711,7 +719,7 @@ static esp_err_t station_command(idf_command_t *cmd)
             (cmd->input && (!idf_unicast(cmd->input) || same(cmd->input, association.ap.bssid)))) {
             return ESP_ERR_INVALID_ARG;
         }
-        if (idf.roaming || idf.scanning || idf_now_busy() ||
+        if (idf.roaming || idf.scanning || channel_reserved() ||
             !idf_radio_roam(cmd->input, cmd->value)) {
             return ESP_ERR_WIFI_STATE;
         }
@@ -896,6 +904,10 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
     switch (cmd->op) {
     case IDF_RAW_TX:
         return idf_tx_submit(cmd->role, cmd->input, idf.connected ? association.ap.bssid : NULL);
+    case IDF_ROC:
+        return idf_visit_roc(cmd->out, idf.connected ? association.ap.bssid : NULL);
+    case IDF_ACTION_TX:
+        return idf_visit_action(cmd->out, idf.connected ? association.ap.bssid : NULL);
     case IDF_SET_POWER:
         if (cmd->value < 8 || cmd->value > 84) {
             return ESP_ERR_INVALID_ARG;
@@ -933,7 +945,7 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         if (!sta_in_channels(idf.channels, cmd->value) || cmd->value == idf.home) {
             return ESP_ERR_INVALID_ARG;
         }
-        if (idf.ap_target || idf_now_busy()) {
+        if (idf.ap_target || channel_reserved()) {
             return ESP_ERR_WIFI_STATE;
         }
         idf.ap_target = cmd->value;
@@ -945,7 +957,7 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         if (*(const wifi_second_chan_t *)cmd->input != WIFI_SECOND_CHAN_NONE) {
             return ESP_ERR_NOT_SUPPORTED;
         }
-        if (idf.connecting || idf.connected || idf.scanning || idf_ap() || idf_now_busy()) {
+        if (idf.connecting || idf.connected || idf.scanning || idf_ap() || channel_reserved()) {
             return ESP_ERR_WIFI_STATE;
         }
         esp_err_t err = idf_radio_tune(cmd->value);
@@ -957,8 +969,8 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
     case IDF_GET_CHANNEL:
     case IDF_GET_HOME:
         *(uint8_t *)cmd->out = cmd->op == IDF_GET_HOME ? idf.home : idf.current;
-        *(wifi_second_chan_t *)cmd->extra = idf.connected &&
-            (cmd->op == IDF_GET_HOME || idf.current == idf.home) ? association.ap.second : WIFI_SECOND_CHAN_NONE;
+        *(wifi_second_chan_t *)cmd->extra = cmd->op == IDF_GET_CHANNEL && idf.current != idf.home ?
+            idf_visit_secondary() : idf.connected ? association.ap.second : WIFI_SECOND_CHAN_NONE;
         return ESP_OK;
     case IDF_DISCONNECT_CLIENT:
         return idf_ap() ? idf_disconnect_client(cmd->value) : ESP_ERR_WIFI_MODE;

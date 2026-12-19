@@ -51,7 +51,8 @@ static void describe(mac_desc_t *desc, const tx_frame_t *frame, mac_desc_t *next
 }
 
 static void launch(wmac_t *r, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *f,
-                   uint32_t access, bool wide, uint32_t length, unsigned slot_id, unsigned iface)
+                   uint32_t access, bool wide, uint32_t length, unsigned slot_id, unsigned iface,
+                   bool no_ack)
 {
     const mac_desc_t *desc = &tx->head[q];
     bool aggregate = desc->next != NULL;
@@ -63,7 +64,8 @@ static void launch(wmac_t *r, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *f,
 
     // The first address is the wireless receiver. A multicast Ethernet
     // destination still needs the AP's ACK on a To-DS transmission.
-    uint32_t ack = aggregate ? 0x02200000u : tx_plcp0_flags(rate, !(f->payload[4] & 1));
+    bool wait_ack = !no_ack && !(f->payload[4] & 1);
+    uint32_t ack = aggregate ? 0x02200000u : tx_plcp0_flags(rate, wait_ack);
     uint32_t pointer = (uintptr_t)desc & 0xfffffu;
     uint32_t settings = length | (rate << 12);
     // On ESP32, protected IF1 transmissions need PLCP1 bit 23. With
@@ -105,7 +107,7 @@ bool tx_dma_start(wmac_t *mac, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *fra
     tx_sequence(frame->payload, &tx->seq, attempt);
     describe(&tx->head[q], frame, NULL, 0);
     uint32_t access = tx_access(q == TXQ_DATA ? link : NULL, attempt, random);
-    launch(mac, tx, q, frame, access, link->secondary != 0, frame->len, WMAC_PAIRWISE_SLOT, 0);
+    launch(mac, tx, q, frame, access, link->secondary != 0, frame->len, WMAC_PAIRWISE_SLOT, 0, false);
     return true;
 }
 
@@ -136,7 +138,7 @@ bool tx_dma_ap(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f,
     uint32_t access = qos ? wmm_access(f->payload[24], attempt, random)
                           : tx_access(NULL, attempt, random);
     describe(&tx->head[TXQ_AP], f, NULL, 0);
-    launch(mac, tx, TXQ_AP, f, access, false, f->len, wmac_ap_index(key_slot), WMAC_AP_INTERFACE);
+    launch(mac, tx, TXQ_AP, f, access, false, f->len, wmac_ap_index(key_slot), WMAC_AP_INTERFACE, false);
     return true;
 }
 
@@ -159,7 +161,7 @@ bool tx_dma_pair(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_frame_t *
     describe(tail, last, NULL, layout.prefix[1]);
     describe(&tx->head[TXQ_DATA], first, tail, layout.prefix[0]);
     launch(mac, tx, TXQ_DATA, first, tx_access(link, 0, random), link->secondary != 0,
-           layout.length, WMAC_PAIRWISE_SLOT, 0);
+           layout.length, WMAC_PAIRWISE_SLOT, 0, false);
     return true;
 }
 
@@ -183,7 +185,7 @@ tx_events_t tx_dma_ap_events(wmac_t *mac)
 
 #ifdef CONFIG_CEDARMAC_ESPNOW
 bool tx_dma_raw(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f, unsigned iface,
-                bool system_sequence, unsigned attempt, uint32_t random)
+                bool system_sequence, bool no_ack, unsigned attempt, uint32_t random)
 {
     if (tx->busy[TXQ_NOW] || !valid(f) || iface > WMAC_AP_INTERFACE ||
         (f->payload[1] & 0x40)) {
@@ -193,7 +195,7 @@ bool tx_dma_raw(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f, unsigned iface,
         tx_sequence(f->payload, &tx->seq, attempt);
     }
     describe(&tx->head[TXQ_NOW], f, NULL, 0);
-    launch(mac, tx, TXQ_NOW, f, tx_access(NULL, attempt, random), false, f->len, 0, iface);
+    launch(mac, tx, TXQ_NOW, f, tx_access(NULL, attempt, random), false, f->len, 0, iface, no_ack);
     return true;
 }
 
@@ -221,7 +223,7 @@ bool tx_dma_now(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f, unsigned iface,
     tx_sequence(f->payload, &tx->seq, attempt);
     describe(&tx->head[TXQ_NOW], f, NULL, 0);
     launch(mac, tx, TXQ_NOW, f, tx_access(NULL, attempt, random), false, f->len,
-           encrypted ? wmac_now_index(key_slot) : 0, iface);
+           encrypted ? wmac_now_index(key_slot) : 0, iface, false);
     return true;
 }
 

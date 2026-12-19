@@ -471,6 +471,10 @@ reconnects. The data tests exercise every Ethernet length
 from 14 to 1,514 bytes in both legacy and QoS frames.
 No live AP, private profile or iPerf installation is needed.
 
+For live checks with two ESP32s, run the [radio test](api.md#two-board-radio-test)
+for raw transmission and temporary channel changes. The [Wi-Fi tests](api.md#two-board-wi-fi-test)
+cover the country plan, transmit power, connected channel visits and roaming.
+
 Earlier hardware tests on an ESP32-PICO-D4 covered WPA2-Personal and WPA-Personal
 on channel 13 with CCMP for both unicast and group traffic. Both modes
 obtained a lease and received three of three gateway replies. TKIP was

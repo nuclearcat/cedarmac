@@ -77,7 +77,7 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 - [x] [Country settings and 802.11d](docs/api.md#country-settings)
 - [x] [Transmit power control](docs/api.md#transmit-power)
 - [x] [Raw 802.11 transmission, rates and completion callback](docs/api.md#raw-80211-transmission)
-- [ ] Remain on channel and action frame requests
+- [x] [Remain on channel and action frame requests](docs/api.md#off-channel-requests)
 - [ ] [Remaining ESP-IDF functions and behavior differences](docs/api.md#remaining-gaps)
 
 ### 🧪 Hardware validation
@@ -345,7 +345,7 @@ and combined mode. Two ESP32 boards verified clear broadcast,
 clear and protected unicast, key changes and 802.11b/g/n rates against ESP-IDF.
 [CSI reporting](docs/csi.md) supports the ESP-IDF configuration,
 enable and callback functions and the ESP32 first-word indicator.
-The [ESP-IDF application layer](docs/api.md) defines 80 of 89 public
+The [ESP-IDF application layer](docs/api.md) defines 82 of 89 public
 `esp_wifi.h` functions in the tested configuration. This includes the
 SDK's no-op fast-connect cleanup call. The same test
 application on two M5StickC boards verified both APSTA links and a
@@ -354,6 +354,9 @@ station reconnect while its AP stayed up. Both boards also exchanged
 in beacons, probes and association frames. The same test markers let
 each board verify management frame rates with 11b transmission
 [disabled and restored](docs/api.md#radio-and-events).
+The [radio tests](docs/api.md#two-board-radio-test) cover raw frames,
+temporary channel changes, action responses and cancellation. Both
+stations also kept a WPA2 association through a 400 ms channel visit.
 
 - Test multiple physical clients together, including a sleeping client,
   group rekey after departure and recovery when all slots are occupied.

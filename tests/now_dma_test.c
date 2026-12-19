@@ -71,19 +71,21 @@ static void raw(void)
     frame[23] = 0x25;
     tx_frame_t packet = {frame, 1504, 11};
     tx.seq.legacy = 4095;
-    assert(tx_dma_raw(&mac, &tx, &packet, 0, false, 0, 1));
+    assert(tx_dma_raw(&mac, &tx, &packet, 0, false, false, 0, 1));
+    assert(REG(0xd20 - 8 * 3) & (1u << 24));
     assert(tx.seq.legacy == 4095 && frame[22] == 0x70 && frame[23] == 0x25);
     assert(REG(0x1258 - 60 * 3) == (1504 | (11 << 12)));
-    assert(!tx_dma_raw(&mac, &tx, &packet, 0, false, 0, 1));
+    assert(!tx_dma_raw(&mac, &tx, &packet, 0, false, false, 0, 1));
     finish(true);
-    assert(tx_dma_raw(&mac, &tx, &packet, 0, false, 1, 1));
+    assert(tx_dma_raw(&mac, &tx, &packet, 0, false, false, 1, 1));
     assert(frame[22] == 0x70 && frame[23] == 0x25 && frame[1] == 8);
     finish(false);
-    assert(tx_dma_raw(&mac, &tx, &packet, WMAC_AP_INTERFACE, true, 0, 1));
+    assert(tx_dma_raw(&mac, &tx, &packet, WMAC_AP_INTERFACE, true, true, 0, 1));
+    assert(!(REG(0xd20 - 8 * 3) & (1u << 24)));
     assert(!tx.seq.legacy && frame[22] == 0xf0 && frame[23] == 0xff && !frame[1]);
     finish(false);
     frame[1] = 0x40;
-    assert(!tx_dma_raw(&mac, &tx, &packet, 0, true, 0, 1));
+    assert(!tx_dma_raw(&mac, &tx, &packet, 0, true, false, 0, 1));
     puts("PASS  Raw DMA sequence ownership, retry, wrap and shared transmit slot");
 }
 

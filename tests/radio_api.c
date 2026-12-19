@@ -11,6 +11,7 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -33,7 +34,11 @@ static bool running, paired;
 typedef struct {
     unsigned token, length, rate, sequence, channel, status;
 } report_t;
-static QueueHandle_t sent, received;
+static QueueHandle_t sent, received, actions, events;
+
+typedef struct {
+    unsigned kind, id, status, channel, context;
+} event_t;
 
 static const wifi_tx_rate_config_t rates[] = {
     {.phymode = WIFI_PHY_MODE_11B, .rate = WIFI_PHY_RATE_1M_L},
@@ -45,6 +50,51 @@ static const wifi_tx_rate_config_t rates[] = {
 static unsigned sequence(const uint8_t *p)
 {
     return (p[22] >> 4) | (p[23] << 4);
+}
+
+static int rx_action(uint8_t *header, uint8_t *body, size_t len, uint8_t channel)
+{
+    if (!header || !body || len <= sizeof(marker) || header[0] != 0xd0 ||
+        memcmp(header + 10, peer, 6) || memcmp(body, marker, sizeof(marker))) {
+        return 0;
+    }
+    report_t r = {
+        .token = body[sizeof(marker)], .length = len,
+        .sequence = sequence(header), .channel = channel,
+    };
+    for (size_t i = sizeof(marker) + 1; i < len; ++i) {
+        if (body[i] != (uint8_t)(HEADER + i + r.token)) {
+            r.status = 1;
+            break;
+        }
+    }
+    xQueueSend(actions, &r, 0);
+    return 0;
+}
+
+static unsigned context_id(uint32_t context)
+{
+    return !context ? 0 : context == (uint32_t)(uintptr_t)rx_action ? 1 : 2;
+}
+
+static void roc_done(uint32_t context, uint8_t id, wifi_roc_done_status_t status)
+{
+    event_t e = {1, id, status, 0, context_id(context)};
+    xQueueSend(events, &e, 0);
+}
+
+static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    if (id == WIFI_EVENT_ROC_DONE) {
+        const wifi_event_roc_done_t *r = data;
+        event_t e = {0, r->op_id, r->status, r->channel, context_id(r->context)};
+        xQueueSend(events, &e, 0);
+    } else if (id == WIFI_EVENT_ACTION_TX_STATUS) {
+        const wifi_event_action_tx_status_t *r = data;
+        event_t e = {r->ifx == WIFI_IF_STA ? 2 : 3, r->op_id, r->status, r->channel,
+                     context_id(r->context)};
+        xQueueSend(events, &e, 0);
+    }
 }
 
 static void tx_done(const esp_80211_tx_info_t *info)
@@ -161,6 +211,41 @@ static esp_err_t report(QueueHandle_t queue, unsigned token)
     return ESP_ERR_TIMEOUT;
 }
 
+static esp_err_t operation(esp_err_t err, unsigned id)
+{
+    if (err == ESP_OK) {
+        printf("WIRE OP %u\n", id);
+    }
+    return err;
+}
+
+static esp_err_t send_action(unsigned token, unsigned length, unsigned channel,
+                             unsigned duration, unsigned flags)
+{
+    if (!token || token > 255 || length < 32 || length > MAX_BYTES || channel > 11) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    wifi_action_tx_req_t *r = calloc(1, sizeof(*r) + length - HEADER);
+    if (!r) {
+        return ESP_ERR_NO_MEM;
+    }
+    r->ifx = WIFI_IF_STA;
+    r->type = WIFI_OFFCHAN_TX_REQ;
+    r->channel = channel;
+    r->wait_time_ms = duration;
+    r->no_ack = flags & 1;
+    r->rx_cb = rx_action;
+    memcpy(r->dest_mac, flags & 2 ? broadcast : peer, 6);
+    make_frame(token, length, 0);
+    r->data_len = length - HEADER;
+    memcpy(r->data, frame + HEADER, r->data_len);
+    esp_err_t err = esp_wifi_action_tx_req(r);
+    unsigned id = r->op_id;
+    memset(r, 0, sizeof(*r) + length - HEADER);
+    free(r);
+    return operation(err, id);
+}
+
 static esp_err_t command(const char *line)
 {
     if (!strcmp(line, "M")) {
@@ -189,6 +274,56 @@ static esp_err_t command(const char *line)
     }
     if (!strcmp(line, "Q")) {
         return stop();
+    }
+    unsigned channel, duration, flags, id;
+    if (sscanf(line, "C %u", &channel) == 1 && channel > 0 && channel <= 11) {
+        return esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE);
+    }
+    if (!strcmp(line, "I")) {
+        return esp_wifi_set_promiscuous(false);
+    }
+    if (!strcmp(line, "G")) {
+        uint8_t primary, home;
+        wifi_second_chan_t second = WIFI_SECOND_CHAN_NONE, secondary = WIFI_SECOND_CHAN_NONE;
+        ESP_RETURN_ON_ERROR(esp_wifi_get_channel(&primary, &second), BOARD, "current");
+        ESP_RETURN_ON_ERROR(esp_wifi_get_home_channel(&home, &secondary), BOARD, "home");
+        printf("WIRE CHANNEL %u %u %u %u\n", primary, second, home, secondary);
+        return ESP_OK;
+    }
+    if (sscanf(line, "O %u %u %u", &channel, &duration, &flags) == 3 && channel <= 11) {
+        wifi_roc_req_t roc = {
+            .ifx = WIFI_IF_STA, .type = WIFI_ROC_REQ, .channel = channel,
+            .wait_time_ms = duration, .rx_cb = rx_action, .allow_broadcast = !!(flags & 2),
+            .done_cb = flags & 1 ? roc_done : NULL,
+        };
+        esp_err_t err = esp_wifi_remain_on_channel(&roc);
+        return operation(err, roc.op_id);
+    }
+    if (sscanf(line, "A %u %u %u %u %u", &token, &length, &channel, &duration, &flags) == 5) {
+        return send_action(token, length, channel, duration, flags);
+    }
+    if (sscanf(line, "X %u %u %u", &kind, &id, &channel) == 3 && id <= 255 && channel <= 11) {
+        if (kind == 0) {
+            wifi_roc_req_t roc = {.ifx = WIFI_IF_STA, .type = WIFI_ROC_CANCEL, .op_id = id};
+            return esp_wifi_remain_on_channel(&roc);
+        }
+        wifi_action_tx_req_t action = {
+            .ifx = WIFI_IF_STA, .type = WIFI_OFFCHAN_TX_CANCEL, .op_id = id,
+            .channel = channel, .wait_time_ms = 1,
+        };
+        memcpy(action.dest_mac, peer, 6);
+        return esp_wifi_action_tx_req(&action);
+    }
+    if (!strcmp(line, "E")) {
+        event_t e;
+        if (xQueueReceive(events, &e, pdMS_TO_TICKS(2300)) != pdTRUE) {
+            return ESP_ERR_TIMEOUT;
+        }
+        printf("WIRE EVENT %u %u %u %u %u\n", e.kind, e.id, e.status, e.channel, e.context);
+        return ESP_OK;
+    }
+    if (sscanf(line, "V %u", &token) == 1) {
+        return report(actions, token);
     }
     if (sscanf(line, "R %u", &token) == 1) {
         return report(received, token);
@@ -220,7 +355,10 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_wifi_get_mac(WIFI_IF_STA, local));
     sent = xQueueCreate(8, sizeof(report_t));
     received = xQueueCreate(8, sizeof(report_t));
-    ESP_ERROR_CHECK(sent && received ? ESP_OK : ESP_ERR_NO_MEM);
+    actions = xQueueCreate(8, sizeof(report_t));
+    events = xQueueCreate(8, sizeof(event_t));
+    ESP_ERROR_CHECK(sent && received && actions && events ? ESP_OK : ESP_ERR_NO_MEM);
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_event, NULL));
     puts("WIRE READY " BOARD);
     char line[64];
     size_t used = 0;
@@ -238,7 +376,7 @@ void app_main(void)
         } else if (used) {
             line[used < sizeof(line) ? used : 0] = 0;
             esp_err_t err = command(line);
-            if (err != ESP_OK || !strchr("MRT", line[0])) {
+            if (err != ESP_OK || !strchr("MRTGOAEV", line[0])) {
                 printf("WIRE STATUS %u\n", (unsigned)err);
             }
             used = 0;
@@ -246,7 +384,10 @@ void app_main(void)
         }
     }
     ESP_ERROR_CHECK(stop());
+    ESP_ERROR_CHECK(esp_event_handler_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_event));
     ESP_ERROR_CHECK(esp_wifi_deinit());
     vQueueDelete(sent);
     vQueueDelete(received);
+    vQueueDelete(actions);
+    vQueueDelete(events);
 }

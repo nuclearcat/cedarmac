@@ -7,10 +7,12 @@
 #include <assert.h>
 #include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static unsigned events[WIFI_EVENT_MAX], probes, starts, stops, signals, leaves;
 static uint8_t channel, failed_channel;
+static wifi_second_chan_t tuned_second;
 static bool country_error;
 static int8_t phy_power;
 
@@ -27,6 +29,10 @@ static bool busy;
 static unsigned clients, callbacks;
 static idf_tx_t last_tx;
 static uint8_t sent[IDF_RAW_MAX];
+static wifi_event_roc_done_t roc;
+static wifi_event_action_tx_status_t action;
+static unsigned pm_sleep, pm_wake, action_rx, roc_callbacks;
+static bool listening;
 static station_t sta;
 static int64_t clock_us;
 int64_t idf_clock_us(void) { return clock_us; }
@@ -44,6 +50,14 @@ void idf_event(wifi_event_t event, const void *p, size_t n)
 {
     assert((unsigned)event < WIFI_EVENT_MAX);
     ++events[event];
+    if (event == WIFI_EVENT_ROC_DONE) {
+        assert(n == sizeof(roc));
+        memcpy(&roc, p, n);
+    }
+    if (event == WIFI_EVENT_ACTION_TX_STATUS) {
+        assert(n == sizeof(action));
+        memcpy(&action, p, n);
+    }
     if (event == WIFI_EVENT_STA_NEIGHBOR_REP) {
         const wifi_event_neighbor_report_t *e = p;
         if (e) {
@@ -88,6 +102,30 @@ esp_err_t idf_radio_tune(uint8_t next)
     }
     channel = next;
     return ESP_OK;
+}
+
+esp_err_t idf_radio_visit(uint8_t next, wifi_second_chan_t second, bool home)
+{
+    assert(!idf.transmitting && !idf_visit_null() && home == (next == idf.home));
+    tuned_second = second;
+    return idf_radio_tune(next);
+}
+
+void idf_radio_listen(bool enabled)
+{
+    assert(enabled != listening);
+    listening = enabled;
+}
+
+bool idf_radio_pm(bool buffer)
+{
+    assert(idf.connected && channel == idf.home);
+    if (buffer) {
+        ++pm_sleep;
+    } else {
+        ++pm_wake;
+    }
+    return true;
 }
 
 esp_err_t idf_radio_country(const wifi_country_t *country)
@@ -766,6 +804,11 @@ static void finish_frame(bool acked)
     assert(!idf.transmitting);
 }
 
+void idf_radio_drain_raw(void)
+{
+    finish_frame(false);
+}
+
 static void raw_frames(void)
 {
     assert(call(IDF_INIT) == ESP_OK);
@@ -886,6 +929,288 @@ static void raw_frames(void)
     puts("PASS  Connected raw sequence and DS checks, discovery IEs and AP rate isolation");
 }
 
+static int received_action(uint8_t *hdr, uint8_t *data, size_t len, uint8_t ch)
+{
+    assert(data == hdr + HEADER && ch == channel && len == 2 && *data == 127);
+    ++action_rx;
+    hdr[0] = *data = 0; // modifications must not reach other radio consumers
+    return 0;
+}
+
+static void completed_roc(uint32_t context, uint8_t id, wifi_roc_done_status_t status)
+{
+    assert(context == (uint32_t)(uintptr_t)received_action);
+    assert(channel == idf.home && id && status == WIFI_ROC_FAIL && !listening);
+    ++roc_callbacks;
+}
+
+static void visits(void)
+{
+    unsigned before = callbacks;
+    assert(call(IDF_INIT) == ESP_OK);
+    wifi_roc_req_t r = {.type = WIFI_ROC_REQ, .channel = 6, .rx_cb = received_action};
+    assert(call(IDF_ROC, .out = &r) == ESP_ERR_WIFI_NOT_STARTED);
+    assert(call(IDF_START) == ESP_OK);
+    assert(call(IDF_ROC, .out = &r) == ESP_ERR_INVALID_ARG);
+    r.wait_time_ms = 85;
+    r.channel = 12;
+    assert(call(IDF_ROC, .out = &r) == ESP_ERR_INVALID_ARG);
+    r.channel = 1;
+    r.sec_channel = WIFI_SECOND_CHAN_BELOW;
+    assert(call(IDF_ROC, .out = &r) == ESP_ERR_INVALID_ARG);
+    r.sec_channel = WIFI_SECOND_CHAN_NONE;
+    r.channel = 6;
+    r.ifx = WIFI_IF_AP;
+    assert(call(IDF_ROC, .out = &r) == ESP_ERR_WIFI_MODE);
+    r.ifx = WIFI_IF_STA;
+    busy = true;
+    assert(call(IDF_ROC, .out = &r) == ESP_ERR_WIFI_STATE);
+    busy = false;
+    idf.connecting = true;
+    assert(call(IDF_ROC, .out = &r) == ESP_FAIL);
+    idf.connecting = false;
+    assert(!r.op_id && call(IDF_ROC, .out = &r) == ESP_OK && r.op_id);
+    assert(call(IDF_ROC, .out = &r) == ESP_ERR_WIFI_ROC_IN_PROGRESS);
+    assert(call(IDF_SCAN) == ESP_ERR_WIFI_STATE && call(IDF_CONNECT) == ESP_ERR_WIFI_STATE);
+    assert(call(IDF_SET_CHANNEL, .value = 11, .input = &r.sec_channel) == ESP_ERR_WIFI_STATE);
+    assert(call(IDF_SET_COUNTRY_CODE, .input = "US") == ESP_ERR_WIFI_STATE);
+    idf_visit_tick(false, false);
+    assert(channel == 1 && idf_visit_busy());
+    idf_visit_tick(true, false);
+    assert(idf_visit_paused() && idf_visit_wait() == 85 && channel == 6);
+    uint8_t primary;
+    assert(call(IDF_GET_CHANNEL, .out = &primary, .extra = &r.sec_channel) == ESP_OK && primary == 6);
+    assert(call(IDF_GET_HOME, .out = &primary, .extra = &r.sec_channel) == ESP_OK && primary == 1);
+
+    uint8_t p[HEADER + 2] = {FC_ACTION};
+    memcpy(p + TA, bssid, 6);
+    memcpy(p + RA, idf.mac[0], 6);
+    p[HEADER] = 127;
+    idf_visit_rx(p, HEADER, 6);
+    idf_visit_rx(p, sizeof(p), 1);
+    p[1] = PROTECTED;
+    idf_visit_rx(p, sizeof(p), 6);
+    p[1] = 0;
+    assert(!action_rx);
+    idf_visit_rx(p, sizeof(p), 6);
+    assert(action_rx == 1 && p[0] == FC_ACTION && p[HEADER] == 127);
+    memset(p + RA, 255, 6);
+    memcpy(p + ADDR3, bssid, 6);
+    idf_visit_rx(p, sizeof(p), 6);
+    assert(action_rx == 1);
+    memset(p + ADDR3, 255, 6);
+    idf_visit_rx(p, sizeof(p), 6);
+    assert(action_rx == 2);
+    memcpy(p + TA, idf.mac[0], 6);
+    idf_frame_t frame = {.bytes = p, .len = sizeof(p), .system_sequence = true};
+    assert(call(IDF_RAW_TX, .input = &frame) == ESP_OK);
+    clock_us += 85000;
+    idf_visit_tick(false, false);
+    assert(channel == 6 && idf_visit_busy() && !idf_visit_raw(WIFI_IF_STA));
+    finish_frame(true);
+    idf_visit_tick(true, false);
+    assert(!idf_visit_busy() && channel == idf.home && idf_visit_wait() == UINT_MAX);
+    assert(roc.status == WIFI_ROC_DONE && roc.op_id == r.op_id && roc.channel == 6);
+    assert(roc.context == (uint32_t)(uintptr_t)received_action && events[WIFI_EVENT_ROC_DONE] == 1);
+    puts("PASS  Temporary channel, request exclusion, raw DMA ownership and receive filters");
+
+    wifi_roc_req_t cancel = {.type = WIFI_ROC_CANCEL, .op_id = r.op_id};
+    r.done_cb = completed_roc;
+    r.allow_broadcast = true;
+    assert(call(IDF_ROC, .out = &r) == ESP_OK);
+    idf_visit_tick(true, false);
+    assert(listening && call(IDF_ROC, .out = &cancel) == ESP_ERR_INVALID_ARG);
+    memcpy(p + TA, bssid, 6);
+    memcpy(p + ADDR3, bssid, 6);
+    idf_visit_rx(p, sizeof(p), 6);
+    assert(action_rx == 3);
+    cancel.op_id = r.op_id;
+    assert(call(IDF_ROC, .out = &cancel) == ESP_OK);
+    idf_visit_rx(p, sizeof(p), 6);
+    idf_visit_tick(true, false);
+    assert(action_rx == 3 && roc_callbacks == 1 && events[WIFI_EVENT_ROC_DONE] == 1);
+    assert(!listening && channel == idf.home);
+    failed_channel = 6;
+    r.done_cb = NULL;
+    r.allow_broadcast = false;
+    assert(call(IDF_ROC, .out = &r) == ESP_OK);
+    idf_visit_tick(true, false);
+    assert(roc.status == WIFI_ROC_FAIL && !idf_visit_busy() && channel == idf.home);
+    failed_channel = 0;
+    for (unsigned i = 0; i < 260; ++i) {
+        unsigned prev = r.op_id;
+        assert(call(IDF_ROC, .out = &r) == ESP_OK && r.op_id && r.op_id != prev);
+        idf_visit_tick(false, true);
+        assert(!idf_visit_busy() && roc.status == WIFI_ROC_FAIL);
+    }
+    puts("PASS  ROC cancellation, exclusive done callback, broadcast scope, tune failure and ID wrap");
+
+    assert(call(IDF_SET_COUNTRY_CODE, .input = "KR") == ESP_OK);
+    r.sec_channel = WIFI_SECOND_CHAN_ABOVE;
+    assert(call(IDF_ROC, .out = &r) == ESP_ERR_NOT_SUPPORTED);
+    assert(call(IDF_SET_WIDTH, .value = WIFI_BW40) == ESP_OK);
+    for (unsigned side = 0; side < 2; ++side) {
+        r.sec_channel = side ? WIFI_SECOND_CHAN_ABOVE : WIFI_SECOND_CHAN_BELOW;
+        r.channel = side ? 10 : 4;
+        assert(call(IDF_ROC, .out = &r) == ESP_ERR_INVALID_ARG);
+        r.channel = 6;
+        assert(call(IDF_ROC, .out = &r) == ESP_OK);
+        idf_visit_tick(true, false);
+        wifi_second_chan_t second;
+        assert(tuned_second == r.sec_channel);
+        assert(call(IDF_GET_CHANNEL, .out = &primary, .extra = &second) == ESP_OK);
+        assert(primary == 6 && second == r.sec_channel);
+        assert(call(IDF_GET_HOME, .out = &primary, .extra = &second) == ESP_OK);
+        assert(primary == 1 && second == WIFI_SECOND_CHAN_NONE);
+        clock_us += 85000;
+        idf_visit_tick(true, false);
+        assert(!idf_visit_busy() && tuned_second == WIFI_SECOND_CHAN_NONE);
+    }
+    r.sec_channel = WIFI_SECOND_CHAN_NONE;
+    assert(call(IDF_SET_WIDTH, .value = WIFI_BW20) == ESP_OK);
+    assert(call(IDF_SET_COUNTRY_CODE, .input = "01", .value = true) == ESP_OK);
+    puts("PASS  HT40 temporary secondary channel, country boundaries and independent home width");
+
+    wifi_action_tx_req_t *a = calloc(1, sizeof(*a) + IDF_RAW_MAX);
+    assert(a);
+    a->type = WIFI_OFFCHAN_TX_REQ;
+    a->channel = 6;
+    a->wait_time_ms = 40;
+    a->no_ack = true;
+    a->rx_cb = received_action;
+    memcpy(a->dest_mac, bssid, 6);
+    assert(call(IDF_ACTION_TX, .out = a) == ESP_ERR_INVALID_ARG);
+    a->data_len = IDF_RAW_MAX - HEADER + 1;
+    assert(call(IDF_ACTION_TX, .out = a) == ESP_ERR_INVALID_ARG);
+    a->data_len = IDF_RAW_MAX - HEADER;
+    memset(a->data, 0xab, a->data_len);
+    a->data[0] = 127;
+    assert(call(IDF_ACTION_TX, .out = a) == ESP_OK);
+    memset(a->data, 0, a->data_len);
+    idf_visit_tick(true, false);
+    assert(idf.transmitting && channel == 6 && last_tx.no_ack && last_tx.frame.len == IDF_RAW_MAX);
+    assert(sent[0] == FC_ACTION && same(sent + TA, idf.mac[0]) && same(sent + RA, bssid));
+    assert(sent[HEADER] == 127 && sent[IDF_RAW_MAX - 1] == 0xab && is_broadcast(sent + ADDR3));
+    finish_frame(true);
+    assert(action.status == WIFI_ACTION_TX_DONE && action.channel == 6 && action.op_id == a->op_id);
+    assert(action.context == (uint32_t)(uintptr_t)received_action);
+    assert(events[WIFI_EVENT_ACTION_TX_STATUS] == 1);
+    clock_us += 40000;
+    idf_visit_tick(true, false);
+    assert(action.status == WIFI_ACTION_TX_DURATION_COMPLETED && channel == 1);
+    a->data_len = 1;
+    a->no_ack = false;
+    memcpy(a->bssid, bssid, 6);
+    assert(call(IDF_ACTION_TX, .out = a) == ESP_OK);
+    idf_visit_tick(true, false);
+    assert(!last_tx.no_ack && same(sent + ADDR3, bssid));
+    finish_frame(false);
+    idf_visit_tick(true, false);
+    assert(action.status == WIFI_ACTION_TX_FAILED && channel == 1);
+    assert(call(IDF_ACTION_TX, .out = a) == ESP_OK);
+    idf_visit_tick(true, false);
+    a->type = WIFI_OFFCHAN_TX_CANCEL;
+    assert(call(IDF_ACTION_TX, .out = a) == ESP_OK);
+    idf_visit_tick(false, false);
+    assert(idf.transmitting && idf_visit_busy() && channel == 6);
+    finish_frame(true);
+    idf_visit_tick(true, false);
+    assert(action.status == WIFI_ACTION_TX_OP_CANCELLED && channel == 1);
+    assert(events[WIFI_EVENT_ACTION_TX_STATUS] == 4 && callbacks == before);
+    puts("PASS  Action ownership, ACK selection, completion order, TX failure and cancellation during DMA");
+
+    // The radio-task hooks simulate the link's null-frame completions.
+    idf.connected = true;
+    r.wait_time_ms = 501;
+    assert(call(IDF_ROC, .out = &r) == ESP_ERR_NOT_SUPPORTED);
+    r.wait_time_ms = 200;
+    assert(call(IDF_ROC, .out = &r) == ESP_OK);
+    idf_visit_tick(true, false);
+    assert(channel == 1 && idf_visit_null() && pm_sleep == 1);
+    idf_visit_ack(true);
+    idf_visit_tick(true, false);
+    assert(channel == 6 && idf_visit_wait() == 200);
+    clock_us += 200000;
+    idf_visit_tick(true, false);
+    assert(channel == 1 && idf_visit_null() && pm_wake == 1);
+    idf_visit_ack(true);
+    idf_visit_tick(true, false);
+    assert(!idf_visit_busy() && roc.status == WIFI_ROC_DONE);
+    assert(call(IDF_ROC, .out = &r) == ESP_OK);
+    idf_visit_tick(true, false);
+    idf_visit_ack(false);
+    idf_visit_tick(true, false);
+    assert(channel == 1 && pm_sleep == 2 && !idf_visit_null());
+    for (unsigned retry = 1; retry <= 2; ++retry) {
+        clock_us += 20000 * retry;
+        idf_visit_tick(true, false);
+        assert(idf_visit_null() && channel == 1 && pm_sleep == 2 + retry);
+        idf_visit_ack(false);
+    }
+    idf_visit_tick(true, false);
+    assert(channel == 1 && pm_wake == 2);
+    idf_visit_ack(false);
+    clock_us += 20000;
+    idf_visit_tick(true, false);
+    assert(pm_wake == 3 && idf_visit_null() && channel == 1);
+    idf_visit_ack(true);
+    idf_visit_tick(true, false);
+    assert(!idf_visit_busy() && roc.status == WIFI_ROC_FAIL);
+    idf.connected = false;
+    assert(call(IDF_ROC, .out = &r) == ESP_OK);
+    clock_us += 300000;
+    idf_visit_tick(false, false);
+    assert(!idf_visit_busy() && channel == 1 && roc.status == WIFI_ROC_FAIL);
+    assert(call(IDF_ROC, .out = &r) == ESP_OK);
+    idf_visit_tick(true, false);
+    clock_us += 200000;
+    failed_channel = 1;
+    idf_visit_tick(true, false);
+    assert(idf_visit_busy() && channel == 6);
+    failed_channel = 0;
+    idf_visit_tick(true, false);
+    assert(!idf_visit_busy() && channel == 1 && roc.status == WIFI_ROC_DONE);
+    assert(call(IDF_ROC, .out = &r) == ESP_OK);
+    idf_visit_tick(true, false);
+    assert(channel == 6 && call(IDF_STOP) == ESP_OK && channel == 1);
+    assert(!idf_visit_busy() && roc.status == WIFI_ROC_FAIL);
+    assert(call(IDF_START) == ESP_OK);
+    a->type = WIFI_OFFCHAN_TX_REQ;
+    assert(call(IDF_ACTION_TX, .out = a) == ESP_OK);
+    free(a);
+    idf_visit_tick(true, false);
+    assert(idf.transmitting && channel == 6);
+    assert(call(IDF_STOP) == ESP_OK && !idf.transmitting && channel == 1);
+    assert(action.status == WIFI_ACTION_TX_OP_CANCELLED && callbacks == before);
+    assert(call(IDF_DEINIT) == ESP_OK);
+    puts("PASS  Associated visit waits for PM confirmation, recovers on lost ACK and restores on stop");
+
+    assert(call(IDF_INIT) == ESP_OK && call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == ESP_OK);
+    wifi_config_t config = {.ap = {.ssid = "test", .channel = 6}};
+    idf_profile_t profile;
+    assert(idf_profile_prepare(WIFI_IF_AP, &config, &profile) == ESP_OK);
+    assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &profile,
+                .profile_generation = idf_profile_generation()) == ESP_OK);
+    assert(call(IDF_START) == ESP_OK);
+    r.allow_broadcast = true;
+    assert(call(IDF_ROC, .out = &r) == ESP_ERR_INVALID_ARG);
+    r.allow_broadcast = false;
+    r.channel = 1;
+    assert(call(IDF_ROC, .out = &r) == ESP_ERR_NOT_SUPPORTED);
+    r.ifx = WIFI_IF_AP;
+    assert(call(IDF_ROC, .out = &r) == ESP_ERR_NOT_SUPPORTED);
+    r.channel = 6;
+    assert(call(IDF_ROC, .out = &r) == ESP_OK);
+    idf_visit_tick(true, false);
+    assert(idf_visit_busy() && !idf_visit_paused() && channel == 6);
+    assert(idf_visit_raw(WIFI_IF_AP) && !idf_visit_raw(WIFI_IF_STA));
+    clock_us += 200000;
+    idf_visit_tick(true, false);
+    assert(!idf_visit_busy() && roc.status == WIFI_ROC_DONE && channel == 6);
+    assert(call(IDF_STOP) == ESP_OK && call(IDF_DEINIT) == ESP_OK);
+    puts("PASS  APSTA home-channel requests keep the AP active and isolate interface ownership");
+}
+
 int main(void)
 {
     lifecycle();
@@ -896,4 +1221,5 @@ int main(void)
     transition_list();
     country();
     raw_frames();
+    visits();
 }

@@ -1,6 +1,6 @@
 # Using ESP-IDF applications with CedarMAC
 
-The optional compatibility layer provides **80 of 89 functions** declared in
+The optional compatibility layer provides **82 of 89 functions** declared in
 [ESP-IDF v6.1.1's Wi-Fi header](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html)
 for the original ESP32 with the configuration below. It supports switching
 between station, SoftAP, APSTA and null mode at runtime. Applications use
@@ -312,6 +312,47 @@ submitting another or changing channels.
   `data_len` holds the low eight bits of the body length after the
   24-byte header. Broadcast success confirms transmission only.
 
+### Off-channel requests
+
+After Wi-Fi starts, request one temporary channel at a time.
+`esp_wifi_get_channel()` follows the visit. `esp_wifi_get_home_channel()`
+keeps the original channel. Both calls report the home channel again
+after a successful return.
+
+```c
+wifi_roc_req_t visit = {
+    .ifx = WIFI_IF_STA, .type = WIFI_ROC_REQ, .channel = 1,
+    .sec_channel = WIFI_SECOND_CHAN_NONE, .wait_time_ms = 100,
+};
+ESP_ERROR_CHECK(esp_wifi_remain_on_channel(&visit));
+```
+
+- Save the returned `op_id`. To cancel, resubmit the same request with
+  `WIFI_ROC_CANCEL`. Completion arrives through `done_cb` if specified,
+  otherwise through `WIFI_EVENT_ROC_DONE`. Cancellation reports
+  `WIFI_ROC_FAIL`. An optional `rx_cb` receives the action header,
+  body without FCS, body length and actual channel on the radio task.
+  Copy anything you need to keep. Set `allow_broadcast` for group
+  frames with another BSSID. APSTA excludes that option.
+- For `esp_wifi_action_tx_req()`, append a 1–1,476 byte action body
+  to `wifi_action_tx_req_t`. Set `type = WIFI_OFFCHAN_TX_REQ`,
+  `data_len`, interface, destination, channel and positive wait time.
+  A zero BSSID selects the broadcast BSSID. The driver copies the
+  request before returning. Set `no_ack` to skip the unicast ACK.
+  `WIFI_EVENT_ACTION_TX_STATUS` reports TX completion and then duration
+  completion, or failure. Cancel with `WIFI_OFFCHAN_TX_CANCEL` and
+  the same request ID. In-flight frames finish before retuning.
+- An idle station can visit any channel in its [country plan](#country-settings).
+  A connected station requests AP buffering before leaving, limits
+  visits away to 500 ms and signals wake on return. SoftAP and APSTA
+  accept home-channel requests only. Use 20 MHz by default. A secondary
+  channel requires an idle or connected HT40-capable station configured
+  for 40 MHz, a different primary and both channels in the current plan.
+- Joining, scanning, roaming, an active ESP-NOW session or a pending
+  channel change can prevent admission. During a remain-on-channel
+  visit use the same interface for raw action frames. Send from an
+  application task after confirming the active channel.
+
 ### Radio and events
 
 - A station following its AP's [channel switch](scan.md#channel-switches)
@@ -442,6 +483,7 @@ functions in the installed `esp_rrm.h` and `esp_wnm.h` independently.
 | [Country](#country-settings) | `esp_wifi_set_country`, `esp_wifi_get_country`, `esp_wifi_set_country_code`, `esp_wifi_get_country_code` |
 | [Transmit power](#transmit-power) | `esp_wifi_set_max_tx_power`, `esp_wifi_get_max_tx_power` |
 | [Raw frames](#raw-80211-transmission) | `esp_wifi_80211_tx`, `esp_wifi_register_80211_tx_cb`, `esp_wifi_config_80211_tx`, `esp_wifi_config_80211_tx_rate` |
+| [Temporary channel](#off-channel-requests) | `esp_wifi_remain_on_channel`, `esp_wifi_action_tx_req` |
 | Protocols, rates and width | `esp_wifi_set_protocol`, `esp_wifi_get_protocol`, `esp_wifi_set_protocols`, `esp_wifi_get_protocols`, `esp_wifi_config_11b_rate`, `esp_wifi_set_bandwidth`, `esp_wifi_get_bandwidth`, `esp_wifi_set_bandwidths`, `esp_wifi_get_bandwidths` |
 | Event filters | `esp_wifi_set_event_mask`, `esp_wifi_get_event_mask` |
 | [Diagnostics and compatibility](#diagnostics) | `esp_wifi_statis_dump`, `esp_wifi_clear_fast_connect` (SDK no-op) |
@@ -454,13 +496,12 @@ functions in the installed `esp_rrm.h` and `esp_wnm.h` independently.
 
 ## Remaining gaps
 
-These 9 declarations are missing from the tested ESP32 build.
+These 7 declarations are missing from the tested ESP32 build.
 
 | Area | Missing functions |
 | --- | --- |
 | Carrier sense | `esp_wifi_set_dynamic_cs` |
-| Frame transmission | `esp_wifi_action_tx_req` |
-| Connectionless operation | `esp_wifi_connectionless_module_set_wake_interval`, `esp_wifi_remain_on_channel` |
+| Connectionless operation | `esp_wifi_connectionless_module_set_wake_interval` |
 | Fine timing measurement | `esp_wifi_ftm_initiate_session`, `esp_wifi_ftm_end_session`, `esp_wifi_ftm_get_report`, `esp_wifi_ftm_resp_set_offset` |
 | Protected management frames | `esp_wifi_disable_pmf_config` |
 
@@ -494,6 +535,11 @@ It checks 32-byte unicast actions, 1,500-byte broadcast actions and
 The ESP-IDF v6.1.1 reference uses the rate-only setter. Its full
 configuration call returned `ESP_FAIL` in the two modes tested.
 
+Run `--case raw` or `--case visit` to select one group. The latter
+compares a 500 ms stay on channel 6 with home channel 1, receives
+unicast and broadcast actions, checks replies, cancellation and
+completion events and repeats with the boards reversed.
+
 ## Two-board Wi-Fi test
 
 Use two original ESP32 boards with 4 MB flash and distinct USB ports.
@@ -524,6 +570,8 @@ python tests/wifi_pair.py --case vendor
 python tests/wifi_pair.py --case stats
 python tests/wifi_pair.py --case ofdm
 python tests/wifi_pair.py --case power
+python tests/wifi_pair.py --case offchannel
+python tests/wifi_pair.py --case offchannel-repeat
 python tests/wifi_pair.py --case strongest
 python tests/wifi_pair.py --case csa
 python tests/wifi_pair.py --case rrm-idf
@@ -536,6 +584,17 @@ For the country test, set `COUNTRY` to your local two-letter code. Run
 `python tests/wifi_pair.py --case country --country-code "$COUNTRY"`.
 Both boards use channel 6. They exchange roles to check the scan record,
 automatic policy after association, DHCP, ping and reset on disconnect.
+
+For `offchannel`, the WPA2 station visits channel 1 for 400 ms while
+the AP on channel 6 starts a ping burst. The station then enables
+maximum modem sleep and cancels a second visit. The test requires
+all pings, the same association and DHCP lease and no home-channel
+change event. Both boards take each role. Use `offchannel-repeat`
+to exercise 16 cancellations at different points in the CedarMAC
+station's sleep cycle. Three consecutive M5StickC runs completed
+all 48 cycles. The station reasserts buffering directly when it
+wakes for a visit and retries a missing power-management ACK after
+20 ms and 40 ms before giving up.
 
 For `power`, keep both boards stationary with enough separation to avoid
 receiver saturation. Each AP selects high, medium, low and high ceilings.

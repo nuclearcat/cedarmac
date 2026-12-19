@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: MIT
 #include "rx_services.h"
+#ifdef CONFIG_CEDARMAC_IDF_API
+#include "idf_offchannel.h"
+#include "rx_dma.h"
+#include "rx_info.h"
+#endif
 #ifdef CONFIG_CEDARMAC_CSI
 #include "csi.h"
 #endif
@@ -64,6 +69,19 @@ void rx_services_read(uint8_t **bytes, size_t *len, uint8_t channel, uint8_t sec
 {
 #ifdef CONFIG_CEDARMAC_CSI
     csi_receive(bytes, len, channel, secondary);
+#endif
+#ifdef CONFIG_CEDARMAC_IDF_API
+    // A foreign broadcast can arrive only through the monitor bank.
+    // Decode it once here, without passing it to the station or AP.
+    const uint8_t *b = *bytes;
+    if (idf_visit_busy() && b && *len >= RX_PREFIX + 8 && (b[3] & 0xb0) &&
+        !(b[7] & 8) && b[RX_PREFIX + 4] == 0xd0) {
+        rx_layout_t layout;
+        if (rx_layout(b, *len, &layout) && !layout.stripped) {
+            unsigned n = rx_wire_length(b + RX_PREFIX);
+            idf_visit_rx(b + RX_PREFIX + 4, n - 4, channel);
+        }
+    }
 #endif
 #ifdef CONFIG_CEDARMAC_PROMISCUOUS
     promiscuous_receive(*bytes, *len, channel, secondary);

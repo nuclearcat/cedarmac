@@ -46,6 +46,7 @@ static uint8_t tuned_secondary;
 
 #ifdef CONFIG_CEDARMAC_IDF_API
 #include "idf_driver.h"
+#include "promiscuous.h"
 #include "esp_phy_init.h"
 #include "radio_phy.h"
 #define NETWORK_MODE (idf.profiles[WIFI_IF_STA].auth == WIFI_AUTH_WPA2_PSK ? "WPA2" : \
@@ -148,7 +149,7 @@ static cedarmac_ps_t effective_policy(void)
     }
 #endif
 #ifdef CONFIG_CEDARMAC_IDF_API
-    if (idf_ap() || idf.scanning || idf.wake_locks || idf.transmitting) {
+    if (idf_ap() || idf.scanning || idf.wake_locks || idf.transmitting || idf_visit_busy()) {
         return CEDARMAC_PS_NONE;
     }
     return idf.ps == WIFI_PS_MAX_MODEM ? CEDARMAC_PS_MAX_MODEM :
@@ -278,6 +279,9 @@ static void finish_tx(void)
             // Keep initial key replies ahead of DHCP. Null Data also
             // needs confirmation before the next power transition.
             bool retry = initial_key_reply || sta_roam_null(&sta) || sta.btm.phase == BTM_ACK;
+#ifdef CONFIG_CEDARMAC_IDF_API
+            retry |= idf_visit_null();
+#endif
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
             retry |= null_pending;
 #endif
@@ -290,6 +294,11 @@ static void finish_tx(void)
             if (sta_roam_null(&sta)) {
                 sta_roam_ack(&sta, result == TX_ACKED && control_epoch == sta.tx_epoch, now_ms());
             }
+#ifdef CONFIG_CEDARMAC_IDF_API
+            if (idf_visit_null()) {
+                idf_visit_ack(result == TX_ACKED && control_epoch == sta.tx_epoch);
+            }
+#endif
             if (sta.btm.phase == BTM_ACK) {
                 sta_btm_ack(&sta, result == TX_ACKED && control_epoch == sta.tx_epoch);
             }
@@ -848,6 +857,10 @@ static void receive_mpdu(rx_phy_t phy, const uint8_t *payload,
                          size_t len, size_t stripped)
 {
 #ifdef CONFIG_CEDARMAC_IDF_API
+    // Only the independent receive services follow a temporary retune.
+    if (idf_visit_paused() && idf.current != idf.home) {
+        return;
+    }
     // A wildcard probe can be received on both interfaces. Report it once.
     if (!stripped && len >= HEADER + STA_FCS && !(payload[0] & 0x0c)) {
         idf_vendor_receive(payload, len - STA_FCS, phy.interfaces, phy.rssi);
@@ -1135,6 +1148,10 @@ static uint32_t wait_for_work(void)
 #endif
 #ifdef CONFIG_CEDARMAC_IDF_API
     unsigned ms = idf_scan_wait(now_ms());
+    unsigned visit_ms = idf_visit_wait();
+    if (visit_ms < ms) {
+        ms = visit_ms;
+    }
     if (ms < 50) {
         TickType_t remaining = ms ? pdMS_TO_TICKS(ms - 1) + 1 : 0;
         if (remaining < wait) {
@@ -1156,6 +1173,9 @@ static void roam_service(int64_t now)
 {
     bool available = !sta.shared_channel;
 #ifdef CONFIG_CEDARMAC_IDF_API
+    if (idf_visit_busy()) {
+        return;
+    }
     available &= !idf.scanning && !idf.transmitting && idf.connected;
 #endif
 #ifdef CONFIG_CEDARMAC_ESPNOW
@@ -1193,6 +1213,28 @@ static void roam_service(int64_t now)
 #endif
 }
 
+#ifdef CONFIG_CEDARMAC_IDF_API
+static void visit_service(void)
+{
+    if (!idf_visit_busy()) {
+        return;
+    }
+    bool ready = !tx.busy[TXQ_CTRL] && !tx.busy[TXQ_DATA] && now_radio_idle();
+    bool conflict = sta.csa.target || sta.roam.phase || sta.btm.phase || sta.reassociating ||
+                    sta.rrm.queued || sta.rrm.pending || sta.key_reply.frame;
+    if (link_up) {
+        ready &= !sta.ba.window.queued && sta.tx_ba.state != BA_WAIT;
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+        ps_activity(&ps, esp_timer_get_time());
+        // Reassert PM=1 directly if the AP is already buffering. A
+        // wake-then-sleep exchange would stall behind PM=0 recovery.
+        ready &= ps.mode == PS_ACTIVE || (ps.mode == PS_BUFFERED && idf_visit_leaving());
+#endif
+    }
+    idf_visit_tick(ready, conflict);
+}
+#endif
+
 static void radio_step(void)
 {
     esp32_radio_handle_irq(wait_for_work());
@@ -1222,8 +1264,9 @@ static void radio_step(void)
         return;
     }
 #ifdef CONFIG_CEDARMAC_IDF_API
+    visit_service();
     idf_scan_tick(now);
-    if (idf_join_tick(&sta, now)) {
+    if (!idf_visit_paused() && idf_join_tick(&sta, now)) {
         handle_event(sta_tick(&sta, now));
     }
 #else
@@ -1234,13 +1277,17 @@ static void radio_step(void)
     }
     bool paused = sta_tx_paused(&sta, now_ms()) || sta.roam.phase > ROAM_HOME ||
                   sta.btm.phase >= BTM_ACK || sta.reassociating;
+#ifdef CONFIG_CEDARMAC_IDF_API
+    paused |= idf_visit_paused();
+#endif
 #ifdef CONFIG_CEDARMAC_ESPNOW
     tx_sequences_t *ap_seq = NULL;
 #ifdef WITH_SOFTAP
     ap_seq = softap_radio_sequences();
 #endif
 #ifdef CONFIG_CEDARMAC_IDF_API
-    bool home = !paused && !idf.roaming && !idf.ap_target && !idf.connecting && tuned_channel == idf.home;
+    bool home = !paused && !idf.roaming && !idf.ap_target && !idf.connecting &&
+                !idf_visit_busy() && tuned_channel == idf.home;
     now_home(home ? tuned_channel : 0, home && idf_station(), home && idf_ap());
 #else
     bool home = !paused && !sta.roam.phase && !sta.btm.phase && (link_up || ap_seq);
@@ -1487,7 +1534,7 @@ net_port_t *idf_sta_port(void)
 
 bool idf_now_busy(void)
 {
-    return now_active() || idf.transmitting;
+    return now_active();
 }
 
 esp_err_t idf_radio_send(const idf_tx_t *request)
@@ -1521,6 +1568,40 @@ void idf_radio_inactive(wifi_interface_t role, unsigned seconds)
 esp_err_t idf_radio_tune(uint8_t channel)
 {
     return tune_channel(channel, 0);
+}
+
+esp_err_t idf_radio_visit(uint8_t channel, wifi_second_chan_t second, bool home)
+{
+    unsigned secondary = home ? (link_up ? sta.ht.secondary : 0) :
+                         second == WIFI_SECOND_CHAN_ABOVE ? 1 :
+                         second == WIFI_SECOND_CHAN_BELOW ? 3 : 0;
+    esp_err_t err = tune_channel(channel, secondary);
+    if (err == ESP_OK && link_up) {
+        wmac_filter(ESP32_WMAC, sta.mac, home ? sta.bssid : NULL);
+    }
+    return err;
+}
+
+bool idf_radio_pm(bool buffer)
+{
+    if (!link_up || tx.busy[TXQ_CTRL] || tx.busy[TXQ_DATA]) {
+        return false;
+    }
+    bool sent = submit_control(sta_null_data(&sta, control_buf, buffer));
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+    // A lost wake ACK needs the same recovery as ordinary modem sleep.
+    ps.mode = buffer ? PS_ENTERING : PS_LEAVING;
+    null_pending = sent;
+    if (!sent) {
+        ps_complete(&ps, false, esp_timer_get_time());
+    }
+#endif
+    return sent;
+}
+
+void idf_radio_listen(bool enabled)
+{
+    promiscuous_actions(ESP32_WMAC, enabled);
 }
 
 esp_err_t idf_radio_country(const wifi_country_t *country)
@@ -1765,12 +1846,26 @@ static void drain_station_tx(void)
     }
 }
 
+void idf_radio_drain_raw(void)
+{
+    int64_t limit = now_ms() + TX_WAIT_MS;
+    while (idf.transmitting && now_ms() < limit) {
+        now_radio_service(&tx.seq, softap_radio_sequences());
+        if (idf.transmitting) {
+            uint32_t cause = 0;
+            xTaskNotifyWait(0, UINT32_MAX, &cause, 1);
+            esp32_radio_handle_irq(cause);
+        }
+    }
+}
+
 void idf_radio_leave(void)
 {
     ++sta.tx_epoch;
     drain_station_tx();
     if (link_up && sta.phase == STA_ASSOCIATED && !tx.busy[TXQ_CTRL] &&
-        (sta.roam.phase != ROAM_LISTEN || roam_tune(sta.channel, false))) {
+        (sta.roam.phase != ROAM_LISTEN || roam_tune(sta.channel, false)) &&
+        tuned_channel == sta.channel) {
         uint8_t *body = dot11_start(&sta, control_buf, FC_DISASSOC, 0, sta.bssid);
         put16(body, WIFI_REASON_ASSOC_LEAVE);
         submit_control(dot11_end(control_buf, body + 2));

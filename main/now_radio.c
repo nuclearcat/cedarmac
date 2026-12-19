@@ -13,7 +13,7 @@ static DMA_ATTR uint8_t frame[NOW_MAX_WIRE + TX_TAILROOM];
 static now_tx_t current;
 static unsigned attempt;
 #ifdef CONFIG_CEDARMAC_IDF_API
-static bool raw, system_sequence;
+static bool raw, system_sequence, no_ack;
 _Static_assert(IDF_RAW_MAX + 4 <= NOW_MAX_WIRE, "Raw frame exceeds shared TX buffer");
 #endif
 
@@ -42,7 +42,8 @@ static bool launch(void)
     tx_frame_t send = {.payload = frame, .len = current.len, .rate = wifi_rate_hardware(current.rate)};
 #ifdef CONFIG_CEDARMAC_IDF_API
     if (raw) {
-        return tx_dma_raw(ESP32_WMAC, &tx, &send, current.iface, system_sequence, attempt, esp_random());
+        return tx_dma_raw(ESP32_WMAC, &tx, &send, current.iface, system_sequence, no_ack,
+                          attempt, esp_random());
     }
 #endif
     return tx_dma_now(ESP32_WMAC, &tx, &send, current.iface,
@@ -70,6 +71,7 @@ esp_err_t now_radio_raw(const idf_tx_t *request, tx_sequences_t *seq)
     tx.seq.legacy = seq->legacy;
     attempt = 0;
     system_sequence = p->system_sequence;
+    no_ack = request->no_ack;
     raw = true;
     if (!launch()) {
         raw = false;
@@ -93,7 +95,7 @@ static bool retry_allowed(void)
 {
 #ifdef CONFIG_CEDARMAC_IDF_API
     if (raw) {
-        return true;
+        return !no_ack;
     }
 #endif
     return now_can_retry();

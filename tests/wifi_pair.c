@@ -47,6 +47,10 @@ static atomic_uint switches, old_channel, new_channel;
 static atomic_uint associations, leases;
 static atomic_uint neighbor_channel;
 static uint16_t joined_aid;
+enum { VISIT_DONE = 256 };
+static atomic_uint visit_id, visit_channel, visit_status;
+static uint8_t expected_id;
+static unsigned initial_joins, initial_leases;
 static atomic_uint vendor_seen;
 static atomic_uint rates_b, rates_g, sent_b, sent_g, unexpected;
 static int disable_b = -1;
@@ -102,6 +106,12 @@ static void on_event(void *ctx, esp_event_base_t base, int32_t id, void *data)
 #endif
     } else if (id == WIFI_EVENT_STA_CONNECTED) {
         ++associations;
+    } else if (id == WIFI_EVENT_ROC_DONE) {
+        const wifi_event_roc_done_t *e = data;
+        visit_id = e->op_id;
+        visit_channel = e->channel;
+        visit_status = e->status;
+        xEventGroupSetBits(events, VISIT_DONE);
     } else if (id == WIFI_EVENT_HOME_CHANNEL_CHANGE) {
         wifi_event_home_channel_change_t *e = data;
         old_channel = e->old_chan;
@@ -369,6 +379,57 @@ static esp_err_t connect_station(void)
     joined_aid = aid;
     switches = 0;
     return ESP_OK;
+}
+
+static esp_err_t visit_result(bool cancelled)
+{
+    if (!wait_for(VISIT_DONE, 2500) || visit_id != expected_id || visit_channel != 1 ||
+        visit_status != (cancelled ? WIFI_ROC_FAIL : WIFI_ROC_DONE)) {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    uint8_t ch, home;
+    uint16_t aid;
+    wifi_second_chan_t second = WIFI_SECOND_CHAN_NONE;
+    if (esp_wifi_get_channel(&ch, &second) != ESP_OK || ch != CHANNEL ||
+        esp_wifi_get_home_channel(&home, &second) != ESP_OK || home != CHANNEL ||
+        esp_wifi_sta_get_aid(&aid) != ESP_OK || aid != joined_aid ||
+        reason || switches || initial_joins != associations || initial_leases != leases) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    return ESP_OK;
+}
+
+static esp_err_t visit_start(bool cancel)
+{
+    initial_joins = associations;
+    initial_leases = leases;
+    xEventGroupClearBits(events, VISIT_DONE);
+    wifi_roc_req_t r = {
+        .ifx = WIFI_IF_STA, .type = WIFI_ROC_REQ, .channel = 1, .wait_time_ms = 400,
+    };
+    esp_err_t err = esp_wifi_remain_on_channel(&r);
+    if (err != ESP_OK) {
+        return err;
+    }
+    expected_id = r.op_id;
+    uint8_t ch = CHANNEL, home;
+    wifi_second_chan_t second = WIFI_SECOND_CHAN_NONE;
+    for (unsigned i = 0; i < 75 && ch != 1; ++i) {
+        vTaskDelay(1);
+        err = esp_wifi_get_channel(&ch, &second);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+    if (ch != 1 || esp_wifi_get_home_channel(&home, &second) != ESP_OK || home != CHANNEL) {
+        return ESP_ERR_TIMEOUT;
+    }
+    if (!cancel) {
+        return ESP_OK;
+    }
+    r.type = WIFI_ROC_CANCEL;
+    err = esp_wifi_remain_on_channel(&r);
+    return err == ESP_OK ? visit_result(true) : err;
 }
 
 static esp_err_t move_channel(uint8_t target)
@@ -914,6 +975,9 @@ static esp_err_t command(const char *line)
     case 'V': case 'J': case 'Y': return vendor_test(line[0]);
     case 'R': vendor_seen = 0; return ESP_OK;
     case 'W': return ESP_OK;
+    case 'w': return visit_start(false);
+    case 'y': return visit_result(false);
+    case 'e': return visit_start(true);
     case 'F': return scan(NULL);
     case 'C': return connect_station();
     case 'L': return client();

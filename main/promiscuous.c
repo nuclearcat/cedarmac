@@ -15,9 +15,11 @@ static atomic_bool ready, enabled, pending;
 static _Atomic(wifi_promiscuous_cb_t) callback;
 static atomic_uint frames, controls;
 static _Atomic(void (*)(void)) wake;
+static bool actions;
 
 void promiscuous_init(void (*notify)(void))
 {
+    actions = false;
     atomic_store(&wake, notify);
     atomic_store(&frames, WIFI_PROMIS_FILTER_MASK_MGMT | WIFI_PROMIS_FILTER_MASK_DATA);
     atomic_store(&controls, 0);
@@ -55,8 +57,16 @@ void promiscuous_sync(wmac_t *mac)
     if (atomic_exchange(&pending, false)) {
         uint32_t mask = atomic_load(&frames);
         uint32_t subtypes = (mask & WIFI_PROMIS_FILTER_MASK_CTRL) ? atomic_load(&controls) : 0;
-        wmac_monitor(mac, promiscuous_enabled(), subtypes);
+        bool monitor = promiscuous_enabled();
+        wmac_monitor(mac, monitor || actions, monitor ? subtypes : 0);
     }
+}
+
+void promiscuous_actions(wmac_t *mac, bool on)
+{
+    actions = on;
+    atomic_store(&pending, true);
+    promiscuous_sync(mac);
 }
 
 esp_err_t esp_wifi_set_promiscuous_rx_cb(wifi_promiscuous_cb_t cb)

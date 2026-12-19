@@ -208,6 +208,33 @@ def country(ap, station, code):
           flush=True)
 
 
+def offchannel(ap, station, repeat=False):
+    auth = profiles()
+    ap.command("A", auth)
+    station.command("S", auth)
+    station.command("C")
+    ap.command("L")
+    station.command("U")
+    station.command("w")  # returns while the station is away from its AP
+    ap.command("P")
+    station.command("y")
+    station.command("M")
+    # Exercise different points in the eight-beacon sleep cycle.
+    delays = (1.5, 0.23, 0.8, 1.1) * 4 if repeat else (1.5,)
+    for pause in delays:
+        time.sleep(pause)
+        station.command("e")
+    station.command("U")
+    station.command("D")
+    joined, left, _, _ = ap.command("E")
+    if joined != 1 or left != 1:
+        raise RuntimeError("the visit interrupted the association")
+    station.command("Q")
+    ap.command("Q")
+    print(f"PASS  {station.name} connected ROC, downlink, sleep/cancel x{len(delays)}, "
+          "same association and DHCP lease", flush=True)
+
+
 def transmit_power(ap, station):
     auth = profiles()
     ap.command("A", auth)
@@ -557,6 +584,11 @@ def run(cedar, reference, case, country_code=None):
         if case == "power":
             transmit_power(cedar, reference)
             transmit_power(reference, cedar)
+        if case == "offchannel":
+            offchannel(reference, cedar)
+            offchannel(cedar, reference)
+        if case == "offchannel-repeat":
+            offchannel(reference, cedar, repeat=True)
         if case in ("all", "ap"):
             single(cedar, reference)
         if case == "hidden-ap":
@@ -617,7 +649,8 @@ def main():
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
-                                           "stats", "ofdm", "strongest", "country", "power", "csa", "csa-cedar",
+                                           "stats", "ofdm", "strongest", "country", "power", "offchannel",
+                                           "offchannel-repeat", "csa", "csa-cedar",
                                            "roam", "roam-busy", "roam-repeat", "rrm", "rrm-idf", "btm", "btm-idf",
                                            "ft", "ft-idf", "ft-stress", "ft-btm", "all"),
                         default="all")

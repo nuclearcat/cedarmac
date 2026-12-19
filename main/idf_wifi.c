@@ -599,6 +599,16 @@ esp_err_t esp_wifi_80211_tx(wifi_interface_t role, const void *buffer, int len, 
     return submit((idf_command_t){.op = IDF_RAW_TX, .role = role, .input = &frame});
 }
 
+esp_err_t esp_wifi_remain_on_channel(wifi_roc_req_t *req)
+{
+    return req ? submit((idf_command_t){.op = IDF_ROC, .out = req}) : ESP_ERR_INVALID_ARG;
+}
+
+esp_err_t esp_wifi_action_tx_req(wifi_action_tx_req_t *req)
+{
+    return req ? submit((idf_command_t){.op = IDF_ACTION_TX, .out = req}) : ESP_ERR_INVALID_ARG;
+}
+
 esp_err_t esp_wifi_set_channel(uint8_t primary, wifi_second_chan_t second)
 {
     return submit((idf_command_t){.op = IDF_SET_CHANNEL, .value = primary, .input = &second});

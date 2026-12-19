@@ -28,6 +28,21 @@ class Radio(Board):
     def frame(self, line):
         return tuple(map(int, self.request(line, rb"FRAME (\d+) (\d+) (\d+) (\d+) (\d+) (\d+)")))
 
+    def channels(self, current, home):
+        values = self.request(b"G", rb"CHANNEL (\d+) (\d+) (\d+) (\d+)")
+        pair = tuple(map(int, values))
+        if pair != (current, 0, home, 0):
+            raise RuntimeError(f"{self.name} wrong active or home channel {pair}")
+
+    def begin(self, command):
+        return int(self.request(command.encode(), rb"OP (\d+)")[0])
+
+    def event(self, kind, op, status, channel, context=1):
+        reply = self.request(b"E", rb"EVENT (\d+) (\d+) (\d+) (\d+) (\d+)")
+        values = tuple(map(int, reply))
+        if values != (kind, op, status, channel, context):
+            raise RuntimeError(f"{self.name} wrong event or callback {values}")
+
 
 def pair(cedar, stock):
     cedar.boot()
@@ -58,11 +73,63 @@ def raw(sender, receiver):
     receiver.request(b"Q")
 
 
-def run(cedar, stock):
+def visit(visitor, peer):
+    for board in (visitor, peer):
+        board.request(b"S 0")
+    visitor.request(b"I")
+    visitor.request(b"C 1")
+    visitor.channels(1, 1)
+
+    def reply(token, kind):
+        sent = peer.frame(f"T {token} 40 {kind}".encode())
+        got = visitor.frame(f"V {token}".encode())
+        if sent != (token, 16, 0, got[3], 0, 0) or got != (token, 16, 0, sent[3], 6, 0):
+            raise RuntimeError(f"{visitor.name} action RX {got}, peer TX {sent}")
+
+    start = time.monotonic()
+    op = visitor.begin("O 6 500 0")
+    time.sleep(0.075)
+    visitor.channels(6, 1)
+    reply(41, 0)
+    reply(42, 1)
+    visitor.event(0, op, 0, 6)
+    elapsed = time.monotonic() - start
+    if not 0.46 <= elapsed <= 1.25:
+        raise RuntimeError(f"{visitor.name} ROC duration {elapsed:.3f} s")
+    visitor.channels(1, 1)
+    op = visitor.begin("O 6 1800 3")
+    time.sleep(0.075)
+    visitor.channels(6, 1)
+    visitor.request(f"X 0 {op} 6".encode())
+    visitor.event(1, op, 1, 0)
+    visitor.channels(1, 1)
+    print(f"PASS  {visitor.name} ROC, unicast and broadcast RX, duration and cancellation", flush=True)
+
+    for token, length, flags in ((51, 120, 0), (52, 128, 1)):
+        op = visitor.begin(f"A {token} {length} 6 {1800 if flags else 500} {flags}")
+        visitor.event(2, op, 0, 6)
+        got = peer.frame(f"R {token}".encode())
+        if got != (token, length, 0, got[3], 6, 0):
+            raise RuntimeError(f"{visitor.name} action TX mismatch {got}")
+        visitor.channels(6, 1)
+        if flags:
+            visitor.request(f"X 1 {op} 6".encode())
+        else:
+            reply(43, 0)
+        visitor.event(2, op, 3 if flags else 2, 6)
+        visitor.channels(1, 1)
+    print(f"PASS  {visitor.name} action TX, response, no-ACK, cancellation and home channel", flush=True)
+    visitor.request(b"Q")
+    peer.request(b"Q")
+
+
+def run(cedar, stock, case):
     try:
         pair(cedar, stock)
-        raw(cedar, stock)
-        raw(stock, cedar)
+        for test in (raw, visit):
+            if case in ("all", test.__name__):
+                test(cedar, stock)
+                test(stock, cedar)
     finally:
         for board in (cedar, stock):
             if board.ready:
@@ -79,6 +146,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
+    parser.add_argument("--case", choices=("all", "raw", "visit"), default="all")
     args = parser.parse_args()
     if Path(args.cedar).resolve() == Path(args.reference).resolve():
         parser.error("choose two distinct ports")
@@ -86,7 +154,7 @@ def main():
         def board(port, name):
             return Radio(stack.enter_context(serial.Serial(port, 115200, timeout=0.25,
                                                             exclusive=True)), name)
-        run(board(args.cedar, "cedar"), board(args.reference, "idf"))
+        run(board(args.cedar, "cedar"), board(args.reference, "idf"), args.case)
 
 
 if __name__ == "__main__":

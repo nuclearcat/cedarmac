@@ -4,6 +4,7 @@
 #include "idf_profile.h"
 #include "idf_country.h"
 #include "idf_tx.h"
+#include "idf_offchannel.h"
 #include "idf_scan.h"
 #include "idf_btm.h"
 #include "idf_stats.h"
@@ -21,6 +22,7 @@ typedef enum {
     IDF_SET_COUNTRY, IDF_GET_COUNTRY, IDF_SET_COUNTRY_CODE, IDF_GET_COUNTRY_CODE,
     IDF_SET_POWER, IDF_GET_POWER,
     IDF_RAW_TX, IDF_RAW_CALLBACK, IDF_RAW_RATE,
+    IDF_ROC, IDF_ACTION_TX,
     IDF_SET_PS, IDF_GET_PS, IDF_CONNECT, IDF_DISCONNECT,
     IDF_ROAM, IDF_ROAMING, IDF_RRM, IDF_BTM, IDF_AP_NEIGHBORS, IDF_AP_BTM, IDF_AP_TRANSITION,
     IDF_AP_DOMAIN, IDF_STA_FT, IDF_AP_FT,

@@ -91,17 +91,14 @@ static bool valid(wifi_interface_t role, const idf_frame_t *input, const uint8_t
     }
 }
 
-esp_err_t idf_tx_submit(wifi_interface_t role, const idf_frame_t *input, const uint8_t *bssid)
+// Only one submission can own slot 3. Keep its completion route until
+// hardware release even if a visit is cancelled before its interrupt.
+static bool managed;
+
+static esp_err_t transmit(wifi_interface_t role, const idf_frame_t *input, bool action, bool no_ack)
 {
-    if (!enabled(role)) {
-        return ESP_ERR_WIFI_IF;
-    }
-    if (idf.connecting || idf.roaming || idf.ap_target || idf.scanning ||
-        idf.current != idf.home || idf.transmitting) {
+    if (idf.transmitting) {
         return ESP_ERR_WIFI_STATE;
-    }
-    if (!input || !valid(role, input, bssid)) {
-        return ESP_ERR_INVALID_ARG;
     }
     wifi_phy_rate_t rate = idf.tx_rate[role];
     if (rate == WIFI_PHY_RATE_MAX) {
@@ -110,17 +107,46 @@ esp_err_t idf_tx_submit(wifi_interface_t role, const idf_frame_t *input, const u
     if (!allowed_rate(role, wifi_rate_mode(rate))) {
         return ESP_ERR_NOT_SUPPORTED;
     }
-    idf_tx_t request = {.role = role, .rate = rate, .frame = *input};
+    idf_tx_t request = {.role = role, .rate = rate, .frame = *input, .no_ack = no_ack};
     esp_err_t err = idf_radio_send(&request);
-    idf.transmitting = err == ESP_OK;
+    if (err == ESP_OK) {
+        idf.transmitting = true;
+        managed = action;
+    }
     return err;
+}
+
+esp_err_t idf_tx_submit(wifi_interface_t role, const idf_frame_t *input, const uint8_t *bssid)
+{
+    if (!enabled(role)) {
+        return ESP_ERR_WIFI_IF;
+    }
+    if (idf.connecting || idf.roaming || idf.ap_target || idf.scanning ||
+        ((idf_visit_busy() || idf.current != idf.home) && !idf_visit_raw(role)) ||
+        idf.transmitting) {
+        return ESP_ERR_WIFI_STATE;
+    }
+    if (!input || !valid(role, input, bssid) ||
+        (idf.current != idf.home && input->bytes[0] != FC_ACTION)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return transmit(role, input, false, false);
+}
+
+esp_err_t idf_tx_action(wifi_interface_t role, const uint8_t *frame, int length, bool no_ack)
+{
+    const idf_frame_t input = {.bytes = frame, .len = length, .system_sequence = true};
+    return transmit(role, &input, true, no_ack);
 }
 
 void idf_tx_complete(wifi_interface_t role, wifi_phy_rate_t rate, uint8_t *frame,
                      size_t length, bool success)
 {
     idf.transmitting = false;
-    if (idf.tx_done) {
+    if (managed) {
+        managed = false;
+        idf_visit_tx_done(success);
+    } else if (idf.tx_done) {
         // ESP32 reports the low byte of the body length even for a
         // complete long frame. The caller must retain its input length.
         esp_80211_tx_info_t info = {
