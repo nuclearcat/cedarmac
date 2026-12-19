@@ -116,8 +116,11 @@ static void publish_keys(void)
 void now_attach(const uint8_t *station, const uint8_t *ap, void (*wake)(void))
 {
 #ifdef ESP_PLATFORM
-    mutex = xSemaphoreCreateMutexStatic(&storage);
+    if (!mutex) {
+        mutex = xSemaphoreCreateMutexStatic(&storage);
+    }
 #endif
+    lock();
     if (station) {
         memcpy(radio.addr[WIFI_IF_STA], station, 6);
         radio.roles |= 1u << WIFI_IF_STA;
@@ -128,6 +131,26 @@ void now_attach(const uint8_t *station, const uint8_t *ap, void (*wake)(void))
     }
     radio.wake = wake;
     atomic_store(&ready, true);
+    unlock();
+}
+
+bool now_detach(void)
+{
+    if (!atomic_load(&ready)) {
+        return true;
+    }
+    lock();
+    bool idle = !now_active();
+    if (idle) {
+        atomic_store(&ready, false);
+        atomic_store(&dirty, true);
+        // Keep the packet number monotonic across a Wi-Fi restart.
+        radio.roles = radio.online = radio.channel = 0;
+        memset(radio.addr, 0, sizeof(radio.addr));
+        ++radio.epoch;
+    }
+    unlock();
+    return idle;
 }
 
 void now_home(uint8_t channel, bool station, bool ap)
@@ -157,6 +180,9 @@ esp_err_t esp_now_init(void)
         return ESP_ERR_ESPNOW_NOT_INIT;
     }
     lock();
+    if (!atomic_load(&ready)) {
+        return result(ESP_ERR_ESPNOW_NOT_INIT);
+    }
     if (!now_active()) {
         memcpy(ctx.oui, now_oui, 3);
         random_bytes(ctx.wrapping_key, sizeof(ctx.wrapping_key));

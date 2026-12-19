@@ -27,20 +27,34 @@ static const wifi_csi_config_t defaults = {
     .ltf_merge_en = true, .channel_filter_en = true,
 };
 static atomic_bool ready, enabled, pending;
-static void (*wake)(void);
+static _Atomic(void (*)(void)) wake;
 static wifi_csi_config_t config;
 static wifi_csi_cb_t callback;
 static void *context;
 
 void csi_init(void (*notify)(void))
 {
-    wake = notify;
+    lock();
+    atomic_store(&wake, notify);
     config = defaults;
     callback = NULL;
     context = NULL;
     atomic_store(&pending, false);
     atomic_store(&enabled, false);
     atomic_store(&ready, true);
+    unlock();
+}
+
+void csi_deinit(void)
+{
+    lock();
+    atomic_store(&ready, false);
+    atomic_store(&enabled, false);
+    atomic_store(&pending, false);
+    atomic_store(&wake, NULL);
+    callback = NULL;
+    context = NULL;
+    unlock();
 }
 
 bool csi_enabled(void)
@@ -51,7 +65,10 @@ bool csi_enabled(void)
 static void update(void)
 {
     atomic_store(&pending, true);
-    wake();
+    void (*notify)(void) = atomic_load(&wake);
+    if (notify) {
+        notify();
+    }
 }
 
 esp_err_t esp_wifi_set_csi_rx_cb(wifi_csi_cb_t cb, void *ctx)

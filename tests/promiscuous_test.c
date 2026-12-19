@@ -226,4 +226,9 @@ int main(void)
     basic();
     aggregate();
     isolation();
+    promiscuous_deinit();
+    assert(!promiscuous_enabled() && esp_wifi_set_promiscuous(true) == ESP_ERR_WIFI_NOT_INIT);
+    promiscuous_init(wake);
+    assert(!promiscuous_enabled());
+    promiscuous_deinit();
 }

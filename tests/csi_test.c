@@ -323,4 +323,9 @@ int main(void)
     controls();
     malformed();
     inactive();
+    rx_services_deinit();
+    assert(!rx_services_active() && esp_wifi_set_csi(true) == ESP_ERR_WIFI_NOT_INIT);
+    rx_services_init(wake);
+    assert(!rx_services_active());
+    rx_services_deinit();
 }

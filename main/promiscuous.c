@@ -14,11 +14,11 @@
 static atomic_bool ready, enabled, pending;
 static _Atomic(wifi_promiscuous_cb_t) callback;
 static atomic_uint frames, controls;
-static void (*wake)(void);
+static _Atomic(void (*)(void)) wake;
 
 void promiscuous_init(void (*notify)(void))
 {
-    wake = notify;
+    atomic_store(&wake, notify);
     atomic_store(&frames, WIFI_PROMIS_FILTER_MASK_MGMT | WIFI_PROMIS_FILTER_MASK_DATA);
     atomic_store(&controls, 0);
     atomic_store(&callback, NULL);
@@ -27,11 +27,21 @@ void promiscuous_init(void (*notify)(void))
     atomic_store(&ready, true);
 }
 
+void promiscuous_deinit(void)
+{
+    atomic_store(&ready, false);
+    atomic_store(&enabled, false);
+    atomic_store(&pending, false);
+    atomic_store(&wake, NULL);
+    atomic_store(&callback, NULL);
+}
+
 static void update(void)
 {
     atomic_store(&pending, true);
-    if (wake) {
-        wake();
+    void (*notify)(void) = atomic_load(&wake);
+    if (notify) {
+        notify();
     }
 }
 

@@ -79,6 +79,7 @@ static void peers(void)
     now_attach(sta, ap, wake);
     now_home(6, true, true);
     assert(esp_now_init() == ESP_OK && now_active() && notified);
+    assert(!now_detach());
     assert(esp_now_init() == ESP_OK);
     assert(esp_now_get_peer_num(NULL) == ESP_ERR_ESPNOW_ARG);
     esp_now_peer_info_t p = peer(now_broadcast, true);
@@ -237,4 +238,13 @@ int main(void)
     peers();
     queue();
     receive();
+    assert(now_detach() && esp_now_init() == ESP_ERR_ESPNOW_NOT_INIT);
+    now_attach(sta, NULL, wake);
+    now_home(6, true, false);
+    assert(esp_now_init() == ESP_OK);
+    esp_now_peer_info_t p = peer(plain, false);
+    p.ifidx = WIFI_IF_AP;
+    assert(esp_now_add_peer(&p) == ESP_ERR_ESPNOW_IF);
+    assert(esp_now_deinit() == ESP_OK && now_detach());
+    puts("PASS  ESP-NOW blocks Wi-Fi teardown while active and forgets disabled roles on restart");
 }

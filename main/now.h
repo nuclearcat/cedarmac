@@ -7,6 +7,8 @@
 // Internal radio-task interface. The public application API is esp_now.h.
 // A NULL address denotes a role unavailable in the selected build.
 void now_attach(const uint8_t *station, const uint8_t *ap, void (*wake)(void));
+// Atomically closes admission to esp_now_init when no context is active.
+bool now_detach(void);
 void now_home(uint8_t channel, bool station, bool ap);
 bool now_active(void);
 

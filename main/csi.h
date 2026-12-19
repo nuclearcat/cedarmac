@@ -5,6 +5,7 @@
 #include "wmac.h"
 
 void csi_init(void (*notify)(void));
+void csi_deinit(void);
 bool csi_enabled(void);
 void csi_sync(wmac_t *mac);
 void csi_retune(void);

@@ -20,6 +20,16 @@ void rx_services_init(void (*notify)(void))
 #endif
 }
 
+void rx_services_deinit(void)
+{
+#ifdef CONFIG_CEDARMAC_CSI
+    csi_deinit();
+#endif
+#ifdef CONFIG_CEDARMAC_PROMISCUOUS
+    promiscuous_deinit();
+#endif
+}
+
 bool rx_services_active(void)
 {
 #ifdef CONFIG_CEDARMAC_CSI
