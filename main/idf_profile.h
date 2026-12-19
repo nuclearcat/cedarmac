@@ -2,6 +2,7 @@
 #pragma once
 
 #include "esp_wifi.h"
+#include "pmf.h"
 
 typedef struct {
     wifi_config_t config;
@@ -18,3 +19,4 @@ esp_err_t idf_profile_prepare(wifi_interface_t role, const wifi_config_t *input,
                               idf_profile_t *out);
 void idf_profile_clear(idf_profile_t *profile);
 bool idf_unicast(const uint8_t addr[6]);
+cedar_pmf_t idf_profile_pmf(const wifi_pmf_config_t *pmf);

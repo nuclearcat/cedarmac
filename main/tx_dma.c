@@ -71,7 +71,12 @@ static void launch(wmac_t *r, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *f,
     // On ESP32, protected IF1 transmissions need PLCP1 bit 23. With
     // both roles protected, IF0 selection for an IF1 key ends TX with
     // PMD 0x40c0 before the ACK wait.
-    if (f->payload[1] & 0x40) {
+    if ((f->payload[1] & 0x40) && !(f->payload[0] & 0x0c) && (q == TXQ_CTRL || q == TXQ_AP)) {
+        // The original ESP32 uses selector 3 for software-sealed PMF.
+        // Leave the CCMP header, encrypted body and MIC intact. ESP-NOW
+        // uses a different queue and retains its own hardware key selector.
+        settings |= 3u << 23;
+    } else if (f->payload[1] & 0x40) {
         settings |= slot_id << 17;
         settings |= iface << 23;
     }
@@ -124,9 +129,14 @@ bool tx_dma_ap(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f,
     }
     if (f->payload[1] & 0x40) {
         size_t hdr = qos ? 26 : 24;
-        if ((!qos && f->payload[0] != 8) || f->len < hdr + 28 || !wmac_ap_key_enabled(mac, key_slot) ||
-            group != (key_slot < WMAC_GROUP_KEYS) ||
-            (f->payload[hdr + 3] >> 6) != (group ? key_slot : 0)) {
+        bool mgmt = f->payload[0] == 0xa0 || f->payload[0] == 0xc0 || f->payload[0] == 0xd0;
+        if (mgmt) {
+            if (group || (f->payload[1] & 3) || f->len < hdr + 22 || f->payload[hdr + 3] != 0x20) {
+                return false;
+            }
+        } else if ((!qos && f->payload[0] != 8) || f->len < hdr + 28 ||
+                   !wmac_ap_key_enabled(mac, key_slot) || group != (key_slot < WMAC_GROUP_KEYS) ||
+                   (f->payload[hdr + 3] >> 6) != (group ? key_slot : 0)) {
             return false;
         }
     }

@@ -93,6 +93,10 @@ static int set_key(void *arg, int link, enum wpa_alg alg, const uint8_t *addr, i
 {
     personal_t *p = arg;
     (void)tx;
+    if (alg == WPA_ALG_BIP_CMAC_128) {
+        return p->pmf && link == -1 && flags == KEY_FLAG_GROUP_RX &&
+               bip_install(p->igtk, idx, key, len, seq, slen) ? 0 : -1;
+    }
     // Decline the optional RX-only optimization. Message 4 must leave with
     // the previous protection (plaintext during the first handshake).
     if (link != -1 || idx < 0 || idx >= WMAC_GROUP_KEYS || slen > 6 || (slen && !seq) ||
@@ -121,6 +125,9 @@ static int set_key(void *arg, int link, enum wpa_alg alg, const uint8_t *addr, i
     }
 #ifdef ESP_PLATFORM
     unsigned index = slot == &p->ptk ? WMAC_PAIRWISE_SLOT : (unsigned)idx;
+    if (p->pmf) {
+        wmac_enable_pmf(ESP32_WMAC, 0);
+    }
     wmac_cipher_t cipher_type = alg == WPA_ALG_CCMP ? WMAC_CCMP : WMAC_TKIP;
     if (!wmac_set_key(ESP32_WMAC, index, p->ap, cipher_type, key, &p->next_group)) {
         return -1;
@@ -144,6 +151,7 @@ personal_t *personal_create(personal_mode_t mode, const uint8_t pmk[32], bool al
     personal_t *p = calloc(1, sizeof(*p));
     if (p) {
         p->mode = mode;
+        p->pmf_policy = mode == PERSONAL_WPA2 ? CEDAR_PMF_OPTIONAL : CEDAR_PMF_OFF;
         p->allow_ft = allow_ft;
         p->send = send;
         p->ctx = ctx;
@@ -171,7 +179,18 @@ void personal_select(personal_t *p, personal_mode_t mode, const uint8_t pmk[32])
 {
     personal_reset(p);
     p->mode = mode;
+    p->pmf_policy = mode == PERSONAL_WPA2 ? CEDAR_PMF_OPTIONAL : CEDAR_PMF_OFF;
     memcpy(p->pmk, pmk, 32);
+}
+
+bool personal_set_pmf(personal_t *p, cedar_pmf_t policy)
+{
+    if (!p || p->sm || (unsigned)policy > CEDAR_PMF_REQUIRED ||
+        (p->mode == PERSONAL_WPA && policy != CEDAR_PMF_OFF)) {
+        return false;
+    }
+    p->pmf_policy = policy;
+    return true;
 }
 
 void personal_destroy(personal_t *p)
@@ -195,14 +214,29 @@ static bool ft_suites(const personal_t *p, const personal_ies_t *ies, const stru
            rsn->group_cipher == WPA_CIPHER_CCMP;
 }
 
+static bool can_protect(const personal_t *p, const struct wpa_ie_data *rsn)
+{
+    return p->pmf_policy != CEDAR_PMF_OFF && rsn->proto == WPA_PROTO_RSN &&
+           (rsn->capabilities & WPA_CAPABILITY_MFPC) &&
+           (rsn->pairwise_cipher & WPA_CIPHER_CCMP) && rsn->group_cipher == WPA_CIPHER_CCMP &&
+           rsn->mgmt_group_cipher == WPA_CIPHER_AES_128_CMAC;
+}
+
 static bool parse_suites(const personal_t *p, const personal_ies_t *ies, struct wpa_ie_data *parsed)
 {
     bool rsn = p->mode == PERSONAL_WPA2;
     const uint8_t *ie = rsn ? ies->rsn : ies->wpa;
-    return ie && !wpa_parse_wpa_ie(ie, ie_size(ie), parsed) &&
-           (unsigned)parsed->proto == (rsn ? WPA_PROTO_RSN : WPA_PROTO_WPA) &&
-           ((parsed->key_mgmt & WPA_KEY_MGMT_PSK) || ft_suites(p, ies, parsed)) &&
-           !(rsn && (parsed->capabilities & WPA_CAPABILITY_MFPR)) &&
+    if (!ie || wpa_parse_wpa_ie(ie, ie_size(ie), parsed) ||
+        (unsigned)parsed->proto != (rsn ? WPA_PROTO_RSN : WPA_PROTO_WPA)) {
+        return false;
+    }
+    bool pmf = can_protect(p, parsed);
+    if ((p->pmf_policy == CEDAR_PMF_REQUIRED ||
+         (rsn && (parsed->capabilities & WPA_CAPABILITY_MFPR))) && !pmf) {
+        return false;
+    }
+    return ((parsed->key_mgmt & WPA_KEY_MGMT_PSK) || ft_suites(p, ies, parsed) ||
+            (pmf && (parsed->key_mgmt & WPA_KEY_MGMT_PSK_SHA256))) &&
            (parsed->pairwise_cipher & (WPA_CIPHER_CCMP | WPA_CIPHER_TKIP)) &&
            (parsed->group_cipher == WPA_CIPHER_CCMP || parsed->group_cipher == WPA_CIPHER_TKIP);
 }
@@ -211,6 +245,8 @@ bool personal_compatible(const personal_t *p, const personal_ies_t *ies)
 {
     struct wpa_ie_data parsed;
     return p && ies && parse_suites(p, ies, &parsed) &&
+           (!p->pmf || can_protect(p, &parsed)) &&
+           (!p->ft || p->pmf == can_protect(p, &parsed)) &&
            (!p->ft || (ft_suites(p, ies, &parsed) && wpa_sm_has_ft_keys(p->sm, ies->mdie + 2))) &&
            (p->pairwise != WPA_CIPHER_CCMP || (parsed.pairwise_cipher & WPA_CIPHER_CCMP)) &&
            (p->group != WPA_CIPHER_CCMP || parsed.group_cipher == WPA_CIPHER_CCMP);
@@ -246,6 +282,7 @@ bool personal_ft_start(personal_t *p, const personal_ies_t *target, const uint8_
 #endif
     forced_memzero(&p->ptk, sizeof(p->ptk));
     forced_memzero(p->gtk, sizeof(p->gtk));
+    forced_memzero(p->igtk, sizeof(p->igtk));
     forced_memzero(&p->work, sizeof(p->work));
     p->next_group = 0;
     p->transitioning = true;
@@ -301,6 +338,10 @@ bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t ma
     }
     memcpy(p->ap, ap, 6);
     p->ft = ft_suites(p, ies, &parsed);
+    p->pmf = can_protect(p, &parsed);
+    int akm = p->ft ? WPA_KEY_MGMT_FT_PSK :
+              p->pmf && (parsed.key_mgmt & WPA_KEY_MGMT_PSK_SHA256) ?
+              WPA_KEY_MGMT_PSK_SHA256 : WPA_KEY_MGMT_PSK;
     p->pairwise = (parsed.pairwise_cipher & WPA_CIPHER_CCMP) ? WPA_CIPHER_CCMP : WPA_CIPHER_TKIP;
     p->group = parsed.group_cipher;
     struct rsn_supp_config config = {
@@ -312,7 +353,9 @@ bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t ma
     wpa_sm_set_pmk(p->sm, p->pmk, 32, NULL, NULL);
     p->ie_len = sizeof(p->assoc_ie);
     if (wpa_sm_set_param(p->sm, WPA_PARAM_PROTO, parsed.proto) ||
-        wpa_sm_set_param(p->sm, WPA_PARAM_KEY_MGMT, p->ft ? WPA_KEY_MGMT_FT_PSK : WPA_KEY_MGMT_PSK) ||
+        wpa_sm_set_param(p->sm, WPA_PARAM_KEY_MGMT, akm) ||
+        wpa_sm_set_param(p->sm, WPA_PARAM_MFP, p->pmf ? p->pmf_policy : 0) ||
+        wpa_sm_set_param(p->sm, WPA_PARAM_MGMT_GROUP, p->pmf ? WPA_CIPHER_AES_128_CMAC : 0) ||
         wpa_sm_set_param(p->sm, WPA_PARAM_PAIRWISE, p->pairwise) ||
         wpa_sm_set_param(p->sm, WPA_PARAM_GROUP, p->group) ||
         wpa_sm_set_param(p->sm, WPA_PARAM_RSN_ENABLED, rsn) ||
@@ -383,7 +426,8 @@ void personal_eapol(personal_t *p, const uint8_t *buf, size_t length, bool encry
 
 bool personal_ready(const personal_t *p)
 {
-    if (!p->failed && p->state == WPA_COMPLETED && personal_has_ptk(p)) {
+    if (!p->failed && p->state == WPA_COMPLETED && personal_has_ptk(p) &&
+        (!p->pmf || p->igtk[0].valid || p->igtk[1].valid)) {
         for (size_t i = 0; i < WMAC_GROUP_KEYS; ++i) {
             if (p->gtk[i].alg != WPA_ALG_NONE) {
                 return true;
@@ -396,6 +440,37 @@ bool personal_ready(const personal_t *p)
 bool personal_has_ptk(const personal_t *p)
 {
     return p->ptk.alg != WPA_ALG_NONE;
+}
+
+bool personal_uses_pmf(const personal_t *p)
+{
+    return p && p->pmf && personal_has_ptk(p);
+}
+
+size_t personal_protect_mgmt(personal_t *p, uint8_t *f, size_t len, size_t capacity)
+{
+    if (!personal_uses_pmf(p) || p->failed || len < 24 || (f[0] & 0x0c) ||
+        memcmp(f + 4, p->ap, 6) || memcmp(f + 16, p->ap, 6)) {
+        return 0;
+    }
+#ifdef ESP_PLATFORM
+    if (!wmac_has_pairwise_key(ESP32_WMAC)) {
+        return 0;
+    }
+#endif
+    return ccmp_encrypt(&p->work, &p->ptk, 0, f, 24, len, capacity);
+}
+
+const uint8_t *personal_open_mgmt(personal_t *p, const uint8_t *f, size_t *len, size_t stripped)
+{
+    if (!personal_uses_pmf(p) || p->failed || *len < 24 ||
+        memcmp(f + 10, p->ap, 6) || memcmp(f + 16, p->ap, 6)) {
+        return NULL;
+    }
+    if (f[4] & 1) {
+        return !stripped && bip_verify(p->igtk, f, len) ? f : NULL;
+    }
+    return ccmp_open_mgmt(&p->work, &p->ptk, f, len, stripped);
 }
 
 bool personal_failed(const personal_t *p)

@@ -293,6 +293,10 @@ esp_err_t esp_wifi_set_storage(wifi_storage_t storage) { return set(IDF_STORAGE,
 esp_err_t esp_wifi_set_ps(wifi_ps_type_t ps) { return set(IDF_SET_PS, ps); }
 esp_err_t esp_wifi_get_ps(wifi_ps_type_t *ps) { return get(IDF_GET_PS, ps); }
 esp_err_t esp_wifi_set_dynamic_cs(bool enabled) { return set(IDF_DYNAMIC_CS, enabled); }
+esp_err_t esp_wifi_disable_pmf_config(wifi_interface_t role)
+{
+    return submit((idf_command_t){.op = IDF_DISABLE_PMF, .role = role});
+}
 esp_err_t esp_wifi_ftm_initiate_session(wifi_ftm_initiator_cfg_t *cfg)
 {
     return submit((idf_command_t){.op = IDF_FTM_START, .input = cfg});

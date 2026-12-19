@@ -39,7 +39,7 @@ endif()
 list(REMOVE_DUPLICATES sources)
 list(TRANSFORM sources PREPEND "${upstream}/")
 if(NOT CONFIG_CEDARMAC_NOW_ONLY)
-    list(APPEND role ccmp.c)
+    list(APPEND role ccmp.c pmf.c)
 endif()
 idf_component_register(SRCS ${role} "port.c" ${sources}
                        INCLUDE_DIRS "include"

@@ -2,6 +2,7 @@
 #include "station.h"
 #include "dot11.h"
 #include "join.h"
+#include "ie.h"
 #include "tx_control.h"
 
 #include <stdlib.h>
@@ -157,7 +158,7 @@ static void delba(station_t *sta, uint8_t tid, bool initiator, uint8_t reason)
     del[25] = 2;
     del[27] = (tid << 4) | (initiator ? 8 : 0);
     del[28] = reason;
-    sta->submit(del, sizeof(del));
+    dot11_submit_action(sta, del, sizeof(del));
 }
 
 bool sta_start_tx_ba(station_t *sta, uint16_t seq, int64_t now)
@@ -176,7 +177,7 @@ bool sta_start_tx_ba(station_t *sta, uint16_t seq, int64_t now)
     req[28] = params >> 8;
     req[31] = seq << 4;
     req[32] = seq >> 4;
-    if (!sta->submit(req, sizeof(req))) {
+    if (!dot11_submit_action(sta, req, sizeof(req))) {
         return false;
     }
     *tx = (sta_tx_ba_t){.state = BA_WAIT, .token = req[26],
@@ -290,6 +291,7 @@ static void retire_peer(station_t *s)
     ++s->tx_epoch;
     discard_key_reply(s);
     sta_rrm_reset(s);
+    s->sa_query = (sa_query_t){0};
     sta_btm_reset(s);
     sta_roam_reset(s);
     s->mobility.measured = false;
@@ -460,8 +462,24 @@ bool sta_pass_complete(const station_t *s, int64_t now)
            s->next_channel == s->scan_first_channel && !s->candidates.count;
 }
 
+static void query_action(station_t *s, int64_t now, const uint8_t *body, size_t len)
+{
+    uint8_t f[HEADER + 4 + STA_FCS] = {0};
+    uint8_t *out = dot11_start(s, f, FC_ACTION, 0, s->bssid);
+    if (body ? sa_query_reply(&s->sa_query, now, body, len, out) :
+               sa_query_request(&s->sa_query, now, out)) {
+        dot11_submit_action(s, f, sizeof(f));
+    }
+}
+
 sta_event_t sta_tick(station_t *s, int64_t now)
 {
+    if (s->sa_query.until_ms) {
+        if (now >= s->sa_query.until_ms) {
+            return leave(s, STA_DISCONNECTED, 2, now);
+        }
+        query_action(s, now, NULL, 0);
+    }
     if (s->phase == STA_ASSOCIATED && s->roam.phase <= ROAM_HOME) {
         poll_agreements(s, now);
     }
@@ -694,6 +712,19 @@ static sta_event_t handle_reply(station_t *s, const uint8_t *f, size_t len, int6
     if (!join_reply(s, f, len, &reply)) {
         return STA_IDLE;
     }
+    if (reply.status == 30 && s->phase == STA_ASSOCIATING && s->attempts < REQUEST_LIMIT) {
+        ie_reader_t r = {reply.ies, reply.ies_len};
+        const uint8_t *ie;
+        while ((ie = ie_next(&r))) {
+            if (ie[0] == 56 && ie[1] == 5 && ie[2] == 3 && !le16(ie + 5)) {
+                uint16_t tu = le16(ie + 3);
+                if (tu && tu <= 5000) {
+                    s->deadline_ms = now + ((uint32_t)tu * 1024 + 999) / 1000;
+                    return STA_IDLE;
+                }
+            }
+        }
+    }
     if (reply.status) {
         return leave(s, STA_REJECTED, reply.status, now);
     }
@@ -812,7 +843,7 @@ static void block_ack(station_t *sta, const uint8_t *f, size_t len, int64_t now)
     }
     reply[29] = result;
     reply[30] = result >> 8;
-    if (!sta->submit(reply, sizeof(reply)) && created) {
+    if (!dot11_submit_action(sta, reply, sizeof(reply)) && created) {
         stop_ba(sta);
     }
 }
@@ -858,9 +889,12 @@ static sta_event_t handle_data(station_t *s, const uint8_t *f, size_t len,
     return rx_window_push(&ba->window, seq, &frame, now) ? STA_DATA : STA_IDLE;
 }
 
-static sta_event_t management(station_t *s, const uint8_t *f, size_t len, int64_t now, int8_t rssi)
+static sta_event_t management(station_t *s, const uint8_t *f, size_t len, int64_t now,
+                              int8_t rssi, size_t stripped)
 {
-    if (f[1] & (TO_DS | FROM_DS | PROTECTED)) {
+    bool robust = f[0] == FC_DISASSOC || f[0] == FC_DEAUTH || f[0] == FC_ACTION;
+    bool pmf = personal_uses_pmf(s->security);
+    if ((f[1] & (TO_DS | FROM_DS)) || ((f[1] & PROTECTED) && (!pmf || !robust))) {
         return STA_IDLE;
     }
     switch (f[0]) {
@@ -879,6 +913,29 @@ static sta_event_t management(station_t *s, const uint8_t *f, size_t len, int64_
             return STA_IDLE;
         }
         bool ours = same(f + RA, s->mac);
+        if (!ours && !is_broadcast(f + RA)) {
+            return STA_IDLE;
+        }
+        if (pmf) {
+            if (ours && !(f[1] & PROTECTED)) {
+                // Class 2/3 errors may mean the AP lost its keys. Confirm
+                // the existing association before acting on an unsigned error.
+                if (s->phase == STA_ASSOCIATED && f[0] != FC_ACTION &&
+                    (le16(f + HEADER) == 6 || le16(f + HEADER) == 7)) {
+                    sa_query_start(&s->sa_query, now);
+                    query_action(s, now, NULL, 0);
+                }
+                return STA_IDLE;
+            }
+            f = personal_open_mgmt(s->security, f, &len, stripped);
+            if (!f) {
+                return STA_IDLE;
+            }
+            if (f[0] == FC_ACTION && f[HEADER] == SA_QUERY && ours) {
+                query_action(s, now, f + HEADER, len - HEADER);
+                return STA_IDLE;
+            }
+        }
         if (f[0] == FC_ACTION) {
             if (ours && s->phase == STA_ASSOCIATED && f[HEADER] == RM_ACTION) {
                 sta_rrm_response(s, f + HEADER, len - HEADER, now);
@@ -924,7 +981,7 @@ sta_event_t sta_receive_hw(station_t *s, const uint8_t *f, size_t len,
     if (f[0] == FC_DATA || f[0] == FC_QOS_DATA) {
         return handle_data(s, f, len, now, stripped, phy);
     }
-    return management(s, f, len, now, phy.rssi);
+    return management(s, f, len, now, phy.rssi, stripped);
 }
 
 sta_event_t sta_receive(station_t *sta, const uint8_t *f, size_t len, int64_t now)

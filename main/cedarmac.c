@@ -1036,7 +1036,8 @@ static bool power_management(void)
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
     pending |= pair.retry_mask != 0;
 #endif
-    if (pending || sta.csa.target || sta.roam.phase || sta.btm.phase || sta.rrm.queued || sta.rrm.pending ||
+    if (pending || sta.sa_query.until_ms || sta.csa.target || sta.roam.phase ||
+        sta.btm.phase || sta.rrm.queued || sta.rrm.pending ||
         policy == CEDARMAC_PS_NONE || !atomic_load(&has_ip) ||
         (tx.busy[TXQ_CTRL] && !null_pending)) {
         ps_activity(&ps, now);
@@ -1143,7 +1144,8 @@ static uint32_t wait_for_work(void)
             wait = left > 0 ? pdMS_TO_TICKS(left - 1) + 1 : sta.csa.target ? 1 : 0;
         }
     }
-    if (sta.key_reply.frame || sta.roam.phase || sta.btm.phase || sta.rrm.queued || sta.rrm.pending) {
+    if (sta.key_reply.frame || sta.sa_query.until_ms || sta.roam.phase ||
+        sta.btm.phase || sta.rrm.queued || sta.rrm.pending) {
         wait = 1;
     }
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
@@ -1202,7 +1204,7 @@ static uint32_t wait_for_work(void)
 
 static void roam_service(int64_t now)
 {
-    bool available = !sta.shared_channel;
+    bool available = !sta.shared_channel && !sta.sa_query.until_ms;
 #ifdef CONFIG_CEDARMAC_IDF_API
     if (idf_visit_busy()) {
         return;
@@ -1251,7 +1253,8 @@ static void visit_service(void)
         return;
     }
     bool ready = !tx.busy[TXQ_CTRL] && !tx.busy[TXQ_DATA] && now_radio_idle();
-    bool conflict = sta.csa.target || sta.roam.phase || sta.btm.phase || sta.reassociating ||
+    bool conflict = sta.sa_query.until_ms || sta.csa.target || sta.roam.phase ||
+                    sta.btm.phase || sta.reassociating ||
                     sta.rrm.queued || sta.rrm.pending || sta.key_reply.frame;
     if (link_up) {
         ready &= !sta.ba.window.queued && sta.tx_ba.state != BA_WAIT;
@@ -1856,8 +1859,9 @@ esp_err_t idf_radio_join(void)
 #endif
     sta_set_inactive(&sta, idf.inactive[WIFI_IF_STA]);
     if (p->auth != WIFI_AUTH_OPEN &&
-        !sta_secure(&sta, p->auth == WIFI_AUTH_WPA_PSK ? PERSONAL_WPA : PERSONAL_WPA2,
-                    p->pmk, submit_protocol)) {
+        (!sta_secure(&sta, p->auth == WIFI_AUTH_WPA_PSK ? PERSONAL_WPA : PERSONAL_WPA2,
+                     p->pmk, submit_protocol) ||
+         !personal_set_pmf(sta.security, idf_profile_pmf(&c->pmf_cfg)))) {
         sta_deinit(&sta);
         sta.deadline_ms = INT64_MAX;
         return ESP_ERR_NO_MEM;
@@ -1902,7 +1906,12 @@ void idf_radio_leave(void)
         tuned_channel == sta.channel) {
         uint8_t *body = dot11_start(&sta, control_buf, FC_DISASSOC, 0, sta.bssid);
         put16(body, WIFI_REASON_ASSOC_LEAVE);
-        submit_control(dot11_end(control_buf, body + 2));
+        size_t n = personal_uses_pmf(sta.security) ?
+                   personal_protect_mgmt(sta.security, control_buf, HEADER + 2, STA_MAX_TX - STA_FCS) :
+                   HEADER + 2;
+        if (n) {
+            submit_control(dot11_end(control_buf, control_buf + n));
+        }
         drain_station_tx();
     }
     resume_scan();

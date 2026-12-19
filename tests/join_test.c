@@ -225,17 +225,24 @@ static void ranked_wpa2(void)
     f[34] |= 16;
     const uint8_t tags[] = {1,1,12, 48,20,1,0,0,15,172,4,1,0,0,15,172,4,1,0,0,15,172,2,0,0};
     memcpy(f + 44, tags, sizeof(tags));
-    f[67] = 0xc0; // PMF required
+    f[67] = 0x40; // PMF required without the matching capability
     assert(sta_receive(&s, f, sizeof(f), 1) == STA_IDLE && !s.candidates.count);
+    f[67] = 0xc0;
+    assert(personal_set_pmf(s.security, CEDAR_PMF_OFF));
+    assert(sta_receive(&s, f, sizeof(f), 1) == STA_IDLE && !s.candidates.count);
+    assert(personal_set_pmf(s.security, CEDAR_PMF_REQUIRED));
     f[67] = 0;
+    assert(sta_receive(&s, f, sizeof(f), 1) == STA_IDLE && !s.candidates.count);
+    f[67] = 0xc0;
     f[46] = 2;
     assert(sta_receive(&s, f, sizeof(f), 2) == STA_IDLE && !s.candidates.count);
     f[46] = 12;
     assert(sta_receive(&s, f, sizeof(f), 3) == STA_IDLE && s.candidates.count == 1);
     assert(sta_tick(&s, 350) == STA_TUNE && s.candidates.confirming);
     assert(sta_receive(&s, f, sizeof(f), 351) == STA_FOUND && s.rate == TX_OFDM_6);
+    assert(!personal_set_pmf(s.security, CEDAR_PMF_OFF));
     sta_deinit(&s);
-    puts("PASS  Ranked WPA2 rejects open, malformed, PMF-required and incompatible-rate offers");
+    puts("PASS  Ranked WPA2 filters malformed offers and honors disabled and required PMF");
 }
 
 static void scan_sleep(void)

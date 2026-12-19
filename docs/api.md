@@ -1,6 +1,6 @@
 # Using ESP-IDF applications with CedarMAC
 
-The optional compatibility layer provides **88 of 89 functions** declared in
+The optional compatibility layer defines **89 of 89 functions** declared in
 [ESP-IDF v6.1.1's Wi-Fi header](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html)
 for the original ESP32 with the configuration below. It supports switching
 between station, SoftAP, APSTA and null mode at runtime. Applications use
@@ -100,6 +100,21 @@ idf.py -B build-life -D SDKCONFIG="$PWD/sdkconfig.life" \
   stale submission returns `ESP_ERR_WIFI_STATE`. Clear application copies
   as well. `WIFI_STORAGE_FLASH` is unsupported. A credential compiled into
   an application remains readable from the firmware.
+
+### Protected management frames
+
+WPA2 profiles negotiate PMF by default with a capable peer using CCMP
+and BIP-CMAC-128. Set `sta.pmf_cfg.required` or `ap.pmf_cfg.required` to
+reject a peer without that support. The deprecated `capable` input is
+ignored. To opt out on WPA2, call `esp_wifi_disable_pmf_config(role)`
+after configuring the role and before starting Wi-Fi. On a station, set
+`disable_wpa3_compatible_mode = true` in the profile first. An active
+protected link cannot be downgraded in place.
+
+Pairwise protection covers disconnects, SA Queries and robust actions
+including Block Ack, neighbor reports and BSS transitions. The station
+also checks the integrity key and replay counter on broadcast management
+frames. PMF does not authenticate ordinary discovery beacons.
 
 ### Scans and joining
 
@@ -503,6 +518,7 @@ and `esp_wnm.h` independently.
 | --- | --- |
 | Driver and storage | `esp_wifi_init`, `esp_wifi_deinit`, `esp_wifi_start`, `esp_wifi_stop`, `esp_wifi_restore`, `esp_wifi_set_mode`, `esp_wifi_get_mode`, `esp_wifi_set_storage` |
 | Profiles and connections | `esp_wifi_connect`, `esp_wifi_disconnect`, `esp_wifi_set_config`, `esp_wifi_get_config`, `esp_wifi_set_mac`, `esp_wifi_get_mac` |
+| [Protected management frames](#protected-management-frames) | `esp_wifi_disable_pmf_config` |
 | Power and inactivity | `esp_wifi_set_ps`, `esp_wifi_get_ps`, `esp_wifi_force_wakeup_acquire`, `esp_wifi_force_wakeup_release`, `esp_wifi_set_inactive_time`, `esp_wifi_get_inactive_time` |
 | [ESP-NOW interval](espnow.md#scheduled-receive-windows) | `esp_wifi_connectionless_module_set_wake_interval` |
 | Band and channel | `esp_wifi_set_band`, `esp_wifi_get_band`, `esp_wifi_set_band_mode`, `esp_wifi_get_band_mode`, `esp_wifi_set_channel`, `esp_wifi_get_channel`, `esp_wifi_get_home_channel`, `esp_wifi_get_tsf_time` |
@@ -536,16 +552,10 @@ No measurements or `WIFI_EVENT_FTM_REPORT` events are produced.
 
 ## Remaining gaps
 
-One declaration is missing from the tested ESP32 build.
-
-| Area | Missing functions |
-| --- | --- |
-| Protected management frames | `esp_wifi_disable_pmf_config` |
-
-Calling an unavailable function causes a link error. Unsupported
-settings on available functions can return `ESP_ERR_NOT_SUPPORTED`.
-Flash-backed profiles, required protected management frames, WPA3 and
-enterprise authentication remain outside the supported subset.
+No declarations are missing from the tested ESP32 build. This count
+measures link compatibility. Some settings return `ESP_ERR_NOT_SUPPORTED`.
+Flash-backed profiles, WPA3 and enterprise authentication remain
+outside the supported subset.
 
 ## Two-board radio test
 
@@ -610,6 +620,7 @@ python tests/wifi_pair.py --case stats
 python tests/wifi_pair.py --case ofdm
 python tests/wifi_pair.py --case power
 python tests/wifi_pair.py --case carrier
+python tests/wifi_pair.py --case pmf
 python tests/wifi_pair.py --case wake
 python tests/wifi_pair.py --case wake-idf
 python tests/wifi_pair.py --case offchannel
@@ -627,6 +638,10 @@ For the country test, set `COUNTRY` to your local two-letter code. Run
 `python tests/wifi_pair.py --case country --country-code "$COUNTRY"`.
 Both boards use channel 6. They exchange roles to check the scan record,
 automatic policy after association, DHCP, ping and reset on disconnect.
+
+The `pmf` case requires management protection on both roles. Each station
+joins twice, obtains DHCP and exchanges pings in both directions. The
+station disconnects first. After reconnecting, the AP ends the link.
 
 The `carrier` case observes calls to the ESP32 PHY in the two test
 images. It checks that enabling dynamic carrier sense programs a
@@ -836,6 +851,12 @@ frame and its channel estimate, then verifies that the PHY sleeps again.
 Use `--rounds 6` to extend the home-channel test.
 
 ## Hardware results
+
+With WPA2 and PMF required, the CedarMAC and ESP-IDF v6.1.1 M5StickCs
+each acted as station and AP. Four joins obtained DHCP leases and
+returned 40 of 40 pings. Each role accepted the peer's protected
+departure. An independent configuration test matched the stock
+driver's PMF opt-out and FTM return values.
 
 The country test passed with each M5StickC acting as the AP in turn.
 CedarMAC and ESP-IDF v6.1.1 both reported the peer's Country element,

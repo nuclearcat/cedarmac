@@ -36,6 +36,24 @@ size_t dot11_end(uint8_t *out, uint8_t *end)
     return (size_t)(end - out) + STA_FCS;
 }
 
+bool dot11_submit_action(station_t *s, const uint8_t *f, size_t len)
+{
+    if (!s->submit || len < HEADER + 2 + STA_FCS || f[0] != FC_ACTION) {
+        return false;
+    }
+    if (!personal_uses_pmf(s->security)) {
+        return s->submit(f, len);
+    }
+    // The largest station action is a BSS transition query with all neighbors.
+    uint8_t packet[HEADER + 4 + CEDARMAC_MAX_NEIGHBORS * NEIGHBOR_MAX_LEN + 16 + STA_FCS];
+    if (len > sizeof(packet) - 16) {
+        return false;
+    }
+    memcpy(packet, f, len - STA_FCS);
+    size_t n = personal_protect_mgmt(s->security, packet, len - STA_FCS, sizeof(packet) - STA_FCS);
+    return n && s->submit(packet, dot11_end(packet, packet + n));
+}
+
 size_t sta_null_data(const station_t *s, uint8_t *out, bool power_save)
 {
     if (s->phase != STA_ASSOCIATED) {

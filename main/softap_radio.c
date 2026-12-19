@@ -398,7 +398,7 @@ static softap_config_t profile = {
     .hidden = true,
 #endif
 #ifdef CEDARMAC_AP_PROFILE
-    .pmk = softap_pmk,
+    .pmk = softap_pmk, .pmf = CEDAR_PMF_OPTIONAL,
 #endif
 };
 
@@ -426,6 +426,7 @@ esp_err_t softap_radio_prepare(void)
     const idf_profile_t *p = &idf.profiles[WIFI_IF_AP];
     profile = (softap_config_t){
         .ssid = p->ssid, .pmk = p->auth == WIFI_AUTH_OPEN ? NULL : p->pmk,
+        .pmf = idf_profile_pmf(&p->config.ap.pmf_cfg),
         .mobility_domain = p->ap_ft ? p->domain : NULL,
         .channel = p->config.ap.channel, .max_clients = p->config.ap.max_connection,
         .channels = idf.channels,

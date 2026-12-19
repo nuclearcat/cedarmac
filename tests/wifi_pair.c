@@ -230,7 +230,7 @@ static esp_err_t set_profiles(const char *line)
         return ESP_ERR_NOT_SUPPORTED;
     }
 #endif
-    mode = strchr("SOK8ti", line[0]) ? WIFI_MODE_STA :
+    mode = strchr("SOK8tig", line[0]) ? WIFI_MODE_STA :
            line[0] == 'B' ? WIFI_MODE_APSTA : WIFI_MODE_AP;
     neighbor_channel = staged ? CHANNEL : 11;
     esp_err_t err = esp_wifi_set_mode(mode);
@@ -261,6 +261,7 @@ static esp_err_t set_profiles(const char *line)
         }
 #endif
         cfg.ap.authmode = WIFI_AUTH_WPA2_PSK;
+        cfg.ap.pmf_cfg.required = line[0] == 'G';
         cfg.ap.pairwise_cipher = WIFI_CIPHER_TYPE_CCMP;
         cfg.ap.channel = CHANNEL;
         cfg.ap.csa_count = 5;
@@ -280,6 +281,7 @@ static esp_err_t set_profiles(const char *line)
         snprintf((char *)cfg.sta.ssid, sizeof(cfg.sta.ssid), "link-%u-%.8s", peer, line + 1);
         memcpy(cfg.sta.password, line + (peer == 4 ? 9 : 33), 24);
         cfg.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+        cfg.sta.pmf_cfg.required = line[0] == 'g';
         cfg.sta.scan_method = line[0] == 'O' ? WIFI_ALL_CHANNEL_SCAN : WIFI_FAST_SCAN;
         cfg.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
         cfg.sta.channel = CHANNEL;
@@ -1163,7 +1165,7 @@ static esp_err_t command(const char *line)
         disable_b = line[1] - '0';
         return ESP_OK;
     }
-    if (line[0] && line[1] && strchr("SHABOK80ftij", line[0])) {
+    if (line[0] && line[1] && strchr("SHABOK80ftijGg", line[0])) {
         return start(line);
     }
     if (!strcmp(line, "Z")) {
@@ -1259,7 +1261,17 @@ static esp_err_t command(const char *line)
         }
         return esp_wifi_deauth_sta(aid);
     }
-    case 'X': return wait_for(LOST, 3000) && reason == WIFI_REASON_AUTH_LEAVE ? ESP_OK : ESP_FAIL;
+    case 'X':
+        if (!wait_for(LOST, 3000)) {
+            return ESP_ERR_TIMEOUT;
+        }
+#ifdef CONFIG_CEDARMAC_IDF_API
+        // The IDF AP first disassociates with reason 2, then deauthenticates.
+        if (reason == WIFI_REASON_AUTH_EXPIRE) {
+            return ESP_OK;
+        }
+#endif
+        return reason == WIFI_REASON_AUTH_LEAVE ? ESP_OK : ESP_FAIL;
     case 'E': {
         for (unsigned i = 0; i < 60; ++i) {
             wifi_sta_list_t list;

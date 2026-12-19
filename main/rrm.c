@@ -57,7 +57,7 @@ void sta_rrm_step(station_t *s, int64_t now, bool ready)
         *p++ = 0; // Request neighbors in the current ESS.
         *p++ = s->ssid_len;
         memcpy(p, s->ssid, s->ssid_len);
-        if (s->submit(f, dot11_end(f, p + s->ssid_len))) {
+        if (dot11_submit_action(s, f, dot11_end(f, p + s->ssid_len))) {
             r->queued = false;
             r->pending = true;
             r->deadline_ms = now + REQUEST_TIMEOUT_MS;

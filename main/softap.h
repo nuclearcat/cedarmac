@@ -16,6 +16,7 @@ typedef struct {
     uint8_t mac[6];
     const char *ssid;
     const uint8_t *pmk; // 32 bytes for WPA2-CCMP. NULL selects an open AP.
+    cedar_pmf_t pmf;
     const uint8_t *mobility_domain; // Optional two-byte domain, copied at creation.
     unsigned channel, max_clients;
     uint16_t channels; // Zero selects the standalone channel range.
@@ -37,7 +38,7 @@ softap_t *softap_create(const softap_config_t *config);
 void softap_destroy(softap_t *ap);
 typedef struct {
     uint8_t mac[6];
-    bool associated, online, ht;
+    bool associated, online, ht, pmf;
     cedarmac_ft_status_t ft;
     uint16_t rates, leave_reason;
 } softap_client_t;

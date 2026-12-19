@@ -22,6 +22,11 @@ static void keys(void)
     wifi_config_t cfg = {.sta = {.ssid = "public-test", .password = "example-pass"}};
     assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
     assert(profile.auth == WIFI_AUTH_WPA2_PSK && profile.config.sta.listen_interval == 3);
+    assert(idf_profile_pmf(&profile.config.sta.pmf_cfg) == CEDAR_PMF_OPTIONAL);
+    cfg.sta.pmf_cfg.required = true;
+    assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
+    assert(idf_profile_pmf(&profile.config.sta.pmf_cfg) == CEDAR_PMF_REQUIRED);
+    cfg.sta.pmf_cfg.required = false;
     uint8_t expected[32];
     memcpy(expected, profile.pmk, sizeof(expected));
     cfg.sta.listen_interval = UINT16_MAX;
@@ -39,6 +44,10 @@ static void keys(void)
     cfg.sta.ft_enabled = false;
     assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
     assert(profile.auth == WIFI_AUTH_WPA_PSK);
+    assert(idf_profile_pmf(&profile.config.sta.pmf_cfg) == CEDAR_PMF_OFF);
+    cfg.sta.pmf_cfg.required = true;
+    reject(WIFI_IF_STA, &cfg, ESP_ERR_NOT_SUPPORTED);
+    cfg.sta.pmf_cfg.required = false;
     cfg.sta.password[63] = 'g';
     reject(WIFI_IF_STA, &cfg, ESP_ERR_WIFI_PASSWORD);
     cfg.sta.password[7] = 0;
@@ -51,6 +60,11 @@ static void keys(void)
                                 .authmode = WIFI_AUTH_WPA2_PSK}};
     assert(idf_profile_prepare(WIFI_IF_AP, &cfg, &profile) == ESP_OK);
     assert(profile.config.ap.pairwise_cipher == WIFI_CIPHER_TYPE_CCMP);
+    assert(idf_profile_pmf(&profile.config.ap.pmf_cfg) == CEDAR_PMF_OPTIONAL);
+    cfg.ap.pmf_cfg.required = true;
+    assert(idf_profile_prepare(WIFI_IF_AP, &cfg, &profile) == ESP_OK);
+    assert(idf_profile_pmf(&profile.config.ap.pmf_cfg) == CEDAR_PMF_REQUIRED);
+    cfg.ap.pmf_cfg.required = false;
     assert(!memcmp(expected, profile.pmk, sizeof(expected)));
     cfg.ap.authmode = WIFI_AUTH_OPEN;
     reject(WIFI_IF_AP, &cfg, ESP_ERR_WIFI_PASSWORD);

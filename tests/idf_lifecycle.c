@@ -115,9 +115,13 @@ static void exercise(unsigned iteration)
     check(esp_wifi_connectionless_module_set_wake_interval(100) == ESP_ERR_WIFI_NOT_INIT);
     check(esp_wifi_set_dynamic_cs(true) == ESP_ERR_WIFI_NOT_INIT);
     check(esp_wifi_ftm_initiate_session(NULL) == ESP_ERR_WIFI_NOT_INIT);
+    check(esp_wifi_disable_pmf_config(WIFI_IF_STA) == ESP_ERR_WIFI_NOT_INIT);
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
     check(esp_wifi_set_dynamic_cs(true) == ESP_ERR_WIFI_NOT_STARTED);
     check(esp_wifi_ftm_end_session() == ESP_ERR_WIFI_NOT_STARTED);
+    check(esp_wifi_disable_pmf_config(WIFI_IF_MAX) == ESP_ERR_WIFI_IF);
+    ESP_ERROR_CHECK(esp_wifi_disable_pmf_config(WIFI_IF_STA));
+    ESP_ERROR_CHECK(esp_wifi_disable_pmf_config(WIFI_IF_AP));
     ESP_ERROR_CHECK(esp_wifi_connectionless_module_set_wake_interval(100));
     ESP_ERROR_CHECK(esp_wifi_get_country(&country));
     check(esp_wifi_set_max_tx_power(40) == ESP_ERR_WIFI_NOT_STARTED);

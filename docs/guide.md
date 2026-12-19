@@ -494,8 +494,8 @@ SoftAP host tests cover discovery, association, power-save queues, client
 limits and WPA2 group key renewal. A phone joined an ESP32-PICO-D4 twice
 and fetched the test page on both connections.
 
-WPA3, Enterprise authentication, required
-protected management frames, fragmented frames and A-MSDU transmission are
+Both roles support [protected management frames](api.md#protected-management-frames).
+WPA3, Enterprise authentication, fragmented frames and A-MSDU transmission are
 unsupported. The station receiver checks the complete A-MSDU before handing
 any subframes to lwIP. SoftAP supports legacy and HT20 clients together.
 

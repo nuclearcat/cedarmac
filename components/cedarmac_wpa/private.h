@@ -10,6 +10,7 @@
 struct personal {
     personal_mode_t mode;
     bool allow_ft;
+    cedar_pmf_t pmf_policy;
     uint8_t pmk[32];
     personal_send_t send;
     void *ctx;
@@ -19,10 +20,11 @@ struct personal {
     uint8_t next_group;
     uint8_t ap[6];
     enum wpa_states state;
-    bool failed, ft, transitioning;
+    bool failed, ft, transitioning, pmf;
     int pairwise, group;
     uint8_t assoc_ie[384];
     size_t ie_len;
     struct temporal_key ptk, gtk[WMAC_GROUP_KEYS];
+    struct integrity_key igtk[2];
     struct cipher_buffer work;
 };

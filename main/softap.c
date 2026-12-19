@@ -44,6 +44,7 @@ typedef struct {
 typedef struct {
     uint8_t mac[6], aid;
     bool associated, online, asleep, polled, wmm, btm, fast, pending_btm;
+    sa_query_t sa_query;
     cedarmac_transition_t transition;
     int64_t transition_until;
     tx_sequences_t sequences;
@@ -91,6 +92,7 @@ struct softap {
 };
 
 static bool send_key(void *ctx, unsigned aid, const uint8_t *data, size_t len, bool encrypt);
+static void query_action(softap_t *ap, client_t *c, int64_t now, const uint8_t *body, size_t len);
 
 static bool unicast(const uint8_t *a)
 {
@@ -101,7 +103,7 @@ softap_t *softap_create(const softap_config_t *cfg)
 {
     if (!cfg || !unicast(cfg->mac) || !cfg->ssid || !cfg->ssid[0] ||
         !sta_in_channels(cfg->channels ? cfg->channels : STA_DEFAULT_CHANNELS, cfg->channel) ||
-        (cfg->mobility_domain && !cfg->pmk) ||
+        ((cfg->mobility_domain || cfg->pmf) && !cfg->pmk) ||
         !cfg->max_clients || cfg->max_clients > SOFTAP_MAX_CLIENTS) {
         return NULL;
     }
@@ -127,7 +129,11 @@ softap_t *softap_create(const softap_config_t *cfg)
         ap->event = cfg->event;
         ap->on_probe = cfg->on_probe;
         if (cfg->pmk) {
-            ap->auth = ap_auth_create(ap->mac, cfg->pmk, cfg->ssid, cfg->mobility_domain, send_key, ap);
+            ap_auth_config_t policy = {
+                .mac = ap->mac, .pmk = cfg->pmk, .ssid = cfg->ssid,
+                .domain = cfg->mobility_domain, .pmf = cfg->pmf,
+            };
+            ap->auth = ap_auth_create(&policy, send_key, ap);
             if (ap->auth) {
                 ap->rsn = ap_auth_ie(ap->auth, &ap->rsn_len);
             }
@@ -258,6 +264,7 @@ bool softap_client(const softap_t *ap, unsigned aid, softap_client_t *out)
     const client_t *c = &ap->clients[aid - 1];
     *out = (softap_client_t){
         .associated = c->associated, .online = c->online, .ht = c->ht.mcs != 0,
+        .pmf = ap_auth_uses_pmf(ap->auth, aid),
         .ft = !c->online || !ap->auth || !ap_auth_uses_ft(ap->auth, aid) ? CEDARMAC_FT_NONE :
               c->fast ? CEDARMAC_FT_HANDOFF : CEDARMAC_FT_INITIAL,
         .rates = c->supported, .leave_reason = c->leave_reason,
@@ -289,6 +296,13 @@ void softap_tick(softap_t *ap, int64_t now)
         if (!c->aid) {
             continue;
         }
+        if (c->sa_query.until_ms) {
+            if (now / 1000 > c->sa_query.until_ms + AUTH_US / 1000) {
+                c->sa_query = (sa_query_t){0};
+            } else {
+                query_action(ap, c, now, NULL, 0);
+            }
+        }
         if (c->ft && now >= c->ft->until) {
             ap_auth_cancel_ft(ap->auth, c->aid);
             clear_exchange(c);
@@ -312,6 +326,16 @@ static uint8_t *header(const softap_t *ap, uint8_t *f, uint8_t type, const uint8
     return f + HEADER;
 }
 
+static void query_action(softap_t *ap, client_t *c, int64_t now, const uint8_t *body, size_t len)
+{
+    uint8_t f[HEADER + 4];
+    uint8_t *out = header(ap, f, FC_ACTION, c->mac);
+    if (body ? sa_query_reply(&c->sa_query, now / 1000, body, len, out) :
+               sa_query_request(&c->sa_query, now / 1000, out)) {
+        enqueue(ap, c->aid, AP_CONTROL, f, sizeof(f));
+    }
+}
+
 bool softap_disconnect(softap_t *ap, unsigned aid)
 {
     if (!ap || aid > ap->limit || (aid && !ap->clients[aid - 1].associated)) {
@@ -324,10 +348,17 @@ bool softap_disconnect(softap_t *ap, unsigned aid)
         }
         // Always revoke local access, even if the management queue is
         // full. The notification goes to this member's unicast address.
-        uint8_t f[HEADER + 2];
+        uint8_t f[HEADER + 2 + 16];
         put16(header(ap, f, FC_DEAUTH, c->mac), REASON_LEAVING);
+        size_t len = HEADER + 2;
+        if (ap_auth_uses_pmf(ap->auth, c->aid)) {
+            // Seal before revoking the key. Retries need only the ciphertext.
+            len = ap_auth_protect_mgmt(ap->auth, c->aid, f, len, sizeof(f));
+        }
         forget(ap, c, REASON_LEAVING);
-        enqueue(ap, 0, AP_CONTROL, f, sizeof(f));
+        if (len) {
+            enqueue(ap, 0, AP_CONTROL, f, len);
+        }
     }
     return true;
 }
@@ -697,7 +728,8 @@ static void authenticate(softap_t *ap, const uint8_t *f, size_t len, int64_t now
     unsigned status = algorithm && !fast ? 13 : 0;
     client_t *c = find(ap, f + TA);
     if (!status) {
-        if (!fast && c && c->associated && !(f[1] & RETRY)) {
+        if (!fast && c && c->associated && !(f[1] & RETRY) &&
+            !ap_auth_uses_pmf(ap->auth, c->aid)) {
             forget(ap, c, REASON_PREVIOUS_AUTH);
             c = NULL;
         }
@@ -780,6 +812,13 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
     if (fast ? (!reassoc || !r.mdie || !r.ftie) : (r.ftie || (!c->associated && c->fast))) {
         status = 40;
     }
+    if (!status && !fast && !retry && c->associated && ap_auth_uses_pmf(ap->auth, c->aid)) {
+        // An unprotected request cannot replace a live PMF association.
+        sa_query_start(&c->sa_query, now / 1000);
+        if (now / 1000 < c->sa_query.until_ms) {
+            status = 30; // Temporary rejection with association comeback time.
+        }
+    }
     if (!status && !retry) {
         ap_auth_request_t request = {
             .rsn = r.rsn, .mdie = r.mdie, .ies = f + fixed, .len = len - fixed, .fast = fast,
@@ -807,6 +846,14 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
     put16(p + 4, status ? 0 : 0xc000 | c->aid);
     p = tag(p + 6, 1, rates, sizeof(rates));
     p = tag(p, 50, extended, sizeof(extended));
+    if (status == 30) {
+        uint8_t comeback[5] = {3};
+        put16(comeback + 1, (c->sa_query.until_ms * 1000 - now + 1023) / 1024 + 1);
+        p = tag(p, 56, comeback, sizeof(comeback));
+        enqueue(ap, c->aid, AP_CONTROL, reply, p - reply);
+        query_action(ap, c, now, NULL, 0);
+        return;
+    }
     if (!status && ap->auth) {
         size_t used;
         if (!ap_auth_assoc_ies(ap->auth, c->aid, f + fixed, len - fixed, reassoc, p, &used)) {
@@ -1006,7 +1053,7 @@ static size_t send_suggestion(softap_t *ap, client_t *c, uint8_t *frame, int64_t
     c->transition_until = now + periods * SOFTAP_BEACON_US;
     p += neighbors_write(&ap->neighbors, p);
     c->pending_btm = c->polled = false;
-    return dot11_end(frame, p);
+    return p - frame;
 }
 
 bool softap_transition(softap_t *ap, unsigned aid, int64_t now)
@@ -1059,7 +1106,8 @@ unsigned softap_receive(softap_t *ap, const uint8_t *f, size_t len, size_t strip
 {
     if (!f || len < 16 + STA_FCS || (f[1] & (MORE_FRAG | ORDER)) ||
         (stripped && (stripped != 8 || !(f[1] & PROTECTED))) ||
-        ((f[1] & PROTECTED) && f[0] != FC_DATA && f[0] != FC_QOS_DATA) ||
+        ((f[1] & PROTECTED) && f[0] != FC_DATA && f[0] != FC_QOS_DATA &&
+         f[0] != FC_ACTION && f[0] != FC_DISASSOC && f[0] != FC_DEAUTH) ||
         !unicast(f + TA) || same(f + TA, ap->mac)) {
         return 0;
     }
@@ -1082,6 +1130,20 @@ unsigned softap_receive(softap_t *ap, const uint8_t *f, size_t len, size_t strip
         if (f[0] == FC_DATA || f[0] == FC_QOS_DATA || f[0] == FC_NULL || f[0] == QOS_NULL) {
             return receive_data(ap, c, f, len, stripped, now);
         } else if (same(f + ADDR3, ap->mac) && !(f[1] & (TO_DS | FROM_DS))) {
+            if (f[0] == FC_ACTION || f[0] == FC_DISASSOC || f[0] == FC_DEAUTH) {
+                if (c && ap_auth_uses_pmf(ap->auth, c->aid)) {
+                    f = ap_auth_open_mgmt(ap->auth, c->aid, f, &len, stripped);
+                    if (!f) {
+                        return 0;
+                    }
+                    if (f[0] == FC_ACTION && f[HEADER] == SA_QUERY) {
+                        query_action(ap, c, now, f + HEADER, len - HEADER);
+                        return 0;
+                    }
+                } else if (f[1] & PROTECTED) {
+                    return 0;
+                }
+            }
             if (f[0] == FC_AUTH) {
                 authenticate(ap, f, len, now);
             } else if (f[0] == FC_ASSOC_REQ || f[0] == FC_REASSOC_REQ) {
@@ -1172,6 +1234,17 @@ static packet_t **select_packet(softap_t *ap, bool sleepers)
     return first;
 }
 
+static size_t management_tx(softap_t *ap, client_t *c, uint8_t *out, size_t len)
+{
+    if (c && out[0] == FC_ACTION && ap_auth_uses_pmf(ap->auth, c->aid)) {
+        len = ap_auth_protect_mgmt(ap->auth, c->aid, out, len, STA_MAX_TX - STA_FCS);
+        if (!len) {
+            return 0;
+        }
+    }
+    return dot11_end(out, out + len);
+}
+
 size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap_tx_t *meta)
 {
     *meta = (softap_tx_t){.epoch = ap->epoch};
@@ -1198,7 +1271,8 @@ size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap
         client_t *c = &ap->clients[i];
         sleepers |= c->asleep;
         if (c->pending_btm && (!c->asleep || c->polled) && !ap->control) {
-            return send_suggestion(ap, c, out, now);
+            size_t len = send_suggestion(ap, c, out, now);
+            return management_tx(ap, c, out, len);
         }
         if (c->polled && !c->pending_btm && !ap->pending[c->aid]) {
             c->polled = false;
@@ -1214,7 +1288,6 @@ size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap
         bool data = p->kind != AP_CONTROL;
         size_t len = p->len;
         memcpy(out, p->bytes, len);
-        bool protect = data && ap->auth;
         if (data) {
             if (c) {
                 c->polled = false;
@@ -1231,7 +1304,10 @@ size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap
             }
         }
         discard(ap, at);
-        if (protect) {
+        if (!data) {
+            return management_tx(ap, c, out, len);
+        }
+        if (ap->auth) {
             len = ap_auth_encrypt(ap->auth, c ? c->aid : 0, out, len, STA_MAX_TX - STA_FCS,
                                   &meta->key_slot);
             if (!len) {

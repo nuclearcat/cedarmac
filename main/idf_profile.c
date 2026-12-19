@@ -30,6 +30,11 @@ static void clear_padding(uint8_t ssid[STA_MAX_SSID], size_t len, uint8_t passwo
     }
 }
 
+cedar_pmf_t idf_profile_pmf(const wifi_pmf_config_t *pmf)
+{
+    return pmf->required ? CEDAR_PMF_REQUIRED : pmf->capable ? CEDAR_PMF_OPTIONAL : CEDAR_PMF_OFF;
+}
+
 static esp_err_t station(idf_profile_t *p, const wifi_sta_config_t *in)
 {
     size_t n = strnlen((const char *)in->ssid, sizeof(in->ssid));
@@ -42,7 +47,8 @@ static esp_err_t station(idf_profile_t *p, const wifi_sta_config_t *in)
     if (in->bssid_set && !idf_unicast(in->bssid)) {
         return ESP_ERR_WIFI_MAC;
     }
-    if (in->pmf_cfg.required || in->owe_enabled ||
+    if ((in->pmf_cfg.required && (!in->password[0] || in->threshold.authmode == WIFI_AUTH_WPA_PSK)) ||
+        in->owe_enabled ||
         (in->ft_enabled && (!in->password[0] || in->threshold.authmode == WIFI_AUTH_WPA_PSK)) ||
         (in->btm_enabled && in->bssid_set) || in->mbo_enabled || in->transition_disable ||
         (in->scan_method != WIFI_FAST_SCAN &&
@@ -71,6 +77,7 @@ static esp_err_t station(idf_profile_t *p, const wifi_sta_config_t *in)
             return ESP_ERR_WIFI_PASSWORD;
         }
     }
+    p->config.sta.pmf_cfg.capable = p->auth == WIFI_AUTH_WPA2_PSK;
     if (!in->listen_interval) {
         p->config.sta.listen_interval = 3;
     }
@@ -88,7 +95,8 @@ static esp_err_t access_point(idf_profile_t *p, const wifi_ap_config_t *in)
         return ESP_ERR_INVALID_ARG;
     }
     if ((in->beacon_interval && in->beacon_interval != SOFTAP_BEACON_TU) ||
-        in->dtim_period > 1 || in->pmf_cfg.required || in->ftm_responder ||
+        in->dtim_period > 1 || (in->pmf_cfg.required && in->authmode == WIFI_AUTH_OPEN) ||
+        in->ftm_responder ||
         in->wpa3_compatible_mode || in->transition_disable || in->sae_ext ||
         in->bss_max_idle_cfg.period || in->bss_max_idle_cfg.protected_keep_alive ||
         (in->gtk_rekey_interval && in->gtk_rekey_interval != 3600)) {
@@ -104,6 +112,7 @@ static esp_err_t access_point(idf_profile_t *p, const wifi_ap_config_t *in)
     out->dtim_period = 1;
     memcpy(p->ssid, in->ssid, n);
     p->auth = in->authmode;
+    out->pmf_cfg.capable = p->auth == WIFI_AUTH_WPA2_PSK;
     if (p->auth == WIFI_AUTH_OPEN) {
         if (in->password[0] || in->pairwise_cipher != WIFI_CIPHER_TYPE_NONE) {
             return ESP_ERR_WIFI_PASSWORD;

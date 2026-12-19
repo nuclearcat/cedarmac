@@ -80,6 +80,24 @@ static void keys(void)
     assert(REG(0x814) == 0x10 && REG(0x800) == 0x30103 && REG(0x804) == 0x30000);
     assert(!REG(0x1408 + 40 * 5) && REG(0x1408 + 40 * 4) == 0x04030201);
     puts("PASS  AP/STA key ownership across all group ID rotations and role resets");
+
+    wmac_enable_pmf(&r, WMAC_AP_INTERFACE);
+    assert(wmac_set_ap_key(&r, 4, peer, tk) && wmac_set_ap_key(&r, 1, ap, tk));
+    assert(REG(0x804) == 0x10103 && REG(0x800) == 0x30103);
+    assert(REG(0x1404 + 5 * 40) >> 16 == 0x16c && REG(0x1404 + 2 * 40) >> 16 == 0x41cc);
+    wmac_clear_keys(&r);
+    wmac_enable_pmf(&r, 0);
+    assert(wmac_set_key(&r, 4, peer, WMAC_CCMP, tk, &bank));
+    assert(wmac_set_key(&r, 1, peer, WMAC_CCMP, tk, &bank));
+    assert(REG(0x800) == 0x10103 && REG(0x1404 + 4 * 40) >> 16 == 0x6c);
+    assert(wmac_set_now_key(&r, 0, 0, peer, tk) && wmac_now_key_matches(&r, 0, 0, peer));
+    assert(REG(0x800) == 0x10103);
+    wmac_remove_now_key(&r, 0);
+    wmac_clear_keys(&r);
+    wmac_clear_ap_keys(&r);
+    assert(REG(0x800) == 0x30000 && REG(0x804) == 0x30000);
+    assert(wmac_set_key(&r, 4, peer, WMAC_CCMP, tk, &bank));
+    puts("PASS  PMF receive policy survives group and peer updates independently on both interfaces");
 }
 
 static void queues(void)

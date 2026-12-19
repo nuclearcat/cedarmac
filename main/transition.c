@@ -144,7 +144,7 @@ static bool send_action(station_t *s, bool query)
             p += 6;
         }
     }
-    return s->submit(frame, dot11_end(frame, p));
+    return dot11_submit_action(s, frame, dot11_end(frame, p));
 }
 
 void sta_btm_ack(station_t *s, bool acked)

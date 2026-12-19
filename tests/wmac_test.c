@@ -210,6 +210,17 @@ static void ap_keys(void)
         assert(wmac_set_ap_key(&r, i, bytes + 4, tk));
         assert(wmac_ap_key_enabled(&r, i) && tx_dma_ap(&r, &tx, &frame, i, 0, 0));
         assert(REG(0x1258) == (i << 17 | 60) && (REG(0xd20) & (1u << 24)));
+        tx.busy[TXQ_AP] = false;
+        bytes[0] = 0xc0;
+        bytes[1] = 0x40;
+        frame.len = 45;
+        assert(!tx_dma_ap(&r, &tx, &frame, i, 0, 0));
+        ++frame.len;
+        assert(tx_dma_ap(&r, &tx, &frame, i, 0, 0));
+        assert(REG(0x1258) == (3u << 23 | 46));
+        bytes[0] = 8;
+        bytes[1] = 0x42;
+        frame.len = 60;
     }
     wmac_remove_ap_key(&r, 6);
     assert(REG(0x814) == 0xb0 && !REG(0x1400 + 6 * 40 + 8));

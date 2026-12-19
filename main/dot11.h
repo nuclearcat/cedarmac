@@ -42,6 +42,7 @@ static inline bool is_broadcast(const uint8_t *a)
 uint8_t *dot11_start(const station_t *sta, uint8_t *out, uint8_t type, uint8_t flags,
                      const uint8_t address3[6]);
 size_t dot11_end(uint8_t *out, uint8_t *end);
+bool dot11_submit_action(station_t *sta, const uint8_t *frame, size_t len);
 bool dot11_eapol(void *ctx, const uint8_t *payload, size_t len);
 // Validate the entire A-MSDU before delivery. An AP also restricts the
 // source of each subframe to the associated transmitter.

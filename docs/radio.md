@@ -91,12 +91,19 @@ apply to this board and SDK revision.
 - [Transmit DMA](../main/tx_dma.c) reserves slot 0 for station control
   and slot 2 for station data. The [SoftAP](softap.md#simultaneous-station-and-ap)
   uses slot 0 alone and slot 1 alongside a station. In simultaneous
-  mode an encrypted AP frame selects interface 1 in PLCP1 bit 23
+  mode an encrypted AP data frame selects interface 1 in PLCP1 bit 23
   and in the key table. The driver programs the frame lifetime before
   PLCP0, randomizes the contention window and requests an ACK with
   [PLCP0 bit 24](../main/tx_control.c)
   for a unicast 802.11 receiver. For station data that receiver is the AP
   even when the encapsulated Ethernet destination is multicast.
+- [Protected management frames](api.md#protected-management-frames)
+  use a different CCMP nonce and authenticated header. On ESP32-PICO-D4
+  the ESP-IDF driver used software CCMP and PLCP1 selector 3 in bits
+  23–24 for both station and AP departures. CedarMAC uses that selector
+  to transmit the completed ciphertext. On receive, policy `0x10103`
+  at `0x800` or `0x804` with pairwise key type 3 retains the full
+  management MIC for software verification. Data uses hardware CCMP.
 - [ESP-NOW](espnow.md) uses transmit slot 3. Its six unicast key
   entries occupy indices 19–24. A home-channel change pauses the queue
   until the radio task has updated the keys for the new channel.

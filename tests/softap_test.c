@@ -186,7 +186,7 @@ static bool parameters(size_t len, size_t start)
 }
 
 typedef enum { LEGACY_PEER, WMM_PEER, HT_PEER, HT_LONG_GI } peer_mode_t;
-enum { USE_RRM = 1, USE_BTM = 2, USE_FT = 4 };
+enum { USE_RRM = 1, USE_BTM = 2, USE_FT = 4, REQUIRE_PMF = 8, DISABLE_PMF = 16 };
 
 static void join_at(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now,
                     const uint8_t *pmk, peer_mode_t mode, uint8_t basic, unsigned options)
@@ -205,6 +205,10 @@ static void join_at(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now
     s->scan_mode = STA_SCAN_ACTIVE;
     if (pmk) {
         assert(sta_secure(s, PERSONAL_WPA2, pmk, send));
+        if (options & (REQUIRE_PMF | DISABLE_PMF)) {
+            assert(personal_set_pmf(s->security, options & REQUIRE_PMF ?
+                                    CEDAR_PMF_REQUIRED : CEDAR_PMF_OFF));
+        }
     }
     assert(sta_tick(s, now / 1000) == STA_TUNE && sta_probe(s, now / 1000));
     softap_receive(ap, uplink, up, 0, now);
@@ -747,7 +751,12 @@ static void leave(softap_t *ap, station_t *s, int64_t us)
 {
     uint8_t *body = dot11_start(s, uplink, FC_DISASSOC, 0, s->bssid);
     put16(body, 8);
-    softap_receive(ap, uplink, dot11_end(uplink, body + 2), 0, us);
+    size_t n = HEADER + 2;
+    if (personal_uses_pmf(s->security)) {
+        n = personal_protect_mgmt(s->security, uplink, n, sizeof(uplink) - STA_FCS);
+        assert(n == HEADER + 18 && (uplink[1] & PROTECTED));
+    }
+    softap_receive(ap, uplink, dot11_end(uplink, uplink + n), 0, us);
 }
 
 static void check_renewal(softap_t *ap, station_t *stay, station_t *depart, int64_t us)
@@ -771,6 +780,145 @@ static void check_renewal(softap_t *ap, station_t *stay, station_t *depart, int6
     assert(meta.key_slot != old_slot);
     assert(sta_receive(depart, downlink, len, us / 1000 + 3) == STA_IDLE);
     assert(!delivered.bytes);
+}
+
+static void pmf_policy(void)
+{
+    softap_config_t cfg = lab;
+    cfg.pmf = CEDAR_PMF_REQUIRED;
+    assert(!softap_create(&cfg));
+    cfg.pmk = (const uint8_t[32]){13, 17, 19};
+    for (unsigned i = 0; i < 3; ++i) {
+        cfg.pmf = i ? CEDAR_PMF_OPTIONAL : CEDAR_PMF_REQUIRED;
+        softap_t *ap = softap_create(&cfg);
+        assert(ap);
+        station_t s;
+        join_at(ap, &s, phone, 1000, cfg.pmk, LEGACY_PEER, TX_CCK_1,
+                i == 2 ? DISABLE_PMF : i ? REQUIRE_PMF : 0);
+        handshake(ap, &s, true);
+        assert(personal_uses_pmf(s.security) == (i != 2));
+        softap_client_t client;
+        assert(softap_client(ap, s.aid, &client) && client.pmf == (i != 2));
+        assert(!personal_set_pmf(s.security, CEDAR_PMF_OFF));
+        exchange(ap, &s, 6000);
+        sta_deinit(&s);
+        softap_destroy(ap);
+    }
+    puts("PASS  WPA2 PMF required, optional and legacy admission with authenticated group keys");
+}
+
+static void pmf_session(void)
+{
+    softap_config_t cfg = lab;
+    cfg.pmf = CEDAR_PMF_REQUIRED;
+    cfg.pmk = (const uint8_t[32]){13, 17, 19};
+    softap_t *ap = softap_create(&cfg);
+    assert(ap);
+    station_t s;
+    join(ap, &s, phone, 1000, cfg.pmk);
+    handshake(ap, &s, true);
+    unsigned aid = s.aid;
+    uint8_t withdrawal[HEADER + 2 + STA_FCS] = {0};
+    uint8_t *body = dot11_start(&s, withdrawal, FC_DEAUTH, 0, s.bssid);
+    put16(body, 3);
+    softap_receive(ap, withdrawal, sizeof(withdrawal), 0, 6000);
+    softap_client_t client;
+    assert(softap_client(ap, aid, &client) && client.online && client.pmf);
+    memcpy(withdrawal + TA, lab.mac, 6);
+    memcpy(withdrawal + RA, phone, 6);
+    assert(sta_receive(&s, withdrawal, sizeof(withdrawal), 6) == STA_IDLE && !up);
+    put16(body, 7);
+    assert(sta_receive(&s, withdrawal, sizeof(withdrawal), 7) == STA_IDLE && up);
+    assert(up == HEADER + 4 + 16 + STA_FCS && uplink[0] == FC_ACTION && (uplink[1] & PROTECTED));
+    int64_t deadline = s.sa_query.until_ms;
+    assert(deadline == 7 + SA_QUERY_MS);
+    softap_receive(ap, uplink, up, 0, 7100);
+    softap_receive(ap, uplink, up, 0, 7200);
+    up = 0;
+    size_t n = next(ap, 7300);
+    assert(n && !meta.key_slot && downlink[0] == FC_ACTION && (downlink[1] & PROTECTED));
+    downlink[32] ^= 1;
+    assert(sta_receive(&s, downlink, n, 8) == STA_IDLE && s.sa_query.until_ms == deadline);
+    downlink[32] ^= 1;
+    assert(sta_receive(&s, downlink, n, 9) == STA_IDLE && !s.sa_query.until_ms);
+    assert(!next(ap, 9500));
+    exchange(ap, &s, 10000);
+    assert(softap_disconnect(ap, aid) && !softap_client(ap, aid, &client));
+    n = next(ap, 11000);
+    assert(n == HEADER + 2 + 16 + STA_FCS && (downlink[1] & PROTECTED));
+    assert(!meta.key_slot);
+    assert(sta_receive(&s, downlink, n, 11) == STA_DISCONNECTED && s.reason == 3);
+    softap_tx_complete(ap, &meta, 0, true);
+    sta_deinit(&s);
+    join(ap, &s, phone, 12000, cfg.pmk);
+    assert(s.aid == aid);
+    handshake_at(ap, &s, true, 14000);
+    leave(ap, &s, 15000);
+    assert(!softap_client(ap, aid, &client));
+    sta_deinit(&s);
+    softap_destroy(ap);
+    puts("PASS  PMF rejects unsigned teardown, authenticates SA Query and protects both departures");
+}
+
+static void association_comeback(void)
+{
+    softap_config_t cfg = lab;
+    cfg.pmf = CEDAR_PMF_OPTIONAL;
+    cfg.pmk = (const uint8_t[32]){1, 4, 9};
+    softap_t *ap = softap_create(&cfg);
+    station_t live, reconnect;
+    join(ap, &live, phone, 1000, cfg.pmk);
+    handshake(ap, &live, true);
+    unsigned epoch = softap_epoch(ap);
+    assert(sta_init(&reconnect, phone, cfg.ssid, cfg.channel));
+    assert(sta_secure(&reconnect, PERSONAL_WPA2, cfg.pmk, send));
+    reconnect.scan_mode = STA_SCAN_ACTIVE;
+    assert(sta_tick(&reconnect, 10) == STA_TUNE && sta_probe(&reconnect, 10));
+    softap_receive(ap, uplink, up, 0, 10000);
+    up = 0;
+    size_t n = next(ap, 10000);
+    assert(n && sta_receive(&reconnect, downlink, n, 10) == STA_FOUND);
+    for (int ms = 11; ms <= 12; ++ms) {
+        assert(sta_tick(&reconnect, ms) == STA_SEND_REQUEST);
+        size_t len = sta_request(&reconnect, uplink);
+        softap_receive(ap, uplink, len, 0, ms * 1000);
+        n = next(ap, ms * 1000);
+        assert(n && sta_receive(&reconnect, downlink, n, ms) == STA_IDLE);
+        assert(softap_epoch(ap) == epoch);
+    }
+    assert(reconnect.phase == STA_ASSOCIATING && reconnect.deadline_ms > 12 + SA_QUERY_MS);
+    n = next(ap, 12000);
+    assert(n && downlink[0] == FC_ACTION && (downlink[1] & PROTECTED));
+    assert(sta_receive(&live, downlink, n, 13) == STA_IDLE);
+    assert(up && (uplink[1] & PROTECTED));
+    softap_receive(ap, uplink, up, 0, 14000);
+    up = 0;
+    softap_tick(ap, 15000);
+    exchange(ap, &live, 16000);
+    int64_t ms = reconnect.deadline_ms;
+    assert(sta_tick(&reconnect, ms - 1) == STA_IDLE);
+    assert(sta_tick(&reconnect, ms) == STA_SEND_REQUEST);
+    size_t len = sta_request(&reconnect, uplink);
+    softap_receive(ap, uplink, len, 0, ms * 1000);
+    assert(next(ap, ms * 1000) && downlink[0] == FC_BEACON);
+    n = next(ap, ms * 1000);
+    assert(n && le16(downlink + HEADER + 2) == 30);
+    assert(sta_receive(&reconnect, downlink, n, ms) == STA_IDLE);
+    assert(next(ap, ms * 1000) && downlink[0] == FC_ACTION);
+    // A real restart left no station to answer the second query.
+    ms = reconnect.deadline_ms;
+    assert(sta_tick(&reconnect, ms) == STA_SEND_REQUEST);
+    len = sta_request(&reconnect, uplink);
+    softap_receive(ap, uplink, len, 0, ms * 1000);
+    assert(next(ap, ms * 1000) && downlink[0] == FC_BEACON);
+    n = next(ap, ms * 1000);
+    assert(n && sta_receive(&reconnect, downlink, n, ms) == STA_HANDSHAKE);
+    handshake_at(ap, &reconnect, true, ms * 1000 + 2000);
+    assert(softap_epoch(ap) == epoch + 1);
+    sta_deinit(&live);
+    sta_deinit(&reconnect);
+    softap_destroy(ap);
+    puts("PASS  PMF association comeback preserves a responsive peer and permits a fresh restart");
 }
 
 static void secure(void)
@@ -1540,11 +1688,12 @@ static void fast_transition(ft_test_t test)
     softap_destroy(target);
 }
 
-static void ft_departure(void)
+static void ft_departure(bool pmf)
 {
     const uint8_t key[32] = {91, 4, 31}, domain[] = {18, 52};
     const uint8_t second[6] = {2, 1, 2, 3, 4, 99};
     softap_config_t cfg = lab;
+    cfg.pmf = pmf ? CEDAR_PMF_OPTIONAL : CEDAR_PMF_OFF;
     cfg.mobility_domain = domain;
     cfg.pmk = key;
     cfg.wmm = cfg.ht20 = true;
@@ -1569,12 +1718,15 @@ static void ft_departure(void)
     a.scan_fallback = b.scan_fallback = true;
     visit(&a, target, 11, 10, FT_VALID);
     visit(&b, target, 11, 115, FT_VALID);
+    assert(personal_uses_pmf(a.security) == pmf && personal_uses_pmf(b.security) == pmf);
     check_renewal(target, &a, &b, 125000);
+    assert(personal_uses_pmf(a.security) == pmf);
     sta_deinit(&a);
     sta_deinit(&b);
     softap_destroy(first);
     softap_destroy(target);
-    puts("PASS  Departing FT client triggers protected group key update for remaining FT client");
+    puts(pmf ? "PASS  FT-PSK with PMF maintains protection through handoff and group key renewal" :
+               "PASS  Departing FT client triggers protected group key update for remaining FT client");
 }
 
 int main(void)
@@ -1589,6 +1741,9 @@ int main(void)
     ht_clients();
     ht_aggregate();
     secure();
+    pmf_policy();
+    pmf_session();
+    association_comeback();
     busy_handshake();
     shared_station();
     disconnect_members();
@@ -1601,7 +1756,8 @@ int main(void)
     fast_transition(FT_VALID);
     fast_transition(FT_ASSISTED);
     fast_transition(FT_IDF_PAIR);
-    ft_departure();
+    ft_departure(false);
+    ft_departure(true);
     fast_transition(FT_NO_AUTH_IES);
     fast_transition(FT_NO_ASSOC_IES);
     fast_transition(FT_LATE);

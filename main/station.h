@@ -154,6 +154,7 @@ typedef struct {
     uint16_t last_seq[17]; // sixteen QoS TIDs and one non-QoS stream
     int64_t deadline_ms, retry_after_ms;
     personal_t *security;
+    sa_query_t sa_query;
     sta_key_reply_t key_reply;
     sta_submit_t submit;
     sta_deliver_t deliver;

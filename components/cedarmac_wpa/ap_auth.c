@@ -30,6 +30,7 @@ struct ap_auth {
     bool ft;
     peer_t peers[WMAC_AP_CLIENTS];
     struct temporal_key gtk[WMAC_GROUP_KEYS];
+    struct integrity_key igtk[2];
     struct cipher_buffer work;
     ap_send_key_t send;
     void *ctx;
@@ -124,6 +125,12 @@ static int key(void *ctx, int vlan, enum wpa_alg alg, const uint8_t *addr, int i
         }
         return 0;
     }
+    if (alg == WPA_ALG_BIP_CMAC_128) {
+        static const uint8_t initial[6] = {0};
+        return flags == KEY_FLAG_GROUP_TX_DEFAULT && addr &&
+               !memcmp(addr, "\xff\xff\xff\xff\xff\xff", 6) &&
+               bip_install(a->igtk, idx, tk, len, initial, sizeof(initial)) ? 0 : -1;
+    }
     if (alg != WPA_ALG_CCMP || !tk || len != 16 || !addr) {
         return -1;
     }
@@ -155,10 +162,10 @@ static int key(void *ctx, int vlan, enum wpa_alg alg, const uint8_t *addr, int i
 static int group_sequence(void *ctx, const uint8_t *addr, int idx, uint8_t *seq)
 {
     ap_auth_t *a = ctx;
-    if (addr || idx <= 0 || idx >= WMAC_GROUP_KEYS) {
+    if (addr || idx <= 0 || idx > 5 || (idx >= 4 && !a->igtk[idx - 4].valid)) {
         return -1;
     }
-    uint64_t pn = a->gtk[idx].tx_pn;
+    uint64_t pn = idx >= 4 ? a->igtk[idx - 4].ipn : a->gtk[idx].tx_pn;
     for (unsigned i = 0; i < 6; ++i) {
         seq[i] = pn >> (i * 8);
     }
@@ -186,9 +193,13 @@ static int each_peer(void *ctx, int (*visit)(struct wpa_state_machine *, void *)
     return 0;
 }
 
-ap_auth_t *ap_auth_create(const uint8_t mac[6], const uint8_t pmk[32], const char *ssid,
-                          const uint8_t *domain, ap_send_key_t send, void *ctx)
+ap_auth_t *ap_auth_create(const ap_auth_config_t *cfg, ap_send_key_t send, void *ctx)
 {
+    const uint8_t *mac = cfg->mac, *domain = cfg->domain;
+    const char *ssid = cfg->ssid;
+    if ((unsigned)cfg->pmf > CEDAR_PMF_REQUIRED) {
+        return NULL;
+    }
     static const struct wpa_auth_callbacks callbacks = {
         .disconnect = disconnected, .set_eapol = port_state, .get_psk = psk,
         .set_key = key, .get_seqnum = group_sequence, .send_eapol = send_key,
@@ -202,7 +213,12 @@ ap_auth_t *ap_auth_create(const uint8_t mac[6], const uint8_t pmk[32], const cha
         .rsn_pairwise = WPA_CIPHER_CCMP, .eapol_version = 2,
         .wpa_group_update_count = 4, .wpa_pairwise_update_count = 4,
         .wpa_group_rekey = 3600, .wpa_strict_rekey = 1,
+        .ieee80211w = (enum mfp_options)cfg->pmf,
+        .group_mgmt_cipher = cfg->pmf ? WPA_CIPHER_AES_128_CMAC : 0,
     };
+    if (cfg->pmf == CEDAR_PMF_REQUIRED) {
+        config.wpa_key_mgmt |= WPA_KEY_MGMT_PSK_SHA256;
+    }
     if (domain) {
         if (!ssid || !*ssid || strlen(ssid) > sizeof(config.ssid)) {
             return NULL;
@@ -226,14 +242,20 @@ ap_auth_t *ap_auth_create(const uint8_t mac[6], const uint8_t pmk[32], const cha
     a->ft = domain != NULL;
     a->ctx = ctx;
     memcpy(a->mac, mac, 6);
-    memcpy(a->pmk, pmk, 32);
+    memcpy(a->pmk, cfg->pmk, 32);
+#ifdef ESP_PLATFORM
+    if (cfg->pmf) {
+        wmac_enable_pmf(ESP32_WMAC, WMAC_AP_INTERFACE);
+    }
+#endif
     a->wpa = wpa_init(mac, &config, &callbacks, a);
     // The pinned hostap schedules one hourly GTK timer on this BSS.
     // Keep the callback so an empty BSS can run the same renewal early.
     if (a->wpa) {
         a->renew_group = cedar_timer_handler(a->wpa, config.wpa_group_rekey);
     }
-    if (!a->renew_group || wpa_init_keys(a->wpa) || !a->group_id) {
+    if (!a->renew_group || wpa_init_keys(a->wpa) || !a->group_id ||
+        (cfg->pmf && !a->igtk[0].valid && !a->igtk[1].valid)) {
         ap_auth_destroy(a);
         return NULL;
     }
@@ -465,6 +487,34 @@ bool ap_auth_uses_ft(ap_auth_t *a, unsigned aid)
     return p && p->sm && wpa_auth_sta_key_mgmt(p->sm) == WPA_KEY_MGMT_FT_PSK;
 }
 
+bool ap_auth_uses_pmf(ap_auth_t *a, unsigned aid)
+{
+    peer_t *p = a ? peer(a, aid) : NULL;
+    return p && p->sm && p->ptk.alg == WPA_ALG_CCMP && wpa_auth_uses_mfp(p->sm);
+}
+
+size_t ap_auth_protect_mgmt(ap_auth_t *a, unsigned aid, uint8_t *f, size_t len,
+                            size_t capacity)
+{
+    if (!ap_auth_uses_pmf(a, aid) || len < 24 || (f[0] & 0x0c) ||
+        memcmp(f + 4, peer(a, aid)->mac, 6) || memcmp(f + 10, a->mac, 6) ||
+        memcmp(f + 16, a->mac, 6)) {
+        return 0;
+    }
+    return ccmp_encrypt(&a->work, &peer(a, aid)->ptk, 0, f, 24, len, capacity);
+}
+
+const uint8_t *ap_auth_open_mgmt(ap_auth_t *a, unsigned aid, const uint8_t *f,
+                                 size_t *len, size_t stripped)
+{
+    if (!ap_auth_uses_pmf(a, aid) || *len < 24 ||
+        memcmp(f + 4, a->mac, 6) || memcmp(f + 10, peer(a, aid)->mac, 6) ||
+        memcmp(f + 16, a->mac, 6)) {
+        return NULL;
+    }
+    return ccmp_open_mgmt(&a->work, &peer(a, aid)->ptk, f, len, stripped);
+}
+
 bool ap_auth_failed(ap_auth_t *a, unsigned aid)
 {
     peer_t *p = peer(a, aid);
@@ -490,6 +540,7 @@ const uint8_t *ap_auth_decrypt(ap_auth_t *a, unsigned aid, const uint8_t *f,
 {
     peer_t *p = peer(a, aid);
     if (!p || !ap_auth_ready(a, aid) || *length < 24 || (f[1] & 3) != 1 ||
+        (f[0] & 0x0c) != 8 ||
         memcmp(f + 10, p->mac, 6)) {
         return NULL;
     }

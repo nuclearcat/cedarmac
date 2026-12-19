@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "pmf.h"
 
 typedef enum { PERSONAL_WPA2, PERSONAL_WPA } personal_mode_t;
 enum { CEDARMAC_MAX_AMSDU = 3839 };
@@ -17,6 +18,11 @@ typedef struct {
 personal_t *personal_create(personal_mode_t mode, const uint8_t pmk[32], bool allow_ft,
                             personal_send_t send, void *ctx);
 void personal_reset(personal_t *p);
+bool personal_set_pmf(personal_t *p, cedar_pmf_t policy);
+bool personal_uses_pmf(const personal_t *p);
+size_t personal_protect_mgmt(personal_t *p, uint8_t *frame, size_t len, size_t capacity);
+const uint8_t *personal_open_mgmt(personal_t *p, const uint8_t *frame, size_t *len,
+                                  size_t stripped);
 // Switch between validated saved credentials, keeping TKIP countermeasure timers.
 void personal_select(personal_t *p, personal_mode_t mode, const uint8_t pmk[32]);
 void personal_destroy(personal_t *p);

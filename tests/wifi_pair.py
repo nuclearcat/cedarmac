@@ -743,6 +743,29 @@ def ofdm(ap, station):
               flush=True)
 
 
+def protected_link(ap, station, ap_mode="G", sta_mode="g", name="WPA2 with required PMF"):
+    auth = profiles()
+    ap.command(ap_mode, auth)
+    station.command(sta_mode, auth)
+    for attempt in (1, 2):
+        station.command("C")
+        ap.command("L")
+        station.command("U")
+        ap.command("P")
+        if attempt == 1:
+            station.command("D")
+        else:
+            ap.command("K")
+            station.command("X")
+        joined, left, _, _ = ap.command("E")
+        if joined != attempt or left != attempt:
+            raise RuntimeError("unexpected protected association count")
+        print(f"PASS  {ap.name} AP and {station.name} station, {name}, DHCP and ten pings, "
+              f"{'station' if attempt == 1 else 'AP'} departure", flush=True)
+    station.command("Q")
+    ap.command("Q")
+
+
 def carrier_sense(ap, station):
     auth = profiles()
     ap.command("A", auth)
@@ -799,6 +822,9 @@ def run(cedar, reference, case, country_code=None):
         if case == "carrier":
             carrier_sense(reference, cedar)
             carrier_sense(cedar, reference)
+        if case == "pmf":
+            protected_link(reference, cedar)
+            protected_link(cedar, reference)
         if case == "offchannel":
             offchannel(reference, cedar)
             offchannel(cedar, reference)
@@ -872,7 +898,7 @@ def main():
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
-                                           "stats", "ofdm", "strongest", "country", "power", "carrier", "offchannel",
+                                           "stats", "ofdm", "strongest", "country", "power", "carrier", "pmf", "offchannel",
                                            "offchannel-repeat", "disconnect", "light-sleep", "light-sleep-idf",
                                            "wake", "wake-idf", "wake-light-sleep", "csa", "csa-cedar",
                                            "roam", "roam-busy", "roam-repeat", "rrm", "rrm-idf", "btm", "btm-idf",

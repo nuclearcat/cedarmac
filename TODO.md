@@ -25,7 +25,7 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 - [x] Open networks
 - [x] WPA-Personal and WPA2-Personal with CCMP/AES
 - [x] Pairwise and group keys, group key renewal and replay checks
-- [ ] Optional and required Protected Management Frames (PMF, 802.11w)
+- [x] [Optional and required Protected Management Frames (PMF, 802.11w)](docs/api.md#protected-management-frames)
 - [ ] WPA3-Personal with SAE
 - [ ] WPA2/WPA3-Enterprise with 802.1X/EAP
 - [ ] Enhanced Open with Opportunistic Wireless Encryption (OWE)
@@ -125,7 +125,7 @@ driver on the same board before tuning it.
 | 6 | Manual light sleep with station restart | Medium | Stop Wi-Fi, wake by timer, restart and confirm a fresh association, DHCP and traffic. |
 | 7 | Deep sleep and fast reconnection | Medium | Wake by timer, rejoin securely and obtain an IP address. Repeat after the AP changes channel. |
 | 8 | AP selection (done) | Medium | [Directed discovery and RSSI selection](docs/scan.md) tested with a hidden AP. Host tests compare several APs sharing an SSID. |
-| 9 | Protected management frames (PMF, 802.11w) | High | Join PMF-optional and PMF-required APs. Test management frame integrity and replay handling in memory. |
+| 9 | [Protected management frames](docs/api.md#protected-management-frames) (done) | High | Both boards joined with PMF required, exchanged 40 pings and disconnected. Host tests cover integrity, replay handling, SA Query and fast transitions. |
 | 10 | WPA3-Personal with SAE | High | Test WPA3-only and transition networks, invalid credentials, PMF negotiation and reconnects. |
 | 11 | [Standalone SoftAP](docs/softap.md) (done) | High | A phone joined with WPA2, acquired a DHCP lease and fetched the local page before and after reconnecting. |
 
@@ -258,9 +258,6 @@ for replays.
 
 - Validate TKIP on hardware. The software tests cover TKIP, including
   key renewal and integrity failures. The hardware path is experimental.
-- Implement optional and required PMF (802.11w). The current
-  [supplicant integration](components/cedarmac_wpa/personal.c) rejects
-  APs that require PMF.
 - Add WPA3-Personal with SAE and mandatory PMF.
 - Add WPA2/WPA3-Enterprise authentication with 802.1X/EAP.
 - Add Enhanced Open with Opportunistic Wireless Encryption (OWE).
@@ -355,7 +352,7 @@ temporary channel requests against ESP-IDF. Both boards also tested
 and local transmission between windows.
 [CSI reporting](docs/csi.md) supports the ESP-IDF configuration,
 enable and callback functions and the ESP32 first-word indicator.
-The [ESP-IDF application layer](docs/api.md) defines 88 of 89 public
+The [ESP-IDF application layer](docs/api.md) defines 89 of 89 public
 `esp_wifi.h` functions in the tested configuration. This includes the
 SDK's no-op fast-connect cleanup call. The same test
 application on two M5StickC boards verified both APSTA links and a

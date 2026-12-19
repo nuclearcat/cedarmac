@@ -605,6 +605,24 @@ static esp_err_t configure(idf_command_t *cmd)
         memcpy(cmd->out, idf.mac[role], 6);
         return ESP_OK;
     }
+    if (cmd->op == IDF_DISABLE_PMF) {
+        idf_profile_t *p = &idf.profiles[role];
+        wifi_config_t *cfg = &p->config;
+        bool sta = role == WIFI_IF_STA;
+        wifi_auth_mode_t mode = sta ? cfg->sta.threshold.authmode : cfg->ap.authmode;
+        if (mode == WIFI_AUTH_WPA3_PSK || mode == WIFI_AUTH_WPA2_WPA3_PSK || mode == WIFI_AUTH_OWE ||
+            (sta ? cfg->sta.password[0] && !cfg->sta.disable_wpa3_compatible_mode :
+                   cfg->ap.wpa3_compatible_mode)) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        wifi_pmf_config_t *pmf = sta ? &cfg->sta.pmf_cfg : &cfg->ap.pmf_cfg;
+        if ((pmf->capable || pmf->required) && idf.started &&
+            (sta ? idf.connected || idf.connecting : idf_ap())) {
+            return ESP_ERR_WIFI_STATE;
+        }
+        *pmf = (wifi_pmf_config_t){0};
+        return ESP_OK;
+    }
     if (cmd->op == IDF_SET_11B) {
         if (idf.started) {
             return ESP_ERR_WIFI_NOT_STOPPED;
@@ -923,7 +941,7 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         }
         return ESP_OK;
     }
-    case IDF_SET_CONFIG: case IDF_GET_CONFIG:
+    case IDF_SET_CONFIG: case IDF_GET_CONFIG: case IDF_DISABLE_PMF:
     case IDF_SET_MAC: case IDF_GET_MAC:
     case IDF_SET_PROTOCOL: case IDF_GET_PROTOCOL:
     case IDF_SET_11B:

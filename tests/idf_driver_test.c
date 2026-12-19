@@ -448,6 +448,42 @@ static void lifecycle(void)
     puts("PASS  ESP-IDF role selection, failed start, wake locks, shutdown and RAM reset");
 }
 
+static void protection(void)
+{
+    assert(call(IDF_DISABLE_PMF, .role = WIFI_IF_MAX) == ESP_ERR_WIFI_IF);
+    assert(call(IDF_DISABLE_PMF, .role = WIFI_IF_AP) == ESP_OK);
+    wifi_config_t cfg = {.sta = {.ssid = "test", .password = "public-test",
+                                .threshold.authmode = WIFI_AUTH_WPA2_PSK, .pmf_cfg.required = true}};
+    idf_profile_t p;
+    for (unsigned disabled = 0; disabled <= 1; ++disabled) {
+        cfg.sta.disable_wpa3_compatible_mode = disabled;
+        assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &p) == ESP_OK);
+        assert(call(IDF_SET_CONFIG, .input = &p, .profile_generation = idf_profile_generation()) == ESP_OK);
+        if (!disabled) {
+            assert(call(IDF_DISABLE_PMF) == ESP_ERR_INVALID_ARG);
+            assert(idf.profiles[0].config.sta.pmf_cfg.required);
+        }
+    }
+    assert(call(IDF_DISABLE_PMF) == ESP_OK);
+    assert(call(IDF_GET_CONFIG, .out = &cfg) == ESP_OK);
+    assert(!cfg.sta.pmf_cfg.capable && !cfg.sta.pmf_cfg.required && cfg.sta.disable_wpa3_compatible_mode);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_AP) == ESP_OK);
+    cfg = (wifi_config_t){.ap = {.ssid = "test", .password = "public-test",
+                                .authmode = WIFI_AUTH_WPA2_PSK, .pmf_cfg.required = true}};
+    assert(idf_profile_prepare(WIFI_IF_AP, &cfg, &p) == ESP_OK);
+    assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &p,
+                .profile_generation = idf_profile_generation()) == ESP_OK);
+    assert(call(IDF_START) == ESP_OK);
+    assert(call(IDF_DISABLE_PMF, .role = WIFI_IF_AP) == ESP_ERR_WIFI_STATE);
+    assert(call(IDF_STOP) == ESP_OK);
+    assert(call(IDF_DISABLE_PMF, .role = WIFI_IF_AP) == ESP_OK);
+    assert(call(IDF_GET_CONFIG, .role = WIFI_IF_AP, .out = &cfg) == ESP_OK);
+    assert(!cfg.ap.pmf_cfg.capable && !cfg.ap.pmf_cfg.required);
+    idf_profile_clear(&p);
+    assert(call(IDF_RESTORE) == ESP_OK);
+    puts("PASS  PMF policy, explicit opt-out, compatibility settings and active AP protection");
+}
+
 static void reset_during_config(void)
 {
     wifi_config_t config = {.sta.ssid = "unused"};
@@ -1408,6 +1444,7 @@ static void peer_visits(void)
 int main(void)
 {
     lifecycle();
+    protection();
     reset_during_config();
     scanning();
     connection();

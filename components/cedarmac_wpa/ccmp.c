@@ -51,10 +51,13 @@ size_t ccmp_encrypt(struct cipher_buffer *work, struct temporal_key *key, unsign
     iv[3] = 0x20 | (key_id << 6);
     WPA_PUT_LE32(iv + 4, (uint32_t)(pn >> 16));
 #ifdef ESP_PLATFORM
-    // The selected hardware key slot supplies encryption and the MIC.
-    memcpy(out, work->plain, payload);
-    memset(out + payload, 0, 8);
-#else
+    if ((f[0] & 0x0c) == 8) {
+        // The selected hardware key slot supplies data encryption and the MIC.
+        memcpy(out, work->plain, payload);
+        memset(out + payload, 0, 8);
+        return len + 16;
+    }
+#endif
     uint8_t aad[24], nonce[13];
     size_t aad_len = aad_nonce(f, hdr, pn, aad, nonce);
     if (aes_ccm_ae(key->material, 16, nonce, 8, work->plain, payload, aad, aad_len,
@@ -62,7 +65,6 @@ size_t ccmp_encrypt(struct cipher_buffer *work, struct temporal_key *key, unsign
         return 0;
     }
     memcpy(out, work->crypt, payload);
-#endif
     return len + 16;
 }
 
@@ -112,7 +114,7 @@ const uint8_t *ccmp_open_mgmt(struct cipher_buffer *work, struct temporal_key *k
                               const uint8_t *f, size_t *length, size_t stripped)
 {
     size_t len = *length;
-    if (len < 24 || !robust_header(f)) {
+    if (stripped || len < 24 || !robust_header(f)) {
         return NULL;
     }
     const uint8_t *body = ccmp_decrypt(work, key, f, 24, &len, stripped, true);

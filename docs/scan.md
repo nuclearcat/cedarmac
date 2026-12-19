@@ -144,8 +144,8 @@ Otherwise normal link loss handling takes over.
 
 The [application API](api.md#radio-and-events) reports
 `WIFI_EVENT_HOME_CHANNEL_CHANGE` at retune. Its TSF estimate restarts
-on the next accepted beacon. Management frames are unauthenticated.
-Address and consistency checks cannot establish the sender's identity.
+on the next accepted beacon. PMF protects robust action frames. Ordinary
+beacons remain unauthenticated, including their switch announcements.
 
 In the [two-board tests](api.md#two-board-wi-fi-test) the CedarMAC
 SoftAP announced five beacon intervals before each move from channel
@@ -236,8 +236,9 @@ the request has gone out. Another automatic query waits 30 seconds.
 Enable `CONFIG_CEDARMAC_BSS_TRANSITION` on a standalone station to
 consider a move suggested by the current AP. This is independent of
 signal-triggered roaming and off by default. Only enable it on a
-network you trust. CedarMAC currently has no protected management
-frames, so address and dialog checks cannot authenticate a request.
+network you trust. With [PMF](api.md#protected-management-frames)
+negotiated, CedarMAC requires a protected BSS transition request.
+Otherwise address and dialog checks cannot authenticate a request.
 
 The [transition code](../main/transition.c) checks unicast requests,
 the candidate lifetime in beacon intervals and any earlier

@@ -7,6 +7,7 @@ enum {
     IF0_POLICY = 0x800, ACTIVE = 0x814, TABLE = 0x1400,
     STRIDE = 40, KEY_OFFSET = 8, TEMPORAL_BYTES = 16,
     NOW_LAST = 24, NOW_FIRST = NOW_LAST + 1 - WMAC_NOW_KEYS,
+    DATA_ONLY = 0x10000, ALL_TRAFFIC = 0x30000, KEY_CONTROL = 0x103,
 };
 
 static uint32_t word(const uint8_t *p)
@@ -19,6 +20,14 @@ bool wmac_has_pairwise_key(const wmac_t *r)
     return WMAC_REG(r, ACTIVE) & (1u << WMAC_PAIRWISE_SLOT);
 }
 
+void wmac_enable_pmf(wmac_t *r, unsigned iface)
+{
+    if (iface <= WMAC_AP_INTERFACE) {
+        unsigned policy = IF0_POLICY + 4 * iface;
+        WMAC_REG(r, policy) = (WMAC_REG(r, policy) & ~ALL_TRAFFIC) | DATA_ONLY;
+    }
+}
+
 static void clear_entry(wmac_t *r, unsigned index)
 {
     WMAC_REG(r, ACTIVE) &= ~(1u << index);
@@ -29,7 +38,7 @@ static void clear_entry(wmac_t *r, unsigned index)
 
 void wmac_clear_keys(wmac_t *r)
 {
-    WMAC_REG(r, IF0_POLICY) = 0x30000;
+    WMAC_REG(r, IF0_POLICY) = ALL_TRAFFIC;
     for (unsigned i = 0; i < WMAC_STA_GROUP_SLOTS; ++i) {
         clear_entry(r, i);
     }
@@ -37,9 +46,9 @@ void wmac_clear_keys(wmac_t *r)
 }
 
 static uint32_t key_info(unsigned iface, unsigned index, unsigned id,
-                         const uint8_t peer[6], wmac_cipher_t cipher)
+                         const uint8_t peer[6], wmac_cipher_t cipher, bool pmf)
 {
-    unsigned usage = index >= NOW_FIRST ? 3u : (index < WMAC_GROUP_KEYS ? 6u : 2u);
+    unsigned usage = index < WMAC_GROUP_KEYS ? 6u : (index >= NOW_FIRST || pmf ? 3u : 2u);
     return peer[4] | (peer[5] << 8) | ((uint32_t)cipher << 18) |
            (usage << 21) | (iface << 24) | (id << 30);
 }
@@ -52,16 +61,18 @@ static bool program_key(wmac_t *r, unsigned iface, unsigned index, unsigned id, 
     }
     uint32_t mask = 1u << index;
     unsigned base = TABLE + STRIDE * index;
+    unsigned policy = IF0_POLICY + 4 * iface;
+    bool pmf = (WMAC_REG(r, policy) & ALL_TRAFFIC) == DATA_ONLY;
     WMAC_REG(r, ACTIVE) &= ~mask;
     WMAC_REG(r, base) = word(peer);
-    WMAC_REG(r, base + 4) = key_info(iface, index, id, peer, cipher);
+    WMAC_REG(r, base + 4) = key_info(iface, index, id, peer, cipher, pmf);
 
     // Only the 128-bit temporal key goes to hardware, even with TKIP.
     // The Michael keys stay in software. Clear spare words on every rekey.
     for (unsigned i = 0; i < STRIDE - KEY_OFFSET; i += 4) {
         WMAC_REG(r, base + KEY_OFFSET + i) = i < TEMPORAL_BYTES ? word(temporal + i) : 0;
     }
-    WMAC_REG(r, IF0_POLICY + 4 * iface) = 0x30103;
+    WMAC_REG(r, policy) = (pmf ? DATA_ONLY : ALL_TRAFFIC) | KEY_CONTROL;
     atomic_thread_fence(memory_order_release);
     WMAC_REG(r, ACTIVE) |= mask;
     return true;
@@ -136,7 +147,7 @@ void wmac_remove_ap_key(wmac_t *r, unsigned slot)
 
 void wmac_clear_ap_keys(wmac_t *r)
 {
-    WMAC_REG(r, IF0_POLICY + 4 * WMAC_AP_INTERFACE) = 0x30000;
+    WMAC_REG(r, IF0_POLICY + 4 * WMAC_AP_INTERFACE) = ALL_TRAFFIC;
     for (unsigned slot = 0; slot < WMAC_AP_SLOTS; ++slot) {
         wmac_remove_ap_key(r, slot);
     }
@@ -164,7 +175,7 @@ bool wmac_now_key_matches(const wmac_t *r, unsigned iface, unsigned slot, const 
     unsigned index = wmac_now_index(slot);
     unsigned base = TABLE + STRIDE * index;
     return (WMAC_REG(r, ACTIVE) & (1u << index)) && WMAC_REG(r, base) == word(peer) &&
-           WMAC_REG(r, base + 4) == key_info(iface, index, 3, peer, WMAC_CCMP);
+           WMAC_REG(r, base + 4) == key_info(iface, index, 3, peer, WMAC_CCMP, false);
 }
 
 void wmac_remove_now_key(wmac_t *r, unsigned slot)
