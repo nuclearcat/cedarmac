@@ -2,6 +2,7 @@
 // Standalone worker. Only ESP-NOW enables an address and auto-ACK.
 #include "cedarmac.h"
 #include "esp32_radio.h"
+#include "esp_timer.h"
 #ifdef CONFIG_CEDARMAC_RX_INFO
 #include "rx_services.h"
 #endif
@@ -9,11 +10,10 @@
 #include "now_radio.h"
 #include "esp_event.h"
 #include "esp_mac.h"
-ESP_EVENT_DEFINE_BASE(WIFI_EVENT);
 static uint8_t local[6];
+static esp_timer_handle_t alarm_timer;
 #endif
 #include "esp_attr.h"
-#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -46,6 +46,11 @@ static void drain(uint8_t channel)
 }
 
 #ifdef CONFIG_CEDARMAC_NOW_ONLY
+static void alarm_wake(void *arg)
+{
+    wake();
+}
+
 static void report_visit(const now_visit_t *v, bool completed)
 {
     if (v->tx) {
@@ -135,7 +140,16 @@ static void radio(void *arg)
             noise = now + 307200;
         }
         uint32_t cause = 0;
-        xTaskNotifyWait(0, UINT32_MAX, &cause, pdMS_TO_TICKS(wait - 1) + 1);
+        TickType_t ticks = pdMS_TO_TICKS(wait - 1) + 1;
+#ifdef CONFIG_CEDARMAC_NOW_ONLY
+        now_plan_t plan = now_radio_plan();
+        radio_wait_t nap = {.timer = alarm_timer, .interrupt = interrupt, .head = rx.head};
+        if (channel != home || rx_services_active() || !now_radio_doze(&nap, plan, &cause)) {
+            radio_wait_on(alarm_timer, plan.edge, ticks, &cause);
+        }
+#else
+        xTaskNotifyWait(0, UINT32_MAX, &cause, ticks);
+#endif
         esp32_radio_handle_irq(cause);
     }
 }
@@ -157,6 +171,11 @@ esp_err_t cedarmac_monitor_start(unsigned channel)
     if (err != ESP_OK) {
         return err;
     }
+    const esp_timer_create_args_t alarm = {.callback = alarm_wake, .name = "cedar-now"};
+    err = esp_timer_create(&alarm, &alarm_timer);
+    if (err != ESP_OK) {
+        return err;
+    }
 #else
     if (!channel || channel > 13) {
         return ESP_ERR_INVALID_ARG;
@@ -164,6 +183,10 @@ esp_err_t cedarmac_monitor_start(unsigned channel)
 #endif
     if (xTaskCreatePinnedToCore(radio, "cedarmac-radio", 8192, (void *)(uintptr_t)channel,
                                 22, &worker, 0) != pdPASS) {
+#ifdef CONFIG_CEDARMAC_NOW_ONLY
+        esp_timer_delete(alarm_timer);
+        alarm_timer = NULL;
+#endif
         return ESP_ERR_NO_MEM;
     }
 #ifdef CONFIG_CEDARMAC_RX_INFO

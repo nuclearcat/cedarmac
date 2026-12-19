@@ -2,6 +2,7 @@
 #pragma once
 
 #include "now_frame.h"
+#include "now_window.h"
 #include "wmac.h"
 
 // Internal radio-task interface. The public application API is esp_now.h.
@@ -11,6 +12,12 @@ void now_attach(const uint8_t *station, const uint8_t *ap, void (*wake)(void));
 bool now_detach(void);
 void now_home(uint8_t channel, bool station, bool ap);
 bool now_active(void);
+// The interval belongs to the station. The receive window lasts only
+// for one esp_now_init session. All settings wake the radio task.
+esp_err_t now_set_interval(uint16_t ms);
+bool now_continuous(void);
+now_plan_t now_schedule(int64_t now);
+void now_sync(int64_t now, uint64_t timestamp, uint16_t beacon_tu);
 
 // The caller owns tx and id until the radio task accepts this request.
 // The peer table then owns a copy and reserves the queue until return.

@@ -29,7 +29,7 @@ typedef enum {
     IDF_SET_TIMES, IDF_GET_TIMES, IDF_SCAN, IDF_CANCEL, IDF_COUNT, IDF_RECORDS, IDF_CLEAR,
     IDF_AP_INFO, IDF_STA_AID, IDF_PHY_MODE, IDF_RSSI, IDF_RSSI_THRESHOLD,
     IDF_CLIENTS, IDF_CLIENT_AID, IDF_DISCONNECT_CLIENT, IDF_SET_INACTIVE, IDF_GET_INACTIVE,
-    IDF_WAKE, IDF_RELEASE, IDF_SET_EVENT_MASK, IDF_GET_EVENT_MASK,
+    IDF_WAKE, IDF_RELEASE, IDF_WAKE_INTERVAL, IDF_SET_EVENT_MASK, IDF_GET_EVENT_MASK,
     IDF_SET_VENDOR_IE, IDF_SET_VENDOR_CALLBACK, IDF_GET_STATS,
     IDF_SET_BAND, IDF_GET_BAND, IDF_SET_BAND_MODE, IDF_GET_BAND_MODE, IDF_GET_TSF,
 } idf_op_t;
@@ -61,6 +61,8 @@ typedef struct {
     wifi_scan_default_params_t times;
     idf_profile_t profiles[2];
     bool started, connecting, connected, scanning, roaming;
+    bool disconnected_pm;
+    uint16_t wake_interval;
     bool disable_11b[2];
     unsigned wake_locks, inactive[2];
 } idf_runtime_t;

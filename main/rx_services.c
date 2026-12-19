@@ -48,7 +48,7 @@ bool rx_services_active(void)
     }
 #endif
 #ifdef CONFIG_CEDARMAC_ESPNOW
-    if (now_active()) {
+    if (now_continuous()) {
         return true;
     }
 #endif

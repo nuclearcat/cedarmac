@@ -8,6 +8,9 @@ association, keys, DMA buffers and IP address. The CPU can also enter
 
 Modem sleep requires a station-only build. An [active SoftAP](softap.md#simultaneous-station-and-ap)
 keeps the PHY awake for its clients, even when the station is disconnected.
+ESP-NOW defaults to continuous reception. [Scheduled windows](espnow.md#scheduled-receive-windows)
+let an ESP-NOW peer share the station's sleep schedule or sleep between
+windows without joining an AP.
 
 ## Select a schedule
 
@@ -427,12 +430,14 @@ the check. The remaining counters come from the final station report.
    frame carrying the Power Management bit. The PHY stays on until the
    AP acknowledges it. Pending transmissions and reorder gaps hold off
    sleep.
-3. The [radio task](../main/cedarmac.c) stops the MAC, checks for late DMA
+3. The [radio task](../main/radio_wait.c) stops the MAC, checks for late DMA
    or queued work and sets an `esp_timer` alarm. It calls ESP-IDF's
    `esp_phy_disable` and `esp_phy_enable` as the Wi-Fi driver. The
    application never needs to call those functions. A local transmission
    or a request for continuous reception wakes the task early.
-4. The timer targets 9 ms before the selected beacon. A group indication
+4. The timer targets 9 ms before the selected beacon. An earlier
+   ESP-NOW window can split that nap. The station retains the original
+   beacon deadline and the AP keeps buffering. A group indication
    holds the receiver on for at least 15 ms. Group packets extend that
    wait. For buffered unicast the station clears the Power Management
    bit with a second Null Data frame so the AP can release the queue.

@@ -8,6 +8,14 @@
 #include "tx_dma.h"
 #include "wifi_rate.h"
 #include <string.h>
+#ifdef ESP_PLATFORM
+#include "esp_event.h"
+#ifdef CONFIG_CEDARMAC_IDF_API
+#include "idf_driver.h"
+#else
+ESP_EVENT_DEFINE_BASE(WIFI_EVENT);
+#endif
+#endif
 
 static DMA_ATTR tx_dma_t tx;
 static DMA_ATTR uint8_t frame[NOW_MAX_WIRE + TX_TAILROOM];
@@ -56,6 +64,41 @@ bool now_radio_idle(void)
 {
     return !tx.busy[TXQ_NOW] && !retry_at;
 }
+
+#ifdef ESP_PLATFORM
+now_plan_t now_radio_plan(void)
+{
+    now_plan_t plan = now_schedule(esp_timer_get_time());
+    if (!now_radio_idle()) {
+        plan.until = 0;
+    }
+    if (plan.start) {
+        // The worker has restored the PHY. Dispatch outside the peer
+        // lock so a handler can immediately submit a transmission.
+#ifdef CONFIG_CEDARMAC_IDF_API
+        idf_event(WIFI_EVENT_CONNECTIONLESS_MODULE_WAKE_INTERVAL_START, NULL, 0);
+#else
+        esp_event_post(WIFI_EVENT, WIFI_EVENT_CONNECTIONLESS_MODULE_WAKE_INTERVAL_START, NULL, 0, 0);
+#endif
+    }
+    return plan;
+}
+
+bool now_radio_doze(const radio_wait_t *wait, now_plan_t plan, uint32_t *cause)
+{
+    if (!plan.until || !now_active()) {
+        return false;
+    }
+    int64_t now = esp_timer_get_time();
+    // With a zero window and default interval, wake on local work.
+    // Bound the fallback timeout to the largest API interval.
+    int64_t until = plan.until == INT64_MAX ? now + UINT16_MAX * 1000 : plan.until;
+    if (until - now < RADIO_MIN_NAP_US) {
+        return false;
+    }
+    return radio_wait_off(wait, until, cause) >= 0;
+}
+#endif
 
 #ifdef CONFIG_CEDARMAC_IDF_API
 esp_err_t now_radio_raw(const idf_tx_t *request, tx_sequences_t *seq)

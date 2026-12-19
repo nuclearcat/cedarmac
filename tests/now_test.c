@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "now.h"
 #include "now_key.h"
+#include "esp_wifi.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -75,6 +76,8 @@ static void peers(void)
     uint32_t version;
     assert(esp_now_get_version(&version) == ESP_OK && version == 2);
     assert(esp_now_init() == ESP_ERR_ESPNOW_NOT_INIT);
+    assert(esp_now_set_wake_window(20) == ESP_ERR_ESPNOW_NOT_INIT);
+    assert(esp_wifi_connectionless_module_set_wake_interval(200) == ESP_ERR_WIFI_NOT_INIT);
     assert(esp_now_send(plain, payload, 1) == ESP_ERR_ESPNOW_NOT_INIT);
     now_attach(sta, ap, wake);
     now_home(6, true, true);
@@ -125,8 +128,41 @@ static void peers(void)
     assert(esp_now_deinit() == ESP_OK && esp_now_init() == ESP_OK);
     assert(esp_now_get_user_oui(oui) == ESP_OK && !memcmp(now_oui, oui, 3));
     assert(esp_now_set_wake_window(UINT16_MAX) == ESP_OK);
-    assert(esp_now_set_wake_window(20) == ESP_ERR_NOT_SUPPORTED);
+    assert(now_continuous());
     puts("PASS  ESP-NOW peer limits, enumeration, PMK replacement and clean reinitialization");
+}
+
+static void windows(void)
+{
+    assert(esp_wifi_connectionless_module_set_wake_interval(100) == ESP_OK);
+    assert(now_continuous() && now_schedule(10).start);
+    unsigned calls = notified;
+    assert(esp_now_set_wake_window(20) == ESP_OK && !now_continuous() && notified > calls);
+    assert(esp_now_init() == ESP_OK && !now_continuous());
+    now_keys(&mac);
+    now_plan_t p = now_schedule(1000);
+    assert(p.start && !p.until && p.edge == 21000);
+    assert(now_schedule(21000).until == 96000);
+    esp_now_peer_info_t dest = peer(plain, false);
+    assert(esp_now_add_peer(&dest) == ESP_OK);
+    assert(esp_now_send(plain, payload, 8) == ESP_OK);
+    assert(!now_schedule(22000).until);
+    now_tx_t tx;
+    assert(now_take(&mac, frame, &tx) && tx.len && now_can_retry());
+    assert(!now_schedule(23000).until);
+    now_complete(true);
+    assert(now_schedule(24000).until == 96000);
+    assert(esp_now_del_peer(plain) == ESP_OK);
+    assert(esp_now_set_wake_window(0) == ESP_OK && !now_continuous());
+    assert(now_schedule(25000).until == 125000);
+    assert(esp_now_deinit() == ESP_OK);
+    assert(esp_now_set_wake_window(20) == ESP_ERR_ESPNOW_NOT_INIT);
+    assert(esp_now_init() == ESP_OK && now_continuous());
+    // The interval survives ESP-NOW deinit. The window returns to its default.
+    assert(now_schedule(26000).edge == 126000);
+    assert(esp_wifi_connectionless_module_set_wake_interval(0) == ESP_OK);
+    assert(!now_schedule(27000).edge && now_continuous());
+    puts("PASS  ESP-NOW schedule reconfiguration, pending TX, retries and init lifetime");
 }
 
 static void queue(void)
@@ -242,7 +278,12 @@ static void visits(void)
         .type = WIFI_ROC_REQ, .channel = 11, .wait_time_ms = 1000,
     };
     assert(!now_visit_pending(&v));
+    assert(esp_now_set_wake_window(0) == ESP_OK);
+    now_keys(&mac);
+    assert(now_schedule(1000).until == INT64_MAX);
     assert(esp_now_remain_on_channel(&r) == ESP_OK && r.op_id);
+    now_keys(&mac);
+    assert(!now_schedule(2000).until);
     assert(now_visit_pending(&v) && v.id == r.op_id && v.home == 6 && v.channel == 11);
     assert(esp_now_deinit() == ESP_ERR_INVALID_STATE);
     assert(esp_now_remain_on_channel(&r) == ESP_ERR_INVALID_STATE);
@@ -267,6 +308,8 @@ static void visits(void)
     r.sec_channel = WIFI_SECOND_CHAN_BELOW;
     assert(esp_now_remain_on_channel(&r) == ESP_ERR_INVALID_ARG);
     assert(esp_now_del_peer(plain) == ESP_OK);
+    now_keys(&mac);
+    assert(now_schedule(3000).until == INT64_MAX);
     puts("PASS  Standalone ESP-NOW channel reservation, cancellation race and home-channel restoration");
 }
 #endif
@@ -285,6 +328,7 @@ int main(void)
     now_attach(sta, NULL, wake);
     now_home(6, true, false);
     assert(esp_now_init() == ESP_OK);
+    windows();
     esp_now_peer_info_t p = peer(plain, false);
     p.ifidx = WIFI_IF_AP;
     assert(esp_now_add_peer(&p) == ESP_ERR_ESPNOW_IF);
@@ -294,6 +338,11 @@ int main(void)
     esp_now_remain_on_channel_t r = {.type = WIFI_ROC_REQ, .channel = 11, .wait_time_ms = 100};
     assert(esp_now_remain_on_channel(&r) == ESP_ERR_NOT_SUPPORTED);
 #endif
+    assert(esp_now_deinit() == ESP_OK && now_detach());
+    now_attach(NULL, ap, wake);
+    assert(esp_now_init() == ESP_OK);
+    assert(esp_now_set_wake_window(10) == ESP_ERR_NOT_SUPPORTED);
+    assert(esp_wifi_connectionless_module_set_wake_interval(100) == ESP_ERR_NOT_SUPPORTED);
     assert(esp_now_deinit() == ESP_OK && now_detach());
     puts("PASS  ESP-NOW blocks Wi-Fi teardown while active and forgets disabled roles on restart");
 }

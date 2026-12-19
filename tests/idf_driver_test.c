@@ -1233,12 +1233,29 @@ static void peer_visits(void)
     wmac_t mac = {0};
     uint8_t frame[NOW_MAX_WIRE], byte = 42;
     now_tx_t tx;
-    assert(call(IDF_INIT) == ESP_OK && call(IDF_START) == ESP_OK);
+    wifi_init_config_t cfg = {.sta_disconnected_pm = true};
+    assert(call(IDF_INIT, .input = &cfg) == ESP_OK && idf.disconnected_pm);
+    assert(call(IDF_WAKE_INTERVAL, .value = UINT16_MAX) == ESP_OK && idf.wake_interval == UINT16_MAX);
+    assert(call(IDF_RESTORE) == ESP_OK && !idf.wake_interval && idf.disconnected_pm);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_AP) == ESP_OK);
+    assert(call(IDF_WAKE_INTERVAL, .value = 100) == ESP_ERR_NOT_SUPPORTED);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_STA) == ESP_OK);
+    assert(call(IDF_START) == ESP_OK);
     esp_now_remain_on_channel_t r = {.type = WIFI_ROC_REQ, .channel = 6, .wait_time_ms = 100};
     assert(esp_now_remain_on_channel(&r) == ESP_ERR_ESPNOW_NOT_INIT);
     now_attach(idf.mac[0], NULL, now_wake);
     now_home(1, true, false);
+    assert(call(IDF_WAKE_INTERVAL, .value = 100) == ESP_OK && idf.wake_interval == 100);
+    assert(now_schedule(5000).start);
     assert(esp_now_init() == ESP_OK && esp_now_register_send_cb(sent_peer) == ESP_OK);
+    assert(esp_now_set_wake_window(20) == ESP_OK);
+    assert(!now_continuous() && now_schedule(6000).edge == 26000);
+    now_keys(&mac);
+    assert(now_schedule(30000).until == 101000);
+    assert(call(IDF_WAKE_INTERVAL, .value = 0) == ESP_OK && now_continuous());
+    assert(esp_now_set_wake_window(0) == ESP_OK);
+    assert(now_schedule(40000).until == INT64_MAX);
+    puts("PASS  ESP-IDF wake interval before start, restore, AP rejection and runtime changes");
     esp_now_peer_info_t p = {.channel = 6, .ifidx = WIFI_IF_STA};
     memcpy(p.peer_addr, bssid, 6);
     assert(esp_now_add_peer(&p) == ESP_OK);
@@ -1314,6 +1331,7 @@ static void peer_visits(void)
     free(s);
     assert(esp_now_deinit() == ESP_OK);
     assert(call(IDF_STOP) == ESP_OK && call(IDF_DEINIT) == ESP_OK);
+    assert(!idf.disconnected_pm && !idf.wake_interval);
     puts("PASS  ESP-NOW off-channel payload copy, DMA drain, independent TX and visit results");
 }
 

@@ -22,6 +22,8 @@
 #include "cedarmac.h"
 #ifdef CONFIG_CEDARMAC_ESPNOW
 #include "now_radio.h"
+#elif defined(CONFIG_CEDARMAC_DISCONNECTED_SLEEP)
+#include "now_window.h"
 #endif
 #ifdef CONFIG_CEDARMAC_RX_INFO
 #include "rx_services.h"
@@ -130,13 +132,21 @@ static intr_handle_t mac_interrupt;
 #define DEFAULT_SLEEP_POLICY CEDARMAC_PS_MIN_MODEM
 #endif
 
+#if defined(CONFIG_CEDARMAC_MODEM_SLEEP) || defined(CONFIG_CEDARMAC_ESPNOW)
+static esp_timer_handle_t wake_timer;
+
+static void wake_radio(void *arg)
+{
+    xTaskNotify(port.worker, 0, eNoAction);
+}
+#endif
+
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
 static atomic_bool has_ip;
 #ifndef CONFIG_CEDARMAC_IDF_API
 static _Atomic(cedarmac_ps_t) requested_policy = DEFAULT_SLEEP_POLICY;
 #endif
 static power_save_t ps;
-static esp_timer_handle_t wake_timer;
 static int64_t sleep_until, ps_since, next_ps_log, off_us, longest_us;
 static unsigned cycles, local_wakes;
 static uint8_t dtim_period;
@@ -183,10 +193,15 @@ static void delivery_beacon(sta_tim_t tim)
     dtim_period = tim.period;
     ps_beacon(&ps, tim, sta.listen_interval, esp_timer_get_time());
 }
+#endif
 
-static void wake_radio(void *arg)
+#ifdef CONFIG_CEDARMAC_ESPNOW
+static void sync_beacon(uint64_t timestamp)
 {
-    xTaskNotify(port.worker, 0, eNoAction);
+#ifdef CONFIG_CEDARMAC_IDF_API
+    idf_sync_clock(timestamp);
+#endif
+    now_sync(esp_timer_get_time(), timestamp, sta.beacon_interval_tu);
 }
 #endif
 
@@ -578,6 +593,9 @@ static void maintain_phy(void)
 
 static void resume_scan(void)
 {
+#ifdef CONFIG_CEDARMAC_ESPNOW
+    now_sync(0, 0, 0);
+#endif
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
     atomic_store(&has_ip, false);
     ps = (power_save_t){0};
@@ -663,6 +681,9 @@ static void handle_event(sta_event_t event)
         bool tuned = tune_channel(sta.csa.target, 0) == ESP_OK;
         event = sta_switched(&sta, tuned, now_ms());
         if (tuned) {
+#ifdef CONFIG_CEDARMAC_ESPNOW
+            now_sync(0, 0, 0);
+#endif
             data_rates = tx_select_rates(sta.supported_rates, sta.rate);
             if (sta.ht.mcs) {
                 data_rates = tx_link_rates(&sta.ht, 3, data_rates);
@@ -1072,7 +1093,7 @@ static void modem_wait(uint32_t *cause)
 }
 
 #ifdef CONFIG_CEDARMAC_DISCONNECTED_SLEEP
-static void wait_between_scans(uint32_t *cause)
+static void wait_between_scans(uint32_t *cause, int64_t limit, int64_t edge)
 {
     if (!scan_wait_start_us) {
         scan_wait_start_us = esp_timer_get_time();
@@ -1083,12 +1104,16 @@ static void wait_between_scans(uint32_t *cause)
     }
     // A notification can interrupt the wait. Keep the original deadline
     // and let the task service the event before trying the remaining time.
-    int64_t elapsed = phy_wait(sta.deadline_ms * 1000, effective_policy(), cause);
+    int64_t until = sta.deadline_ms * 1000;
+    if (limit < until) {
+        until = limit;
+    }
+    int64_t elapsed = until ? phy_wait(until, effective_policy(), cause) : 0;
     scan_off_us += elapsed;
     if (!elapsed && !*cause && now_ms() < sta.deadline_ms &&
         effective_policy() != CEDARMAC_PS_NONE) {
         // Avoid spinning on a busy MAC or a gap too short to gate the PHY.
-        xTaskNotifyWait(0, UINT32_MAX, cause, 1);
+        radio_wait_on(wake_timer, edge, 1, cause);
     }
 }
 #endif
@@ -1097,9 +1122,14 @@ static void wait_between_scans(uint32_t *cause)
 static uint32_t wait_for_work(void)
 {
     uint32_t cause = 0;
+#ifdef CONFIG_CEDARMAC_ESPNOW
+    now_plan_t plan = now_radio_plan();
+#elif defined(CONFIG_CEDARMAC_DISCONNECTED_SLEEP)
+    const now_plan_t plan = {.until = INT64_MAX};
+#endif
 #ifdef CONFIG_CEDARMAC_DISCONNECTED_SLEEP
     if (sta.phase == STA_SCAN_WAIT) {
-        wait_between_scans(&cause);
+        wait_between_scans(&cause, plan.until, plan.edge);
         return cause;
     }
 #endif
@@ -1114,6 +1144,11 @@ static uint32_t wait_for_work(void)
         wait = 1;
     }
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+#ifdef CONFIG_CEDARMAC_ESPNOW
+    if (sleep_until && plan.until < sleep_until) {
+        sleep_until = ps_limit_doze(&ps, esp_timer_get_time(), sleep_until, plan.until);
+    }
+#endif
     if (sleep_until) {
         modem_wait(&cause);
         return cause;
@@ -1121,6 +1156,19 @@ static uint32_t wait_for_work(void)
     if (ps.mode != PS_ACTIVE) {
         wait = 1; // Check DTIM group delivery and missed beacon deadlines.
     }
+#ifdef CONFIG_CEDARMAC_IDF_API
+    // An unassociated station has no TIM. Never extend a scan, join,
+    // channel visit or pending transmission with a connectionless nap.
+    if (idf.disconnected_pm && idf.mode == WIFI_MODE_STA && !idf.connected &&
+        !idf.connecting && !idf.roaming && !link_up && !tx.busy[TXQ_CTRL] &&
+        !tx.busy[TXQ_DATA] && effective_policy() != CEDARMAC_PS_NONE &&
+        !net_port_pending(&port)) {
+        radio_wait_t nap = {.timer = wake_timer, .interrupt = mac_interrupt, .head = rx_queue.head};
+        if (now_radio_doze(&nap, plan, &cause)) {
+            return cause;
+        }
+    }
+#endif
 #endif
 #ifdef CONFIG_CEDARMAC_IDF_API
     unsigned ms = idf_scan_wait(now_ms());
@@ -1141,7 +1189,11 @@ static uint32_t wait_for_work(void)
         wait = pdMS_TO_TICKS(20);
     }
 #endif
+#ifdef CONFIG_CEDARMAC_ESPNOW
+    radio_wait_on(wake_timer, plan.edge, wait, &cause);
+#else
     xTaskNotifyWait(0, UINT32_MAX, &cause, wait);
+#endif
     return cause;
 }
 
@@ -1344,6 +1396,9 @@ static void bind_station(void)
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
     sta.on_beacon = delivery_beacon;
 #endif
+#ifdef CONFIG_CEDARMAC_ESPNOW
+    sta.sync_clock = sync_beacon;
+#endif
 }
 
 #ifndef CONFIG_CEDARMAC_IDF_API
@@ -1467,9 +1522,11 @@ esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
         sta_deinit(&sta);
         return err;
     }
-#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+#if defined(CONFIG_CEDARMAC_MODEM_SLEEP) || defined(CONFIG_CEDARMAC_ESPNOW)
     const esp_timer_create_args_t alarm = {.callback = wake_radio, .name = "cedarmac"};
     ESP_RETURN_ON_ERROR(esp_timer_create(&alarm, &wake_timer), CLIENT_TAG, "Create wake timer");
+#endif
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
     ESP_RETURN_ON_ERROR(esp_event_handler_register(IP_EVENT, ESP_EVENT_ANY_ID, ip_status, NULL),
                         CLIENT_TAG, "Register station IP status");
     ESP_RETURN_ON_ERROR(esp_event_handler_register(PS_REPORT, 0, print_ps, NULL),
@@ -1645,13 +1702,11 @@ static void release_roles(void)
         softap_radio_stop();
     }
     if (idf_station()) {
-#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
         if (wake_timer) {
             esp_timer_stop_blocking(wake_timer, portMAX_DELAY);
             esp_timer_delete(wake_timer);
             wake_timer = NULL;
         }
-#endif
         if (port.worker) {
             esp_netif_action_stop(port.iface, NULL, 0, NULL);
         }
@@ -1663,10 +1718,8 @@ static esp_err_t prepare_roles(void)
 {
     if (idf_station()) {
         ESP_RETURN_ON_ERROR(idf_open_port(NET_PORT_STA), CLIENT_TAG, "Station interface");
-#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
         const esp_timer_create_args_t alarm = {.callback = wake_radio, .name = "cedarmac"};
         ESP_RETURN_ON_ERROR(esp_timer_create(&alarm, &wake_timer), CLIENT_TAG, "Wake timer");
-#endif
     }
     return idf_ap() ? softap_radio_prepare() : ESP_OK;
 }
@@ -1725,6 +1778,9 @@ esp_err_t idf_radio_start(void)
         now_attach(idf_station() ? idf.mac[WIFI_IF_STA] : NULL,
                    idf_ap() ? idf.mac[WIFI_IF_AP] : NULL, notify_radio);
         now_home(idf.home, idf_station(), idf_ap());
+        if (idf_station() && idf.wake_interval) {
+            ESP_ERROR_CHECK(now_set_interval(idf.wake_interval));
+        }
     }
     return ESP_OK;
 }
@@ -1778,7 +1834,6 @@ esp_err_t idf_radio_join(void)
     sta.channels = idf.channels;
     sta.probe_channels = idf.probe_channels;
     sta.next_channel = channel ? channel : idf.country.schan;
-    sta.sync_clock = idf_sync_clock;
     sta.disable_11b = idf.disable_11b[WIFI_IF_STA];
     sta.ht_enabled = idf.protocol[WIFI_IF_STA] & WIFI_PROTOCOL_11N;
     sta.allow_ht40 = !idf_ap() && idf.width[WIFI_IF_STA] == WIFI_BW40 && idf_country_ht40(&idf.country);

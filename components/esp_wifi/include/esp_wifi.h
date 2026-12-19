@@ -22,6 +22,7 @@ static inline constexpr wifi_init_config_t cedarmac_wifi_defaults(void)
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
     c.ampdu_tx_enable = 1;
 #endif
+    c.sta_disconnected_pm = WIFI_STA_DISCONNECTED_PM_ENABLED;
     c.espnow_max_encrypt_num = 6;
     c.wifi_task_stack_size = 20480;
     c.magic = WIFI_INIT_CONFIG_MAGIC;
@@ -42,6 +43,7 @@ static inline constexpr wifi_init_config_t cedarmac_wifi_defaults(void)
 #define WIFI_INIT_CONFIG_DEFAULT() { \
     .static_rx_buf_num = 10, .csi_enable = 1, \
     .ampdu_rx_enable = CEDARMAC_INIT_AMPDU_RX, .ampdu_tx_enable = CEDARMAC_INIT_AMPDU_TX, \
+    .sta_disconnected_pm = WIFI_STA_DISCONNECTED_PM_ENABLED, \
     .espnow_max_encrypt_num = 6, .wifi_task_stack_size = 20480, .magic = WIFI_INIT_CONFIG_MAGIC \
 }
 #endif

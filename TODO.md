@@ -18,7 +18,7 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 - [ ] Manual light sleep with station restart on wake
 - [ ] Deep sleep with fast reconnection
 - [ ] WMM unscheduled automatic power save delivery (U-APSD)
-- [ ] [Scheduled ESP-NOW wake windows](docs/espnow.md#scheduled-receive-windows)
+- [x] [Scheduled ESP-NOW wake windows](docs/espnow.md#scheduled-receive-windows)
 
 ### 🔐 [Security](#station-security)
 
@@ -104,8 +104,8 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 CedarMAC supports a station, a standalone [SoftAP](docs/softap.md)
 and [both roles on one channel](docs/softap.md#simultaneous-station-and-ap).
 The station supports continuous reception, minimum and maximum modem
-sleep, sleep between scans, dynamic frequency scaling (DFS) and
-automatic light sleep while connected.
+sleep, sleep between scans, dynamic frequency scaling (DFS),
+automatic light sleep while connected and scheduled ESP-NOW reception.
 **The next power feature is manual light sleep with station restart.**
 
 This roadmap covers the original ESP32, including the ESP32-PICO-D4.
@@ -151,6 +151,7 @@ and PHY transitions in both builds.
 | Disconnected-state modem sleep | Implemented with 1–8 s scan backoff | No active association |
 | Modem sleep with DFS | Implemented with ESP-IDF power management | Kept |
 | Automatic light sleep | Opt-in with either modem sleep policy after DHCP | Kept |
+| [ESP-NOW receive windows](docs/espnow.md#scheduled-receive-windows) | Standalone or station, with interval events | Optional |
 | Manual light sleep with driver stop and restart | Missing | Reconnect on wake |
 | Deep sleep with fast reconnection | Missing | Reconnect after boot |
 | WMM unscheduled automatic power save delivery (U-APSD) | Missing | Kept by design |
@@ -349,10 +350,12 @@ receive callbacks and type and control-subtype filters.
 [ESP-NOW](docs/espnow.md) supports standalone use, station, SoftAP
 and combined mode. Two ESP32 boards verified clear broadcast,
 clear and protected unicast, key changes, 802.11b/g/n rates and
-temporary channel requests against ESP-IDF.
+temporary channel requests against ESP-IDF. Both boards also tested
+[scheduled receive windows](docs/espnow.md#scheduled-receive-windows)
+and local transmission between windows.
 [CSI reporting](docs/csi.md) supports the ESP-IDF configuration,
 enable and callback functions and the ESP32 first-word indicator.
-The [ESP-IDF application layer](docs/api.md) defines 82 of 89 public
+The [ESP-IDF application layer](docs/api.md) defines 83 of 89 public
 `esp_wifi.h` functions in the tested configuration. This includes the
 SDK's no-op fast-connect cleanup call. The same test
 application on two M5StickC boards verified both APSTA links and a
@@ -372,8 +375,7 @@ stations also kept a WPA2 association through a 400 ms channel visit.
   beacon timing with mixed traffic.
 - Test attached monitoring with multiple AP clients on hardware. Verify
   long A-MPDUs and control traffic against an independent receiver.
-- Exercise multiple physical ESP-NOW peers at once. Add scheduled
-  wake windows.
+- Exercise multiple physical ESP-NOW peers at once.
 - Verify HT40 and STBC CSI on hardware. Compare subcarrier order and
   scaling against an independent receiver. Current live checks cover
   legacy OFDM and HT20.

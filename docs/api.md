@@ -1,6 +1,6 @@
 # Using ESP-IDF applications with CedarMAC
 
-The optional compatibility layer provides **82 of 89 functions** declared in
+The optional compatibility layer provides **83 of 89 functions** declared in
 [ESP-IDF v6.1.1's Wi-Fi header](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html)
 for the original ESP32 with the configuration below. It supports switching
 between station, SoftAP, APSTA and null mode at runtime. Applications use
@@ -389,9 +389,15 @@ ESP_ERROR_CHECK(esp_wifi_remain_on_channel(&visit));
 - With modem sleep compiled in, the station starts with minimum power
   saving and a default listen interval of three beacons. Set the interval
   in `sta.listen_interval` before joining. The policy takes effect after
-  DHCP. Scanning, AP operation, ESP-NOW, monitor callbacks, CSI or an
-  active wake lock keep the radio awake. Balance each
+  DHCP. Scanning, AP operation, continuous ESP-NOW reception, monitor
+  callbacks, CSI or an active wake lock keep the radio awake. Balance each
   `esp_wifi_force_wakeup_acquire()` with a release.
+- [Scheduled ESP-NOW reception](espnow.md#scheduled-receive-windows)
+  shares the station's wake timer. For a disconnected station, the
+  [API defaults](../sdkconfig.api.defaults) enable modem sleep and
+  `CONFIG_ESP_WIFI_STA_DISCONNECTED_PM_ENABLE`. Set
+  `cfg.sta_disconnected_pm = false` before initialization to keep the
+  receiver on while disconnected.
 - With [automatic light sleep](sleep.md#automatic-light-sleep) enabled,
   `WIFI_PS_MIN_MODEM` and `WIFI_PS_MAX_MODEM` also allow CPU sleep when
   idle after DHCP. Use an `ESP_PM_NO_LIGHT_SLEEP` lock to keep the CPU
@@ -485,6 +491,7 @@ and `esp_wnm.h` independently.
 | Driver and storage | `esp_wifi_init`, `esp_wifi_deinit`, `esp_wifi_start`, `esp_wifi_stop`, `esp_wifi_restore`, `esp_wifi_set_mode`, `esp_wifi_get_mode`, `esp_wifi_set_storage` |
 | Profiles and connections | `esp_wifi_connect`, `esp_wifi_disconnect`, `esp_wifi_set_config`, `esp_wifi_get_config`, `esp_wifi_set_mac`, `esp_wifi_get_mac` |
 | Power and inactivity | `esp_wifi_set_ps`, `esp_wifi_get_ps`, `esp_wifi_force_wakeup_acquire`, `esp_wifi_force_wakeup_release`, `esp_wifi_set_inactive_time`, `esp_wifi_get_inactive_time` |
+| [ESP-NOW interval](espnow.md#scheduled-receive-windows) | `esp_wifi_connectionless_module_set_wake_interval` |
 | Band and channel | `esp_wifi_set_band`, `esp_wifi_get_band`, `esp_wifi_set_band_mode`, `esp_wifi_get_band_mode`, `esp_wifi_set_channel`, `esp_wifi_get_channel`, `esp_wifi_get_home_channel`, `esp_wifi_get_tsf_time` |
 | [Country](#country-settings) | `esp_wifi_set_country`, `esp_wifi_get_country`, `esp_wifi_set_country_code`, `esp_wifi_get_country_code` |
 | [Transmit power](#transmit-power) | `esp_wifi_set_max_tx_power`, `esp_wifi_get_max_tx_power` |
@@ -502,12 +509,11 @@ and `esp_wnm.h` independently.
 
 ## Remaining gaps
 
-These 7 declarations are missing from the tested ESP32 build.
+These 6 declarations are missing from the tested ESP32 build.
 
 | Area | Missing functions |
 | --- | --- |
 | Carrier sense | `esp_wifi_set_dynamic_cs` |
-| Connectionless operation | `esp_wifi_connectionless_module_set_wake_interval` |
 | Fine timing measurement | `esp_wifi_ftm_initiate_session`, `esp_wifi_ftm_end_session`, `esp_wifi_ftm_get_report`, `esp_wifi_ftm_resp_set_offset` |
 | Protected management frames | `esp_wifi_disable_pmf_config` |
 

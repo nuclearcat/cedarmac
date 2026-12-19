@@ -784,7 +784,7 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
     switch (cmd->op) {
     case IDF_INIT:
     case IDF_DEINIT:
-    case IDF_RESTORE:
+    case IDF_RESTORE: {
         if (idf.started) {
             return ESP_ERR_WIFI_NOT_STOPPED;
         }
@@ -792,7 +792,14 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
             clear();
             return ESP_OK;
         }
-        return reset();
+        const wifi_init_config_t *cfg = cmd->input;
+        bool disconnected_pm = cmd->op == IDF_INIT ? cfg && cfg->sta_disconnected_pm : idf.disconnected_pm;
+        esp_err_t err = reset();
+        if (err == ESP_OK) {
+            idf.disconnected_pm = disconnected_pm;
+        }
+        return err;
+    }
     case IDF_START: return start();
     case IDF_STOP: return stop();
     case IDF_SET_COUNTRY: case IDF_SET_COUNTRY_CODE:
@@ -895,6 +902,18 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         return ESP_OK;
     case IDF_GET_PS:
         *(wifi_ps_type_t *)cmd->out = idf.ps;
+        return ESP_OK;
+    case IDF_WAKE_INTERVAL:
+        if (!idf_station()) {
+            return ESP_ERR_NOT_SUPPORTED;
+        }
+        if (idf.started) {
+            esp_err_t result = now_set_interval(cmd->value);
+            if (result != ESP_OK) {
+                return result;
+            }
+        }
+        idf.wake_interval = cmd->value;
         return ESP_OK;
     default: break;
     }

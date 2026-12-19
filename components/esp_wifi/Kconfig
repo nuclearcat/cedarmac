@@ -3,3 +3,13 @@
 config ESP_WIFI_SOFTAP_SUPPORT
     bool
     default y if CEDARMAC_SOFTAP || CEDARMAC_APSTA || CEDARMAC_IDF_API
+
+config ESP_WIFI_STA_DISCONNECTED_PM_ENABLE
+    bool "Allow ESP-NOW modem sleep on a disconnected station"
+    depends on CEDARMAC_IDF_API && CEDARMAC_MODEM_SLEEP
+    default y
+    help
+        Set sta_disconnected_pm in WIFI_INIT_CONFIG_DEFAULT. A station
+        with scheduled ESP-NOW reception may turn off its PHY between
+        windows. Active scanning, joining and force-wake locks take
+        precedence. Normal continuous reception is unchanged.

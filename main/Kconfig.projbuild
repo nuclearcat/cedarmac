@@ -58,8 +58,10 @@ menu "CedarMAC Wi-Fi test"
         help
             Provide esp_now.h for local peers. The Wi-Fi API and
             standalone ESP-NOW builds support temporary channel
-            requests. Calling esp_now_init keeps the radio awake
-            until esp_now_deinit.
+            requests. Reception defaults to continuous. To save
+            power, configure a wake interval and a shorter window
+            in standalone or station mode. For a Wi-Fi station
+            enable modem sleep too.
 
     config CEDARMAC_CSI
         bool "Build the Channel State Information API"

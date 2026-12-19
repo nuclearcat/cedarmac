@@ -273,7 +273,8 @@ esp_err_t esp_wifi_init(const wifi_init_config_t *c)
         c->ampdu_rx_enable != supported.ampdu_rx_enable || c->rx_ba_win ||
         c->ampdu_tx_enable != supported.ampdu_tx_enable || c->amsdu_tx_enable ||
         c->csi_enable != supported.csi_enable || c->espnow_max_encrypt_num != supported.espnow_max_encrypt_num ||
-        c->feature_caps || c->sta_disconnected_pm || c->tx_hetb_queue_num || c->dump_hesigb_enable ||
+        c->feature_caps || (c->sta_disconnected_pm && !supported.sta_disconnected_pm) ||
+        c->tx_hetb_queue_num || c->dump_hesigb_enable ||
         c->privacy_enhancements || c->rmac_auto_reset_int) {
         return ESP_ERR_NOT_SUPPORTED;
     }
@@ -293,6 +294,10 @@ esp_err_t esp_wifi_set_ps(wifi_ps_type_t ps) { return set(IDF_SET_PS, ps); }
 esp_err_t esp_wifi_get_ps(wifi_ps_type_t *ps) { return get(IDF_GET_PS, ps); }
 esp_err_t esp_wifi_force_wakeup_acquire(void) { return run(IDF_WAKE); }
 esp_err_t esp_wifi_force_wakeup_release(void) { return run(IDF_RELEASE); }
+esp_err_t esp_wifi_connectionless_module_set_wake_interval(uint16_t ms)
+{
+    return set(IDF_WAKE_INTERVAL, ms);
+}
 esp_err_t esp_wifi_set_band(wifi_band_t band) { return set(IDF_SET_BAND, band); }
 esp_err_t esp_wifi_get_band(wifi_band_t *band) { return get(IDF_GET_BAND, band); }
 esp_err_t esp_wifi_set_band_mode(wifi_band_mode_t mode) { return set(IDF_SET_BAND_MODE, mode); }

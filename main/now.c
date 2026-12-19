@@ -4,6 +4,7 @@
 #include "now.h"
 #include "now_key.h"
 #include "wifi_rate.h"
+#include "esp_wifi.h"
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,6 +43,7 @@ static struct {
     void (*wake)(void);
     uint64_t tx_number;
     uint32_t epoch;
+    now_window_t windows;
 } radio;
 static struct {
     peer_t peers[PEERS];
@@ -63,7 +65,7 @@ static struct {
     } recent[RECENT];
     unsigned next;
 } ctx;
-static atomic_bool ready, active, dirty;
+static atomic_bool ready, active, dirty, periodic;
 
 #ifdef ESP_PLATFORM
 static StaticSemaphore_t storage;
@@ -149,6 +151,8 @@ bool now_detach(void)
         atomic_store(&dirty, true);
         // Keep the packet number monotonic across a Wi-Fi restart.
         radio.roles = radio.online = radio.channel = 0;
+        radio.windows = (now_window_t){0};
+        atomic_store(&periodic, false);
         memset(radio.addr, 0, sizeof(radio.addr));
         ++radio.epoch;
     }
@@ -195,6 +199,8 @@ esp_err_t esp_now_init(void)
     if (!now_active()) {
         memcpy(ctx.oui, now_oui, 3);
         random_bytes(ctx.wrapping_key, sizeof(ctx.wrapping_key));
+        radio.windows.window_ms = UINT16_MAX;
+        radio.windows.next = 0;
         atomic_store(&active, true);
         publish_keys();
     }
@@ -215,6 +221,8 @@ esp_err_t esp_now_deinit(void)
         free(r);
     }
     atomic_store(&active, false);
+    radio.windows.window_ms = 0;
+    radio.windows.next = 0;
     wipe(&ctx, sizeof(ctx));
     publish_keys();
     return result(ESP_OK);
@@ -541,10 +549,78 @@ esp_err_t esp_now_get_user_oui(uint8_t *oui)
 
 esp_err_t esp_now_set_wake_window(uint16_t window)
 {
-    if (!now_active()) {
+    if (!acquire()) {
         return ESP_ERR_ESPNOW_NOT_INIT;
     }
-    return window == UINT16_MAX ? ESP_OK : ESP_ERR_NOT_SUPPORTED;
+    if (!(radio.roles & (1u << WIFI_IF_STA)) && window != UINT16_MAX) {
+        return result(ESP_ERR_NOT_SUPPORTED);
+    }
+    radio.windows.window_ms = window;
+    radio.windows.next = 0;
+    radio.wake();
+    return result(ESP_OK);
+}
+
+esp_err_t now_set_interval(uint16_t ms)
+{
+    if (!atomic_load(&ready)) {
+        return ESP_ERR_WIFI_NOT_INIT;
+    }
+    lock();
+    if (!atomic_load(&ready)) {
+        return result(ESP_ERR_WIFI_NOT_INIT);
+    }
+    if (!(radio.roles & (1u << WIFI_IF_STA))) {
+        return result(ESP_ERR_NOT_SUPPORTED);
+    }
+    radio.windows.interval_ms = ms;
+    radio.windows.next = 0;
+    atomic_store(&periodic, ms != 0);
+    radio.wake();
+    return result(ESP_OK);
+}
+
+#ifndef CONFIG_CEDARMAC_IDF_API
+esp_err_t esp_wifi_connectionless_module_set_wake_interval(uint16_t ms)
+{
+    return now_set_interval(ms);
+}
+#endif
+
+bool now_continuous(void)
+{
+    if (!now_active()) {
+        return false;
+    }
+    lock();
+    bool full = now_window_full(&radio.windows);
+    unlock();
+    return full;
+}
+
+now_plan_t now_schedule(int64_t now)
+{
+    if (!now_active() && !atomic_load(&periodic)) {
+        return (now_plan_t){.until = INT64_MAX};
+    }
+    lock();
+    now_plan_t plan = now_window_poll(&radio.windows, now);
+    // Queued requests include every in-flight destination and spaced
+    // retry. A pending retune also owns the PHY until we return home.
+    if (ctx.count || ctx.visit.id || atomic_load(&dirty)) {
+        plan.until = 0;
+    }
+    unlock();
+    return plan;
+}
+
+void now_sync(int64_t now, uint64_t timestamp, uint16_t beacon_tu)
+{
+    if (atomic_load(&ready)) {
+        lock();
+        now_window_sync(&radio.windows, now, timestamp, beacon_tu);
+        unlock();
+    }
 }
 
 static esp_err_t channel_request(const now_channel_request_t *req)

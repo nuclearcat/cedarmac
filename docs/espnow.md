@@ -121,7 +121,7 @@ In a standalone application, create the default event loop, then call
 [main.c](../main/main.c) with your application. In station, SoftAP and
 combined builds, enable `CONFIG_CEDARMAC_ESPNOW`, call the usual CedarMAC
 start function, then call `esp_now_init()`. Send only after the selected
-network interface is active. ESP-NOW keeps the radio awake until deinitialization.
+network interface is active. Reception starts in continuous mode.
 
 | Operation | CedarMAC behavior |
 | --- | --- |
@@ -132,7 +132,7 @@ network interface is active. ESP-NOW keeps the radio awake until deinitializatio
 | Vendor identifier | Set the three-byte OUI with `esp_now_set_user_oui()` while the queue is empty. Pass `NULL` to restore the default. The OUI is public and provides no authentication. |
 | Callbacks | Register or remove send and receive callbacks. They run on the radio task without the peer lock. Copy any data you need before returning. |
 | Queue | Eight pending requests, each with one owned payload copy. Wait for the send callback before deleting or modifying a busy peer. |
-| Power | The continuous wake window is supported. Shorter windows return `ESP_ERR_NOT_SUPPORTED`. |
+| Power | Use [receive windows](#scheduled-receive-windows) in standalone or station mode. Sending can wake the PHY at any time. |
 
 Each send callback includes addresses, interface, configured rate and
 completion status. The raw transmit buffer is unavailable. The send status
@@ -145,19 +145,55 @@ change ends the retry sequence. Broadcast is sent once.
 
 ## Scheduled receive windows
 
-[Stock ESP-IDF v6.1.1](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-driver/wifi-performance-and-power-save.html#connectionless-modules-power-saving)
-supports scheduled ESP-NOW reception in station mode. The shared
-`esp_wifi_connectionless_module_set_wake_interval()` sets the period.
-`esp_now_set_wake_window()` sets how long ESP-NOW listens each period.
-Both values are in milliseconds. For example, a 20 ms window in a
-100 ms interval allows periodic reception. Disconnected operation
-requires `CONFIG_ESP_WIFI_STA_DISCONNECTED_PM_ENABLE`. On the original
-ESP32, disable DFS if synchronizing windows to AP beacon timing.
+After station startup and `esp_now_init()`, use the same two calls as
+[ESP-IDF v6.1.1](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-driver/wifi-performance-and-power-save.html#connectionless-modules-power-saving).
+Both arguments are milliseconds. For example, listen for 20 ms every
+100 ms on a standalone peer.
 
-CedarMAC currently accepts only `esp_now_set_wake_window(UINT16_MAX)`
-after ESP-NOW initialization. It keeps the receiver awake until
-deinitialization, even with [automatic light sleep](sleep.md#automatic-light-sleep)
-enabled for the Wi-Fi station.
+```c
+#include "esp_wifi.h"
+#include "esp_now.h"
+
+ESP_ERROR_CHECK(esp_now_set_wake_window(20));
+ESP_ERROR_CHECK(esp_wifi_connectionless_module_set_wake_interval(100));
+```
+
+| Window | Interval | ESP-NOW receive request |
+| --- | --- | --- |
+| Zero | Any | No scheduled listening. Local sends still wake the PHY. |
+| Positive | Zero (default) | Continuous |
+| At least the interval | Positive | Continuous |
+| Shorter than the interval | Positive | Listen from the start of each interval for the selected duration. |
+
+Set the interval to zero and the window to `UINT16_MAX` to restore the
+defaults. The interval belongs to Wi-Fi and can be set before
+`esp_wifi_start()` in the [Wi-Fi API](api.md#esp-now-through-the-wi-fi-api).
+The window resets to its maximum on a fresh `esp_now_init()`.
+Register a handler for `WIFI_EVENT_CONNECTIONLESS_MODULE_WAKE_INTERVAL_START`
+on the default event loop to send at a window boundary. Nonzero intervals
+produce events even with a zero or full window. Keep the handler short.
+Allow for event delivery, retries and clock error when sizing a window.
+
+- **Standalone** peers use a local timer. Two independent clocks can
+  drift apart. A receiver can send a short request at its own interval
+  start and have the other peer reply immediately.
+- **Wi-Fi stations** need modem sleep enabled to turn off the PHY.
+  The [API defaults](../sdkconfig.api.defaults) also enable disconnected
+  sleep. After DHCP the [scheduler](../main/now_window.c) combines the
+  receive window with the station's TIM, keepalive and traffic deadlines.
+  [Automatic light sleep](sleep.md#automatic-light-sleep) can run during
+  the resulting modem naps.
+- **Beacon timing** comes from validated beacons of the current AP.
+  On a 100 TU network, requests of 100, 200 and 250 ms follow one, two
+  and three beacon periods respectively. Shorter than 100 ms, the
+  schedule uses the local timer. The first interval after a change
+  can be longer while aligning to a beacon. Espressif recommends
+  disabling DFS for beacon synchronization on the original ESP32.
+- **Other traffic** may keep the radio on outside the window. This
+  includes a SoftAP, monitoring, CSI, force-wake locks and temporary
+  channel visits. The PHY starts up to 5 ms early and stays on across
+  gaps with less than 4 ms left for sleep. A window controls radio
+  availability. Packets heard during other work may still be delivered.
 
 ## Temporary channels
 

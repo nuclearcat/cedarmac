@@ -111,7 +111,7 @@ esp_err_t radio_phy_wake(void)
     }
 #endif
     esp_phy_enable(PHY_MODEM_WIFI);
-#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+#if defined(CONFIG_CEDARMAC_MODEM_SLEEP) || defined(CONFIG_CEDARMAC_NOW_ONLY)
     phy_wifi_enable_set(1);
 #endif
     return ESP_OK;
@@ -119,7 +119,7 @@ esp_err_t radio_phy_wake(void)
 
 void radio_phy_sleep(void)
 {
-#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+#if defined(CONFIG_CEDARMAC_MODEM_SLEEP) || defined(CONFIG_CEDARMAC_NOW_ONLY)
     phy_wifi_enable_set(0);
 #endif
     esp_phy_disable(PHY_MODEM_WIFI);
