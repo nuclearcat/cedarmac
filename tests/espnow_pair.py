@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Verify unicast between a CedarMAC board and an ESP-IDF test peer."""
+import argparse
+from contextlib import ExitStack
+import re
+import secrets
+import sys
+import time
+
+
+SIZES = (1, 128, 249, 250, 251, 499, 500, 501, 750, 1000, 1250, 1251, 1470)
+
+
+class Board:
+    def __init__(self, port, role):
+        self.port = port
+        self.role = role
+        self.mac = None
+        self.channel = None
+
+    def wait(self, event, timeout=2):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            line = self.port.readline()
+            if any(x in line for x in (b"Guru Meditation", b"ESP_ERROR_CHECK failed",
+                                       b"assert failed", b"Rebooting...", b"abort() was called",
+                                       b"DMA error flags", b"watchdog got triggered", b"Brownout")):
+                raise RuntimeError(f"{self.role} reported a fault")
+            if b"PAIR " in line:
+                parts = line.split(b"PAIR ", 1)[1].strip().split()
+                if event is None:
+                    raise RuntimeError(f"{self.role} reported delivery with different keys")
+                if not parts or parts[0] != event:
+                    raise RuntimeError(f"unexpected event while waiting for {self.role} {event.decode()}")
+                return parts[1:]
+        if event is not None:
+            raise RuntimeError(f"timed out waiting for {self.role} {event.decode()}")
+
+    def boot(self):
+        self.port.dtr = False
+        self.port.rts = True
+        time.sleep(0.13)
+        self.port.reset_input_buffer()
+        self.port.rts = False
+        parts = self.wait(b"READY", 30)
+        if (len(parts) != 4 or parts[0] != self.role.encode() or parts[1] != b"2"
+                or not re.fullmatch(rb"[0-9a-f]{12}", parts[3])
+                or not re.fullmatch(rb"[0-9]{1,2}", parts[2])):
+            raise RuntimeError(f"wrong role, address or ESP-NOW version on {self.role}")
+        self.channel = int(parts[2])
+        self.mac = parts[3]
+        if not 1 <= self.channel <= 11 or int(self.mac[:2], 16) & 1 or not int(self.mac, 16):
+            raise RuntimeError(f"invalid address or channel on {self.role}")
+
+    def command(self, line):
+        self.port.write(line + b"\n")
+        self.port.flush()
+        status = self.wait(b"COMMAND")
+        if status != [b"0"]:
+            raise RuntimeError(f"{self.role} rejected command {line[:1].decode()}")
+
+    def bind(self, other, keys):
+        self.command(b"B" + other.mac + keys)
+
+    def send(self, token, size):
+        self.command(f"T{token:02x}{size:04x}".encode())
+        if self.wait(b"TX") != [b"1"]:
+            raise RuntimeError(f"{self.role} send lacked an ACK for {size} bytes")
+
+    def exchange(self, other, token, size, rate=0):
+        self.send(token, size)
+        report = other.wait(b"RX")
+        if len(report) != 4 or report[:3] != [b"1", str(token).encode(), str(size).encode()]:
+            raise RuntimeError(f"{other.role} received an unexpected message for {size} bytes")
+        if report[3] != str(rate).encode():
+            raise RuntimeError(f"{other.role} received an unexpected PHY rate for setting {rate}")
+
+
+def reject_mismatch(cedar, reference):
+    pmk = secrets.token_hex(16).encode()
+    for tx, rx in ((cedar, reference), (reference, cedar)):
+        tx.bind(rx, pmk + secrets.token_hex(16).encode())
+    time.sleep(0.15)
+    for tx, rx in ((cedar, reference), (reference, cedar)):
+        tx.send(0, 32)
+        rx.wait(None, timeout=0.4)
+    print("PASS  Different local keys, ACK without application delivery in both directions", flush=True)
+
+
+def pair(cedar, reference, rounds, rates=False):
+    cedar.boot()
+    reference.boot()
+    if cedar.mac == reference.mac:
+        raise RuntimeError("expected two different boards")
+    if cedar.channel != reference.channel:
+        reference.command(f"C{cedar.channel:02x}".encode())
+    print("Both ESP-NOW v2 endpoints ready", flush=True)
+    token = 0
+    for name, key in (("clear", b""), ("CCMP", secrets.token_hex(32).encode()),
+                      ("fresh CCMP keys", secrets.token_hex(32).encode())):
+        cedar.bind(reference, key)
+        reference.bind(cedar, key)
+        time.sleep(0.15)
+        for _ in range(rounds):
+            for size in SIZES:
+                for tx, rx in ((cedar, reference), (reference, cedar)):
+                    token = (token + 1) % 256
+                    try:
+                        tx.exchange(rx, token, size)
+                    except RuntimeError as error:
+                        raise RuntimeError(f"{name}, {tx.role} sending {size} bytes, {error}") from error
+        print(f"PASS  {name}, {rounds * len(SIZES)} checked payloads in each direction", flush=True)
+        if name == "CCMP":
+            reject_mismatch(cedar, reference)
+    if rates:
+        for index, name in enumerate(("6 Mbit/s", "HT20 MCS0", "HT20 MCS0 SGI"), 1):
+            for tx, rx in ((cedar, reference), (reference, cedar)):
+                tx.command(f"R{index}".encode())
+                for size in SIZES:
+                    token = (token + 1) % 256
+                    tx.exchange(rx, token, size, index)
+            print(f"PASS  {name}, {len(SIZES)} checked CCMP payloads in each direction", flush=True)
+    cedar.command(b"D")
+    reference.command(b"D")
+    print("PASS  Both test peers removed")
+
+
+def main():
+    import serial
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cedar", default="/dev/ttyUSB0")
+    parser.add_argument("--reference", default="/dev/ttyUSB1")
+    parser.add_argument("--rounds", type=int, default=1)
+    parser.add_argument("--rates", action="store_true", help="also verify 6 Mbit/s and HT20 rates")
+    args = parser.parse_args()
+    if args.rounds < 1 or args.cedar == args.reference:
+        parser.error("select distinct ports and a positive number of rounds")
+    with ExitStack() as stack:
+        def board(path, role):
+            port = stack.enter_context(serial.Serial(path, 115200, exclusive=True, timeout=0.2,
+                                                     write_timeout=2))
+            return Board(port, role)
+        a, b = board(args.cedar, "cedar"), board(args.reference, "idf")
+        try:
+            pair(a, b, args.rounds, args.rates)
+        finally:
+            # Drop any volatile test keys even if an exchange failed.
+            for endpoint in (a, b):
+                if endpoint.mac:
+                    endpoint.port.rts = True
+                    time.sleep(0.12)
+                    endpoint.port.rts = False
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (RuntimeError, OSError) as error:
+        sys.exit(f"FAIL  {error}")

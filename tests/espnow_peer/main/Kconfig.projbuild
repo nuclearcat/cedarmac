@@ -1,0 +1,9 @@
+menu "CedarMAC reference peer"
+    config CEDARMAC_PEER_STICKC_QUIET
+        bool "Turn off peripherals on an original M5StickC"
+        depends on IDF_TARGET_ESP32 && ESPTOOLPY_FLASHMODE_DIO
+        default n
+        help
+            Original M5StickC with AXP192, MPU6886 and no accessories only.
+            Different boards may use the same pins for flash.
+endmenu

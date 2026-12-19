@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: MIT
+// The same test application runs over either implementation of esp_now.h.
+// Bind exactly one unicast test peer from USB. No credentials in flash.
+#include "endpoint.h"
+#include "esp_now.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+typedef struct {
+    uint8_t addr[6];
+    bool sent, valid;
+    unsigned len, id, rate;
+} event_t;
+
+static QueueHandle_t reports;
+static uint8_t peer[6];
+static bool paired, pending;
+static wifi_interface_t role;
+
+// Test only a small set of representative one-stream rates. The receive
+// side reports what the radio observed, independent of our TX settings.
+static esp_now_rate_config_t rates[] = {
+    {.phymode = WIFI_PHY_MODE_11B, .rate = WIFI_PHY_RATE_1M_L},
+    {.phymode = WIFI_PHY_MODE_11G, .rate = WIFI_PHY_RATE_6M},
+    {.phymode = WIFI_PHY_MODE_HT20, .rate = WIFI_PHY_RATE_MCS0_LGI},
+    {.phymode = WIFI_PHY_MODE_HT20, .rate = WIFI_PHY_RATE_MCS0_SGI},
+};
+
+static unsigned rate_index(const wifi_pkt_rx_ctrl_t *rx)
+{
+    if (rx && rx->sig_mode == 0) {
+        return rx->rate == WIFI_PHY_RATE_1M_L ? 0 : rx->rate == WIFI_PHY_RATE_6M ? 1 : 4;
+    }
+    return rx && rx->sig_mode == 1 && !rx->cwb && !rx->mcs ? 2 + rx->sgi : 4;
+}
+
+static uint8_t pattern(unsigned id, unsigned i)
+{
+    return id ^ (37 * i) ^ (i >> 8);
+}
+
+static void received(const esp_now_recv_info_t *info, const uint8_t *data, int len)
+{
+    if (!info || !info->src_addr || !data || len < 1 || len > ESP_NOW_MAX_DATA_LEN_V2) {
+        return;
+    }
+    event_t event = {.len = len, .id = data[0], .valid = true, .rate = rate_index(info->rx_ctrl)};
+    memcpy(event.addr, info->src_addr, 6);
+    for (unsigned i = 0; i < event.len; ++i) {
+        if (data[i] != pattern(event.id, i)) {
+            event.valid = false;
+            break;
+        }
+    }
+    xQueueSend(reports, &event, 0);
+}
+
+static void sent(const esp_now_send_info_t *info, esp_now_send_status_t status)
+{
+    event_t event = {.sent = true, .valid = status == ESP_NOW_SEND_SUCCESS};
+    if (info && info->des_addr) {
+        memcpy(event.addr, info->des_addr, 6);
+    }
+    xQueueSend(reports, &event, 0);
+}
+
+static int digit(char c)
+{
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    return c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+
+static bool decode(const char *s, uint8_t *out, unsigned len)
+{
+    for (unsigned i = 0; i < len; ++i) {
+        int hi = digit(*s++), lo = digit(*s++);
+        if (hi < 0 || lo < 0) {
+            return false;
+        }
+        out[i] = (hi << 4) | lo;
+    }
+    return true;
+}
+
+static void erase(void *buf, size_t len)
+{
+    volatile uint8_t *p = buf;
+    while (len--) {
+        *p++ = 0;
+    }
+}
+
+static esp_err_t bind_peer(const char *s)
+{
+    esp_now_peer_info_t p = {.ifidx = role};
+    size_t len = strlen(s);
+    if ((len != 12 && len != 76) || !decode(s, p.peer_addr, 6) || (p.peer_addr[0] & 1) ||
+        !memcmp(p.peer_addr, (uint8_t[6]){0}, 6) || (paired && memcmp(peer, p.peer_addr, 6))) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    esp_err_t err = ESP_OK;
+    if (len == 76) {
+        uint8_t pmk[16];
+        p.encrypt = true;
+        err = decode(s + 12, pmk, 16) && decode(s + 44, p.lmk, 16)
+                  ? esp_now_set_pmk(pmk) : ESP_ERR_INVALID_ARG;
+        erase(pmk, sizeof(pmk));
+    }
+    if (err == ESP_OK) {
+        err = paired ? esp_now_mod_peer(&p) : esp_now_add_peer(&p);
+    }
+    if (err == ESP_OK) {
+        memcpy(peer, p.peer_addr, 6);
+        paired = true;
+    }
+    erase(&p, sizeof(p));
+    return err;
+}
+
+static esp_err_t command(const char *s, test_tune_t tune)
+{
+    if (pending) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (*s == 'B') {
+        return bind_peer(s + 1);
+    }
+    if (!paired && tune && *s == 'C' && strlen(s) == 3) {
+        uint8_t channel;
+        if (!decode(s + 1, &channel, 1) || channel < 1 || channel > 11) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        return tune(channel);
+    }
+    if (!paired) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (*s == 'R' && strlen(s) == 2 && s[1] >= '0' && s[1] <= '3') {
+        return esp_now_set_peer_rate_config(peer, &rates[s[1] - '0']);
+    }
+    if (!strcmp(s, "D")) {
+        esp_err_t err = esp_now_del_peer(peer);
+        if (err == ESP_OK) {
+            paired = false;
+        }
+        return err;
+    }
+    if (*s == 'T' && strlen(s) == 7) {
+        uint8_t fields[3];
+        if (!decode(s + 1, fields, 3)) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        static uint8_t data[ESP_NOW_MAX_DATA_LEN_V2];
+        unsigned len = (fields[1] << 8) | fields[2];
+        if (!len || len > sizeof(data)) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        for (unsigned i = 0; i < len; ++i) {
+            data[i] = pattern(fields[0], i);
+        }
+        esp_err_t err = esp_now_send(peer, data, len);
+        pending = err == ESP_OK;
+        return err;
+    }
+    return ESP_ERR_INVALID_ARG;
+}
+
+void now_test_endpoint(const char *name, const uint8_t local[6], unsigned channel,
+                       wifi_interface_t iface, test_tune_t tune)
+{
+    role = iface;
+    reports = xQueueCreate(12, sizeof(event_t));
+    ESP_ERROR_CHECK(reports ? ESP_OK : ESP_ERR_NO_MEM);
+    ESP_ERROR_CHECK(esp_now_init());
+    ESP_ERROR_CHECK(esp_now_register_recv_cb(received));
+    ESP_ERROR_CHECK(esp_now_register_send_cb(sent));
+    uint32_t version;
+    ESP_ERROR_CHECK(esp_now_get_version(&version));
+    printf("PAIR READY %s %u %u ", name, (unsigned)version, channel);
+    for (unsigned i = 0; i < 6; ++i) {
+        printf("%02x", local[i]);
+    }
+    puts("");
+    char line[88];
+    size_t used = 0;
+    for (;;) {
+        event_t ev;
+        while (xQueueReceive(reports, &ev, 0) == pdTRUE) {
+            if (ev.sent && pending) {
+                pending = false;
+                printf("PAIR TX %u\n", ev.valid);
+            } else if (!ev.sent && paired && !memcmp(ev.addr, peer, 6)) {
+                printf("PAIR RX %u %u %u %u\n", ev.valid, ev.id, ev.len, ev.rate);
+            }
+        }
+        char c;
+        while (read(STDIN_FILENO, &c, 1) == 1) {
+            if (c == '\n' || c == '\r') {
+                if (used) {
+                    esp_err_t err = ESP_ERR_INVALID_SIZE;
+                    if (used < sizeof(line)) {
+                        line[used] = 0;
+                        err = command(line, tune);
+                    }
+                    erase(line, sizeof(line));
+                    printf("PAIR COMMAND %u\n", (unsigned)err);
+                    used = 0;
+                }
+            } else if (used < sizeof(line)) {
+                line[used++] = c;
+            }
+        }
+        fflush(stdout);
+        vTaskDelay(1);
+    }
+}

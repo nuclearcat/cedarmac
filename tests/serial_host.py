@@ -8,6 +8,7 @@ from serial_test import monitor
 from softap_serial import Check
 from serial_lines import read_port
 from monitor_serial import verify as verify_counts
+from espnow_pair import Board, SIZES, pair
 
 
 class Log:
@@ -277,3 +278,75 @@ for bad in ([], [sample, more], [start, sample, sample], [start, sample, start, 
     else:
         raise AssertionError("passive receiver check accepted invalid counts or network startup")
 print("PASS  Monitor serial check requires fresh counters with the default filter and no network startup")
+
+
+class Link:
+    def __init__(self, role, number):
+        self.mac = b"02000000000" + str(number).encode()
+        self.lines = [b"PAIR READY " + role.encode() + b" 2 6 " + self.mac]
+        self.packets = 0
+        self.rate = 0
+        self.keys = []
+        self.rx_ok = True
+
+    def reset_input_buffer(self):
+        pass
+
+    def flush(self):
+        pass
+
+    def write(self, line):
+        assert line.endswith(b"\n")
+        self.lines.append(b"PAIR COMMAND 0")
+        if line.startswith(b"C"):
+            assert line == b"C0b\n" and not self.keys
+        elif line.startswith(b"B"):
+            assert line[1:13] == self.other.mac and len(line) in (14, 78)
+            self.keys.append(line[13:-1])
+        elif line.startswith(b"R"):
+            self.rate = int(line[1:-1])
+        elif line.startswith(b"T"):
+            ident = int(line[1:3], 16)
+            n = int(line[3:-1], 16)
+            self.packets += 1
+            self.lines.append(b"PAIR TX 1")
+            if self.keys[-1] == self.other.keys[-1]:
+                self.other.lines.append(f"PAIR RX {int(self.rx_ok)} {ident} {n} {self.rate}".encode())
+        else:
+            assert line == b"D\n"
+
+    def readline(self):
+        return self.lines.pop(0) if self.lines else b""
+
+
+with patch("espnow_pair.time.sleep"), patch("espnow_pair.time.monotonic",
+        side_effect=(i * 0.25 for i in range(10000))), redirect_stdout(StringIO()) as console:
+    first, second = Link("cedar", 1), Link("idf", 2)
+    first.lines[0] = first.lines[0].replace(b" 6 ", b" 11 ")
+    first.other, second.other = second, first
+    left, right = Board(first, "cedar"), Board(second, "idf")
+    pair(left, right, 4, rates=True)
+    assert first.packets == second.packets == 15 * len(SIZES) + 1
+    assert not first.keys[0] and not second.keys[0]
+    assert len(first.keys) == len(second.keys) == 4
+    assert first.keys[1][32:] != first.keys[3][32:]
+    for i, (x, y) in enumerate(zip(first.keys[1:], second.keys[1:]), 1):
+        assert len(x) == len(y) == 64 and x[:32] == y[:32]
+        assert (x == y) == (i != 2)
+        for value in (x[:32], x[32:], y[32:]):
+            assert value.decode() not in console.getvalue()
+    assert first.mac.decode() not in console.getvalue() and second.mac.decode() not in console.getvalue()
+    try:
+        left.exchange(right, 1, 1470, 2)
+    except RuntimeError as error:
+        assert "unexpected PHY rate" in str(error)
+    else:
+        raise AssertionError("expected verification of the received PHY rate")
+    first.rx_ok = False
+    try:
+        left.exchange(right, 1, 1470)
+    except RuntimeError as error:
+        assert "unexpected message" in str(error)
+    else:
+        raise AssertionError("radio acknowledgment alone cannot confirm application delivery")
+print("PASS  ESP-NOW pair test binds fresh keys, checks data in both directions and hides identifiers")
