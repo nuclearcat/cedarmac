@@ -45,6 +45,7 @@ bool sta_share_channel(station_t *s, uint8_t channel)
         return false;
     }
     s->configured_channel = s->next_channel = channel;
+    s->shared_channel = true;
     s->scan_fallback = s->allow_ht40 = false;
     sta_set_scan_sleep(s, false);
     return true;
@@ -63,6 +64,77 @@ bool sta_secure(station_t *s, personal_mode_t mode, const uint8_t pmk[32], sta_s
     s->security = session;
     s->submit = submit;
     return true;
+}
+
+static void select_network(station_t *s, unsigned index)
+{
+    const sta_network_t *p = s->networks.list + index;
+    s->networks.index = index;
+    s->ssid_len = strlen(p->ssid);
+    memset(s->ssid, 0, sizeof(s->ssid));
+    memcpy(s->ssid, p->ssid, s->ssid_len);
+    if (!s->shared_channel) {
+        uint8_t channel = p->channel;
+        if (s->networks.apsta && channel > STA_SCAN_CHANNELS) {
+            channel = 0;
+        }
+        s->configured_channel = channel;
+        s->scan_fallback = channel && s->networks.fallback;
+    }
+    s->channel = 0;
+    s->next_channel = s->configured_channel ? s->configured_channel : 1;
+    s->probe_sent = s->joined_by_probe = false;
+    s->candidates = (sta_candidates_t){0};
+    personal_select(s->security, p->mode, p->pmk);
+}
+
+bool sta_saved(station_t *s, const sta_network_t *list, size_t count, bool fallback, bool apsta)
+{
+    if (!s || s->channel || !list || !count || count > STA_MAX_NETWORKS) {
+        return false;
+    }
+    for (unsigned i = 0; i < count; ++i) {
+        const sta_network_t *p = &list[i];
+        if (!p->ssid || !p->ssid[0] || strnlen(p->ssid, STA_MAX_SSID + 1) > STA_MAX_SSID ||
+            p->channel > STA_MAX_CHANNEL || !p->pmk ||
+            (apsta && !s->shared_channel && !fallback && p->channel > STA_SCAN_CHANNELS) ||
+            (p->mode != PERSONAL_WPA2 && p->mode != PERSONAL_WPA)) {
+            return false;
+        }
+        for (unsigned j = 0; j < i; ++j) {
+            if (!strcmp(p->ssid, list[j].ssid)) {
+                return false;
+            }
+        }
+    }
+    if (!sta_secure(s, list->mode, list->pmk, s->submit)) {
+        return false;
+    }
+    s->networks = (sta_networks_t){
+        .list = list, .count = count, .fallback = fallback, .apsta = apsta,
+    };
+    select_network(s, 0);
+    return true;
+}
+
+// Give the last working profile one immediate pass after link loss.
+// Then try all other profiles once in priority order before sleeping.
+static bool next_network(station_t *s)
+{
+    sta_networks_t *saved = &s->networks;
+    if (saved->count < 2) {
+        return false;
+    }
+    saved->tried |= 1u << saved->index;
+    for (unsigned i = 0; i < saved->count; ++i) {
+        if (!(saved->tried & (1u << i))) {
+            select_network(s, i);
+            return true;
+        }
+    }
+    saved->tried = 0;
+    select_network(s, 0);
+    return false;
 }
 
 static void stop_ba(station_t *sta)
@@ -242,8 +314,16 @@ static sta_event_t leave(station_t *s, sta_event_t cause, uint16_t reason, int64
     s->deadline_ms = now;
     // Give an established link one immediate recovery pass. A failed
     // join counts even when a visible AP keeps answering our probes.
-    if (s->scan_sleep && !lost_link) {
-        scan_wait(s, now);
+    if (!lost_link) {
+        bool another = next_network(s);
+        if (s->scan_sleep && !another) {
+            scan_wait(s, now);
+        } else if (s->networks.count > 1 && retry > now) {
+            if (s->scan_sleep) {
+                s->phase = STA_SCAN_WAIT;
+            }
+            s->deadline_ms = retry;
+        }
     }
     return cause;
 }
@@ -252,6 +332,7 @@ static sta_event_t connected(station_t *s, int64_t now)
 {
     memset(s->last_seq, 0xff, sizeof(s->last_seq));
     s->phase = STA_ASSOCIATED;
+    s->networks.tried = 0;
     s->scan_backoff_ms = 0;
     s->deadline_ms = now + s->inactive_ms;
     return STA_CONNECTED;
@@ -298,9 +379,7 @@ sta_event_t sta_tick(station_t *s, int64_t now)
     case STA_SCANNING:
         // A pass ends after the final dwell, wherever the pass started.
         // This also covers a fixed channel and fallback from 12 or 13.
-        if (!s->channel) {
-            s->scan_first_channel = s->next_channel;
-        } else if (s->next_channel == s->scan_first_channel) {
+        if (s->channel && s->next_channel == s->scan_first_channel) {
             uint8_t check = sta_next_candidate(&s->candidates);
             if (check) {
                 // Keep next_channel at the wrap point until confirmation
@@ -310,10 +389,13 @@ sta_event_t sta_tick(station_t *s, int64_t now)
                 s->deadline_ms = now + STA_PASSIVE_DWELL_MS;
                 return STA_TUNE;
             }
-            if (s->scan_sleep) {
+            if (!next_network(s) && s->scan_sleep) {
                 scan_wait(s, now);
                 return STA_IDLE;
             }
+        }
+        if (!s->channel) {
+            s->scan_first_channel = s->next_channel;
         }
         s->phase = STA_SCANNING;
         s->probe_sent = false;

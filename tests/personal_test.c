@@ -513,8 +513,76 @@ static void qos_ccmp(void)
     puts("PASS  QoS CCMP nonce, header, integrity and per-TID replay counters");
 }
 
+static void saved_profiles(void)
+{
+    const uint8_t other[32] = {4};
+    sta_network_t list[] = {
+        {"priority", 6, PERSONAL_WPA2, pmk},
+        {"lab", 13, PERSONAL_WPA, other},
+        {"third", 1, PERSONAL_WPA2, pmk},
+    };
+    station_t s;
+    assert(sta_init(&s, client, "priority", 6));
+    s.submit = send_to_ap;
+    s.strongest = true;
+    sta_set_scan_sleep(&s, true);
+    assert(!sta_saved(&s, list, 0, false, false));
+    assert(!sta_saved(&s, list, STA_MAX_NETWORKS + 1, false, false));
+    assert(!sta_saved(&s, list, 3, false, true)); // A shared AP cannot use 13
+    list[1].ssid = list[2].ssid;
+    assert(!sta_saved(&s, list, 3, false, false));
+    list[1].ssid = "lab";
+    assert(!s.security && !s.networks.count);
+    assert(sta_saved(&s, list, 3, false, false));
+    assert(sta_tick(&s, 0) == STA_TUNE && s.channel == 6);
+    assert(!sta_saved(&s, list, 2, false, false));
+    sta_rank(&s.candidates, ap, 6, -45);
+    assert(sta_tick(&s, 350) == STA_TUNE && s.candidates.confirming);
+    assert(sta_tick(&s, 700) == STA_TUNE && s.channel == 13);
+    assert(s.networks.index == 1 && !s.candidates.count && !s.candidates.confirming);
+    assert(s.ssid_len == 3 && !memcmp(s.ssid, "lab", 3) && !s.ssid[3]);
+    assert(s.security->mode == PERSONAL_WPA && !memcmp(s.security->pmk, other, 32));
+    assert(sta_tick(&s, 1050) == STA_TUNE && s.channel == 1);
+    assert(s.security->mode == PERSONAL_WPA2 && !memcmp(s.security->pmk, pmk, 32));
+    assert(sta_tick(&s, 1400) == STA_IDLE && s.phase == STA_SCAN_WAIT);
+    assert(s.deadline_ms == 2400 && !s.networks.index && !s.networks.tried);
+    assert(sta_tick(&s, 2400) == STA_TUNE && s.channel == 6);
+    assert(sta_tick(&s, 2750) == STA_TUNE && s.channel == 13);
+    // A failed join clears session keys and still respects the security deadline.
+    s.phase = STA_SECURING;
+    s.security->blocked_until = 64000;
+    s.security->ptk.alg = WPA_ALG_CCMP;
+    assert(sta_tick(&s, s.deadline_ms) == STA_KEY_FAILED);
+    assert(s.networks.index == 2 && !s.security->ptk.alg && s.tx_epoch == 1);
+    assert(s.phase == STA_SCAN_WAIT && s.deadline_ms == 64000);
+    assert(sta_tick(&s, 63999) == STA_IDLE && sta_tick(&s, 64000) == STA_TUNE && s.channel == 1);
+    assert(sta_tick(&s, 64350) == STA_IDLE && s.scan_backoff_ms == 2000);
+    sta_deinit(&s);
+    puts("PASS  Saved profile priority, bounded backoff, fresh credentials and TKIP delay");
+
+    assert(sta_init(&s, client, "priority", 6));
+    s.submit = send_to_ap;
+    assert(sta_saved(&s, list, 3, true, true));
+    for (int i = 0; i < 11; ++i) {
+        assert(sta_tick(&s, s.deadline_ms) == STA_TUNE && s.channel <= 11 && !s.networks.index);
+    }
+    assert(sta_tick(&s, s.deadline_ms) == STA_TUNE && s.networks.index == 1 && s.channel == 1);
+    assert(sta_share_channel(&s, 1));
+    s.phase = STA_ASSOCIATED;
+    s.networks.tried = 0;
+    assert(sta_tick(&s, s.deadline_ms) == STA_DISCONNECTED);
+    const uint8_t expected[] = {1, 0, 2, 0, 1};
+    for (unsigned i = 0; i < sizeof(expected); ++i) {
+        assert(sta_tick(&s, s.deadline_ms) == STA_TUNE && s.channel == 1);
+        assert(s.networks.index == expected[i] && s.next_channel == 1 && !s.scan_fallback);
+    }
+    sta_deinit(&s);
+    puts("PASS  Saved profile recovery retries the current network first and honors APSTA channel lock");
+}
+
 int main(void)
 {
+    saved_profiles();
     protected_vectors();
     qos_ccmp();
     handshake(PERSONAL_WPA2, WPA_CIPHER_CCMP, WPA_CIPHER_CCMP, STA_SCAN_PASSIVE);

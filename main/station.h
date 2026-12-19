@@ -11,6 +11,7 @@
 
 enum {
     STA_MAX_SSID = 32,
+    STA_MAX_NETWORKS = 4,
     STA_SCAN_CHANNELS = 11,
     STA_MAX_CHANNEL = 13,
     STA_PASSIVE_DWELL_MS = 350,
@@ -91,6 +92,20 @@ typedef struct {
     int64_t last_ms;
 } sta_tx_ba_t;
 
+// Immutable entries and their strings and PMKs must outlive the station.
+typedef struct {
+    const char *ssid;
+    uint8_t channel;
+    personal_mode_t mode;
+    const uint8_t *pmk;
+} sta_network_t;
+
+typedef struct {
+    const sta_network_t *list;
+    uint8_t count, index, tried;
+    bool fallback, apsta;
+} sta_networks_t;
+
 typedef struct {
     uint8_t mac[6], bssid[6];
     uint8_t ssid[STA_MAX_SSID];
@@ -102,6 +117,8 @@ typedef struct {
     uint8_t scan_first_channel;
     bool strongest;
     sta_candidates_t candidates;
+    sta_networks_t networks;
+    bool shared_channel;
     bool scan_sleep;
     uint16_t scan_backoff_ms;
     bool probe_sent, joined_by_probe;
@@ -130,6 +147,8 @@ bool sta_init(station_t *sta, const uint8_t mac[6], const char *ssid, unsigned c
 // Restrict all future station attempts to the active SoftAP channel.
 bool sta_share_channel(station_t *sta, uint8_t channel);
 bool sta_secure(station_t *sta, personal_mode_t mode, const uint8_t pmk[32], sta_submit_t submit);
+// Configure an ordered list of Personal networks before the first scan.
+bool sta_saved(station_t *sta, const sta_network_t *list, size_t count, bool fallback, bool apsta);
 void sta_deinit(station_t *sta);
 void sta_set_inactive(station_t *sta, uint16_t seconds);
 // The radio task may cancel an optional scan wait. This never clears the

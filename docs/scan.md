@@ -47,6 +47,33 @@ The wait doubles up to eight seconds. A new pass starts on the same
 channel as the last pass unless a join attempt changes the starting
 channel. The receiver stays awake throughout each visit.
 
+## Saved networks
+
+The standalone station can [save up to four networks](../README.md#saved-station-networks).
+It starts with entry 1 and gives each entry one complete scan pass.
+Signal selection, when enabled, ranks APs within one entry. A weaker
+AP on a higher-priority network takes precedence over a stronger AP
+on a fallback network. Directed probes can reveal the names of all
+networks visited.
+
+If an AP is absent, the next entry gets a turn immediately. A failed
+authentication or handshake also advances the list while preserving
+the applicable retry delay and TKIP countermeasures. Between entries
+the station clears session keys, candidates and pending probe state.
+After a full unsuccessful round it goes back to entry 1, observing
+the configured [scan backoff](sleep.md#sleep-between-scans).
+
+After link loss the last working entry gets the first attempt, followed
+by the remaining entries in priority order. An active local AP keeps
+the station on its shared channel across every entry. The station
+never falls back from a saved network to the menuconfig open SSID.
+
+On two M5StickCs the station exhausted both entries with the AP off,
+then joined the second network (hidden). After each AP shutdown the
+reference board started the other network. The station went from entry
+2 to 1 and back to 2 without a reset. Each join completed WPA2 and
+DHCP with 3/3 gateway replies and 5/5 pings from the AP.
+
 ## Signal selection
 
 Enable `CONFIG_CEDARMAC_STRONGEST_AP` on the default station or request

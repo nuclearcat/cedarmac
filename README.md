@@ -94,6 +94,24 @@ with `--security wpa` and rebuild. The client uses only the selected protocol.
 It prefers CCMP and supports TKIP for compatibility. Use WPA2 with CCMP when
 available. Legacy WPA and TKIP have weaker security.
 
+### Saved station networks
+
+Use `python3 tools/configure.py --append --channel 6` to add a fallback
+network. Omit `--channel` to scan 1–11. Each entry has its own name,
+Personal security mode, key and channel. The default station stores up
+to four in the private file and tries them in order.
+
+- Running the tool without `--append` creates or updates the first entry.
+- `python3 tools/configure.py --remove 2` removes the second entry and
+  moves later entries up. Keep at least one entry or follow the
+  [open network instructions](#open-station-network).
+- Rebuild and flash after editing. **Every saved key is readable in
+  unencrypted firmware.** Keep older builds and backups private too.
+
+See [fallback and reconnect behavior](docs/scan.md#saved-networks).
+The separate [ESP-IDF application](docs/api.md) manages its own RAM
+profiles and does not load this file.
+
 ### SoftAP
 
 Use a separate network name and passphrase for the ESP32. From the project

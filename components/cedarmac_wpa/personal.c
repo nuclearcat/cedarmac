@@ -166,6 +166,13 @@ void personal_reset(personal_t *p)
     forced_memzero(&p->sm, sizeof(*p) - offsetof(personal_t, sm));
 }
 
+void personal_select(personal_t *p, personal_mode_t mode, const uint8_t pmk[32])
+{
+    personal_reset(p);
+    p->mode = mode;
+    memcpy(p->pmk, pmk, 32);
+}
+
 void personal_destroy(personal_t *p)
 {
     if (p) {

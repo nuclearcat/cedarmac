@@ -37,7 +37,7 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 - [x] Automatic reconnect, DHCP and gateway ping
 - [x] [Application scan API with results and completion events](docs/api.md#scans-and-joining)
 - [x] [Strongest compatible AP selection by RSSI](docs/scan.md#signal-selection)
-- [ ] Multiple saved networks
+- [x] [Multiple saved networks](docs/scan.md#saved-networks)
 - [x] Runtime SSID and credential changes in RAM
 - [x] Runtime connect and disconnect
 - [x] [Clean driver shutdown and restart](docs/api.md#hardware-results)
@@ -279,10 +279,10 @@ hidden AP verified directed discovery, reconnect and buffered delivery
 during maximum modem sleep.
 
 Both station builds can [rank compatible APs by RSSI](docs/scan.md#signal-selection)
-and recheck the winner before authentication.
+and recheck the winner before authentication. The standalone build
+supports [four saved networks](docs/scan.md#saved-networks).
+The application build keeps one profile per role in RAM.
 
-- Support multiple saved networks. The application build keeps one
-  profile per role in RAM.
 - Handle Channel Switch Announcements (CSA) from the connected AP.
 - Support roaming between APs and measure interruption to traffic.
   Add 802.11k neighbor reports, 802.11v BSS transition management and

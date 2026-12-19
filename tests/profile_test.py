@@ -13,6 +13,59 @@ import configure
 import prepare_wpa
 
 
+def saved_profiles(local, original):
+    output = io.StringIO()
+
+    def run(*args, prompts=(), rejected=False):
+        before = local.read_bytes()
+        with patch.object(configure, "LOCAL", local), patch("sys.argv", ["configure.py", *args]), \
+                patch("getpass.getpass", side_effect=prompts) as prompt, \
+                contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            try:
+                configure.main()
+                assert not rejected
+            except SystemExit as err:
+                assert rejected and err.code == 2 and local.read_bytes() == before
+            assert prompt.call_count == len(prompts)
+        assert stat.S_IMODE(local.stat().st_mode) == 0o600
+
+    run("--append", "--channel", "13", prompts=("café", "test-string"))
+    run("--append", "--security", "wpa", prompts=("legacy", "old-string"))
+    run("--append", prompts=("z" * 32, "shared-test"))
+    entries = configure.read_station(local)
+    assert [item.ssid.decode() for item in entries] == ["IEEE", "café", "legacy", "z" * 32]
+    assert entries[1].channel == 13 and entries[2].security == "WPA"
+    assert entries[1].pmk == configure.derive_key("café".encode(), "test-string")
+    run("--append", rejected=True)
+    run("--remove", "3")
+    run("--append", prompts=("café",), rejected=True)
+    run("--softap", "--append", rejected=True)
+    run("--remove", "4", rejected=True)
+    run("--remove", "1", "--channel", "6", rejected=True)
+    run(prompts=("replacement", "new-string"))
+    assert configure.read_station(local)[1:] == [entries[1], entries[3]]
+    run("--remove", "1")
+    assert configure.read_station(local)[0] == entries[1]
+    run("--remove", "2")
+    run("--remove", "1", rejected=True)
+    run(prompts=("IEEE", "password"))
+    assert local.read_bytes() == original
+    for secret in ("IEEE", "café", "test-string", "legacy", "shared-test", "new-string"):
+        assert secret not in output.getvalue()
+    with patch("os.replace", side_effect=OSError):
+        try:
+            configure.save(local, "incomplete")
+        except OSError:
+            pass
+        else:
+            raise AssertionError("Failed replacement was ignored")
+    assert local.read_bytes() == original and not list(local.parent.glob("wifi.local.h.*"))
+    local.write_bytes(original + b"unexpected")
+    run("--append", rejected=True)
+    local.write_bytes(original)
+    print("PASS  Saved network order, UTF-8, limits, duplicate rejection and atomic private updates")
+
+
 def main():
     key = bytes.fromhex("f42c6fc52df0ebef9ebb4b90b38a5f902e83fe1b135a70e23aed762e9710a12e")
     assert configure.derive_key(b"IEEE", "password") == key
@@ -37,6 +90,7 @@ def main():
         assert encoded in local.read_text() and encoded not in output.getvalue()
         ap = Path(tmp) / "softap.local.h"
         station = local.read_bytes()
+        saved_profiles(local, station)
         with patch.object(configure, "LOCAL", local), patch.object(configure, "AP_LOCAL", ap), \
                 patch("sys.argv", ["configure.py", "--softap"]), \
                 patch("getpass.getpass", side_effect=["IEEE", "password"]), \

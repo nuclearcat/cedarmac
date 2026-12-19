@@ -51,7 +51,11 @@ static uint8_t tuned_secondary;
 static _Atomic(TaskHandle_t) radio_worker;
 #elif defined(CEDARMAC_PRIVATE_PROFILE)
 #include "../wifi.local.h"
+#ifdef CEDARMAC_SAVED_NETWORKS
+#define NETWORK_MODE (sta.networks.list[sta.networks.index].mode == PERSONAL_WPA2 ? "WPA2" : "WPA")
+#else
 #define NETWORK_MODE (TEST_SECURITY == PERSONAL_WPA2 ? "WPA2" : "WPA")
+#endif
 #else
 #define TEST_SSID CONFIG_CEDARMAC_SSID
 #define TEST_CHANNEL CONFIG_CEDARMAC_CHANNEL
@@ -1266,7 +1270,19 @@ esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
 #ifdef CONFIG_CEDARMAC_HT40
     sta.allow_ht40 = true;
 #endif
-#ifdef CEDARMAC_PRIVATE_PROFILE
+#ifdef CEDARMAC_SAVED_NETWORKS
+    bool fallback = false, apsta = false;
+#ifdef CONFIG_CEDARMAC_SCAN_FALLBACK
+    fallback = true;
+#endif
+#ifdef CONFIG_CEDARMAC_APSTA
+    apsta = true;
+#endif
+    if (!sta_saved(&sta, saved_networks, sizeof(saved_networks) / sizeof(saved_networks[0]),
+                   fallback, apsta)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+#elif defined(CEDARMAC_PRIVATE_PROFILE)
     if (!sta_secure(&sta, TEST_SECURITY, network_pmk, submit_protocol)) {
         return ESP_ERR_NO_MEM;
     }
