@@ -80,13 +80,26 @@ bool net_port_pending(const net_port_t *port)
     return uxQueueMessagesWaiting(port->queue) != 0;
 }
 
-esp_err_t net_port_open(net_port_t *port, const uint8_t mac[6], unsigned depth, TickType_t max_wait)
+esp_err_t net_port_open(net_port_t *port, net_role_t role, const uint8_t mac[6],
+                        unsigned depth, TickType_t max_wait)
 {
-    if (!port || !mac || !depth) {
+    if (!port || !mac || !depth || (role != NET_PORT_STA && role != NET_PORT_AP)) {
         return ESP_ERR_INVALID_ARG;
     }
     if (port->iface || port->queue) {
         return ESP_ERR_INVALID_STATE;
+    }
+    esp_netif_inherent_config_t settings = ESP_NETIF_INHERENT_DEFAULT_WIFI_STA();
+    const esp_netif_netstack_config_t *stack = ESP_NETIF_NETSTACK_DEFAULT_WIFI_STA;
+    settings.if_desc = "cedarmac";
+    if (role == NET_PORT_AP) {
+#if defined(CONFIG_CEDARMAC_SOFTAP) || defined(CONFIG_CEDARMAC_APSTA)
+        settings = (esp_netif_inherent_config_t)ESP_NETIF_INHERENT_DEFAULT_WIFI_AP();
+        settings.if_desc = "cedarmac-ap";
+        stack = ESP_NETIF_NETSTACK_DEFAULT_WIFI_AP;
+#else
+        return ESP_ERR_NOT_SUPPORTED;
+#endif
     }
     port->queue = xQueueCreate(depth, sizeof(net_packet_t *));
     if (!port->queue) {
@@ -99,26 +112,15 @@ esp_err_t net_port_open(net_port_t *port, const uint8_t mac[6], unsigned depth, 
         .transmit_wrap = send_frame,
         .transmit = send_raw,
     };
-#ifdef CONFIG_CEDARMAC_SOFTAP
-    esp_netif_inherent_config_t settings = ESP_NETIF_INHERENT_DEFAULT_WIFI_AP();
-    settings.if_desc = "cedarmac-ap";
-    const esp_netif_netstack_config_t *stack = ESP_NETIF_NETSTACK_DEFAULT_WIFI_AP;
-#else
-    esp_netif_inherent_config_t settings = ESP_NETIF_INHERENT_DEFAULT_WIFI_STA();
-    settings.if_desc = "cedarmac";
-    const esp_netif_netstack_config_t *stack = ESP_NETIF_NETSTACK_DEFAULT_WIFI_STA;
-#endif
     memcpy(settings.mac, mac, sizeof(settings.mac));
     const esp_netif_config_t config = {.base = &settings, .stack = stack, .driver = &ops};
     port->iface = esp_netif_new(&config);
     // In IDF 6.1 the constructor initializes the ESP-NETIF copy only.
     // The setter also fills lwIP's hwaddr before DHCP builds its first packet.
     esp_err_t err = port->iface ? esp_netif_set_mac(port->iface, settings.mac) : ESP_ERR_NO_MEM;
-#ifndef CONFIG_CEDARMAC_SOFTAP
-    if (err == ESP_OK) {
+    if (role == NET_PORT_STA && err == ESP_OK) {
         err = esp_netif_set_hostname(port->iface, settings.if_desc);
     }
-#endif
     if (err != ESP_OK) {
         if (port->iface) {
             esp_netif_destroy(port->iface);

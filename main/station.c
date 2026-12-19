@@ -37,6 +37,18 @@ bool sta_init(station_t *s, const uint8_t mac[6], const char *ssid, unsigned cha
     return true;
 }
 
+bool sta_share_channel(station_t *s, uint8_t channel)
+{
+    if (!s || !channel || channel > STA_SCAN_CHANNELS || s->ht.secondary ||
+        (s->channel && s->channel != channel)) {
+        return false;
+    }
+    s->configured_channel = s->next_channel = channel;
+    s->scan_fallback = s->allow_ht40 = false;
+    sta_set_scan_sleep(s, false);
+    return true;
+}
+
 bool sta_secure(station_t *s, personal_mode_t mode, const uint8_t pmk[32], sta_submit_t submit)
 {
     if (!s || !pmk || !submit || s->phase != STA_SCANNING || s->security ||

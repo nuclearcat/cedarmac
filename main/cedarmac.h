@@ -16,8 +16,9 @@ typedef enum {
     CEDARMAC_PS_MAX_MODEM, // May skip DTIMs and lose group traffic
 } cedarmac_ps_t;
 
-// Start one station after ESP-NETIF and the default event loop are ready.
-// The network profile is selected at build time.
+// Start a station after ESP-NETIF and the default event loop are ready.
+// CONFIG_CEDARMAC_APSTA also starts a local AP on the same channel.
+// Network profiles are selected at build time.
 esp_err_t cedarmac_start(void);
 // As above, overriding the configured listen interval for this station.
 // The AP learns this value (1..65535 beacon periods) at association.

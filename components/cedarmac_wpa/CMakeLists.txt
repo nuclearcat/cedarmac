@@ -13,10 +13,13 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${prepare}"
 file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/sources.txt" sources)
 if(CONFIG_CEDARMAC_SOFTAP)
     list(FILTER sources EXCLUDE REGEX "^rsn_supp/")
-    list(APPEND sources ap/wpa_auth.c ap/wpa_auth_ie.c ap/pmksa_cache_auth.c crypto/aes-wrap.c)
-    set(role ap_auth.c)
 else()
     set(role personal.c protect.c)
+endif()
+if(CONFIG_CEDARMAC_SOFTAP OR CONFIG_CEDARMAC_APSTA)
+    set(authenticator ap/wpa_auth.c ap/wpa_auth_ie.c ap/pmksa_cache_auth.c crypto/aes-wrap.c)
+    list(APPEND sources ${authenticator})
+    list(APPEND role ap_auth.c)
 endif()
 list(TRANSFORM sources PREPEND "${upstream}/")
 idf_component_register(SRCS ${role} "ccmp.c" "port.c" ${sources}
@@ -25,8 +28,10 @@ idf_component_register(SRCS ${role} "ccmp.c" "port.c" ${sources}
                        PRIV_REQUIRES ${deps})
 target_compile_options(${COMPONENT_LIB} PRIVATE "-std=gnu17"
                        "-include" "${CMAKE_CURRENT_LIST_DIR}/config.h" "-fno-strict-aliasing")
-if(CONFIG_CEDARMAC_SOFTAP)
-    target_compile_definitions(${COMPONENT_LIB} PRIVATE HOSTAPD CONFIG_NO_RADIUS)
+if(CONFIG_CEDARMAC_SOFTAP OR CONFIG_CEDARMAC_APSTA)
+    list(TRANSFORM authenticator PREPEND "${upstream}/")
+    set_source_files_properties(ap_auth.c ${authenticator} PROPERTIES
+                                COMPILE_DEFINITIONS "HOSTAPD;CONFIG_NO_RADIUS")
     # The upstream logger and unused MIB dump format u32 with %u. Xtensa
     # uses unsigned long for uint32_t. Both types are 32 bits here.
     set_source_files_properties("${upstream}/ap/wpa_auth.c" PROPERTIES

@@ -19,7 +19,28 @@ menu "CedarMAC Wi-Fi test"
             Configure WPA2 with tools/configure.py --softap. Station
             credentials are excluded from this build. No internet routing.
 
-    if CEDARMAC_SOFTAP
+    config CEDARMAC_APSTA
+        bool "Run a SoftAP alongside the station"
+        depends on !CEDARMAC_SOFTAP
+        default n
+        help
+            Use separate station and AP profiles, MAC addresses and
+            network interfaces on one 20 MHz channel (1-11). Keep the
+            radio awake to send beacons and receive client traffic.
+            The AP runs DHCP at 192.168.4.1. Use a different subnet
+            upstream. No bridging or internet sharing.
+
+    config CEDARMAC_APSTA_FIXED
+        bool "Start both roles immediately on the AP profile's channel"
+        depends on CEDARMAC_APSTA
+        default n
+        help
+            Start the AP even if the station cannot join. The AP profile
+            sets the only channel the station may use. Otherwise the AP
+            starts on the station's first successful connection and both
+            roles stay on that channel until reboot.
+
+    if CEDARMAC_SOFTAP || CEDARMAC_APSTA
     config CEDARMAC_AP_OPEN
         bool "Run an open test AP without encryption"
         default n
@@ -137,7 +158,7 @@ menu "CedarMAC Wi-Fi test"
 
     config CEDARMAC_HT40
         bool "Allow 40 MHz operation when advertised by the AP"
-        depends on CEDARMAC_HT
+        depends on CEDARMAC_HT && !CEDARMAC_APSTA
         default n
         help
             Use only on a test network where both channels are permitted.
@@ -164,6 +185,7 @@ menu "CedarMAC Wi-Fi test"
 
     config CEDARMAC_MODEM_SLEEP
         bool "Enable Wi-Fi modem sleep"
+        depends on !CEDARMAC_APSTA
         default n
         help
             After DHCP, let the AP buffer traffic while the Wi-Fi PHY

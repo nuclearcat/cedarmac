@@ -56,8 +56,16 @@ static void launch(wmac_t *r, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *f,
     // destination still needs the AP's ACK on a To-DS transmission.
     uint32_t ack = aggregate ? 0x02200000u : tx_plcp0_flags(rate, !(f->payload[4] & 1));
     uint32_t pointer = (uintptr_t)desc & 0xfffffu;
-    uint32_t key = (f->payload[1] & 0x40) ? slot_id : 0;
-    uint32_t settings = length | (rate << 12) | (key << 17);
+    uint32_t settings = length | (rate << 12);
+    // On ESP32, protected IF1 transmissions need PLCP1 bit 23. With
+    // both roles protected, IF0 selection for an IF1 key ends TX with
+    // PMD 0x40c0 before the ACK wait.
+    if (f->payload[1] & 0x40) {
+        settings |= slot_id << 17;
+        if (q == TXQ_AP) {
+            settings |= (uint32_t)WMAC_AP_INTERFACE << 23;
+        }
+    }
     if (ht) {
         settings |= 1u << 25;
     }

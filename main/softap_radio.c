@@ -17,6 +17,7 @@
 #include "esp32_radio.h"
 #include "net_port.h"
 #include "softap.h"
+#include "softap_radio.h"
 #include "tx_dma.h"
 
 #ifdef CONFIG_CEDARMAC_AP_OPEN
@@ -42,8 +43,11 @@ static const char *TAG = "cedarmac-ap";
 static net_port_t port;
 static softap_t *ap;
 static esp_timer_handle_t beacon_alarm;
+static int64_t next_report;
+#ifdef CONFIG_CEDARMAC_SOFTAP
 static DMA_ATTR rx_queue_t rx;
 static DMA_ATTR uint8_t rx_buffers[RX_POOL][RX_BUFFER_SIZE];
+#endif
 static DMA_ATTR tx_dma_t tx;
 static DMA_ATTR uint8_t frame[1600];
 _Static_assert(sizeof(frame) >= STA_MAX_TX + TX_TAILROOM, "AP TX tailroom");
@@ -86,8 +90,11 @@ static void deliver(sta_ethernet_t eth)
     }
 }
 
-static void receive(rx_phy_t phy, const uint8_t *f, size_t len, size_t stripped)
+void softap_radio_receive(rx_phy_t phy, const uint8_t *f, size_t len, size_t stripped)
 {
+    if (!ap) {
+        return;
+    }
     ++received;
     if (phy.aggregate || (phy.ht && (phy.wide || phy.mcs > 7))) {
         ++dropped;
@@ -100,7 +107,8 @@ static void receive(rx_phy_t phy, const uint8_t *f, size_t len, size_t stripped)
     }
 }
 
-static void drain(void)
+#ifdef CONFIG_CEDARMAC_SOFTAP
+static void drain_rx(void)
 {
     static uint8_t scratch[RX_MAX_PPDU];
     unsigned drained = 0;
@@ -111,7 +119,7 @@ static void drain(void)
         if (!count) {
             break;
         }
-        if (!rx_unpack(bytes, len, receive)) {
+        if (!rx_unpack(bytes, len, softap_radio_receive)) {
             ++dropped;
         }
         ESP_ERROR_CHECK(esp32_radio_recycle(&rx, count));
@@ -120,6 +128,11 @@ static void drain(void)
     if (drained >= RX_POOL) {
         xTaskNotify(port.worker, 0, eNoAction);
     }
+}
+#endif
+
+static void drain_net(void)
+{
     for (unsigned i = 0; i < AP_BACKLOG; ++i) {
         net_packet_t *packet = net_port_take(&port);
         if (!packet) {
@@ -217,19 +230,47 @@ static softap_config_t profile = {
 #endif
 };
 
-static void radio(void *arg)
+uint8_t softap_radio_channel(void)
 {
-    ESP_ERROR_CHECK(esp32_radio_init());
-    ESP_ERROR_CHECK(esp32_radio_tune(profile.channel, 0));
+    return SOFTAP_CHANNEL;
+}
+
+esp_err_t softap_radio_prepare(void)
+{
+    if (port.worker || port.iface) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    ESP_RETURN_ON_ERROR(esp_read_mac(profile.mac, ESP_MAC_WIFI_SOFTAP), TAG, "Read AP MAC");
+    ESP_RETURN_ON_ERROR(net_port_open(&port, NET_PORT_AP, profile.mac, AP_BACKLOG, 0),
+                        TAG, "Create AP interface");
+    esp_timer_create_args_t alarm = {.callback = alarm_fired, .name = "ap-beacon"};
+    ESP_RETURN_ON_ERROR(esp_timer_create(&alarm, &beacon_alarm), TAG, "Create AP timer");
+    ESP_RETURN_ON_ERROR(esp_event_handler_register(IP_EVENT, IP_EVENT_ASSIGNED_IP_TO_CLIENT,
+                                                  lease, NULL), TAG, "Register lease event");
+    return ESP_OK;
+}
+
+esp_err_t softap_radio_start(uint8_t channel)
+{
+    // A station reconnect must preserve clients, the GTK and DHCP leases.
+    if (ap) {
+        return profile.channel == channel ? ESP_OK : ESP_ERR_INVALID_STATE;
+    }
+    if (!channel || channel > STA_SCAN_CHANNELS || !port.iface) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    port.worker = xTaskGetCurrentTaskHandle();
+    profile.channel = channel;
     wmac_clear_ap_keys(ESP32_WMAC);
-    // Both the receiver address and BSSID belong to this AP.
-    wmac_filter(ESP32_WMAC, profile.mac, profile.mac);
     ap = softap_create(&profile);
-    ESP_ERROR_CHECK(ap ? ESP_OK : ESP_FAIL);
-    rx_queue_init(&rx, rx_buffers);
-    WMAC_REG(ESP32_WMAC, WMAC_RX_BASE) = (uintptr_t)rx.head;
-    intr_handle_t interrupt;
-    ESP_ERROR_CHECK(esp32_radio_enable_rx(&interrupt));
+    if (!ap) {
+        return ESP_FAIL;
+    }
+#ifdef CONFIG_CEDARMAC_APSTA
+    wmac_ap_filter(ESP32_WMAC, profile.mac);
+#else
+    wmac_filter(ESP32_WMAC, profile.mac, profile.mac);
+#endif
     esp_netif_action_start(port.iface, NULL, 0, NULL);
     esp_netif_dhcp_status_t status;
     ESP_ERROR_CHECK(esp_netif_dhcps_get_status(port.iface, &status));
@@ -239,22 +280,45 @@ static void radio(void *arg)
 #endif
     ESP_LOGI(TAG, "Ready %s, channel %u, limit %u, DHCP server active", AP_SECURITY,
              profile.channel, profile.max_clients);
-    int64_t report = esp_timer_get_time() + 10000000;
+    next_report = esp_timer_get_time() + 10000000;
+    return ESP_OK;
+}
+
+void softap_radio_service(void)
+{
+    if (!ap) {
+        return;
+    }
+    complete();
+    drain_net();
+    int64_t now = esp_timer_get_time();
+    softap_tick(ap, now);
+    pump(now);
+    if (now >= next_report) {
+        ESP_LOGI(TAG, "Beacons %u, probe replies %u, RX %u, TX %u, failed %u, dropped %u",
+                 beacons, probes, received, completions, failures, dropped);
+        next_report = now + 10000000;
+    }
+}
+
+#ifdef CONFIG_CEDARMAC_SOFTAP
+static void radio(void *arg)
+{
+    ESP_ERROR_CHECK(esp32_radio_init());
+    ESP_ERROR_CHECK(esp32_radio_tune(profile.channel, 0));
+    rx_queue_init(&rx, rx_buffers);
+    WMAC_REG(ESP32_WMAC, WMAC_RX_BASE) = (uintptr_t)rx.head;
+    intr_handle_t interrupt;
+    ESP_ERROR_CHECK(esp32_radio_enable_rx(&interrupt));
+    ESP_ERROR_CHECK(softap_radio_start(profile.channel));
     int64_t noise = esp_timer_get_time() + noise_period_us(SOFTAP_BEACON_TU);
     for (;;) {
-        complete();
-        drain();
+        drain_rx();
+        softap_radio_service();
         int64_t now = esp_timer_get_time();
-        softap_tick(ap, now);
-        pump(now);
         if (now >= noise) {
             esp32_radio_check_noise(NULL);
             noise = now + noise_period_us(SOFTAP_BEACON_TU);
-        }
-        if (now >= report) {
-            ESP_LOGI(TAG, "Beacons %u, probe replies %u, RX %u, TX %u, failed %u, dropped %u",
-                     beacons, probes, received, completions, failures, dropped);
-            report = now + 10000000;
         }
         uint32_t cause = 0;
         xTaskNotifyWait(0, UINT32_MAX, &cause, pdMS_TO_TICKS(20));
@@ -264,17 +328,10 @@ static void radio(void *arg)
 
 esp_err_t cedarmac_softap_start(void)
 {
-    if (port.worker || port.iface) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    ESP_RETURN_ON_ERROR(esp_read_mac(profile.mac, ESP_MAC_WIFI_SOFTAP), TAG, "Read AP MAC");
-    ESP_RETURN_ON_ERROR(net_port_open(&port, profile.mac, AP_BACKLOG, 0), TAG, "Create AP interface");
-    esp_timer_create_args_t alarm = {.callback = alarm_fired, .name = "ap-beacon"};
-    ESP_RETURN_ON_ERROR(esp_timer_create(&alarm, &beacon_alarm), TAG, "Create AP timer");
-    ESP_RETURN_ON_ERROR(esp_event_handler_register(IP_EVENT, IP_EVENT_ASSIGNED_IP_TO_CLIENT,
-                                                  lease, NULL), TAG, "Register lease event");
+    ESP_RETURN_ON_ERROR(softap_radio_prepare(), TAG, "Prepare SoftAP");
     if (xTaskCreatePinnedToCore(radio, "cedarmac-ap", 16384, NULL, 22, &port.worker, 0) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;
 }
+#endif

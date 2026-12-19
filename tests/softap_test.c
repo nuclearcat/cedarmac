@@ -193,7 +193,7 @@ static void join(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now, c
 static size_t exchange(softap_t *ap, station_t *s, int64_t now)
 {
     uint8_t eth[STA_MAX_ETHERNET] = {0};
-    memcpy(eth, lab.mac, 6);
+    memcpy(eth, s->bssid, 6);
     memcpy(eth + 6, s->mac, 6);
     eth[12] = 8;
     for (size_t i = 14; i < sizeof(eth); ++i) {
@@ -214,7 +214,7 @@ static size_t exchange(softap_t *ap, station_t *s, int64_t now)
     softap_receive(ap, uplink, len, 0, now);
     assert(!delivered.bytes);
     memcpy(eth, s->mac, 6);
-    memcpy(eth + 6, lab.mac, 6);
+    memcpy(eth + 6, s->bssid, 6);
     assert(softap_ethernet(ap, eth, sizeof(eth)));
     size_t n = next(ap, now);
     assert(n && sta_receive(s, downlink, n, now / 1000) == STA_DATA);
@@ -672,6 +672,40 @@ static void secure(void)
     puts("PASS  WPA2 SoftAP wrong key, simultaneous CCMP joins, integrity and controlled port");
 }
 
+static void shared_station(void)
+{
+    const uint8_t station[] = {2, 2, 0, 1, 0, 1};
+    softap_config_t cfg = lab;
+    cfg.wmm = cfg.ht20 = true;
+    cfg.pmk = (const uint8_t[32]){1, 3, 5};
+    softap_t *local = softap_create(&cfg);
+    station_t client, sta;
+    join_as(local, &client, phone, 1000, cfg.pmk, HT_PEER);
+    handshake(local, &client, true);
+    unsigned epoch = softap_epoch(local);
+    cfg.mac[5]++;
+    cfg.pmk = (const uint8_t[32]){2, 4, 6};
+    for (int i = 0; i < 4; ++i) {
+        softap_t *router = softap_create(&cfg);
+        join_as(router, &sta, station, 1000, cfg.pmk, HT_PEER);
+        handshake(router, &sta, true);
+        assert(sta_share_channel(&sta, cfg.channel));
+        assert(!same(client.bssid, sta.bssid));
+        exchange(router, &sta, 8000);
+        exchange(local, &client, 8000 + i * 2000);
+        assert(sta_tick(&sta, sta.deadline_ms) == STA_DISCONNECTED);
+        sta_deinit(&sta);
+        softap_destroy(router);
+        softap_tick(local, 9000 + i * 2000);
+        assert(epoch == softap_epoch(local));
+        exchange(local, &client, 9000 + i * 2000);
+    }
+    sta_deinit(&client);
+    softap_destroy(local);
+    personal_poll();
+    puts("PASS  AP/STA WPA2 client keeps protected unicast and group traffic through four uplink resets");
+}
+
 int main(void)
 {
     discovery();
@@ -682,4 +716,5 @@ int main(void)
     ht_clients();
     ht_aggregate();
     secure();
+    shared_station();
 }

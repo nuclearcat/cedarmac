@@ -136,7 +136,8 @@ for missing in (ht_rx, ht_tx, ht_tx + [ht_rx[0].replace("1", "2")], ht_rx + ["Cl
     assert not ap_reached(with_qos[:-1] + missing + page, require_ht=True)
     assert not ap_reached(ht_first + connected + qos + missing + page, reconnect=True, require_ht=True)
 print("PASS  SoftAP HT20 checks require ACK and delivered data on the same association")
-for bad in (["DMA error flags"], ["Ready open, channel 6, limit 4, DHCP server active"], ready + ready):
+for bad in (["DMA error flags"], ["Brownout"], ["Ready open, channel 6, limit 4, DHCP server active"],
+            ready + ready, ready + ["wifi-test: CedarMAC for ESP32"]):
     try:
         ap_reached(bad)
     except RuntimeError:
@@ -146,6 +147,32 @@ for bad in (["DMA error flags"], ["Ready open, channel 6, limit 4, DHCP server a
 with patch("softap_serial.time.monotonic", side_effect=[1, 1.5, 2]):
     assert list(read_port(Log(["one"]), 1)) == ["one"]
 print("PASS  SoftAP serial checks require authorization, lease, HTTP and a distinct reconnect")
+
+
+def dual_reached(lines):
+    check = Check(require_station=True)
+    with redirect_stdout(StringIO()):
+        return any(check.accept(line) for line in lines)
+
+
+uplink = ["cedarmac: Found test on channel 6 via beacon, probes 0",
+          "cedarmac: Associated, requesting DHCP", "wifi-test: DHCP address test",
+          "wifi-test: Gateway ping received 3 of 3 replies"]
+downlink = ["cedarmac-ap: " + line for line in first]
+assert dual_reached(uplink + downlink)
+assert dual_reached(downlink[:2] + uplink[:3] + downlink[2:] + uplink[3:])
+assert not dual_reached(downlink + uplink)
+assert not dual_reached(uplink[:-1] + downlink)
+assert not dual_reached(uplink[:2] + uplink[3:] + downlink)
+for invalid in ([uplink[0].replace("channel 6", "channel 7")] + uplink[1:],
+                uplink + ["cedarmac: Link lost (code 0), resuming scan"], uplink + uplink):
+    try:
+        dual_reached(invalid + downlink)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("AP/STA check missed a channel mismatch or a station reconnect")
+print("PASS  AP/STA serial check requires same-channel station DHCP during the HTTP test")
 
 
 def status(cycles, off, elapsed, buffered):

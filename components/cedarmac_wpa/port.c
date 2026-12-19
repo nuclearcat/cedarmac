@@ -82,7 +82,7 @@ typedef struct {
 
 // One task owns the timers. The AP also has per-client handshake timers,
 // deferred state changes and a group rekey timer.
-#if !defined(ESP_PLATFORM) || defined(CONFIG_CEDARMAC_SOFTAP)
+#if !defined(ESP_PLATFORM) || defined(CONFIG_CEDARMAC_SOFTAP) || defined(CONFIG_CEDARMAC_APSTA)
 static wpa_timer_t timers[24];
 #else
 static wpa_timer_t timers[4];

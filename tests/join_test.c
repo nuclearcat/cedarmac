@@ -511,8 +511,45 @@ static void responses(void)
     puts("PASS  Join phase ordering, responder identity, truncated replies and fresh reconnect state");
 }
 
+static void shared_radio(void)
+{
+    for (uint8_t channel = 1; channel <= STA_SCAN_CHANNELS; ++channel) {
+        station_t s;
+        assert(sta_init(&s, local, "lab", 13));
+        s.scan_fallback = s.allow_ht40 = s.scan_sleep = true;
+        assert(!sta_share_channel(&s, 0) && !sta_share_channel(&s, 12));
+        assert(sta_share_channel(&s, channel));
+        assert(!s.scan_fallback && !s.allow_ht40 && !s.scan_sleep);
+        for (unsigned dwell = 0; dwell < 30; ++dwell) {
+            assert(sta_tick(&s, s.deadline_ms) == STA_TUNE && s.channel == channel);
+        }
+        assert(!sta_share_channel(&s, channel == 1 ? 2 : 1));
+
+        // Follow the first join, including when the next scan dwell was
+        // already scheduled on a different channel. Drop the uplink twice.
+        assert(sta_init(&s, local, "lab", 0));
+        for (unsigned i = 0; i < channel; ++i) {
+            assert(sta_tick(&s, s.deadline_ms) == STA_TUNE);
+        }
+        assert(s.channel == channel && s.next_channel != channel);
+        s.phase = STA_ASSOCIATED;
+        s.ht.secondary = 1;
+        assert(!sta_share_channel(&s, channel));
+        s.ht.secondary = 0;
+        for (unsigned cycle = 0; cycle < 2; ++cycle) {
+            s.phase = STA_ASSOCIATED;
+            assert(sta_share_channel(&s, channel));
+            assert(sta_tick(&s, s.deadline_ms) == STA_DISCONNECTED);
+            assert(sta_tick(&s, s.deadline_ms) == STA_TUNE);
+            assert(s.channel == channel && s.next_channel == channel);
+        }
+    }
+    puts("PASS  AP/STA fixed startup and reconnect stay on the same primary for channels 1-11");
+}
+
 int main(void)
 {
+    shared_radio();
     scan();
     scan_sleep();
     scan_recovery();

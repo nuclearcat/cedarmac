@@ -20,6 +20,11 @@
 #endif
 
 #include "cedarmac.h"
+#ifdef CONFIG_CEDARMAC_APSTA
+#include "dot11.h"
+#include "softap.h"
+#include "softap_radio.h"
+#endif
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
 #include "power_save.h"
 #include "radio_phy.h"
@@ -581,6 +586,10 @@ static void handle_event(sta_event_t event)
         break;
     case STA_CONNECTED:
         tune(sta.ht.secondary);
+#ifdef CONFIG_CEDARMAC_APSTA
+        ESP_ERROR_CHECK(sta_share_channel(&sta, sta.channel) ? ESP_OK : ESP_ERR_INVALID_STATE);
+        ESP_ERROR_CHECK(softap_radio_start(sta.channel));
+#endif
         if (sta.security) {
             ESP_LOGI(CLIENT_TAG, "%s keys installed", NETWORK_MODE);
         }
@@ -663,6 +672,16 @@ static void observe_data(const uint8_t *payload, rx_phy_t phy)
 static void receive_mpdu(rx_phy_t phy, const uint8_t *payload,
                          size_t len, size_t stripped)
 {
+#ifdef CONFIG_CEDARMAC_APSTA
+    // Wildcard probes can match only the first receiver even when both
+    // BSSIDs are active. The AP validates the addresses and SSID itself.
+    if ((phy.interfaces & 2) || payload[0] == FC_PROBE_REQ) {
+        softap_radio_receive(phy, payload, len, stripped);
+    }
+    if (!(phy.interfaces & 1)) {
+        return;
+    }
+#endif
     ++rx_frames;
     if (payload[1] & 0x40) {
         ++rx_protected;
@@ -901,6 +920,12 @@ static uint32_t wait_for_work(void)
         wait = 1; // Check DTIM group delivery and missed beacon deadlines.
     }
 #endif
+#ifdef CONFIG_CEDARMAC_APSTA
+    // Keep the AP's client timers responsive between beacon alarms.
+    if (wait > pdMS_TO_TICKS(20)) {
+        wait = pdMS_TO_TICKS(20);
+    }
+#endif
     xTaskNotifyWait(0, UINT32_MAX, &cause, wait);
     return cause;
 }
@@ -914,6 +939,10 @@ static void radio_task(void *arg)
     ESP_ERROR_CHECK(esp32_radio_enable_rx(&mac_interrupt));
     // A first-channel probe can get a response as soon as TX completes.
     handle_event(sta_tick(&sta, now_ms()));
+#ifdef CONFIG_CEDARMAC_APSTA_FIXED
+    ESP_ERROR_CHECK(softap_radio_start(sta.channel));
+    softap_radio_service();
+#endif
 
     for (;;) {
         esp32_radio_handle_irq(wait_for_work());
@@ -925,6 +954,13 @@ static void radio_task(void *arg)
         }
 #endif
         drain_rx();
+#ifdef CONFIG_CEDARMAC_APSTA
+        softap_radio_service();
+        if (!link_up && esp_timer_get_time() >= next_noise_us) {
+            esp32_radio_check_noise(NULL);
+            next_noise_us = esp_timer_get_time() + noise_period_us(SOFTAP_BEACON_TU);
+        }
+#endif
         int64_t now = now_ms();
         // A beacon can win the race with probe TX completion. Let that
         // interrupt free the slot before counting an authentication attempt.
@@ -1001,7 +1037,20 @@ esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
     }
     uint8_t factory[6];
     ESP_RETURN_ON_ERROR(esp_read_mac(factory, ESP_MAC_WIFI_STA), CLIENT_TAG, "Read MAC");
-    if (!sta_init(&sta, factory, TEST_SSID, TEST_CHANNEL)) {
+    unsigned channel = TEST_CHANNEL;
+#ifdef CONFIG_CEDARMAC_APSTA_FIXED
+    channel = softap_radio_channel();
+#elif defined(CONFIG_CEDARMAC_APSTA)
+    if (channel > STA_SCAN_CHANNELS) {
+#ifdef CONFIG_CEDARMAC_SCAN_FALLBACK
+        channel = 0;
+#else
+        ESP_LOGE(CLIENT_TAG, "Shared AP and station require channel 1-11 or scan fallback");
+        return ESP_ERR_INVALID_ARG;
+#endif
+    }
+#endif
+    if (!sta_init(&sta, factory, TEST_SSID, channel)) {
         return ESP_ERR_INVALID_ARG;
     }
     sta.listen_interval = beacons;
@@ -1012,6 +1061,11 @@ esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
 #endif
 #ifdef CONFIG_CEDARMAC_SCAN_FALLBACK
     sta.scan_fallback = sta.configured_channel != 0;
+#endif
+#ifdef CONFIG_CEDARMAC_APSTA_FIXED
+    if (!sta_share_channel(&sta, channel)) {
+        return ESP_ERR_INVALID_ARG;
+    }
 #endif
     sta.submit = submit_protocol;
     sta.deliver = deliver;
@@ -1033,7 +1087,7 @@ esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
         return ESP_ERR_NO_MEM;
     }
 #endif
-    esp_err_t err = net_port_open(&port, sta.mac, TX_DEPTH, pdMS_TO_TICKS(TX_WAIT_MS));
+    esp_err_t err = net_port_open(&port, NET_PORT_STA, sta.mac, TX_DEPTH, pdMS_TO_TICKS(TX_WAIT_MS));
     if (err != ESP_OK) {
         sta_deinit(&sta);
         return err;
@@ -1051,8 +1105,14 @@ esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
     ESP_RETURN_ON_ERROR(esp_event_handler_register(CEDARMAC_REPORT, 0, print_report, NULL),
                         CLIENT_TAG, "Register radio reporting");
 #endif
+#ifdef CONFIG_CEDARMAC_APSTA
+    ESP_RETURN_ON_ERROR(softap_radio_prepare(), CLIENT_TAG, "Prepare shared AP");
+    const unsigned stack = 20480;
+#else
+    const unsigned stack = 16384;
+#endif
     ESP_LOGI(CLIENT_TAG, "ESP32 station " MACSTR, MAC2STR(sta.mac));
-    if (xTaskCreatePinnedToCore(radio_task, "cedarmac", 16384, NULL, 22, &port.worker, 0) != pdPASS) {
+    if (xTaskCreatePinnedToCore(radio_task, "cedarmac", stack, NULL, 22, &port.worker, 0) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;

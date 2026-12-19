@@ -26,7 +26,9 @@ typedef struct {
     uint8_t bytes[];
 } net_packet_t;
 
-esp_err_t net_port_open(net_port_t *port, const uint8_t mac[6], unsigned depth, TickType_t max_wait);
+typedef enum { NET_PORT_STA, NET_PORT_AP } net_role_t;
+esp_err_t net_port_open(net_port_t *port, net_role_t role, const uint8_t mac[6],
+                        unsigned depth, TickType_t max_wait);
 // The caller frees the returned packet after consuming its contents.
 net_packet_t *net_port_take(net_port_t *port);
 bool net_port_pending(const net_port_t *port);

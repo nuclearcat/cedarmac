@@ -122,6 +122,8 @@ typedef struct {
 } station_t;
 
 bool sta_init(station_t *sta, const uint8_t mac[6], const char *ssid, unsigned channel);
+// Restrict all future station attempts to the active SoftAP channel.
+bool sta_share_channel(station_t *sta, uint8_t channel);
 bool sta_secure(station_t *sta, personal_mode_t mode, const uint8_t pmk[32], sta_submit_t submit);
 void sta_deinit(station_t *sta);
 // The radio task may cancel an optional scan wait. This never clears the
