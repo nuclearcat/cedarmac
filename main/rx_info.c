@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "rx_info.h"
+#include "rx_dma.h"
 #include <string.h>
 
 static int8_t noise_floor;
@@ -36,4 +37,55 @@ void rx_info(wifi_pkt_rx_ctrl_t *info, const uint8_t *v, uint8_t channel,
                               secondary == 1 ? WIFI_SECOND_CHAN_ABOVE : WIFI_SECOND_CHAN_NONE;
     info->timestamp = v[12] | (v[13] << 8) | (v[14] << 16) | ((uint32_t)v[15] << 24);
     info->ant = v[23] >> 7;
+}
+
+unsigned rx_wire_length(const uint8_t *word)
+{
+    return word[0] | ((word[1] & 15u) << 8);
+}
+
+static size_t aligned(size_t n)
+{
+    return (n + 3) & ~(size_t)3;
+}
+
+bool rx_layout(const uint8_t *bytes, size_t len, rx_layout_t *layout)
+{
+    if (!bytes || len < RX_PREFIX + 8 || len > RX_MAX_PPDU) {
+        return false;
+    }
+    const uint8_t *data = bytes + RX_PREFIX;
+    size_t available = len - RX_PREFIX;
+    if (!(bytes[7] & 8)) {
+        unsigned wire = rx_wire_length(data);
+        if (data[3] || wire < 8 || available > aligned(wire)) {
+            return false;
+        }
+        size_t removed = aligned(wire) - available;
+        if (removed && (!(data[5] & 0x40) || (removed != 4 && removed != 8))) {
+            return false;
+        }
+        layout->offsets[0] = 0;
+        layout->count = 1;
+        layout->stripped = removed != 0;
+        return true;
+    }
+    // Only local frames can have been decrypted by the receiver.
+    bool local = bytes[3] & 0x30;
+    layout->count = 0;
+    layout->stripped = local;
+    for (size_t pos = 0; pos < available; ) {
+        if (layout->count == 64 || available - pos < 30) {
+            return false;
+        }
+        const uint8_t *word = data + pos;
+        size_t removed = local && (word[5] & 0x40) ? 8 : 0;
+        unsigned wire = rx_wire_length(word);
+        if (wire < 30 + removed || aligned(wire - removed) > available - pos) {
+            return false;
+        }
+        layout->offsets[layout->count++] = pos;
+        pos += aligned(wire - removed);
+    }
+    return true;
 }

@@ -189,61 +189,18 @@ static void publish(const wifi_pkt_rx_ctrl_t *info, const uint8_t *f, size_t wir
     cb(&storage.packet, type);
 }
 
-static unsigned length(const uint8_t *word)
-{
-    return word[0] | ((word[1] & 15u) << 8);
-}
-
-static size_t aligned(size_t n)
-{
-    return (n + 3) & ~(size_t)3;
-}
-
 void promiscuous_receive(const uint8_t *bytes, size_t len, uint8_t channel, uint8_t secondary)
 {
-    if (!promiscuous_enabled() || !atomic_load(&callback) || !bytes ||
-        len < RX_PREFIX + 8 || len > RX_MAX_PPDU) {
+    rx_layout_t layout;
+    if (!promiscuous_enabled() || !atomic_load(&callback) || !rx_layout(bytes, len, &layout)) {
         return;
     }
-    const uint8_t *data = bytes + RX_PREFIX;
-    size_t available = len - RX_PREFIX;
     wifi_pkt_rx_ctrl_t info;
-    rx_info(&info, bytes, channel, secondary, 0);
-    if (!info.aggregation) {
-        unsigned wire = length(data);
-        if (data[3] || wire < 8 || available > aligned(wire)) {
-            return;
-        }
-        size_t removed = aligned(wire) - available;
-        if (removed && (!(data[5] & 0x40) || (removed != 4 && removed != 8))) {
-            return;
-        }
-        publish(&info, data + 4, wire, removed != 0);
-        return;
-    }
-    // A monitor-only frame has no hardware key. Members received through
-    // the associated interface may lack the eight-byte CCMP trailer.
-    bool local = bytes[3] & 0x30;
-    size_t offsets[64];
-    unsigned count = 0;
-    for (size_t pos = 0; pos < available; ) {
-        if (count == 64 || available - pos < 30) {
-            return;
-        }
-        const uint8_t *word = data + pos;
-        size_t removed = local && (word[5] & 0x40) ? 8 : 0;
-        unsigned wire = length(word);
-        if (wire < 30 + removed || aligned(wire - removed) > available - pos) {
-            return;
-        }
-        offsets[count++] = pos;
-        pos += aligned(wire - removed);
-    }
-    info.ampdu_cnt = count;
-    for (unsigned i = 0; i < count; ++i) {
-        const uint8_t *word = data + offsets[i];
-        if (!word[3] && word[4] == 0x88) {
-            publish(&info, word + 4, length(word), local && (word[5] & 0x40));
+    rx_info(&info, bytes, channel, secondary, layout.count);
+    for (unsigned i = 0; i < layout.count; ++i) {
+        const uint8_t *word = bytes + RX_PREFIX + layout.offsets[i];
+        if (!word[3] && (!info.aggregation || word[4] == 0x88)) {
+            publish(&info, word + 4, rx_wire_length(word), layout.stripped && (word[5] & 0x40));
         }
     }
 }
