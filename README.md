@@ -8,6 +8,8 @@ with WPA2-Personal, a DHCP server and an optional connectivity test page.
 Both roles can [share one channel](docs/softap.md#simultaneous-station-and-ap).
 The [passive monitor](docs/monitor.md) counts frames without joining a
 network. Applications can also enable receive callbacks in either role.
+[ESP-NOW](docs/espnow.md) supports direct peer messages, including
+encrypted unicast and version 2 payloads up to 1,470 bytes.
 
 The station supports 802.11b/g/n, open networks, WPA2-Personal and legacy
 WPA-Personal. See [802.11n](#80211n) for the HT20 and HT40 options.
@@ -122,6 +124,14 @@ network profiles, the WPA component and the transmit path. The optional
 filter APIs to a station, AP or combined build. Delivery starts disabled
 in those builds.
 
+### ESP-NOW
+
+Use the [two-board test](docs/espnow.md#two-board-test) to check
+unicast between CedarMAC and an independent ESP-IDF peer. The standalone
+CedarMAC build uses `sdkconfig.espnow.defaults`, takes no Wi-Fi credentials
+and waits for the test program over USB. To use `esp_now.h` in a networked
+application, enable `CONFIG_CEDARMAC_ESPNOW` and stay on the current channel.
+
 ### Open station network
 
 Without a local profile, the default target is an open AP named `meshtest`.
@@ -171,7 +181,8 @@ This release also contains the hostapd authenticator used by SoftAP.
 [prepare_wpa.py](tools/prepare_wpa.py) verifies its pinned SHA-256 digest
 before extracting source files into `.deps/`. Later builds reuse the cache.
 For an offline first build, set `CEDARMAC_WPA_ARCHIVE` to the absolute path
-of the same release tarball. The standalone monitor builds without it.
+of the same release tarball. Standalone ESP-NOW uses the AES routines
+from this release. The standalone monitor builds without it.
 
 ## Check the station connection
 
@@ -457,7 +468,7 @@ any subframes to lwIP. SoftAP supports legacy and HT20 clients together.
 - The [AP radio task](main/softap_radio.c) connects the
   [SoftAP state machine](main/softap.c) to ESP-NETIF, the DHCP server
   and the [WPA2 authenticator](components/cedarmac_wpa/ap_auth.c).
-- The [passive radio task](main/monitor_radio.c) and the networked roles
+- The [passive radio task](main/standalone_radio.c) and the networked roles
   share a [filtered receive callback](main/promiscuous.c) and
   [ESP-IDF packet metadata](main/rx_info.c).
 - The [ESP32 radio driver](main/esp32_radio.c) starts the PHY, tunes channels,

@@ -71,7 +71,7 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 - [x] SoftAP HT20
 - [x] Simultaneous SoftAP and station mode
 - [x] Monitor mode and a promiscuous receive API
-- [ ] ESP-NOW compatibility
+- [x] [ESP-NOW peers, on-channel messaging and CCMP](docs/espnow.md)
 - [ ] Channel State Information (CSI) reporting
 - [ ] ESP-IDF `esp_wifi_*` API compatibility
 
@@ -316,6 +316,9 @@ uses one radio on channels 1–11 and keeps the AP on the same channel
 during station reconnects. The [passive monitor](docs/monitor.md)
 runs standalone or alongside either or both roles. It supports ESP-IDF
 receive callbacks and type and control-subtype filters.
+[ESP-NOW](docs/espnow.md) supports standalone use, station, SoftAP
+and combined mode. Two ESP32 boards verified clear and protected unicast,
+key changes and 802.11b/g/n rates against ESP-IDF.
 
 - Test multiple physical clients together, including a sleeping client,
   group rekey after departure and recovery when all slots are occupied.
@@ -324,7 +327,8 @@ receive callbacks and type and control-subtype filters.
   beacon timing with mixed traffic.
 - Test attached monitoring with multiple AP clients on hardware. Verify
   long A-MPDUs and control traffic against an independent receiver.
-- Support ESP-NOW.
+- Exercise broadcast and multiple physical ESP-NOW peers. Add scheduled
+  wake windows and off-channel operation with explicit channel ownership.
 - Report Channel State Information (CSI).
 - Add an `esp_wifi_*` compatibility layer for applications. Keep the
   [link check](cmake/verify_wifi.cmake) that excludes stock Wi-Fi MAC

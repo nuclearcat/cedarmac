@@ -97,6 +97,10 @@ apply to this board and SDK revision.
   [PLCP0 bit 24](../main/tx_control.c)
   for a unicast 802.11 receiver. For station data that receiver is the AP
   even when the encapsulated Ethernet destination is multicast.
+- [ESP-NOW](espnow.md) uses transmit slot 3. Its six unicast key
+  entries occupy indices 19–24. A home-channel change pauses the queue
+  until the radio task has updated the keys for the new channel.
+  An on-air retry keeps its original sequence and CCMP packet number.
 - [The radio task](../main/cedarmac.c) reads the per-queue result word at
   `0x3ff74270 - 60 * slot` before clearing the completion bit, following
   `hal_mac_get_txq_pmd`. Bits 12–15 distinguish success (0), missed ACK (5)

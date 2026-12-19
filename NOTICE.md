@@ -47,7 +47,9 @@ as an external SDK. It supplies the system services, networking stack and
 the ESP32 PHY and RTC libraries. The [Apache License 2.0](LICENSE-ESP-IDF.txt)
 is reproduced from the SDK's `LICENSE`. The PHY and Wi-Fi library distributions
 carry the same license text. CedarMAC excludes the stock Wi-Fi MAC and
-supplicant archives from the firmware.
+supplicant archives from the firmware. The separate
+[ESP-NOW reference peer](tests/espnow_peer/) runs Espressif's standard
+Wi-Fi stack on a second board for interoperability testing.
 
 - ESP-IDF and ESP32 PHY support © 2015–2026 Espressif Systems (Shanghai) CO LTD.
 - FreeRTOS Kernel and its Xtensa port include changes by Espressif.
