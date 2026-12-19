@@ -935,6 +935,14 @@ Use `--rounds 6` to extend the home-channel test.
 
 ## Hardware results
 
+An M5StickC ran ESP-IDF v6.1.1's `examples/wifi/getting_started/station`
+with the [SDK patch](integration.md#install-in-a-dedicated-sdk-checkout).
+The example source was unchanged. Only the flash size (4 MB) and temporary
+credentials changed. A second M5StickC ran a stock ESP-IDF WPA2 AP on
+channel 6. The station obtained a DHCP lease, reconnected automatically
+after an AP restart and answered all five pings on each connection.
+Use disposable credentials because the example prints them over serial.
+
 Two M5StickCs exchanged station and AP roles. The full `wpa3` run
 returned 180 of 180 pings across 12 SAE joins and six WPA2 joins.
 Both SAE methods, transition mode and explicit WPA2 PMF opt-out worked
