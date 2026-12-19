@@ -275,7 +275,7 @@ static void finish_tx(void)
                                            control_epoch, sta.tx_epoch);
             // Keep initial key replies ahead of DHCP. Null Data also
             // needs confirmation before the next power transition.
-            bool retry = initial_key_reply || sta_roam_null(&sta);
+            bool retry = initial_key_reply || sta_roam_null(&sta) || sta.btm.phase == BTM_ACK;
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
             retry |= null_pending;
 #endif
@@ -287,6 +287,9 @@ static void finish_tx(void)
             }
             if (sta_roam_null(&sta)) {
                 sta_roam_ack(&sta, result == TX_ACKED && control_epoch == sta.tx_epoch, now_ms());
+            }
+            if (sta.btm.phase == BTM_ACK) {
+                sta_btm_ack(&sta, result == TX_ACKED && control_epoch == sta.tx_epoch);
             }
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
             if (null_pending) {
@@ -981,7 +984,7 @@ static bool power_management(void)
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
     pending |= pair.retry_mask != 0;
 #endif
-    if (pending || sta.csa.target || sta.roam.phase || sta.rrm.queued || sta.rrm.pending ||
+    if (pending || sta.csa.target || sta.roam.phase || sta.btm.phase || sta.rrm.queued || sta.rrm.pending ||
         policy == CEDARMAC_PS_NONE || !atomic_load(&has_ip) ||
         (tx.busy[TXQ_CTRL] && !null_pending)) {
         ps_activity(&ps, now);
@@ -1106,7 +1109,7 @@ static uint32_t wait_for_work(void)
             wait = left > 0 ? pdMS_TO_TICKS(left - 1) + 1 : sta.csa.target ? 1 : 0;
         }
     }
-    if (sta.roam.phase || sta.rrm.queued || sta.rrm.pending) {
+    if (sta.roam.phase || sta.btm.phase || sta.rrm.queued || sta.rrm.pending) {
         wait = 1;
     }
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
@@ -1149,31 +1152,32 @@ static void roam_service(int64_t now)
     if (available && sta_roam_automatic(&sta, now) && !sta_rrm_request(&sta, now, true)) {
         sta_roam_start(&sta, NULL, 0, now);
     }
-    if (sta.rrm.queued || sta.rrm.pending) {
-        bool awake = !tx.busy[TXQ_CTRL];
+    bool ready = !tx.busy[TXQ_CTRL];
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+    if (sta.rrm.queued || sta.rrm.pending || sta.btm.phase || sta.roam.phase) {
         ps_activity(&ps, esp_timer_get_time());
-        awake &= ps.mode == PS_ACTIVE;
+        ready &= ps.mode == PS_ACTIVE;
+    }
 #endif
-        sta_rrm_step(&sta, now, awake);
+    if (sta.rrm.queued || sta.rrm.pending) {
+        sta_rrm_step(&sta, now, ready);
+    }
+#ifdef CONFIG_CEDARMAC_ESPNOW
+    ready &= now_radio_idle();
+#endif
+    if (sta.btm.phase) {
+        handle_event(sta_btm_step(&sta, now, available, ready && !tx.busy[TXQ_DATA]));
     }
     if (sta.roam.phase) {
-        bool ready = !tx.busy[TXQ_CTRL] && !tx.busy[TXQ_DATA];
+        ready &= !tx.busy[TXQ_CTRL] && !tx.busy[TXQ_DATA];
         if (sta.roam.phase == ROAM_HOME) {
             ready &= !sta.ba.window.queued && sta.tx_ba.state != BA_WAIT;
         }
-#ifdef CONFIG_CEDARMAC_ESPNOW
-        ready &= now_radio_idle();
-#endif
-#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
-        ps_activity(&ps, esp_timer_get_time());
-        ready &= ps.mode == PS_ACTIVE;
-#endif
         sta.roam.cancel |= !available;
         handle_event(sta_roam_step(&sta, now, ready));
     }
 #ifdef CONFIG_CEDARMAC_IDF_API
-    idf.roaming = sta.roam.phase || sta.reassociating;
+    idf.roaming = sta.roam.phase || sta.btm.phase || sta.reassociating;
 #endif
 }
 
@@ -1217,7 +1221,7 @@ static void radio_step(void)
         roam_service(now);
     }
     bool paused = sta_tx_paused(&sta, now_ms()) || sta.roam.phase > ROAM_HOME ||
-                  sta.reassociating;
+                  sta.btm.phase >= BTM_REPLY || sta.reassociating;
 #ifdef CONFIG_CEDARMAC_ESPNOW
     tx_sequences_t *ap_seq = NULL;
 #ifdef WITH_SOFTAP
@@ -1227,7 +1231,7 @@ static void radio_step(void)
     bool home = !paused && !idf.roaming && !idf.ap_target && !idf.connecting && tuned_channel == idf.home;
     now_home(home ? tuned_channel : 0, home && idf_station(), home && idf_ap());
 #else
-    bool home = !paused && !sta.roam.phase && (link_up || ap_seq);
+    bool home = !paused && !sta.roam.phase && !sta.btm.phase && (link_up || ap_seq);
     now_home(home ? tuned_channel : 0, home && link_up, home && ap_seq != NULL);
 #endif
     now_radio_service(&tx.seq, ap_seq);
@@ -1277,6 +1281,9 @@ static void bind_station(void)
     sta.mobility.selected = roam_selected;
 #ifdef CONFIG_CEDARMAC_NEIGHBOR_REPORTS
     sta.rrm.enabled = true;
+#endif
+#ifdef CONFIG_CEDARMAC_BSS_TRANSITION
+    sta.btm.enabled = true;
 #endif
 #ifdef CONFIG_CEDARMAC_ROAMING
     sta.mobility.enabled = true;

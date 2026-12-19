@@ -8,6 +8,7 @@ static const uint8_t peer[] = {2, 1, 2, 3, 4, 1};
 static const uint8_t local[] = {2, 0, 0, 1, 2, 3};
 static unsigned visits, returns, probes, sleep_requests, wakes;
 static bool failed_visit, failed_return, busy;
+static uint8_t status, token;
 
 static bool tune(uint8_t channel, bool visiting)
 {
@@ -23,7 +24,12 @@ static bool tune(uint8_t channel, bool visiting)
 
 static bool submit(const uint8_t *f, size_t len)
 {
-    if (f[0] == FC_NULL) {
+    if (f[0] == FC_ACTION) {
+        assert(len >= HEADER + 4 + STA_FCS && same(f + RA, home));
+        assert(f[HEADER] == 10 && (f[HEADER + 1] == 6 || f[HEADER + 1] == 8));
+        token = f[HEADER + 2];
+        status = f[HEADER + 3];
+    } else if (f[0] == FC_NULL) {
         assert(len == HEADER + STA_FCS && same(f + RA, home) && (f[1] & TO_DS));
         if (f[1] & POWER_MGMT) {
             ++sleep_requests;
@@ -253,6 +259,89 @@ static void hints(void)
     puts("PASS  Fresh neighbor hints reorder permitted visits with full fallback and expiry");
 }
 
+static void requests(void)
+{
+    station_t s;
+    init(&s);
+    uint8_t body[] = {10, 7, 5, 3, 0, 0, 25,
+                      52, 16, 2, 1, 2, 3, 4, 11, 0, 0, 0, 0, 81, 11, 7, 3, 1, 70,
+                      52, 16, 2, 1, 2, 3, 4, 1, 0, 0, 0, 0, 81, 1, 7, 3, 1, 90};
+    sta_btm_request(&s, body, sizeof(body), 0);
+    assert(!s.btm.phase);
+    s.btm.enabled = s.btm.supported = true;
+    assert(sta_btm_query(&s, 1, NULL, 0));
+    sta_btm_step(&s, 10, true, true);
+    assert(s.btm.phase == BTM_WAIT && !sta_roam_start(&s, peer, 0, 11));
+    sta_btm_step(&s, 1010, true, true);
+    assert(!s.btm.phase);
+    for (size_t n = 0; n < sizeof(body); ++n) {
+        if (n != 7 && n != 25) {
+            sta_btm_request(&s, body, n, 1010);
+            assert(!s.btm.phase);
+        }
+    }
+    body[3] |= BTM_TERMINATION;
+    sta_btm_request(&s, body, sizeof(body), 1011);
+    assert(!s.btm.phase);
+    body[3] = BTM_ESS_LEAVE;
+    sta_btm_request(&s, body, sizeof(body), 1012);
+    assert(!s.btm.phase);
+    body[3] = 3;
+    s.mobility.pinned = true;
+    sta_btm_request(&s, body, sizeof(body), 1020);
+    sta_btm_step(&s, 1020, true, true);
+    assert(s.btm.phase == BTM_ACK && status == BTM_DECLINE && token == 5 && !visits);
+    sta_btm_ack(&s, true);
+    s.mobility.pinned = false;
+    body[6] = 1;
+    sta_btm_request(&s, body, sizeof(body), 1030);
+    sta_btm_step(&s, 1133, true, true);
+    assert(status == BTM_NO_TARGET && !visits);
+    sta_btm_ack(&s, true);
+    body[6] = 25;
+    body[24] = body[42] = 0;
+    sta_btm_request(&s, body, sizeof(body), 1200);
+    sta_btm_step(&s, 1200, true, true);
+    assert(status == BTM_NO_TARGET && !visits && !s.roam.phase);
+    sta_btm_ack(&s, true);
+    body[24] = 70;
+    body[42] = 90;
+    sta_btm_request(&s, body, sizeof(body), 1300);
+    sta_btm_step(&s, 1300, true, true);
+    begin_visit(&s, 1, 1300);
+    end_visit(&s);
+    sta_btm_step(&s, 1700, true, true);
+    begin_visit(&s, 11, 1700);
+    sample(&s, 11, -60, 1710);
+    assert(sta_roam_step(&s, 1711, true) == STA_IDLE && s.btm.selected.offer);
+    sta_roam_ack(&s, true, 1712);
+    sta_btm_step(&s, 1712, true, true);
+    assert(status == BTM_ACCEPT && s.btm.phase == BTM_ACK);
+    sta_btm_ack(&s, false);
+    assert(!s.btm.phase && !s.btm.selected.offer && s.phase == STA_ASSOCIATED && same(s.bssid, home));
+    puts("PASS  BTM lengths, expiry, pinning, preference, zero exclusion, fallback and lost response ACK");
+
+    sta_btm_request(&s, body, sizeof(body), 1800);
+    sta_btm_step(&s, 1800, true, true);
+    begin_visit(&s, 1, 1800);
+    sample(&s, 1, -57, 1810);
+    sta_roam_step(&s, 1810, true);
+    sta_roam_ack(&s, true, 1811);
+    sta_btm_step(&s, 1811, true, false);
+    assert(s.btm.phase == BTM_REPLY);
+    sta_btm_step(&s, 2110, true, true);
+    assert(status == BTM_NO_TARGET && s.phase == STA_ASSOCIATED);
+    sta_btm_ack(&s, true);
+    sta_btm_request(&s, body, sizeof(body), 2200);
+    sta_btm_step(&s, 2200, true, true);
+    begin_visit(&s, 1, 2200);
+    sample(&s, 1, -55, 2210);
+    sta_roam_step(&s, 2210, true);
+    assert(s.btm.selected.offer);
+    sta_deinit(&s);
+    puts("PASS  BTM cancels stale acceptance and releases checked frames on shutdown");
+}
+
 int main(void)
 {
     ranking();
@@ -260,4 +349,5 @@ int main(void)
     single_channel();
     reports();
     hints();
+    requests();
 }

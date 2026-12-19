@@ -135,13 +135,14 @@ static bool parameters(size_t len, size_t start)
 }
 
 typedef enum { LEGACY_PEER, WMM_PEER, HT_PEER, HT_LONG_GI } peer_mode_t;
-enum { USE_RRM = 1 };
+enum { USE_RRM = 1, USE_BTM = 2 };
 
 static void join_at(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now,
                     const uint8_t *pmk, peer_mode_t mode, uint8_t basic, unsigned options)
 {
     assert(sta_init(s, addr, lab.ssid, lab.channel));
     s->rrm.enabled = options & USE_RRM;
+    s->btm.enabled = options & USE_BTM;
     s->disable_11b = basic == TX_OFDM_6;
     s->ht_enabled = mode == HT_PEER || mode == HT_LONG_GI;
     s->allow_sgi = mode == HT_PEER;
@@ -820,7 +821,70 @@ static void disconnect_members(void)
     puts("PASS  SoftAP releases one local member by AID or all members and preserves other links");
 }
 
-static void reassociate(void)
+static bool transition_tune(uint8_t channel, bool visit)
+{
+    return channel == (visit ? 11 : lab.channel);
+}
+
+static const cedarmac_neighbor_t destination = {
+    .bssid = {2, 3, 5, 7, 11, 14}, .operating_class = 81, .channel = 11, .phy_type = 7,
+    .has_preference = true, .preference = 200,
+};
+
+static void assisted_move(softap_t *ap, softap_t *target, station_t *s)
+{
+    s->mobility.tune = transition_tune;
+    s->scan_mode = STA_SCAN_PASSIVE;
+    assert(s->btm.supported && !s->rrm.supported);
+    assert(!sta_btm_query(s, 10, NULL, 8));
+    neighbor_list_t candidates = {.entries = {destination}, .count = 1};
+    assert(sta_btm_query(s, 5, &candidates, 8));
+    assert(!sta_btm_query(s, 5, NULL, 8));
+    assert(sta_btm_step(s, 8, true, false) == STA_IDLE && !up);
+    assert(sta_btm_step(s, 8, true, true) == STA_IDLE && s->btm.phase == BTM_WAIT);
+    assert(up == HEADER + 4 + 18 + STA_FCS && !memcmp(uplink + HEADER, (uint8_t[]){10,6,1,5}, 4));
+    softap_receive(ap, uplink, up, 0, 8000);
+    up = 0;
+    size_t n = next(ap, 8000);
+    assert(n == HEADER + 7 + 18 + STA_FCS && downlink[0] == FC_ACTION);
+    assert(!memcmp(downlink + HEADER, (uint8_t[]){10,7,1,3,0,0,50}, 7));
+    assert(!softap_transition(ap, s->aid, 8000));
+    downlink[HEADER + 2]++;
+    assert(sta_receive(s, downlink, n, 8) == STA_IDLE && s->btm.phase == BTM_WAIT);
+    downlink[HEADER + 2]--;
+    assert(sta_receive(s, downlink, n, 8) == STA_IDLE && s->btm.phase == BTM_PICK);
+    assert(sta_btm_step(s, 8, true, true) == STA_IDLE && s->btm.phase == BTM_VERIFY);
+    assert(sta_roam_step(s, 8, true) == STA_IDLE && up && uplink[0] == FC_NULL);
+    softap_receive(ap, uplink, up, 0, 8000);
+    up = 0;
+    sta_roam_ack(s, true, 8);
+    assert(sta_roam_step(s, 9, true) == STA_IDLE && s->roam.phase == ROAM_LISTEN);
+    n = next(target, 9000);
+    assert(n && downlink[0] == FC_BEACON);
+    assert(sta_receive(s, downlink, n, 9) == STA_IDLE && s->roam.offer);
+    assert(sta_roam_step(s, 9, true) == STA_IDLE && s->btm.selected.offer && !s->roam.offer);
+    assert(up && uplink[0] == FC_NULL && !(uplink[1] & POWER_MGMT));
+    softap_receive(ap, uplink, up, 0, 9000);
+    up = 0;
+    sta_roam_ack(s, true, 9);
+    assert(sta_btm_step(s, 9, true, true) == STA_IDLE && s->btm.phase == BTM_ACK);
+    assert(same(s->bssid, lab.mac) && personal_ready(s->security));
+    assert(up == HEADER + 11 + STA_FCS && !memcmp(uplink + HEADER, (uint8_t[]){10,8,1,0,0}, 5));
+    assert(same(uplink + HEADER + 5, destination.bssid));
+    cedarmac_transition_t result;
+    softap_receive(ap, uplink, up - 1, 0, 9000);
+    assert(softap_transition_result(ap, s->aid, &result) && !result.answered);
+    softap_receive(ap, uplink, up, 0, 9000);
+    up = 0;
+    assert(softap_transition_result(ap, s->aid, &result) && result.answered);
+    assert(result.query && result.candidates == 1 && result.reason == 5 && !result.status);
+    assert(same(result.target, destination.bssid));
+    assert(sta_btm_step(s, 10, true, true) == STA_IDLE && s->phase == STA_ASSOCIATED);
+    sta_btm_ack(s, true);
+    assert(sta_btm_step(s, 10, true, true) == STA_FOUND && !s->btm.phase && !s->btm.selected.offer);
+}
+
+static void reassociate(bool assisted)
 {
     const uint8_t key[32] = {7, 11, 17};
     softap_config_t cfg = lab;
@@ -828,7 +892,12 @@ static void reassociate(void)
     cfg.wmm = cfg.ht20 = true;
     softap_t *first = softap_create(&cfg);
     station_t s;
-    join_as(first, &s, phone, 1000, key, HT_PEER);
+    if (assisted) {
+        assert(!softap_set_btm(first, true));
+        assert(softap_set_neighbors(first, &destination, 1));
+        assert(softap_set_btm(first, true));
+    }
+    join_at(first, &s, phone, 1000, key, HT_PEER, TX_CCK_1, assisted ? USE_BTM : 0);
     handshake(first, &s, true);
     s.scan_fallback = true;
     uint32_t epoch = s.tx_epoch;
@@ -848,9 +917,13 @@ static void reassociate(void)
 
     cfg.pmk = key;
     target = softap_create(&cfg);
-    n = next(target, 1000);
-    assert(sta_reassociate(&s, downlink, n - STA_FCS, 1, 9) == STA_IDLE);
-    assert(sta_reassociate(&s, downlink, n - STA_FCS, 11, 10) == STA_FOUND);
+    if (assisted) {
+        assisted_move(first, target, &s);
+    } else {
+        n = next(target, 1000);
+        assert(sta_reassociate(&s, downlink, n - STA_FCS, 1, 9) == STA_IDLE);
+        assert(sta_reassociate(&s, downlink, n - STA_FCS, 11, 10) == STA_FOUND);
+    }
     assert(s.channel == 11 && same(s.bssid, cfg.mac) && s.tx_epoch != epoch);
     assert(!s.aid && !personal_has_ptk(s.security) && s.reassociating);
     assert(sta_tick(&s, 10) == STA_SEND_REQUEST);
@@ -876,7 +949,8 @@ static void reassociate(void)
     sta_deinit(&s);
     softap_destroy(first);
     softap_destroy(target);
-    puts("PASS  WPA2 reassociation across BSSIDs rejects downgrade and exchanges traffic under new keys");
+    puts(assisted ? "PASS  802.11v query, verified target and acknowledged acceptance between WPA2 APs" :
+                    "PASS  WPA2 reassociation across BSSIDs rejects downgrade and exchanges traffic under new keys");
 }
 
 static void switch_channel(void)
@@ -1022,6 +1096,7 @@ int main(void)
     shared_station();
     disconnect_members();
     switch_channel();
-    reassociate();
+    reassociate(false);
+    reassociate(true);
     neighbor_reports();
 }

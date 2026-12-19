@@ -9,6 +9,7 @@
 #include "channel_switch.h"
 #include "roam.h"
 #include "reports.h"
+#include "transition.h"
 #include "ht.h"
 #include "rx_window.h"
 
@@ -129,6 +130,7 @@ typedef struct {
     roam_policy_t mobility;
     roam_scan_t roam;
     sta_rrm_t rrm;
+    sta_btm_t btm;
     bool scan_sleep;
     uint16_t scan_backoff_ms;
     bool probe_sent, joined_by_probe;
@@ -180,10 +182,16 @@ void sta_roam_receive(station_t *sta, const uint8_t *f, size_t len, int8_t rssi,
 sta_event_t sta_roam_step(station_t *sta, int64_t now, bool ready);
 void sta_roam_ack(station_t *sta, bool acked, int64_t now);
 bool sta_roam_null(const station_t *sta);
+sta_event_t sta_roam_commit(station_t *sta, roam_scan_t *visit, int64_t now);
 void sta_rrm_reset(station_t *sta);
 bool sta_rrm_request(station_t *sta, int64_t now, bool automatic);
 void sta_rrm_step(station_t *sta, int64_t now, bool ready);
 void sta_rrm_response(station_t *sta, const uint8_t *body, size_t len, int64_t now);
+void sta_btm_reset(station_t *sta);
+bool sta_btm_query(station_t *sta, unsigned reason, const neighbor_list_t *list, int64_t now);
+void sta_btm_request(station_t *sta, const uint8_t *body, size_t len, int64_t now);
+sta_event_t sta_btm_step(station_t *sta, int64_t now, bool available, bool ready);
+void sta_btm_ack(station_t *sta, bool acked);
 sta_event_t sta_link_lost(station_t *sta, int64_t now_ms);
 // Retune outside RX processing, with all DMA transmit slots idle.
 sta_event_t sta_switched(station_t *sta, bool tuned, int64_t now_ms);

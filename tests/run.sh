@@ -15,7 +15,7 @@ flags=(-std=gnu17 -g -ffunction-sections -fdata-sections -fno-strict-aliasing "$
        -I"$base/include" -I"$hardware/include" -I"$PWD/main")
 upstream=(-include "$base/config.h" -I"$src" -I"$src/utils")
 station=(main/station.c main/candidates.c main/channel_switch.c main/roam.c main/dot11.c main/join.c
-         main/rrm.c main/reports.c main/ht.c main/tx_control.c main/rx_window.c)
+         main/rrm.c main/reports.c main/transition.c main/ht.c main/tx_control.c main/rx_window.c)
 mapfile -t sources < "$base/sources.txt"
 (
     cd "$tmp"

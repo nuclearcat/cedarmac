@@ -237,6 +237,15 @@ menu "CedarMAC Wi-Fi test"
             look for another AP within the allowed channels. A station
             pinned to a BSSID or sharing an AP channel stays in place.
 
+    config CEDARMAC_BSS_TRANSITION
+        bool "Consider 802.11v BSS transition requests from the connected AP"
+        depends on !CEDARMAC_APSTA && !CEDARMAC_IDF_API
+        default n
+        help
+            Check permitted candidates on the air before replying. An
+            AP can suggest a different BSSID within the current network.
+            Enable this only on networks where you want AP guidance.
+
     config CEDARMAC_NEIGHBOR_REPORTS
         bool "Request 802.11k neighbor reports before automatic roaming"
         depends on CEDARMAC_ROAMING && !CEDARMAC_IDF_API

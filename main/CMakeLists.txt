@@ -7,7 +7,7 @@ else()
     set(role "net_port.c" "dot11.c" "wmm.c" "tx_control.c" "tx_dma.c" "reports.c")
     if(NOT CONFIG_CEDARMAC_SOFTAP)
         list(APPEND role "cedarmac.c" "join.c" "station.c" "candidates.c" "channel_switch.c"
-                         "roam.c" "rrm.c" "rx_window.c")
+                         "roam.c" "rrm.c" "transition.c" "rx_window.c")
     endif()
 endif()
 if(CONFIG_CEDARMAC_SOFTAP OR CONFIG_CEDARMAC_APSTA OR CONFIG_CEDARMAC_IDF_API)

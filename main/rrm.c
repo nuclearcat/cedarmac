@@ -25,7 +25,7 @@ bool sta_rrm_request(station_t *s, int64_t now, bool automatic)
 {
     sta_rrm_t *r = &s->rrm;
     if (!r->enabled || !r->supported || !s->submit || r->queued || r->pending ||
-        s->phase != STA_ASSOCIATED || s->roam.phase || s->csa.target || s->csa.verify_ms ||
+        s->phase != STA_ASSOCIATED || s->roam.phase || s->btm.phase || s->csa.target || s->csa.verify_ms ||
         !s->ssid_len || s->ssid_len > STA_MAX_SSID || (automatic && now < r->refresh_ms)) {
         return false;
     }

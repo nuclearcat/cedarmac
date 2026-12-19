@@ -221,6 +221,29 @@ does not advertise neighbor reporting, the station starts the usual
 survey straight away. A missing answer costs up to one second once
 the request has gone out. Another automatic query waits 30 seconds.
 
+## 802.11v BSS transitions
+
+Enable `CONFIG_CEDARMAC_BSS_TRANSITION` on a standalone station to
+consider a move suggested by the current AP. This is independent of
+signal-triggered roaming and off by default. Only enable it on a
+network you trust. CedarMAC currently has no protected management
+frames, so address and dialog checks cannot authenticate a request.
+
+The [transition code](../main/transition.c) checks unicast requests,
+the candidate lifetime in beacon intervals and any earlier
+disassociation deadline. The station tries eligible listed BSSIDs
+in preference order and skips a zero preference. A listed candidate
+can bypass the normal signal improvement test, for example to balance
+load. The station still requires a fresh matching offer with the
+configured security and signal floor. An unrestricted request without
+a list uses normal signal-based selection.
+
+Before committing the move, the station returns home and reports
+the verified target. It waits for the AP to acknowledge acceptance.
+A stale candidate, a missing reply ACK or a request to leave the
+network keeps the station on the original AP. The AP can still
+disconnect a station independently.
+
 ## Verification
 
 `./tests/run.sh` checks the request bytes, channel order, passive-only

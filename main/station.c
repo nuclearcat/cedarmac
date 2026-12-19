@@ -210,6 +210,7 @@ void sta_set_inactive(station_t *sta, uint16_t seconds)
 void sta_deinit(station_t *sta)
 {
     sta_rrm_reset(sta);
+    sta_btm_reset(sta);
     sta_roam_reset(sta);
     stop_ba(sta);
     personal_destroy(sta->security);
@@ -300,6 +301,7 @@ static sta_event_t leave(station_t *s, sta_event_t cause, uint16_t reason, int64
     s->channel = 0;
     ++s->tx_epoch;
     sta_rrm_reset(s);
+    sta_btm_reset(s);
     sta_roam_reset(s);
     s->mobility.measured = false;
     s->mobility.weak = 0;
@@ -535,6 +537,7 @@ static sta_event_t accept_offer(station_t *s, const join_offer_t *ap, int64_t no
     memcpy(s->bssid, ap->peer, sizeof(s->bssid));
     s->beacon_interval_tu = ap->interval;
     s->rrm.supported = s->rrm.enabled && ap->neighbors;
+    s->btm.supported = s->btm.enabled && ap->btm;
     s->supported_rates = supported;
     uint16_t basic = ap->basic & supported;
     s->rate = tx_basic_rate(basic ? basic : supported);
@@ -842,6 +845,9 @@ static sta_event_t management(station_t *s, const uint8_t *f, size_t len, int64_
         if (f[0] == FC_ACTION) {
             if (ours && s->phase == STA_ASSOCIATED && f[HEADER] == RM_ACTION) {
                 sta_rrm_response(s, f + HEADER, len - HEADER, now);
+            }
+            if (ours && s->phase == STA_ASSOCIATED && f[HEADER] == WNM_ACTION) {
+                sta_btm_request(s, f + HEADER, len - HEADER, now);
             }
             if ((ours || is_broadcast(f + RA)) && (f[HEADER] == 0 || f[HEADER] == 4)) {
                 announce(s, f, len, now);

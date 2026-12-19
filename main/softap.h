@@ -43,6 +43,9 @@ bool softap_client(const softap_t *ap, unsigned aid, softap_client_t *out);
 // Operates only on current members of this BSS. Zero selects all members.
 bool softap_disconnect(softap_t *ap, unsigned aid);
 bool softap_set_neighbors(softap_t *ap, const cedarmac_neighbor_t *entries, size_t count);
+bool softap_set_btm(softap_t *ap, bool enabled);
+bool softap_transition(softap_t *ap, unsigned aid, int64_t now);
+bool softap_transition_result(softap_t *ap, unsigned aid, cedarmac_transition_t *result);
 void softap_set_inactive(softap_t *ap, uint16_t seconds);
 void softap_tick(softap_t *ap, int64_t now);
 // Schedule once, then poll until the requested TBTT. Retune while

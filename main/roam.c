@@ -25,7 +25,7 @@ bool sta_roam_automatic(const station_t *s, int64_t now)
 {
     const roam_policy_t *p = &s->mobility;
     return p->enabled && !p->pinned && p->weak >= WEAK_BEACONS && now >= p->next_ms &&
-           s->phase == STA_ASSOCIATED && !s->shared_channel && s->roam.phase == ROAM_IDLE;
+           s->phase == STA_ASSOCIATED && !s->shared_channel && !s->btm.phase && !s->roam.phase;
 }
 
 void sta_roam_reset(station_t *s)
@@ -40,7 +40,7 @@ bool sta_roam_start(station_t *s, const uint8_t *target, uint16_t channels, int6
     roam_policy_t *p = &s->mobility;
     if (s->phase != STA_ASSOCIATED || s->roam.phase != ROAM_IDLE || !s->submit || !p->tune ||
         p->pinned || s->shared_channel || s->csa.target || s->csa.verify_ms ||
-        s->rrm.pending || s->rrm.queued ||
+        s->rrm.pending || s->rrm.queued || (s->btm.phase && s->btm.phase != BTM_PICK) ||
         now < s->retry_after_ms || now >= s->deadline_ms || (!target && !p->measured) ||
         (target && ((target[0] & 1) || same(target, s->bssid) || same(target, s->mac) ||
                     same(target, (uint8_t[6]){0})))) {
@@ -144,6 +144,10 @@ void sta_roam_ack(station_t *s, bool acked, int64_t now)
         r->phase = r->cancel ? ROAM_WAKE : ROAM_DEPART;
     } else if (r->phase == ROAM_WAKING) {
         r->buffered = false;
+        if (!acked && s->btm.phase == BTM_VERIFY) {
+            s->btm.selected.cancel = true;
+            s->btm.valid_ms = now;
+        }
         r->cancel |= !acked;
         at_home(s, now);
     }
@@ -156,11 +160,11 @@ static bool send_null(station_t *s, bool buffer)
     return len && s->submit(frame, len);
 }
 
-static sta_event_t move(station_t *s, int64_t now)
+sta_event_t sta_roam_commit(station_t *s, roam_scan_t *visit, int64_t now)
 {
     // sta_reassociate retires the survey together with the previous link.
-    roam_scan_t selected = s->roam;
-    s->roam.offer = NULL;
+    roam_scan_t selected = *visit;
+    visit->offer = NULL;
     sta_event_t e = sta_reassociate(s, selected.offer, selected.length, selected.visiting, now);
     if (e == STA_FOUND) {
         sta_roam_signal(s, selected.rssi);
@@ -215,9 +219,15 @@ sta_event_t sta_roam_step(station_t *s, int64_t now, bool ready)
     }
     if (r->phase == ROAM_LISTEN) {
         if (!r->cancel && r->offer && now < r->deadline_ms) {
-            sta_event_t e = move(s, now);
-            if (e != STA_IDLE) {
-                return e;
+            if (s->btm.phase == BTM_VERIFY) {
+                s->btm.selected = *r;
+                s->btm.selected.deadline_ms = now + TARGET_MS;
+                r->offer = NULL;
+            } else {
+                sta_event_t e = sta_roam_commit(s, r, now);
+                if (e != STA_IDLE) {
+                    return e;
+                }
             }
             r->cancel = true;
         }

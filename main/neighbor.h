@@ -15,3 +15,11 @@ typedef struct {
 } cedarmac_neighbor_t;
 
 enum { CEDARMAC_MAX_NEIGHBORS = 8 };
+
+// Latest BSS transition exchange for one associated client. A zero
+// token means no request has been sent on this association.
+typedef struct {
+    bool query, answered;
+    uint8_t token, reason, candidates;
+    uint8_t status, target[6];
+} cedarmac_transition_t;
