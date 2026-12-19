@@ -18,7 +18,7 @@
 #include "../main/m5stickc.h"
 #endif
 
-enum { STARTED = 1, STOPPED = 2, CANCELLED = 4, RESTORED = 8, CYCLES = 12 };
+enum { STARTED = 1, STOPPED = 2, CANCELLED = 4, RESTORED = 8, WINDOW = 16, CYCLES = 12 };
 static EventGroupHandle_t events;
 
 static void check(bool ok)
@@ -48,6 +48,8 @@ static void on_event(void *ctx, esp_event_base_t base, int32_t id, void *data)
         ESP_ERROR_CHECK(esp_wifi_stop());
     } else if (id == WIFI_EVENT_STA_STOP) {
         xEventGroupSetBits(events, STOPPED);
+    } else if (id == WIFI_EVENT_CONNECTIONLESS_MODULE_WAKE_INTERVAL_START) {
+        xEventGroupSetBits(events, WINDOW);
     }
 }
 
@@ -103,11 +105,16 @@ static void exercise(unsigned iteration)
 #endif
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     wifi_country_t country;
+    if (iteration & 1) {
+        cfg.sta_disconnected_pm = false;
+    }
     int8_t power;
     check(esp_wifi_get_country(&country) == ESP_ERR_WIFI_NOT_INIT);
     check(esp_wifi_get_max_tx_power(&power) == ESP_ERR_WIFI_NOT_INIT);
     check(esp_wifi_config_11b_rate(WIFI_IF_STA, true) == ESP_ERR_WIFI_NOT_INIT);
+    check(esp_wifi_connectionless_module_set_wake_interval(100) == ESP_ERR_WIFI_NOT_INIT);
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+    ESP_ERROR_CHECK(esp_wifi_connectionless_module_set_wake_interval(100));
     ESP_ERROR_CHECK(esp_wifi_get_country(&country));
     check(esp_wifi_set_max_tx_power(40) == ESP_ERR_WIFI_NOT_STARTED);
     check(esp_wifi_get_max_tx_power(&power) == ESP_ERR_WIFI_NOT_STARTED);
@@ -127,6 +134,7 @@ static void exercise(unsigned iteration)
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_start());
     wait_for(STARTED);
+    wait_for(WINDOW);
 #ifdef CONFIG_CEDARMAC_LIGHT_SLEEP
     ESP_ERROR_CHECK(esp_pm_get_configuration(&current));
     check(current.light_sleep_enable && current.min_freq_mhz == before.min_freq_mhz &&
@@ -161,9 +169,24 @@ static void exercise(unsigned iteration)
     ESP_ERROR_CHECK(esp_wifi_force_wakeup_acquire());
     check(esp_wifi_stop() == ESP_ERR_WIFI_STATE);
     ESP_ERROR_CHECK(esp_wifi_force_wakeup_release());
+    check(esp_now_set_wake_window(20) == ESP_ERR_ESPNOW_NOT_INIT);
     ESP_ERROR_CHECK(esp_now_init());
+    ESP_ERROR_CHECK(esp_now_set_wake_window(20));
+    xEventGroupClearBits(events, WINDOW);
+    wait_for(WINDOW);
+    wait_for(WINDOW);
     check(esp_wifi_stop() == ESP_ERR_WIFI_STATE);
+    // The next window may be over a minute away. Shutdown must wake
+    // the radio task without waiting for that timer to expire.
+    ESP_ERROR_CHECK(esp_wifi_connectionless_module_set_wake_interval(UINT16_MAX));
+    vTaskDelay(pdMS_TO_TICKS(50));
+    ESP_ERROR_CHECK(esp_wifi_force_wakeup_acquire());
+    ESP_ERROR_CHECK(esp_wifi_force_wakeup_release());
     ESP_ERROR_CHECK(esp_now_deinit());
+    ESP_ERROR_CHECK(esp_wifi_connectionless_module_set_wake_interval(0));
+    vTaskDelay(pdMS_TO_TICKS(20));
+    xEventGroupClearBits(events, WINDOW);
+    check(!(xEventGroupWaitBits(events, WINDOW, pdTRUE, pdTRUE, pdMS_TO_TICKS(130)) & WINDOW));
 
     wifi_scan_config_t scan = {.channel = 6, .scan_type = WIFI_SCAN_TYPE_PASSIVE,
                                .scan_time.passive = 1000};
