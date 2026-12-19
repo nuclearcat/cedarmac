@@ -215,6 +215,38 @@ associated. A nonzero `token` identifies the last request. When
 means no suitable candidate. The AP does not evict a client for
 declining. Clearing the neighbor list also disables BTM.
 
+### Fast transitions
+
+To negotiate [802.11r](scan.md#80211r-fast-bss-transitions), set
+`config.sta.ft_enabled = true` on a WPA2 station profile before
+`esp_wifi_set_config()`. Open and legacy WPA profiles reject this
+option. A WPA2 AP without FT still works. The flag selects the
+authentication method. Use the [roaming API](#request-a-roam),
+signal-based roaming or BSS transition management to initiate a move.
+
+For a stopped WPA2 SoftAP, first call `esp_wifi_set_config(WIFI_IF_AP, &config)`.
+Then pass the two domain bytes in their over-the-air order.
+
+```c
+const uint8_t domain[2] = {0x12, 0x34};
+ESP_ERROR_CHECK(cedarmac_ap_set_mobility_domain(domain));
+ESP_ERROR_CHECK(esp_wifi_start());
+```
+
+The AP accepts both PSK and FT-PSK clients. The setting survives a
+stop and restart with the same profile. Pass `NULL` while stopped
+to disable it. Replacing the profile or restoring defaults also clears it.
+
+Call `cedarmac_sta_get_ft_status(&status)` on the connected station
+or `cedarmac_ap_get_ft_status(aid, &status)` for an online AP client.
+Both return the current association's `cedarmac_ft_status_t` value.
+
+| Status | Meaning |
+| --- | --- |
+| `CEDARMAC_FT_NONE` | Ordinary connection without FT |
+| `CEDARMAC_FT_INITIAL` | FT-PSK negotiated in the four-way handshake |
+| `CEDARMAC_FT_HANDOFF` | Completed FT authentication and reassociation |
+
 ### Radio and events
 
 - A station following its AP's [channel switch](scan.md#channel-switches)

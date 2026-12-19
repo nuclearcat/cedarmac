@@ -737,6 +737,9 @@ static void handle_event(sta_event_t event)
 #endif
         if (sta.security) {
             ESP_LOGI(CLIENT_TAG, "%s keys installed", NETWORK_MODE);
+            if (personal_uses_ft(sta.security)) {
+                ESP_LOGI(CLIENT_TAG, "FT-PSK %s", sta.fast_transition ? "handoff" : "initial association");
+            }
         }
         ESP_LOGI(CLIENT_TAG, "%s", link_up ? "Reassociated, keeping network interface up" :
                                              "Associated, requesting DHCP");
@@ -1285,6 +1288,9 @@ static void bind_station(void)
 #ifdef CONFIG_CEDARMAC_BSS_TRANSITION
     sta.btm.enabled = true;
 #endif
+#ifdef CONFIG_CEDARMAC_FAST_TRANSITION
+    sta.ft_enabled = true;
+#endif
 #ifdef CONFIG_CEDARMAC_ROAMING
     sta.mobility.enabled = true;
     sta.mobility.threshold = CONFIG_CEDARMAC_ROAM_THRESHOLD;
@@ -1672,6 +1678,7 @@ esp_err_t idf_radio_join(void)
     sta.rrm.enabled = c->rm_enabled;
     sta.rrm.report = idf_neighbor_report;
     sta.btm.enabled = c->btm_enabled && !idf_ap();
+    sta.ft_enabled = c->ft_enabled;
     sta.strongest = c->scan_method == WIFI_ALL_CHANNEL_SCAN;
 #ifdef CONFIG_CEDARMAC_DIRECTED_SCAN
     sta.scan_mode = STA_SCAN_DIRECTED;

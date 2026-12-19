@@ -244,6 +244,48 @@ A stale candidate, a missing reply ACK or a request to leave the
 network keeps the station on the original AP. The AP can still
 disconnect a station independently.
 
+## 802.11r fast BSS transitions
+
+Enable `CONFIG_CEDARMAC_FAST_TRANSITION` on a standalone station or
+set [`ft_enabled` in the station profile](api.md#fast-transitions).
+The default is off. With it enabled, the station prefers FT-PSK on
+a WPA2 AP advertising a mobility domain and CCMP for both unicast
+and group traffic. It can still join an ordinary WPA2 network.
+
+The first connection uses a four-way handshake. On a subsequent move,
+the [supplicant](../components/cedarmac_wpa/personal.c) keeps the
+domain state in RAM, discards the previous traffic keys and exchanges
+FT Authentication and Reassociation frames directly with the target.
+The station requires the same network, domain and compatible security.
+An incompatible offer leaves the current connection alone. A failed
+exchange after leaving the old AP clears the keys and ends the join.
+
+The [SoftAP](../components/cedarmac_wpa/ap_auth.c) uses hostap's local
+FT-PSK derivation. Use distinct AP addresses, the same domain bytes,
+SSID and WPA2 key, and a common IP subnet. The AP address is its
+key holder identifier. This implementation supports over-the-air
+FT-PSK. It does not implement FT over the distribution system,
+inter-AP key transport, enterprise FT or FT-SAE.
+
+The [host test](../tests/softap_test.c) uses two simultaneous APs,
+returns to the first AP while it still has a client entry and moves
+again. It checks data in both directions and group delivery, lost
+reassociation responses, expired requests and incomplete replies.
+
+On two M5StickCs both endpoints reported an initial FT-PSK association
+and then an FT handoff. The station kept one DHCP lease. After each
+move it passed five pings in each direction. These are single runs
+with the [same setup as the ordinary roaming test](#roaming).
+
+| Move | Replies to 40 probes spaced 50 ms apart | Gap across the move |
+| --- | --- | --- |
+| Channel 6 to 6 | 38 | 268.7 ms |
+| Channel 6 to 11 | 38 | 285.9 ms |
+
+The measured gap includes the AP restart, probe timing and queueing.
+It cannot isolate the cost of authentication. The test verifies
+the negotiated method and traffic continuity across a BSSID change.
+
 ## Verification
 
 `./tests/run.sh` checks the request bytes, channel order, passive-only

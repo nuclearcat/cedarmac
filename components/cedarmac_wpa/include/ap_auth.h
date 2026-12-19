@@ -32,6 +32,7 @@ bool ap_auth_assoc_ies(ap_auth_t *auth, unsigned aid, const uint8_t *request, si
 bool ap_auth_start(ap_auth_t *auth, unsigned aid);
 void ap_auth_input(ap_auth_t *auth, unsigned aid, const uint8_t *message, size_t len);
 bool ap_auth_ready(ap_auth_t *auth, unsigned aid);
+bool ap_auth_uses_ft(ap_auth_t *auth, unsigned aid);
 bool ap_auth_failed(ap_auth_t *auth, unsigned aid);
 void ap_auth_drop(ap_auth_t *auth, unsigned aid);
 size_t ap_auth_encrypt(ap_auth_t *auth, unsigned aid, uint8_t *f, size_t len,

@@ -116,6 +116,15 @@ esp_err_t idf_ap_btm(bool enabled)
     return enabled ? ESP_OK : ESP_ERR_WIFI_STATE;
 }
 
+esp_err_t idf_ap_ft(unsigned aid, cedarmac_ft_status_t *status)
+{
+    if (aid != 1) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    *status = CEDARMAC_FT_INITIAL;
+    return ESP_OK;
+}
+
 esp_err_t idf_ap_transition(unsigned aid, cedarmac_transition_t *result)
 {
     return aid && !result ? ESP_OK : ESP_ERR_NOT_FOUND;
@@ -231,6 +240,8 @@ static void lifecycle(void)
     assert(call(IDF_DISCONNECT_CLIENT) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_AP_NEIGHBORS) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_AP_BTM, .value = true) == ESP_ERR_WIFI_MODE);
+    assert(call(IDF_AP_DOMAIN) == ESP_ERR_WIFI_MODE);
+    assert(call(IDF_AP_FT) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_AP_TRANSITION, .value = 1) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_WAKE) == ESP_OK && call(IDF_WAKE) == ESP_OK);
     assert(call(IDF_RELEASE) == ESP_OK && call(IDF_STOP) == ESP_ERR_WIFI_STATE);
@@ -247,6 +258,8 @@ static void lifecycle(void)
     assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &p,
                 .profile_generation = idf_profile_generation()) == ESP_OK);
     idf_profile_clear(&p);
+    uint8_t domain[] = {0x12, 0x34};
+    assert(call(IDF_AP_DOMAIN, .input = domain) == ESP_ERR_NOT_SUPPORTED);
     assert(call(IDF_START) == ESP_OK && idf.home == 6);
     assert(call(IDF_AP_SWITCH, .value = 1) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_AP_NEIGHBORS) == ESP_OK);
@@ -287,6 +300,25 @@ static void lifecycle(void)
     assert(call(IDF_AP_SWITCH, .value = 6) == ESP_OK);
     assert(call(IDF_STOP) == ESP_OK && !idf.ap_target);
     puts("PASS  SoftAP channel switch rejects concurrent work, handles failures and cancels on stop");
+    ap.ap.authmode = WIFI_AUTH_WPA2_PSK;
+    memcpy(ap.ap.password, "public-test", 11);
+    assert(idf_profile_prepare(WIFI_IF_AP, &ap, &p) == ESP_OK);
+    assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &p,
+                .profile_generation = idf_profile_generation()) == ESP_OK);
+    assert(call(IDF_AP_DOMAIN, .input = domain) == ESP_OK);
+    domain[0] = 0;
+    assert(idf.profiles[1].ap_ft && idf.profiles[1].domain[0] == 0x12);
+    assert(call(IDF_START) == ESP_OK && call(IDF_AP_DOMAIN) == ESP_ERR_WIFI_NOT_STOPPED);
+    cedarmac_ft_status_t ft;
+    assert(call(IDF_AP_FT, .value = 1, .out = &ft) == ESP_OK && ft == CEDARMAC_FT_INITIAL);
+    assert(call(IDF_AP_FT, .value = 2, .out = &ft) == ESP_ERR_NOT_FOUND);
+    assert(call(IDF_STOP) == ESP_OK && idf.profiles[1].ap_ft);
+    assert(call(IDF_AP_DOMAIN) == ESP_OK && !idf.profiles[1].ap_ft);
+    assert(call(IDF_AP_DOMAIN, .input = domain) == ESP_OK);
+    assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &p,
+                .profile_generation = idf_profile_generation()) == ESP_OK && !idf.profiles[1].ap_ft);
+    idf_profile_clear(&p);
+    puts("PASS  FT domain requires a stopped WPA2 AP and survives only with its current RAM profile");
     assert(call(IDF_RESTORE) == ESP_OK && !idf.profiles[1].ssid[0] && idf.home == 1);
     assert(!idf.disable_11b[WIFI_IF_STA] && !idf.disable_11b[WIFI_IF_AP]);
     puts("PASS  Independent station and SoftAP 11b rate settings across stop, restart and restore");
@@ -406,6 +438,8 @@ static void connection(void)
     memcpy(sta.bssid, bssid, 6);
     idf_connected(&sta);
     assert(call(IDF_ROAM, .value = 1) == ESP_ERR_NOT_SUPPORTED);
+    cedarmac_ft_status_t ft = CEDARMAC_FT_HANDOFF;
+    assert(call(IDF_STA_FT, .out = &ft) == ESP_OK && ft == CEDARMAC_FT_NONE);
     bool roaming;
     assert(call(IDF_ROAMING, .out = &roaming) == ESP_OK && !roaming);
     int64_t timestamp;
@@ -441,6 +475,7 @@ static void connection(void)
     puts("PASS  ESP-IDF TSF uses accepted beacons, checks overflow and resets after disconnect");
     assert(call(IDF_DISCONNECT) == ESP_ERR_WIFI_NOT_CONNECT);
     assert(call(IDF_STA_AID, .out = &aid) == ESP_ERR_WIFI_NOT_CONNECT);
+    assert(call(IDF_STA_FT, .out = &ft) == ESP_ERR_WIFI_NOT_CONNECT);
     assert(call(IDF_ROAM) == ESP_ERR_WIFI_NOT_CONNECT);
     assert(call(IDF_RRM) == ESP_ERR_WIFI_NOT_CONNECT);
     assert(call(IDF_BTM) == ESP_ERR_WIFI_NOT_CONNECT);

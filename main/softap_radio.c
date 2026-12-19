@@ -332,6 +332,16 @@ esp_err_t idf_ap_transition(unsigned aid, cedarmac_transition_t *result)
     return softap_transition(ap, aid, esp_timer_get_time()) ? ESP_OK : ESP_ERR_WIFI_STATE;
 }
 
+esp_err_t idf_ap_ft(unsigned aid, cedarmac_ft_status_t *status)
+{
+    softap_client_t client;
+    if (!softap_client(ap, aid, &client) || !client.online) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    *status = client.ft;
+    return ESP_OK;
+}
+
 void idf_ap_stats(idf_stats_t *s)
 {
     s->ap_queue = uxQueueMessagesWaiting(port.queue);
@@ -405,6 +415,7 @@ esp_err_t softap_radio_prepare(void)
     const idf_profile_t *p = &idf.profiles[WIFI_IF_AP];
     profile = (softap_config_t){
         .ssid = p->ssid, .pmk = p->auth == WIFI_AUTH_OPEN ? NULL : p->pmk,
+        .mobility_domain = p->ap_ft ? p->domain : NULL,
         .channel = p->config.ap.channel, .max_clients = p->config.ap.max_connection,
         .hidden = p->config.ap.ssid_hidden, .wmm = true,
         .ht20 = idf.protocol[WIFI_IF_AP] & WIFI_PROTOCOL_11N,

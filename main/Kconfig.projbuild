@@ -246,6 +246,15 @@ menu "CedarMAC Wi-Fi test"
             AP can suggest a different BSSID within the current network.
             Enable this only on networks where you want AP guidance.
 
+    config CEDARMAC_FAST_TRANSITION
+        bool "Use 802.11r fast transitions on compatible WPA2 networks"
+        depends on !CEDARMAC_APSTA && !CEDARMAC_IDF_API
+        default n
+        help
+            Prefer FT-PSK with CCMP when the AP advertises a mobility
+            domain. A handoff then requires the same domain. Enable
+            signal-based roaming or BSS transitions to trigger moves.
+
     config CEDARMAC_NEIGHBOR_REPORTS
         bool "Request 802.11k neighbor reports before automatic roaming"
         depends on CEDARMAC_ROAMING && !CEDARMAC_IDF_API

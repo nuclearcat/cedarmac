@@ -23,6 +23,7 @@ static struct {
     wifi_ap_record_t ap;
     uint16_t aid;
     wifi_phy_mode_t phy;
+    cedarmac_ft_status_t ft;
     int64_t timestamp, received_us, dwell_limit;
     bool synchronized;
     int threshold;
@@ -280,6 +281,8 @@ void idf_connected(const station_t *sta)
     idf.connected = true;
     idf.home = idf.current = sta->channel;
     association.aid = sta->aid;
+    association.ft = sta->fast_transition ? CEDARMAC_FT_HANDOFF :
+                     personal_uses_ft(sta->security) ? CEDARMAC_FT_INITIAL : CEDARMAC_FT_NONE;
     association.phy = sta->ht.mcs ? (sta->ht.secondary ? WIFI_PHY_MODE_HT40 : WIFI_PHY_MODE_HT20)
                            : (sta->supported_rates & 0xff00 ? WIFI_PHY_MODE_11G : WIFI_PHY_MODE_11B);
     association.ap.primary = sta->channel;
@@ -653,6 +656,9 @@ static esp_err_t station_command(idf_command_t *cmd)
     case IDF_AP_INFO:
         *(wifi_ap_record_t *)cmd->out = association.ap;
         return ESP_OK;
+    case IDF_STA_FT:
+        *(cedarmac_ft_status_t *)cmd->out = association.ft;
+        return ESP_OK;
     case IDF_STA_AID:
         *(uint16_t *)cmd->out = association.aid;
         return ESP_OK;
@@ -707,6 +713,25 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
     case IDF_GET_MODE:
         *(wifi_mode_t *)cmd->out = idf.mode;
         return ESP_OK;
+    case IDF_AP_DOMAIN: {
+        if (!idf_ap()) {
+            return ESP_ERR_WIFI_MODE;
+        }
+        if (idf.started) {
+            return ESP_ERR_WIFI_NOT_STOPPED;
+        }
+        idf_profile_t *p = &idf.profiles[WIFI_IF_AP];
+        if (cmd->input && p->auth != WIFI_AUTH_WPA2_PSK) {
+            return ESP_ERR_NOT_SUPPORTED;
+        }
+        p->ap_ft = cmd->input != NULL;
+        if (p->ap_ft) {
+            memcpy(p->domain, cmd->input, sizeof(p->domain));
+        } else {
+            memset(p->domain, 0, sizeof(p->domain));
+        }
+        return ESP_OK;
+    }
     case IDF_SET_EVENT_MASK:
         idf.event_mask = *(const uint32_t *)cmd->input;
         return ESP_OK;
@@ -778,6 +803,8 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         return ESP_OK;
     case IDF_AP_BTM:
         return idf_ap() ? idf_ap_btm(cmd->value) : ESP_ERR_WIFI_MODE;
+    case IDF_AP_FT:
+        return idf_ap() ? idf_ap_ft(cmd->value, cmd->out) : ESP_ERR_WIFI_MODE;
     case IDF_AP_TRANSITION:
         return idf_ap() ? idf_ap_transition(cmd->value, cmd->out) : ESP_ERR_WIFI_MODE;
     case IDF_AP_NEIGHBORS:

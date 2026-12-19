@@ -8,6 +8,8 @@ typedef struct {
     char ssid[33];
     wifi_auth_mode_t auth;
     uint8_t pmk[32];
+    bool ap_ft;
+    uint8_t domain[2];
 } idf_profile_t;
 
 // Resolve and validate user input before replacing the active profile.

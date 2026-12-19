@@ -31,7 +31,12 @@ static void keys(void)
     assert(profile.auth == WIFI_AUTH_WPA2_PSK && profile.config.sta.listen_interval == UINT16_MAX);
     assert(!memcmp(profile.config.sta.password, hex, sizeof(cfg.sta.password)));
     assert(!memcmp(expected, profile.pmk, sizeof(expected)));
+    cfg.sta.ft_enabled = true;
+    assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
+    assert(profile.auth == WIFI_AUTH_WPA2_PSK && profile.config.sta.ft_enabled);
     cfg.sta.threshold.authmode = WIFI_AUTH_WPA_PSK;
+    reject(WIFI_IF_STA, &cfg, ESP_ERR_NOT_SUPPORTED);
+    cfg.sta.ft_enabled = false;
     assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
     assert(profile.auth == WIFI_AUTH_WPA_PSK);
     cfg.sta.password[63] = 'g';
@@ -67,6 +72,10 @@ static void profiles(void)
     assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
     assert(strlen(profile.ssid) == 32 && profile.auth == WIFI_AUTH_OPEN);
     assert(!memcmp(profile.config.sta.ssid, cfg.sta.ssid, sizeof(cfg.sta.ssid)));
+    cfg.sta.ft_enabled = true;
+    reject(WIFI_IF_STA, &cfg, ESP_ERR_NOT_SUPPORTED);
+    cfg.sta.ft_enabled = false;
+    puts("PASS  FT station option accepts WPA2 credentials and rejects open or legacy WPA profiles");
     cfg.sta.channel = 14;
     reject(WIFI_IF_STA, &cfg, ESP_ERR_INVALID_ARG);
     cfg.sta.channel = 0;

@@ -428,6 +428,12 @@ bool ap_auth_ready(ap_auth_t *a, unsigned aid)
     return p && p->authorized && !p->failed && p->ptk.alg == WPA_ALG_CCMP;
 }
 
+bool ap_auth_uses_ft(ap_auth_t *a, unsigned aid)
+{
+    peer_t *p = peer(a, aid);
+    return p && p->sm && wpa_auth_sta_key_mgmt(p->sm) == WPA_KEY_MGMT_FT_PSK;
+}
+
 bool ap_auth_failed(ap_auth_t *a, unsigned aid)
 {
     peer_t *p = peer(a, aid);

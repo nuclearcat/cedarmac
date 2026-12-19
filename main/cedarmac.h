@@ -49,6 +49,12 @@ esp_err_t cedarmac_ap_set_neighbors(const cedarmac_neighbor_t *entries, size_t c
 esp_err_t cedarmac_ap_set_btm(bool enabled);
 esp_err_t cedarmac_ap_request_transition(uint16_t aid);
 esp_err_t cedarmac_ap_get_transition(uint16_t aid, cedarmac_transition_t *result);
+// Set the two on-air mobility domain bytes after configuring a stopped
+// WPA2 AP. NULL disables FT. Replacing the AP profile clears the setting.
+esp_err_t cedarmac_ap_set_mobility_domain(const uint8_t domain[2]);
+// Report what the current connection negotiated. AP clients must be online.
+esp_err_t cedarmac_sta_get_ft_status(cedarmac_ft_status_t *status);
+esp_err_t cedarmac_ap_get_ft_status(uint16_t aid, cedarmac_ft_status_t *status);
 // AP-only, channels 1..11. Announce the change over csa_count beacons
 // (default 3). Wait for WIFI_EVENT_HOME_CHANNEL_CHANGE before using it.
 esp_err_t cedarmac_ap_switch_channel(unsigned channel);

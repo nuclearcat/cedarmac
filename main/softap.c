@@ -233,6 +233,8 @@ bool softap_client(const softap_t *ap, unsigned aid, softap_client_t *out)
     const client_t *c = &ap->clients[aid - 1];
     *out = (softap_client_t){
         .associated = c->associated, .online = c->online, .ht = c->ht.mcs != 0,
+        .ft = !c->online || !ap->auth || !ap_auth_uses_ft(ap->auth, aid) ? CEDARMAC_FT_NONE :
+              c->fast ? CEDARMAC_FT_HANDOFF : CEDARMAC_FT_INITIAL,
         .rates = c->supported, .leave_reason = c->leave_reason,
     };
     memcpy(out->mac, c->mac, 6);

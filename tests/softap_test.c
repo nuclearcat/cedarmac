@@ -1100,6 +1100,9 @@ static void mobility_domain(void)
         join_at(ap, &s, phone, 1000, key, HT_PEER, TX_CCK_1, mode ? USE_FT : 0);
         assert(personal_uses_ft(s.security) == (mode == 1));
         handshake(ap, &s, true);
+        softap_client_t client;
+        assert(softap_client(ap, s.aid, &client) && client.online);
+        assert(client.ft == (mode == 1 ? CEDARMAC_FT_INITIAL : CEDARMAC_FT_NONE));
         exchange(ap, &s, 7000);
         sta_deinit(&s);
         softap_destroy(ap);
@@ -1166,6 +1169,8 @@ static void visit(station_t *s, softap_t *target, uint8_t channel, int64_t ms, f
     assert(online == before + 1);
     assert(sta_receive(s, downlink, n, ms) == STA_CONNECTED);
     assert(personal_ready(s->security) && s->fast_transition && s->ht.mcs && !s->reassociating);
+    softap_client_t client;
+    assert(softap_client(target, s->aid, &client) && client.ft == CEDARMAC_FT_HANDOFF);
     assert(!up && !next(target, ms * 1000));
     assert(sta_receive(s, downlink, n, ms) == STA_IDLE);
     exchange(target, s, (ms + 1) * 1000);

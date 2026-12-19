@@ -37,6 +37,7 @@ void softap_destroy(softap_t *ap);
 typedef struct {
     uint8_t mac[6];
     bool associated, online, ht;
+    cedarmac_ft_status_t ft;
     uint16_t rates, leave_reason;
 } softap_client_t;
 
