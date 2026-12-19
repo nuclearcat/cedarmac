@@ -15,9 +15,12 @@ class Board:
         self.port = port
         self.name = name
         self.ready = False
+        self.deferred = 0
 
     def read_line(self):
         line = self.port.readline()
+        if b"Submitted deferred initial key reply" in line:
+            self.deferred += 1
         if any(fault in line for fault in (b"Guru Meditation", b"ESP_ERROR_CHECK failed",
                 b"assert failed", b"Rebooting...", b"abort() was called", b"DMA error flags",
                 b"watchdog got triggered", b"Brownout", b"CORRUPT HEAP")):
@@ -255,7 +258,7 @@ def reference_ft(ap, station, stress=False):
     ap.command("Q")
 
 
-def roam(ap, station, cross_channel, ft=False):
+def roam(ap, station, cross_channel, ft=False, busy=False):
     auth = profiles()
     ap.command("f" if ft else "0", auth)
     assisted = ft and cross_channel
@@ -263,7 +266,10 @@ def roam(ap, station, cross_channel, ft=False):
         ap.command("k")
         ap.command("b")
     station.command("t" if ft else "8", auth)
+    before = station.deferred
     station.command("C")
+    if busy and station.deferred - before < 2:
+        raise RuntimeError("initial join did not defer both key replies, check the busy-slot build")
     ap.command("L")
     for board in (ap, station):
         board.command("u" if ft else "o")
@@ -279,10 +285,15 @@ def roam(ap, station, cross_channel, ft=False):
     station.command("2")
     station.command("U")
     print("PASS  Off-channel search returned to the same AP, lease and working connection", flush=True)
+    before = station.deferred
     station.command("+")
     start = time.monotonic()
     station.command("7" if cross_channel else "3")
     finish_move(ap, station, start, cross_channel, ft)
+    if busy:
+        if station.deferred - before < 2:
+            raise RuntimeError("reassociation did not defer both key replies")
+        print("PASS  Delayed both WPA2 key replies on the initial join and reassociation", flush=True)
 
 
 def assisted_transition(ap, station, query):
@@ -484,9 +495,9 @@ def run(cedar, reference, case):
             channel_switch(cedar, reference)
         if case == "csa-cedar":
             channel_switch(reference, cedar)
-        if case in ("roam", "ft"):
-            roam(reference, cedar, False, ft=case == "ft")
-            roam(reference, cedar, True, ft=case == "ft")
+        if case in ("roam", "roam-busy", "ft"):
+            for cross_channel in (False, True):
+                roam(reference, cedar, cross_channel, ft=case == "ft", busy=case == "roam-busy")
         if case in ("ft-idf", "ft-stress"):
             reference_ft(cedar, reference, stress=case == "ft-stress")
         if case == "ft-btm":
@@ -529,7 +540,7 @@ def main():
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
                                            "stats", "ofdm", "strongest", "csa", "csa-cedar",
-                                           "roam", "rrm", "rrm-idf", "btm", "btm-idf",
+                                           "roam", "roam-busy", "rrm", "rrm-idf", "btm", "btm-idf",
                                            "ft", "ft-idf", "ft-stress", "ft-btm", "all"),
                         default="all")
     args = parser.parse_args()
@@ -539,7 +550,8 @@ def main():
         def board(port, name):
             return Board(stack.enter_context(serial.Serial(port, 115200, timeout=0.25,
                                                             exclusive=True)), name)
-        peer = "cedar" if args.case in ("csa-cedar", "roam", "rrm", "btm", "ft", "ft-btm") else "idf"
+        paired = ("csa-cedar", "roam", "roam-busy", "rrm", "btm", "ft", "ft-btm")
+        peer = "cedar" if args.case in paired else "idf"
         run(board(args.cedar, "cedar"), board(args.reference, peer), args.case)
 
 

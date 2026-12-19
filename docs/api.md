@@ -515,6 +515,32 @@ the next report before it disconnects. It also queries `WIFI_STATIS_PS`
 and compares the nap count, total PHY-off time, buffered deliveries
 and longest nap against that connection's report.
 
+### Testing a busy transmit queue during WPA2 joins
+
+The `roam-busy` case runs the [ordinary roaming test](scan.md#roaming)
+with a [test station](../tests/busy_slot.c) that refuses each initial
+EAPOL-Key transmission for 12 ms. The radio task keeps running. The
+runner checks that the station submitted both deferred replies during
+each join and each reassociation. It also checks the lease and traffic
+in both directions on the same channel and across channels.
+
+Use the regular CedarMAC pair build on the AP. Keep the linker option
+in a separate test build on the station. As above, enable the M5StickC
+quiet option in each configuration if needed.
+
+```sh
+cedarmac_busy_station_build() {
+    idf.py -B build-busy-station -D SDKCONFIG="$PWD/sdkconfig.busy-station" \
+        -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.api.defaults;sdkconfig.pair.defaults" \
+        -D CEDARMAC_IDF_APP="$PWD/tests/wifi_pair.c;$PWD/tests/busy_slot.c" \
+        -D CMAKE_EXE_LINKER_FLAGS="-Wl,--wrap=tx_dma_start" "$@"
+}
+cedarmac_busy_station_build -p /dev/ttyUSB0 -b 115200 flash
+cedarmac_pair_build -p /dev/ttyUSB1 -b 115200 flash
+python tests/wifi_pair.py --case roam-busy
+cedarmac_pair_build -p /dev/ttyUSB0 -b 115200 flash
+```
+
 ### Testing an accepted transition with two boards
 
 The `ft-btm` case uses the ordinary CedarMAC pair build on the station

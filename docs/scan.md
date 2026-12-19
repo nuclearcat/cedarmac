@@ -200,6 +200,15 @@ Each row records one run. The gap includes AP restart and time between
 probes. The [host test](../tests/softap_test.c) uses two simultaneous
 AP instances. The boards used one physical AP with successive BSSIDs.
 
+One later same-channel run failed during key negotiation (reason 204).
+The log did not identify the cause. In a separate host test, a busy
+control queue reproduced an immediate handshake failure. The station
+now holds one initial, unencrypted EAPOL-Key reply for up to 100 ms,
+within the original handshake deadline. IP traffic stays blocked until
+the radio accepts the final reply. Shutdown, timeout and link loss
+discard any held frame. The [paired test with a busy queue](api.md#testing-a-busy-transmit-queue-during-wpa2-joins)
+checks both replies on the boards.
+
 ## 802.11k neighbor reports
 
 When automatic roaming is enabled, the standalone station can ask the
