@@ -64,7 +64,7 @@ are configurable.
   a temporary copy of the samples. CedarMAC leaves `hdr` and `payload`
   null and `payload_len` zero. Decrypted data stays in the regular
   receive path. Treat channel measurements and addresses as private.
-- The [DMA parser](../main/csi.c) reads the estimate length from the
+- The [DMA parser](../components/cedarmac/csi.c) reads the estimate length from the
   receive vector, checks the status location, and restores the normal
   packet layout before other consumers run. On the ESP32-PICO-D4 the
   first sample word can contain the actual receive status. The parser

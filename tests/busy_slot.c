@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Test station only. Hold each initial clear EAPOL-Key submission
 // for 12 ms without blocking the radio task or delaying MAC retries.
-#include "../main/tx_dma.h"
+#include "../components/cedarmac/tx_dma.h"
 #include "esp_timer.h"
 
 extern __typeof__(tx_dma_start) __real_tx_dma_start;

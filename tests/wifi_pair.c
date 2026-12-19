@@ -31,9 +31,9 @@
 #endif
 
 #ifdef CONFIG_CEDARMAC_IDF_API
-#include "../main/cedarmac.h"
+#include "cedarmac.h"
 #include "ap_auth.h"
-#include "../main/dot11.h"
+#include "../components/cedarmac/dot11.h"
 #include "profile_key.h"
 #define BOARD "cedar"
 enum { LOCAL = 4, OTHER = 5 };

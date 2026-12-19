@@ -2,7 +2,7 @@
 // Test-only linker wrappers for the AP board in the ft-btm case.
 // The station sees the next BSSID before it answers the serving AP.
 // Only one BSSID accepts clients or serves traffic at a time.
-#include "../main/softap.h"
+#include "../components/cedarmac/softap.h"
 #include "transition_peer.h"
 #include <stdatomic.h>
 

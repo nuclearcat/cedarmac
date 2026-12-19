@@ -32,6 +32,9 @@ and RTC libraries.
 
 ## Build your own application
 
+For an existing project, [add CedarMAC as an ESP-IDF component](integration.md).
+To build another application **inside this repository**, follow the steps below.
+
 Select `CONFIG_CEDARMAC_IDF_API` or use the
 [API defaults](../sdkconfig.api.defaults). Pass an absolute path to
 a C or C++ file defining `app_main`, or a quoted CMake list of source
@@ -223,7 +226,7 @@ frames. PMF does not authenticate ordinary discovery beacons.
 
 ### Request a roam
 
-Include [cedarmac.h](../main/cedarmac.h). In station mode use
+Include [cedarmac.h](../components/cedarmac/include/cedarmac.h). In station mode use
 `cedarmac_roam(NULL, 0)` to search the permitted channels for a
 stronger AP. Use `cedarmac_roam(target_bssid, primary)` to request
 a particular peer. Channel 0 searches all eligible channels. An
@@ -258,7 +261,7 @@ the current implementation.
 
 An active SoftAP can advertise its own list with
 `cedarmac_ap_set_neighbors(entries, count)`. The driver copies up to
-eight [entries](../main/neighbor.h). Specify global operating class
+eight [entries](../components/cedarmac/include/neighbor.h). Specify global operating class
 81 for 20 MHz, or 83 or 84 for a 40 MHz neighbor. The AP only answers
 associated, authorized clients. Pass `NULL, 0` to stop reporting. An AP
 restart clears the list.
@@ -454,7 +457,7 @@ ESP_ERROR_CHECK(esp_wifi_remain_on_channel(&visit));
   updates the home channel and AP record, then posts
   `WIFI_EVENT_HOME_CHANNEL_CHANGE`. It cancels an ongoing home-channel
   scan. A successful switch keeps the network interface up.
-- In AP-only mode, include [cedarmac.h](../main/cedarmac.h) and call
+- In AP-only mode, include [cedarmac.h](../components/cedarmac/include/cedarmac.h) and call
   `cedarmac_ap_switch_channel(primary)` to move an active SoftAP to a
   different permitted channel. This CedarMAC extension schedules an
   announcement for `wifi_ap_config_t.csa_count` beacon intervals

@@ -8,14 +8,15 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 base=$PWD/components/cedarmac_wpa
 hardware=$PWD/components/cedarmac_hw
+driver=$PWD/components/cedarmac
 src=$(python3 tools/prepare_wpa.py)
 cc=${CC:-cc}
 read -ra extra <<< "${CFLAGS:-}"
 flags=(-std=gnu17 -g -ffunction-sections -fdata-sections -fno-strict-aliasing "${extra[@]}"
-       -I"$base/include" -I"$hardware/include" -I"$PWD/main")
+       -I"$base/include" -I"$hardware/include" -I"$PWD/main" -I"$driver" -I"$driver/include")
 upstream=(-include "$base/config.h" -I"$src" -I"$src/utils")
-station=(main/station.c main/candidates.c main/channel_switch.c main/roam.c main/dot11.c main/join.c
-         main/rrm.c main/reports.c main/transition.c main/ht.c main/tx_control.c main/rx_window.c)
+station=("$driver"/station.c "$driver"/candidates.c "$driver"/channel_switch.c "$driver"/roam.c "$driver"/dot11.c "$driver"/join.c
+         "$driver"/rrm.c "$driver"/reports.c "$driver"/transition.c "$driver"/ht.c "$driver"/tx_control.c "$driver"/rx_window.c)
 mapfile -t sources < "$base/sources.txt"
 (
     cd "$tmp"
@@ -52,7 +53,7 @@ mapfile -t sources < "$base/sources.txt"
 authenticator=("$src"/ap/{wpa_auth,wpa_auth_ie,wpa_auth_ft,pmksa_cache_auth}.c
                "$src"/crypto/{aes-wrap,aes-siv,aes-ctr}.c)
 "$cc" "${flags[@]}" "${upstream[@]}" -DHOSTAPD -DCONFIG_NO_RADIUS \
-    -I"$base" tests/softap_test.c main/softap.c main/wmm.c main/rx_dma.c "${station[@]}" \
+    -I"$base" tests/softap_test.c "$driver"/softap.c "$driver"/wmm.c "$driver"/rx_dma.c "${station[@]}" \
     "$base/ap_auth.c" "${authenticator[@]}" \
     "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections,--wrap=os_get_reltime -o "$tmp/softap_test"
 "$tmp/softap_test"
@@ -69,26 +70,26 @@ authenticator=("$src"/ap/{wpa_auth,wpa_auth_ie,wpa_auth_ft,pmksa_cache_auth}.c
 "$tmp/aggregation_test"
 
 "$cc" "${flags[@]}" -Wall -Wextra \
-    tests/rx_dma_test.c main/rx_dma.c -o "$tmp/rx_dma_test"
+    tests/rx_dma_test.c "$driver"/rx_dma.c -o "$tmp/rx_dma_test"
 "$tmp/rx_dma_test"
 
-"$cc" "${flags[@]}" -Wall -Wextra tests/wmac_test.c "$hardware"/{wmac,keys}.c main/tx_dma.c main/tx_control.c \
-    main/wmm.c -o "$tmp/wmac_test"
+"$cc" "${flags[@]}" -Wall -Wextra tests/wmac_test.c "$hardware"/{wmac,keys}.c "$driver"/tx_dma.c "$driver"/tx_control.c \
+    "$driver"/wmm.c -o "$tmp/wmac_test"
 "$tmp/wmac_test"
 
 "$cc" "${flags[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_APSTA=1 tests/apsta_test.c \
-    "$hardware"/{wmac,keys}.c main/{tx_dma,tx_control,rx_dma,wmm}.c -o "$tmp/apsta_test"
+    "$hardware"/{wmac,keys}.c "$driver"/{tx_dma,tx_control,rx_dma,wmm}.c -o "$tmp/apsta_test"
 "$tmp/apsta_test"
 
 "$cc" "${flags[@]}" -Wall -Wextra tests/benchmark_host.c main/benchmark.c -o "$tmp/benchmark_host"
 python3 tests/benchmark_test.py "$tmp/benchmark_host"
 
-"$cc" "${flags[@]}" -Wall -Wextra tests/tx_test.c main/tx_control.c -o "$tmp/tx_test"
+"$cc" "${flags[@]}" -Wall -Wextra tests/tx_test.c "$driver"/tx_control.c -o "$tmp/tx_test"
 "$tmp/tx_test"
 
-"$cc" "${flags[@]}" -Wall -Wextra tests/power_save_test.c main/power_save.c -o "$tmp/power_save_test"
+"$cc" "${flags[@]}" -Wall -Wextra tests/power_save_test.c "$driver"/power_save.c -o "$tmp/power_save_test"
 "$tmp/power_save_test"
-"$cc" "${flags[@]}" -Wall -Wextra tests/now_window_test.c main/now_window.c -o "$tmp/now_window"
+"$cc" "${flags[@]}" -Wall -Wextra tests/now_window_test.c "$driver"/now_window.c -o "$tmp/now_window"
 "$tmp/now_window"
 
 # Compile against the installed IDF declarations, independent of the
@@ -103,19 +104,19 @@ wifi=(-DCONFIG_IDF_TARGET_ESP32=1 -DCONFIG_SOC_WIFI_ENABLED=1
       -I"$idf/esp_common/include" -I"$idf/esp_event/include"
       -I"$idf/esp_wifi/include" -I"$idf/esp_wifi/include/local")
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_PROMISCUOUS=1 \
-    -DCONFIG_CEDARMAC_APSTA=1 tests/promiscuous_test.c main/{promiscuous,rx_info,rx_dma}.c \
+    -DCONFIG_CEDARMAC_APSTA=1 tests/promiscuous_test.c "$driver"/{promiscuous,rx_info,rx_dma}.c \
     "$hardware"/{wmac,keys}.c -lz -o "$tmp/promiscuous"
 "$tmp/promiscuous"
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_CSI=1 \
-    tests/csi_test.c main/{csi,rx_services,rx_info,rx_dma}.c \
+    tests/csi_test.c "$driver"/{csi,rx_services,rx_info,rx_dma}.c \
     "$hardware"/{wmac,keys}.c -pthread -o "$tmp/csi"
 "$tmp/csi"
-"$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/now_frame_test.c main/now_frame.c \
+"$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/now_frame_test.c "$driver"/now_frame.c \
     -o "$tmp/now_frame"
 "$tmp/now_frame"
 for dual in "" -DCONFIG_CEDARMAC_APSTA=1; do
     "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_ESPNOW=1 \
-        ${dual:+"$dual"} tests/now_dma_test.c main/{now_frame,tx_dma,tx_control,wmm}.c \
+        ${dual:+"$dual"} tests/now_dma_test.c "$driver"/{now_frame,tx_dma,tx_control,wmm}.c \
         "$hardware"/{wmac,keys}.c -o "$tmp/now_dma"
     "$tmp/now_dma"
 done
@@ -129,7 +130,7 @@ echo 'uint32_t esp_random(void);' > "$tmp/driver/esp_random.h"
 echo 'int64_t esp_timer_get_time(void);' > "$tmp/driver/esp_timer.h"
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_ESPNOW=1 \
     -I"$tmp/driver" -include "$tmp/driver/mmio.h" tests/now_radio_test.c \
-    main/{now_radio,now_frame,tx_dma,tx_control,wmm}.c "$hardware"/{wmac,keys}.c \
+    "$driver"/{now_radio,now_frame,tx_dma,tx_control,wmm}.c "$hardware"/{wmac,keys}.c \
     -Wl,--gc-sections -o "$tmp/now_radio"
 "$tmp/now_radio"
 # Exercise timed waits on the same simulated register bank.
@@ -154,7 +155,7 @@ esp_err_t esp_intr_disable(intr_handle_t);
 EOF
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_LIGHT_SLEEP=1 \
     -DCONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=1 -I"$tmp/driver" \
-    -include "$tmp/driver/mmio.h" tests/radio_wait_test.c main/radio_wait.c -o "$tmp/radio_wait"
+    -include "$tmp/driver/mmio.h" tests/radio_wait_test.c "$driver"/radio_wait.c -o "$tmp/radio_wait"
 "$tmp/radio_wait"
 (
     cd "$tmp"
@@ -162,28 +163,28 @@ EOF
     "$cc" "${flags[@]}" "${upstream[@]}" -c "$base/profile_key.c" "$src"/crypto/sha1-pbkdf2.c
     "$cc" "${flags[@]}" "${upstream[@]}" -c "$base/scan_auth.c"
 )
-"$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/idf_profile_test.c main/idf_profile.c \
+"$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/idf_profile_test.c "$driver"/idf_profile.c \
     "$tmp"/{profile_key.o,sha1-pbkdf2.o,cedarmac_wpa.a} -lcrypto -Wl,--gc-sections -o "$tmp/idf_profile"
 "$tmp/idf_profile"
 "$cc" "${flags[@]}" "${wifi[@]}" -c "$idf/esp_wifi/regulatory/esp_wifi_regulatory.c" -o "$tmp/domains.o"
-country=(main/idf_country.c "$tmp/domains.o")
-"$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/idf_scan_test.c main/{idf_scan,idf_profile}.c "${country[@]}" \
+country=("$driver"/idf_country.c "$tmp/domains.o")
+"$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/idf_scan_test.c "$driver"/{idf_scan,idf_profile}.c "${country[@]}" \
     "${station[@]}" "$tmp"/{scan_auth.o,cedarmac_wpa.a} -lcrypto -Wl,--gc-sections -o "$tmp/idf_scan"
 "$tmp/idf_scan"
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/idf_vendor_test.c \
-    main/{idf_vendor,idf_profile,dot11}.c -Wl,--gc-sections -o "$tmp/idf_vendor"
+    "$driver"/{idf_vendor,idf_profile,dot11}.c -Wl,--gc-sections -o "$tmp/idf_vendor"
 "$tmp/idf_vendor"
-"$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/idf_stats_test.c main/idf_stats.c -o "$tmp/idf_stats"
+"$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/idf_stats_test.c "$driver"/idf_stats.c -o "$tmp/idf_stats"
 "$tmp/idf_stats"
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_HT=1 -DCONFIG_CEDARMAC_MODEM_SLEEP=1 \
     -DCONFIG_CEDARMAC_HT40=1 -DCONFIG_CEDARMAC_IDF_API=1 \
-    tests/idf_driver_test.c main/{idf_driver,idf_scan,idf_profile,idf_vendor,idf_btm,idf_tx,idf_offchannel}.c "${station[@]}" "${country[@]}" \
-    main/{now,now_frame,now_window}.c "$hardware"/{wmac,keys}.c "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o} \
+    tests/idf_driver_test.c "$driver"/{idf_driver,idf_scan,idf_profile,idf_vendor,idf_btm,idf_tx,idf_offchannel}.c "${station[@]}" "${country[@]}" \
+    "$driver"/{now,now_frame,now_window}.c "$hardware"/{wmac,keys}.c "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o} \
     "$tmp"/{scan_auth.o,profile_key.o,sha1-pbkdf2.o,cedarmac_wpa.a} -pthread -lcrypto -Wl,--gc-sections -o "$tmp/idf_driver"
 "$tmp/idf_driver"
 for mode in APSTA NOW_ONLY; do
     "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra "-DCONFIG_CEDARMAC_${mode}=1" \
-        tests/now_test.c main/{now,now_frame,now_window}.c "$hardware"/{wmac,keys}.c \
+        tests/now_test.c "$driver"/{now,now_frame,now_window}.c "$hardware"/{wmac,keys}.c \
         "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o,cedarmac_wpa.a} -pthread -lcrypto -Wl,--gc-sections -o "$tmp/now"
     "$tmp/now"
 done
@@ -196,6 +197,6 @@ for mode in fixed modem dfs dfs-modem dfs-modem-light; do
         -DCONFIG_CEDARMAC_IDF_API=1 -DCONFIG_ESP_PHY_MAX_TX_POWER=16 \
         -DCONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=1 -I"$tmp/phy" \
         -I"$idf/esp_common/include" -I"$idf/esp_pm/include" -I"$idf/esp_phy/include" \
-        tests/radio_phy_test.c main/radio_phy.c -o "$tmp/phy/test"
+        tests/radio_phy_test.c "$driver"/radio_phy.c -o "$tmp/phy/test"
     "$tmp/phy/test"
 done

@@ -6,6 +6,10 @@
 #include "esp_err.h"
 #include "sdkconfig.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #ifdef CONFIG_CEDARMAC_MONITOR
 // Start the receive-only radio. Register a callback with esp_wifi.h,
 // configure filters and enable delivery with esp_wifi_set_promiscuous().
@@ -63,4 +67,8 @@ esp_err_t cedarmac_ap_switch_channel(unsigned channel);
 esp_err_t cedarmac_roam(const uint8_t *bssid, unsigned channel);
 esp_err_t cedarmac_roaming(bool *in_progress);
 #endif
+#endif
+
+#ifdef __cplusplus
+}
 #endif

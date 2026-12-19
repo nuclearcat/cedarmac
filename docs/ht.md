@@ -61,7 +61,7 @@ python tools/benchmark.py --seconds 6 --repeat 3 --udp-size 1200 --udp-mbps 8 16
 
 ## Association and fallback
 
-[HT parsing](../main/ht.c) checks HT Capabilities, HT Operation and WMM
+[HT parsing](../components/cedarmac/ht.c) checks HT Capabilities, HT Operation and WMM
 Parameters in both the beacon and association response. The AP's receive
 MCS mask constrains local transmissions. Best-effort uses TID 0 and the
 AP's AIFSN and contention window. Management and EAPOL use a basic rate.
@@ -86,7 +86,7 @@ wide link holds the next attempt at 20 MHz for a minute. Failure of an
 HT20 association gives b/g a chance for a minute. The security profile
 stays the same.
 
-[Rate selection](../main/tx_control.c) initially targets MCS 3. It steps
+[Rate selection](../components/cedarmac/tx_control.c) initially targets MCS 3. It steps
 through the supported MCS set based on first-attempt ACKs in groups of
 32 frames, and reduces the rate early after two exhausted frames.
 Short GI applies to the first attempt when both ends support it for
@@ -100,14 +100,14 @@ The laptop measures application payload delivered per second.
 
 ## Receive path
 
-* [DMA collection](../main/rx_dma.c) follows the original ESP32's EOF bit
+* [DMA collection](../components/cedarmac/rx_dma.c) follows the original ESP32's EOF bit
   across descriptors. A burst can span three 3,936-byte buffers. The first
   24 bytes of metadata are common. Each member has a separate length and
   status word. The parser validates all boundaries against the actual DMA
   length before delivery. It skips members with receive errors.
 * [Block ACK](../components/cedarmac_hw/wmac.c) uses one hardware receive agreement.
-  [The station](../main/station.c) negotiates an immediate agreement with
-  up to eight outstanding MPDUs. Its [reorder window](../main/rx_window.c)
+  [The station](../components/cedarmac/station.c) negotiates an immediate agreement with
+  up to eight outstanding MPDUs. Its [reorder window](../components/cedarmac/rx_window.c)
   copies only frames received ahead of a gap, handles sequence wrap and
   advances on a Block ACK Request or a 30 ms gap timeout.
 * The [CCMP path](../components/cedarmac_wpa/protect.c) checks integrity
@@ -121,7 +121,7 @@ The laptop measures application payload delivered per second.
 An optional, independent ADDBA exchange requests immediate Block ACKs for
 TID 0. An explicit refusal keeps individual transmissions. An unanswered
 request can be retried twice, with a fresh dialog token and current
-starting sequence. The [radio task](../main/cedarmac.c) submits a pair only
+starting sequence. The [radio task](../components/cedarmac/cedarmac.c) submits a pair only
 when both packets are already queued. It processes missing members in
 sequence order before admitting new data. Each retry retains the original
 sequence and CCMP packet number. Three consecutive pairs with no confirmed
@@ -129,7 +129,7 @@ members reduce the rate. Eight close the agreement.
 
 The following hardware details were checked against ESP-IDF v6.1.1
 (`051e4c4eb20`) on an ESP32-PICO-D4, using a separate reference build.
-CedarMAC programs the [transmit descriptors and PHY fields](../main/tx_dma.c)
+CedarMAC programs the [transmit descriptors and PHY fields](../components/cedarmac/tx_dma.c)
 directly. The [link check](../cmake/verify_wifi.cmake) verifies the station
 functions and excludes the reference Wi-Fi MAC libraries. Both builds use
 Espressif's PHY and RTC libraries.

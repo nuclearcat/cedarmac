@@ -2,7 +2,7 @@
 
 CedarMAC implements the
 [ESP-NOW frame format](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_now.html)
-in [C](../main/now_frame.c). The [peer table](../main/now.c) implements
+in [C](../components/cedarmac/now_frame.c). The [peer table](../components/cedarmac/now.c) implements
 the public declarations in ESP-IDF v6.1.1's `esp_now.h`.
 The CedarMAC link check excludes Espressif's Wi-Fi MAC, supplicant
 and ESP-NOW libraries. The [second-board reference](../tests/espnow_peer/)
@@ -199,7 +199,7 @@ Allow for event delivery, retries and clock error when sizing a window.
   start and have the other peer reply immediately.
 - **Wi-Fi stations** need modem sleep enabled to turn off the PHY.
   The [API defaults](../sdkconfig.api.defaults) also enable disconnected
-  sleep. After DHCP the [scheduler](../main/now_window.c) combines the
+  sleep. After DHCP the [scheduler](../components/cedarmac/now_window.c) combines the
   receive window with the station's TIM, keepalive and traffic deadlines.
   [Automatic light sleep](sleep.md#automatic-light-sleep) can run during
   the resulting modem naps.

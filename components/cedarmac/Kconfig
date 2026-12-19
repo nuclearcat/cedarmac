@@ -1,0 +1,426 @@
+menu "CedarMAC Wi-Fi"
+    config CEDARMAC_STICKC_QUIET
+        bool "Keep original M5StickC peripherals off"
+        depends on CEDARMAC_EXAMPLES && IDF_TARGET_ESP32 && ESPTOOLPY_FLASHMODE_DIO
+        default n
+        help
+            Only for the original M5StickC with AXP192, MPU6886, DIO
+            flash and no attached accessories. Disable LCD, backlight,
+            microphone supply, IR and red LEDs and the external boost
+            converter at startup. Put the MPU6886 to sleep. Leave the
+            RTC, charger, ESP32 power and ADC settings unchanged.
+            Other boards may use these pins for flash.
+
+    config CEDARMAC_MONITOR
+        bool "Run a receive-only monitor on a fixed channel"
+        depends on CEDARMAC_EXAMPLES
+        default n
+        select CEDARMAC_PROMISCUOUS
+        help
+            Use the ESP32 as a passive receiver. The example reports
+            frame counts only. It does not associate, send frames, start
+            a DHCP server or include either network profile.
+
+    config CEDARMAC_MONITOR_CHANNEL
+        int "Monitor channel"
+        range 1 13
+        default 6
+        depends on CEDARMAC_MONITOR
+
+    config CEDARMAC_PROMISCUOUS
+        bool "Build the ESP-IDF promiscuous receive API" if CEDARMAC_EXAMPLES && !CEDARMAC_MONITOR
+        default n
+        help
+            Let an application register a filtered receive callback on
+            the current channel. Monitoring is off at startup in station
+            and AP builds. Enabling it keeps the PHY awake until disabled.
+            Use on a network you control.
+
+    config CEDARMAC_NOW_ONLY
+        bool "Run a standalone ESP-NOW peer"
+        depends on CEDARMAC_EXAMPLES && !CEDARMAC_MONITOR
+        default n
+        select CEDARMAC_ESPNOW
+        help
+            Use the station address without joining an access point.
+            Temporary channel requests return to the selected home
+            channel. The USB example omits both network profiles.
+
+    config CEDARMAC_NOW_CHANNEL
+        int "ESP-NOW home channel"
+        depends on CEDARMAC_NOW_ONLY
+        default 6
+        range 1 11
+
+    config CEDARMAC_ESPNOW
+        bool "Enable ESP-NOW" if CEDARMAC_EXAMPLES && !CEDARMAC_NOW_ONLY
+        depends on !CEDARMAC_MONITOR
+        default n
+        help
+            Provide esp_now.h for local peers. The Wi-Fi API and
+            standalone ESP-NOW builds support temporary channel
+            requests. Reception defaults to continuous. To save
+            power, configure a wake interval and a shorter window
+            in standalone or station mode. For a Wi-Fi station
+            enable modem sleep too.
+
+    config CEDARMAC_CSI
+        bool "Build the Channel State Information API" if CEDARMAC_EXAMPLES
+        default n
+        help
+            Allow applications to request subcarrier measurements from
+            the ESP32 PHY with esp_wifi_set_csi. Acquisition starts off.
+            It keeps the radio awake while enabled. No packet contents
+            are delivered to the measurement callback.
+
+    config CEDARMAC_RX_INFO
+        bool
+        default y if CEDARMAC_PROMISCUOUS || CEDARMAC_ESPNOW || CEDARMAC_CSI
+
+    if !CEDARMAC_MONITOR && !CEDARMAC_NOW_ONLY
+    config CEDARMAC_IDF_API
+        bool "Use ESP-IDF Wi-Fi APIs and runtime network roles" if CEDARMAC_EXAMPLES
+        default y if !CEDARMAC_EXAMPLES
+        select CEDARMAC_PROMISCUOUS
+        select CEDARMAC_CSI
+        select CEDARMAC_ESPNOW
+        help
+            Use esp_wifi.h with CedarMAC and RAM-only profiles. The
+            example runs a station scan without printing identifiers.
+            Select station, AP, both or null mode before esp_wifi_start.
+            This build excludes the private profiles and AP test page.
+
+    config CEDARMAC_SOFTAP
+        bool "Run as a standalone Wi-Fi access point"
+        depends on !CEDARMAC_IDF_API
+        default n
+        help
+            Run a local 2.4 GHz access point with DHCP at 192.168.4.1.
+            Configure WPA2 with tools/configure.py --softap. Station
+            credentials are excluded from this build. No internet routing.
+
+    config CEDARMAC_ARP_QUEUE_LEN
+        int "IPv4 packets to hold per unresolved neighbor"
+        depends on CEDARMAC_IDF_API
+        range 3 16
+        default 3
+        help
+            lwIP normally holds three outgoing packets while waiting
+            for an ARP reply. A larger queue can absorb a burst just
+            after DHCP or reconnect. Each pending packet can retain a
+            full MTU of heap. The setting applies to all lwIP netifs.
+
+    config CEDARMAC_APSTA
+        bool "Run a SoftAP alongside the station"
+        depends on !CEDARMAC_SOFTAP && !CEDARMAC_IDF_API
+        default n
+        help
+            Use separate station and AP profiles, MAC addresses and
+            network interfaces on one 20 MHz channel (1-11). Keep the
+            radio awake to send beacons and receive client traffic.
+            The AP runs DHCP at 192.168.4.1. Use a different subnet
+            upstream. No bridging or internet sharing.
+
+    config CEDARMAC_APSTA_FIXED
+        bool "Start both roles immediately on the AP profile's channel"
+        depends on CEDARMAC_APSTA
+        default n
+        help
+            Start the AP even if the station cannot join. The AP profile
+            sets the only channel the station may use. Otherwise the AP
+            starts on the station's first successful connection and both
+            roles stay on that channel until reboot.
+
+    if CEDARMAC_SOFTAP || CEDARMAC_APSTA
+    config CEDARMAC_AP_OPEN
+        bool "Run an open test AP without encryption"
+        default n
+        help
+            Anyone within range can join. This option ignores any private
+            AP profile. Use only on an isolated test setup.
+
+    config CEDARMAC_AP_SSID
+        string "Open AP name"
+        depends on CEDARMAC_AP_OPEN
+        default "CedarMAC-Lab"
+
+    config CEDARMAC_AP_CHANNEL
+        int "Open AP channel"
+        depends on CEDARMAC_AP_OPEN
+        range 1 11
+        default 6
+
+    config CEDARMAC_AP_HIDDEN
+        bool "Hide the network name in beacons"
+        default n
+        help
+            Respond only to probes with the configured name. This does
+            not provide encryption or keep the name secret on the air.
+
+    config CEDARMAC_AP_CLIENTS
+        int "Maximum associated clients"
+        range 1 4
+        default 4
+
+    config CEDARMAC_AP_WMM
+        bool "Offer Wi-Fi Multimedia (WMM) to SoftAP clients"
+        default y
+        help
+            Advertise four access categories and use QoS unicast frames
+            with clients that opt in. Other clients use legacy frames.
+            This does not advertise U-APSD or require admission control.
+
+    config CEDARMAC_AP_HT20
+        bool "Offer 802.11n HT20 to SoftAP clients"
+        depends on CEDARMAC_AP_WMM
+        default y
+        help
+            Allow a single 20 MHz stream at MCS 0–7 with short guard
+            intervals when supported. Keep legacy clients on 802.11b/g.
+            Use individual acknowledgements for AP traffic.
+
+    config CEDARMAC_AP_PAGE
+        bool "Serve a local connectivity test page on port 80"
+        default y
+        help
+            Show a fixed status page at http://192.168.4.1/ for testing
+            local access. No administration interface or internet access.
+    endif
+
+    if !CEDARMAC_SOFTAP
+    if !CEDARMAC_IDF_API
+    config CEDARMAC_SSID
+        string "SSID of open test network"
+        default "meshtest"
+        help
+            A 2.4 GHz network without a password. Use 1 to 32 bytes.
+            Use tools/configure.py for WPA or WPA2. A local profile
+            overrides both the open SSID and channel below.
+
+    config CEDARMAC_CHANNEL
+        int "Channel (0 scans 1 through 11)"
+        range 0 13
+        default 0
+        help
+            Set this to the test access point's channel for a faster join.
+            Select 0 to scan 1 through 11. Only select 12 or 13 where allowed.
+
+    config CEDARMAC_SCAN_FALLBACK
+        bool "Scan channels 1 through 11 if the configured channel is quiet"
+        default n
+        help
+            Try a nonzero channel first, then cycle through 1-11 and
+            that channel for the configured SSID and security profile.
+            This also applies to a private WPA profile. Leave disabled
+            to stay on a fixed channel. Channel 0 always scans 1-11.
+
+    config CEDARMAC_STRONGEST_AP
+        bool "Select the strongest compatible AP after one scan pass"
+        default n
+        help
+            Visit all configured channels, then confirm the strongest
+            matching BSSID before joining. If it disappeared, try the
+            next candidate. Leave disabled to join the first match.
+
+    config CEDARMAC_ACTIVE_SCAN
+        bool "Enable active scanning before joining"
+        default n
+        help
+            Send one wildcard Probe Request on each visit to channels 1-11.
+            Accept a matching beacon or Probe Response. When cycling through
+            channels, listen for 120 ms after a probe. Fixed channels retain
+            the 350 ms interval. Channels 12 and 13 stay passive.
+    endif
+
+    config CEDARMAC_ROAMING
+        bool "Search for a stronger AP when the station signal stays weak"
+        depends on !CEDARMAC_APSTA
+        default n
+        help
+            Keep the same SSID and security mode. After three weak beacons
+            look for another AP within the allowed channels. A station
+            pinned to a BSSID or sharing an AP channel stays in place.
+
+    config CEDARMAC_BSS_TRANSITION
+        bool "Consider 802.11v BSS transition requests from the connected AP"
+        depends on !CEDARMAC_APSTA && !CEDARMAC_IDF_API
+        default n
+        help
+            Check permitted candidates on the air before replying. An
+            AP can suggest a different BSSID within the current network.
+            Enable this only on networks where you want AP guidance.
+
+    config CEDARMAC_FAST_TRANSITION
+        bool "Use 802.11r fast transitions on compatible WPA2 networks"
+        depends on !CEDARMAC_APSTA && !CEDARMAC_IDF_API
+        default n
+        help
+            Prefer FT-PSK with CCMP when the AP advertises a mobility
+            domain. A handoff then requires the same domain. Enable
+            signal-based roaming or BSS transitions to trigger moves.
+
+    config CEDARMAC_NEIGHBOR_REPORTS
+        bool "Request 802.11k neighbor reports before automatic roaming"
+        depends on CEDARMAC_ROAMING && !CEDARMAC_IDF_API
+        default y
+        help
+            Ask a capable AP for nearby channels before a weak signal
+            survey. A missing or empty report allows the full survey.
+
+    config CEDARMAC_ROAM_THRESHOLD
+        int "Roaming threshold (dBm)"
+        depends on CEDARMAC_ROAMING
+        range -95 -30
+        default -75
+
+    config CEDARMAC_ROAM_GAIN
+        int "Minimum signal improvement (dB)"
+        depends on CEDARMAC_ROAMING
+        range 1 30
+        default 8
+
+    config CEDARMAC_DIRECTED_SCAN
+        bool "Send the configured SSID in probes for a hidden network"
+        depends on CEDARMAC_ACTIVE_SCAN || CEDARMAC_IDF_API
+        default n
+        help
+            Replace wildcard probes with directed probes. This reveals
+            the configured SSID over the air on every probed channel,
+            including when the AP is out of range. Runtime station profiles
+            normally try all channels 1 through 11 after a channel hint.
+
+    config CEDARMAC_HT
+        bool "Enable 802.11n on compatible access points"
+        default y
+        help
+            Negotiate single-stream HT and best-effort WMM on open or
+            WPA2-CCMP links. Disable for a legacy b/g comparison.
+
+    config CEDARMAC_SHORT_GI
+        bool "Allow a short guard interval"
+        depends on CEDARMAC_HT
+        default y
+        help
+            Use 400 ns instead of 800 ns when supported by the AP.
+            Retries use the long guard interval.
+
+    config CEDARMAC_HT40
+        bool "Allow 40 MHz operation when advertised by the AP"
+        depends on CEDARMAC_HT && !CEDARMAC_APSTA
+        default n
+        help
+            Use only on a test network where both channels are permitted.
+            The AP must advertise a secondary channel and allow 40 MHz.
+            Leave disabled to stay on the 20 MHz primary.
+
+    config CEDARMAC_TX_AMPDU
+        bool "Aggregate pairs of queued data frames for transmission"
+        depends on CEDARMAC_HT
+        default y if !CEDARMAC_EXAMPLES
+        help
+            Request an immediate Block ACK agreement for TID 0 after
+            an acknowledged HT transmission. Send queued pairs together
+            and retry missing members individually. Uses one additional
+            1600 byte DMA buffer. Disable to send individual MPDUs.
+
+    config CEDARMAC_RX_AMPDU
+        bool "Receive A-MPDUs with immediate Block ACK"
+        depends on CEDARMAC_HT
+        default y
+        help
+            Allow one receive agreement at a time with up to eight frames
+            in the reorder window. Disable to decline ADDBA requests.
+
+    config CEDARMAC_MODEM_SLEEP
+        bool "Enable Wi-Fi modem sleep"
+        depends on !CEDARMAC_APSTA
+        default y if !CEDARMAC_EXAMPLES
+        help
+            After DHCP, let the AP buffer traffic while the Wi-Fi PHY
+            sleeps. Wake early for local transmissions. While disconnected,
+            the PHY can also sleep between unsuccessful scans.
+            Incoming packets may be delayed by a listen interval. Leave
+            disabled for latency-sensitive tests.
+
+    config CEDARMAC_LIGHT_SLEEP
+        bool "Allow automatic light sleep while associated"
+        depends on CEDARMAC_MODEM_SLEEP && PM_ENABLE && FREERTOS_USE_TICKLESS_IDLE
+        default n
+        help
+            Let ESP-IDF suspend the CPU during minimum or maximum modem
+            sleep after DHCP. The station keeps its association. The
+            radio wake timer, other timers and runnable tasks limit each
+            sleep. Use an ESP_PM_NO_LIGHT_SLEEP lock for peripherals
+            that require continuous service, including serial input.
+
+    config CEDARMAC_DISCONNECTED_SLEEP
+        bool "Sleep between unsuccessful scans"
+        depends on CEDARMAC_MODEM_SLEEP && !CEDARMAC_IDF_API
+        default y
+        help
+            Keep the first scan and the first reconnect attempt immediate.
+            After a full pass without a match or an unsuccessful join,
+            turn off the PHY for 1, 2, 4, then at most 8 seconds per retry.
+            Longer security hold times still apply. Continuous reception
+            cancels optional delays. Disable to scan continuously while
+            still allowing modem sleep after DHCP.
+
+    config CEDARMAC_DFS_REPORT
+        bool "Print ESP-IDF clock and lock counters with sleep reports"
+        depends on CEDARMAC_MODEM_SLEEP && PM_ENABLE
+        select PM_PROFILING
+        default n
+        help
+            For testing dynamic frequency scaling. Enable DFS at startup
+            in Power Management or configure it in the application.
+            Print ESP-IDF's cumulative lock and CPU mode counters with
+            each connected sleep report. Profiling and serial output
+            add overhead. Leave this off for ordinary use.
+
+    choice CEDARMAC_SLEEP_POLICY
+        prompt "Modem sleep policy"
+        depends on CEDARMAC_MODEM_SLEEP && !CEDARMAC_IDF_API
+        default CEDARMAC_PS_MIN_MODEM
+
+        config CEDARMAC_PS_MIN_MODEM
+            bool "Minimum (wake for every DTIM)"
+            help
+                Wake in time for broadcast and multicast delivery, or
+                sooner if the listen interval is shorter than the DTIM.
+
+        config CEDARMAC_PS_MAX_MODEM
+            bool "Maximum (wake at the listen interval)"
+            help
+                Follow the configured listen interval even if it skips
+                DTIMs. This can lose broadcasts and multicast packets,
+                including ARP requests, and delay incoming unicast.
+    endchoice
+
+    config CEDARMAC_LISTEN_INTERVAL
+        int "Listen interval in AP beacon periods"
+        depends on CEDARMAC_MODEM_SLEEP && !CEDARMAC_IDF_API
+        range 1 65535
+        default 10
+        help
+            Advertise this interval in the association request. Ten beacons
+            at 100 TU each take 1.024 seconds. The driver wakes earlier for
+            local traffic and limits the interval to 512 ms in minimum
+            mode or 5 seconds in maximum mode, in whole beacon periods.
+            Some APs reject large intervals.
+
+    config CEDARMAC_PING_GATEWAY
+        bool "Ping the gateway three times after DHCP"
+        depends on !CEDARMAC_IDF_API
+        default y
+
+    config CEDARMAC_BENCHMARK
+        bool "Receive iPerf 2 benchmarks for 180 seconds after DHCP"
+        depends on !CEDARMAC_IDF_API
+        default n
+        help
+            Allow one laptop on the local IPv4 subnet to send ordinary TCP
+            or UDP tests to port 5001. The listeners require no password.
+            Enable only on a trusted test network. Reset to start a new window.
+    endif
+    endif
+endmenu

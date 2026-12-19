@@ -58,7 +58,7 @@ static uint8_t tuned_secondary;
                       idf.profiles[WIFI_IF_STA].auth == WIFI_AUTH_WPA_PSK ? "WPA" : "open")
 static _Atomic(TaskHandle_t) radio_worker;
 #elif defined(CEDARMAC_PRIVATE_PROFILE)
-#include "../wifi.local.h"
+#include "../../wifi.local.h"
 #ifdef CEDARMAC_SAVED_NETWORKS
 #define NETWORK_MODE (sta.networks.list[sta.networks.index].mode == PERSONAL_WPA2 ? "WPA2" : "WPA")
 #else

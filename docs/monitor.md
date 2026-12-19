@@ -8,7 +8,7 @@ hardware filter bank with no address or automatic acknowledgment enabled.
 ## Build and test
 
 In the project root, activate ESP-IDF and use a separate build directory.
-In menuconfig select **CedarMAC Wi-Fi test → Monitor channel**. The
+In menuconfig select **Component config → CedarMAC Wi-Fi → Monitor channel**. The
 default is 6. Choose the channel of your test AP, in the range 1–13 where
 permitted, and check the flash mode for your board.
 
@@ -37,7 +37,7 @@ reception. In a station, AP or combined build enable
 `CONFIG_CEDARMAC_PROMISCUOUS` and use the normal CedarMAC start function.
 The APIs below are declared in ESP-IDF's
 [`esp_wifi.h`](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html#_CPPv424esp_wifi_set_promiscuousb).
-The [implementation](../main/promiscuous.c) is local.
+The [implementation](../components/cedarmac/promiscuous.c) is local.
 
 | Calls | Behavior |
 | --- | --- |

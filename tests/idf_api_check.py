@@ -39,7 +39,7 @@ def declared(build, sdk):
 
 def provided(build):
     # A final ELF retains only the functions the application calls.
-    archive = build / "esp-idf/main/libmain.a"
+    archive = build / "esp-idf/cedarmac/libcedarmac.a"
     symbols = subprocess.check_output(["xtensa-esp32-elf-nm", "--defined-only", str(archive)], text=True)
     return set(re.findall(r"\bT (esp_(?:wifi|now|rrm|wnm)_\w+)$", symbols, re.M))
 

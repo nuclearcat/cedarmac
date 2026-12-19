@@ -4,12 +4,6 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 idf_build_set_property(MINIMAL_BUILD ON)
 project(esp32-wifi-test)
 
-if(CONFIG_CEDARMAC_IDF_API AND CONFIG_CEDARMAC_ARP_QUEUE_LEN GREATER 3)
-    # Keep the SDK default in other builds. Only allocate packets on demand.
-    idf_component_get_property(lwip_target lwip COMPONENT_LIB)
-    target_compile_definitions(${lwip_target} PUBLIC ARP_QUEUE_LEN=${CONFIG_CEDARMAC_ARP_QUEUE_LEN})
-endif()
-
 idf_build_get_property(firmware EXECUTABLE)
 set(verify_map "${CMAKE_CURRENT_LIST_DIR}/cmake/verify_wifi.cmake")
 set_property(TARGET ${firmware} APPEND PROPERTY LINK_DEPENDS "${verify_map}")

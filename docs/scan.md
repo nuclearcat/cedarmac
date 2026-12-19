@@ -103,13 +103,13 @@ joined the visible CedarMAC AP twice using its all-channel scan.
 
 ## Matching a response
 
-The [request builder](../main/join.c) uses the station MAC as source,
+The [request builder](../components/cedarmac/join.c) uses the station MAC as source,
 broadcast receiver and BSSID, legacy rates, current channel and optional
 HT and WMM capabilities. A wildcard probe carries a zero-length SSID.
 Directed mode sends the configured name in cleartext even when the AP is
 absent. Neither mode includes the network key.
 
-The [station](../main/station.c) accepts Probe Responses only during the
+The [station](../components/cedarmac/station.c) accepts Probe Responses only during the
 visit in which the request was queued. A response must address this station,
 identify a single AP, advertise a nonzero beacon interval and usable rates,
 and identify the current channel through DS Parameters or HT Operation.
@@ -133,7 +133,7 @@ selection in standalone builds or an applicable country setting in the
 API build. Conflicting elements, invalid targets and waits
 longer than 30 seconds are ignored.
 
-The [countdown](../main/channel_switch.c) uses the AP's beacon interval.
+The [countdown](../components/cedarmac/channel_switch.c) uses the AP's beacon interval.
 Count 1 means the next beacon boundary and count 0 allows an immediate
 move. Mode 1 suspends new transmissions while counting down. The station
 stays awake and waits for outstanding DMA to finish before retuning.
@@ -167,7 +167,7 @@ is −75 dBm. The next AP must be at least 8 dB stronger. Change these
 with `CONFIG_CEDARMAC_ROAM_THRESHOLD` and `CONFIG_CEDARMAC_ROAM_GAIN`.
 Automatic attempts are spaced at least 30 seconds apart.
 
-The [radio task](../main/roam.c) visits the home channel first. Before
+The [radio task](../components/cedarmac/roam.c) visits the home channel first. Before
 leaving it sends a power-save Null Data frame and waits for an ACK.
 It returns between visits, clears power save and allows traffic for
 60 ms. Discovery uses the configured scan mode. Normal active visits
@@ -219,7 +219,7 @@ can opt in per connection and request reports itself.
 
 The request goes to the current BSSID and names the current SSID.
 An answer must come from that AP, match the dialog token and contain
-complete information elements. The [parser](../main/reports.c) checks
+complete information elements. The [parser](../components/cedarmac/reports.c) checks
 the entire report and retains up to eight distinct 2.4 GHz neighbors.
 The station visits its home channel, then suggested channels, then the
 rest of the permitted channels. A report cannot enable a new channel
@@ -240,7 +240,7 @@ network you trust. With [PMF](api.md#protected-management-frames)
 negotiated, CedarMAC requires a protected BSS transition request.
 Otherwise address and dialog checks cannot authenticate a request.
 
-The [transition code](../main/transition.c) checks unicast requests,
+The [transition code](../components/cedarmac/transition.c) checks unicast requests,
 the candidate lifetime in beacon intervals and any earlier
 disassociation deadline. The station tries eligible listed BSSIDs
 in preference order and skips a zero preference. A listed candidate

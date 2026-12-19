@@ -44,7 +44,7 @@ See [Espressif's station sleep policies](https://docs.espressif.com/projects/esp
 ## Application control
 
 After initializing ESP-NETIF and the default event loop, choose one
-[startup call](../main/cedarmac.h). `cedarmac_start()` uses menuconfig.
+[startup call](../components/cedarmac/include/cedarmac.h). `cedarmac_start()` uses menuconfig.
 To supply the interval from application code, use the following call.
 
 ```c
@@ -90,7 +90,7 @@ honors the later of the scan deadline and any mandatory retry deadline
 (2 seconds for rejection, 5 seconds for key failure, up to 60 seconds
 for TKIP countermeasures).
 
-The [radio task](../main/cedarmac.c) checks the transmit queues, receive
+The [radio task](../components/cedarmac/cedarmac.c) checks the transmit queues, receive
 DMA and interrupts before switching the PHY off. If work interrupts the
 wait, the task services it and uses the remaining time. Switching between
 minimum and maximum leaves the deadline intact. Continuous reception
@@ -177,7 +177,7 @@ crystal frequency. The DFS profile leaves automatic light sleep off. Application
 that configure their own limits with `esp_pm_configure()` can leave
 startup DFS off. See [ESP-IDF power management](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/system/power_management.html).
 
-The [PHY controls](../main/radio_phy.c) acquire an `ESP_PM_APB_FREQ_MAX`
+The [PHY controls](../components/cedarmac/radio_phy.c) acquire an `ESP_PM_APB_FREQ_MAX`
 lock before enabling the radio and release it after disabling the PHY.
 Continuous reception and SoftAP keep the lock. On a 160 MHz ESP32 with
 a 40 MHz crystal, idle CPU cores can drop to 80 MHz with the PHY on and
@@ -391,7 +391,7 @@ Current and battery life remain unmeasured.
 | Largest free block | 110,592 | 110,592 |
 
 The application image was 28% smaller with CedarMAC. The linked feature
-sets differ. CedarMAC reserves [ten receive buffers](../main/rx_dma.h)
+sets differ. CedarMAC reserves [ten receive buffers](../components/cedarmac/rx_dma.h)
 totaling 39,360 bytes up front. The linker maps give static usage.
 The heap readings show available memory after traffic. Peak usage can differ.
 
@@ -428,15 +428,15 @@ the check. The remaining counters come from the final station report.
 
 ## Packet delivery
 
-1. The [station](../main/join.c) takes its association ID from the
+1. The [station](../components/cedarmac/join.c) takes its association ID from the
    response and reads the Traffic Indication Map (TIM) from validated
    beacons. An unusable ID or TIM keeps the receiver awake.
 2. After DHCP and at least 50 ms without unicast activity, the
-   [policy](../main/power_save.c) can request buffering with a Null Data
+   [policy](../components/cedarmac/power_save.c) can request buffering with a Null Data
    frame carrying the Power Management bit. The PHY stays on until the
    AP acknowledges it. Pending transmissions and reorder gaps hold off
    sleep.
-3. The [radio task](../main/radio_wait.c) stops the MAC, checks for late DMA
+3. The [radio task](../components/cedarmac/radio_wait.c) stops the MAC, checks for late DMA
    or queued work and sets an `esp_timer` alarm. It calls ESP-IDF's
    `esp_phy_disable` and `esp_phy_enable` as the Wi-Fi driver. The
    application never needs to call those functions. A local transmission

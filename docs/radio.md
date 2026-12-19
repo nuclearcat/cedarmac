@@ -60,7 +60,7 @@ key material and packet data.
   in the eight words at `0x400` through `0x41c`.
 - The idle ESP-IDF station left all eight transmit antenna words at zero.
   CedarMAC sets the selected slot's antenna field when
-  [launching a frame](../main/tx_dma.c). Startup leaves these words alone.
+  [launching a frame](../components/cedarmac/tx_dma.c). Startup leaves these words alone.
 - At startup CedarMAC uses receive policy `0x7045` at offsets
   `0xd8` through `0xe4` and `0x81400000` at `0x114`. The idle ESP-IDF
   values were `0x7065` and `0x81b00000`. The effect of those differences
@@ -80,21 +80,21 @@ apply to this board and SDK revision.
 
 ## What changed in the MAC
 
-- [Beacon parsing](../main/join.c) collects advertised legacy rates
+- [Beacon parsing](../components/cedarmac/join.c) collects advertised legacy rates
   from both rate information elements. Management and EAPOL use a basic
-  rate. [Data rate selection](../main/tx_control.c) picks a first rate of up
+  rate. [Data rate selection](../components/cedarmac/tx_control.c) picks a first rate of up
   to 24 Mbps, subject to the AP's advertised basic rate. Intermediate
   attempts use the fastest advertised rates up to half and a quarter of
   the first rate. The last attempt uses the basic rate. On the test AP
   this gives **24 → 12 → 6 → 1 Mbps**. Each new data frame starts fresh.
   Espressif's full rate controller can also adapt between frames.
-- [Transmit DMA](../main/tx_dma.c) reserves slot 0 for station control
+- [Transmit DMA](../components/cedarmac/tx_dma.c) reserves slot 0 for station control
   and slot 2 for station data. The [SoftAP](softap.md#simultaneous-station-and-ap)
   uses slot 0 alone and slot 1 alongside a station. In simultaneous
   mode an encrypted AP data frame selects interface 1 in PLCP1 bit 23
   and in the key table. The driver programs the frame lifetime before
   PLCP0, randomizes the contention window and requests an ACK with
-  [PLCP0 bit 24](../main/tx_control.c)
+  [PLCP0 bit 24](../components/cedarmac/tx_control.c)
   for a unicast 802.11 receiver. For station data that receiver is the AP
   even when the encapsulated Ethernet destination is multicast.
 - [Protected management frames](api.md#protected-management-frames)
@@ -108,7 +108,7 @@ apply to this board and SDK revision.
   entries occupy indices 19–24. A home-channel change pauses the queue
   until the radio task has updated the keys for the new channel.
   An on-air retry keeps its original sequence and CCMP packet number.
-- [The radio task](../main/cedarmac.c) reads the per-queue result word at
+- [The radio task](../components/cedarmac/cedarmac.c) reads the per-queue result word at
   `0x3ff74270 - 60 * slot` before clearing the completion bit, following
   `hal_mac_get_txq_pmd`. Bits 12–15 distinguish success (0), missed ACK (5)
   and errors with a subcode (4). Queue collision and timeout flags are

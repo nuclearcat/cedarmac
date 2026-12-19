@@ -48,7 +48,7 @@ After changing the SSID, channel or key, rerun the configuration tool with
 
 ## Settings
 
-Open **CedarMAC Wi-Fi test** in menuconfig. The supplied AP defaults set
+Open **Component config → CedarMAC Wi-Fi** in menuconfig. The supplied AP defaults set
 `CONFIG_CEDARMAC_SOFTAP=y`. Ordinary station builds leave it disabled.
 
 | Setting | Default | Behavior |
@@ -98,7 +98,7 @@ is skipped. Reboot to follow a changed upstream channel. Both policies
 keep the PHY awake on a single 20 MHz channel. Station HT40 and modem
 sleep are unavailable. WMM and HT20 are negotiated separately for each role.
 
-The station task runs [both state machines](../main/cedarmac.c) on one RX
+The station task runs [both state machines](../components/cedarmac/cedarmac.c) on one RX
 ring and interrupt. It dispatches received frames using the two receiver
 matches. Each role owns a MAC address, network interface, DHCP state and
 transmit queue. The [key table](../components/cedarmac_hw/keys.c) keeps
@@ -139,12 +139,12 @@ To return to the existing station profile and build directory, run
 
 ## How it works
 
-- [The radio task](../main/softap_radio.c) uses the ESP32 SoftAP MAC
+- [The radio task](../components/cedarmac/softap_radio.c) uses the ESP32 SoftAP MAC
   address for the receiver and BSSID filters. It connects to the
   [ESP-NETIF](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_netif_programming.html)
   AP interface and lwIP DHCP server. [The page](../main/softap_page.c)
   has no administration controls or credential fields.
-- [The AP](../main/softap.c) sends a beacon every 100 time units
+- [The AP](../components/cedarmac/softap.c) sends a beacon every 100 time units
   (102.4 ms). Every beacon is a DTIM. It handles probe, authentication,
   association, reassociation and departure frames. A traffic indication
   map advertises buffered frames to sleeping clients. PS-Poll retrieves
@@ -168,7 +168,7 @@ To return to the existing station profile and build directory, run
   traffic for five minutes releases its slot. The AP keeps its own radio
   awake. Station HT, aggregation, modem sleep and iPerf settings do not
   apply to the AP.
-- [Rate control](../main/tx_control.c) keeps a separate retry sequence
+- [Rate control](../components/cedarmac/tx_control.c) keeps a separate retry sequence
   for each client. Legacy unicast payloads start at the fastest advertised
   rate up to 24 Mbit/s. After 32 frames, at least 26 first-attempt ACKs
   move the target up one supported rate, and fewer than 20 move it down.
@@ -187,7 +187,7 @@ cmake -DSOFTAP=ON -DMAP=build-softap/esp32-wifi-test.map -P cmake/verify_wifi.cm
 
 ### Traffic priorities
 
-The AP advertises [WMM parameters](../main/wmm.c) in beacons and probe
+The AP advertises [WMM parameters](../components/cedarmac/wmm.c) in beacons and probe
 responses. It confirms WMM in the association response when a client
 requests it. Group traffic, key exchanges and clients without WMM keep
 legacy framing. Each WMM client has a separate sequence counter for each

@@ -136,7 +136,7 @@ driver on the same board before tuning it.
 ### What the station does today
 
 `CONFIG_CEDARMAC_MODEM_SLEEP` defaults to off. With it enabled, the
-[public API](main/cedarmac.h) accepts asynchronous requests to switch
+[public API](components/cedarmac/include/cedarmac.h) accepts asynchronous requests to switch
 between continuous reception, minimum sleep and maximum sleep through
 `cedarmac_set_power_save()`. The boolean `cedarmac_set_modem_sleep()`
 switches between continuous reception and the configured sleep policy.
@@ -158,15 +158,15 @@ and PHY transitions in both builds.
 | Deep sleep with fast reconnection | Missing | Reconnect after boot |
 | WMM unscheduled automatic power save delivery (U-APSD) | Missing | Kept by design |
 
-The [sleep policy](main/power_save.c) waits for at least 50 ms of
+The [sleep policy](components/cedarmac/power_save.c) waits for at least 50 ms of
 unicast inactivity after DHCP. The AP must acknowledge a Null Data
-frame requesting buffering. The [radio task](main/cedarmac.c) checks
+frame requesting buffering. The [radio task](components/cedarmac/cedarmac.c) checks
 for outstanding work, pauses the MAC and turns off the PHY. The CPU
 can lower its clock with DFS or enter automatic light sleep when idle.
 The Wi-Fi power domain stays on, ADC2 remains reserved, and keys,
 DMA buffers, association and IP state survive the nap.
 
-The [association request](main/join.c) advertises the listen interval
+The [association request](components/cedarmac/join.c) advertises the listen interval
 selected in menuconfig or at startup. Minimum mode targets the next
 delivery traffic indication message (DTIM) within 512 ms. Maximum mode
 uses the listen interval within 5 seconds and can skip DTIMs. Both wake
@@ -190,7 +190,7 @@ recovery. See [sleep timing, counters and hardware tests](docs/sleep.md).
   The PHY stays awake during scan visits and handshakes. Rejection, key
   failure and TKIP retry deadlines still apply.
 - **DFS.** Enable `CONFIG_PM_ENABLE` and `CONFIG_PM_DFS_INIT_AUTO`.
-  The [PHY controls](main/radio_phy.c) hold the APB clock at 80 MHz
+  The [PHY controls](components/cedarmac/radio_phy.c) hold the APB clock at 80 MHz
   while the radio is active. See [clock measurements and the serial
   test](docs/sleep.md#dynamic-frequency-scaling).
 - **Automatic light sleep.** Enable `CONFIG_CEDARMAC_LIGHT_SLEEP` with

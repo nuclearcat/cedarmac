@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include "../main/ie.h"
+#include "../components/cedarmac/ie.h"
 #include "esp_wifi.h"
 #include <stdbool.h>
 #include <string.h>

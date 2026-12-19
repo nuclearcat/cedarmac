@@ -8,7 +8,7 @@ The first build downloads the [supplicant sources](#source-dependency).
 
 When upgrading a local checkout, keep `wifi.local.h` and update the driver
 options in `sdkconfig` to use the `CONFIG_CEDARMAC_` prefix before running
-`idf.py reconfigure`. Check **CedarMAC Wi-Fi test** in `idf.py menuconfig`
+`idf.py reconfigure`. Check **Component config → CedarMAC Wi-Fi** in `idf.py menuconfig`
 to confirm your settings. The application filename remains
 `build/esp32-wifi-test.bin`.
 
@@ -45,7 +45,7 @@ test found corrupted bytes in both directions. At 115200 baud the
 partition read and both UART tests passed.
 
 If the AP changes channel automatically, enable **Scan channels 1 through 11
-if the configured channel is quiet** in **CedarMAC Wi-Fi test**. The station
+if the configured channel is quiet** in **Component config → CedarMAC Wi-Fi**. The station
 tries the configured channel first. It then cycles through 1–11 and that
 channel using the same SSID and security settings. For example, a profile
 set to channel 13 also checks 1–11 and skips 12. A link loss retries the
@@ -154,7 +154,7 @@ metadata and channel estimates. The test reports only counts and sizes.
 ### Open station network
 
 Without a local profile, the default target is an open AP named `meshtest`.
-Use `idf.py menuconfig` under **CedarMAC Wi-Fi test** to set its SSID or
+Use `idf.py menuconfig` under **Component config → CedarMAC Wi-Fi** to set its SSID or
 channel. A private profile overrides those two options. To switch an existing
 checkout back to open mode, save the profile locally and rebuild.
 
@@ -169,7 +169,7 @@ networks provide no traffic encryption or authentication of the AP.
 
 ### Active and passive scanning
 
-In `idf.py menuconfig`, open **CedarMAC Wi-Fi test** and select **Enable
+In `idf.py menuconfig`, open **Component config → CedarMAC Wi-Fi** and select **Enable
 active scanning before joining** (`CONFIG_CEDARMAC_ACTIVE_SCAN`). Rebuild
 and flash. The setting applies to both open and private profiles.
 
@@ -305,7 +305,7 @@ comparable runs, check the compiler and lwIP settings in both builds.
 
 ### Wi-Fi modem sleep
 
-In `idf.py menuconfig`, open **CedarMAC Wi-Fi test** and select
+In `idf.py menuconfig`, open **Component config → CedarMAC Wi-Fi** and select
 **Enable Wi-Fi modem sleep**. It defaults to off. Choose a **Modem
 sleep policy** and set **Listen interval in AP beacon periods**
 (default 10), then rebuild and flash.
@@ -379,7 +379,7 @@ that can reach the station on the same IPv4 subnet. The receiver supports
 one ordinary TCP or UDP stream at a time. It was tested with iPerf 2.2.1.
 iPerf 3 uses a different protocol.
 
-For a fresh build, enable **CedarMAC Wi-Fi test → Receive iPerf 2 benchmarks**
+For a fresh build, enable **Component config → CedarMAC Wi-Fi → Receive iPerf 2 benchmarks**
 in `idf.py menuconfig`, then build and flash as above. The option is off by
 default. It opens **TCP and UDP port 5001** on the station address for 180
 seconds after the first DHCP lease of each boot. Any local subnet peer can
@@ -506,32 +506,32 @@ any subframes to lwIP. SoftAP supports legacy and HT20 clients together.
 
 ## What runs on the board
 
-- [CedarMAC](../main/cedarmac.c) runs the station radio task.
-  The [public header](../main/cedarmac.h) exposes startup
+- [CedarMAC](../components/cedarmac/cedarmac.c) runs the station radio task.
+  The [public header](../components/cedarmac/include/cedarmac.h) exposes startup
   and runtime modem sleep control.
-- The [ESP-NETIF adapter](../main/net_port.c) connects each role to lwIP.
+- The [ESP-NETIF adapter](../components/cedarmac/net_port.c) connects each role to lwIP.
   It sets the interface address before DHCP starts and queues an owned copy
   of each outgoing Ethernet frame for the radio task.
-- The [AP radio task](../main/softap_radio.c) connects the
-  [SoftAP state machine](../main/softap.c) to ESP-NETIF, the DHCP server
+- The [AP radio task](../components/cedarmac/softap_radio.c) connects the
+  [SoftAP state machine](../components/cedarmac/softap.c) to ESP-NETIF, the DHCP server
   and the [WPA2/WPA3 authenticator](../components/cedarmac_wpa/ap_auth.c).
-- The [passive radio task](../main/standalone_radio.c) and the networked roles
-  share a [filtered receive callback](../main/promiscuous.c) and
-  [ESP-IDF packet metadata](../main/rx_info.c).
-- The [ESP32 radio driver](../main/esp32_radio.c) starts the PHY, tunes channels,
+- The [passive radio task](../components/cedarmac/standalone_radio.c) and the networked roles
+  share a [filtered receive callback](../components/cedarmac/promiscuous.c) and
+  [ESP-IDF packet metadata](../components/cedarmac/rx_info.c).
+- The [ESP32 radio driver](../components/cedarmac/esp32_radio.c) starts the PHY, tunes channels,
   handles interrupts and runs PHY maintenance for both roles.
-  The [PHY controls](../main/radio_phy.c) hold the APB lock across radio use.
+  The [PHY controls](../components/cedarmac/radio_phy.c) hold the APB lock across radio use.
   The [hardware component](../components/cedarmac_hw)
   owns the register layout, filters, Block ACK responder and key slots.
-- [Receive DMA](../main/rx_dma.c) decodes packet metadata from bytes and
+- [Receive DMA](../components/cedarmac/rx_dma.c) decodes packet metadata from bytes and
   returns complete batches of descriptors to the radio. The
-  [reorder window](../main/rx_window.c) releases data in sequence.
-  [Transmit DMA](../main/tx_dma.c) uses separate control and data queues.
-  [Transmit control](../main/tx_control.c) handles rates, retries and ACKs.
-- The [station](../main/station.c) manages connection state and Block ACK
-  sessions. [Join processing](../main/join.c) checks beacons and responses,
-  [HT negotiation](../main/ht.c) handles 802.11n and WMM, and
-  [frame handling](../main/dot11.c) bridges Ethernet and 802.11.
+  [reorder window](../components/cedarmac/rx_window.c) releases data in sequence.
+  [Transmit DMA](../components/cedarmac/tx_dma.c) uses separate control and data queues.
+  [Transmit control](../components/cedarmac/tx_control.c) handles rates, retries and ACKs.
+- The [station](../components/cedarmac/station.c) manages connection state and Block ACK
+  sessions. [Join processing](../components/cedarmac/join.c) checks beacons and responses,
+  [HT negotiation](../components/cedarmac/ht.c) handles 802.11n and WMM, and
+  [frame handling](../components/cedarmac/dot11.c) bridges Ethernet and 802.11.
 - [cedarmac_wpa](../components/cedarmac_wpa) builds the
   [upstream supplicant](https://w1.fi/wpa_supplicant/) and cryptographic
   routines from [selected sources](../components/cedarmac_wpa/sources.txt).
@@ -541,8 +541,8 @@ any subframes to lwIP. SoftAP supports legacy and HT20 clients together.
   [ESP-IDF Mbed TLS adapters](../components/cedarmac_ecc).
 - [components/esp_wifi](../components/esp_wifi/CMakeLists.txt) exposes the
   ESP-IDF declarations and a CedarMAC initializer for API applications.
-  [Wi-Fi API calls](../main/idf_wifi.c) submit commands to the
-  [radio task](../main/idf_driver.c). The [link check](../cmake/verify_wifi.cmake)
+  [Wi-Fi API calls](../components/cedarmac/idf_wifi.c) submit commands to the
+  [radio task](../components/cedarmac/idf_driver.c). The [link check](../cmake/verify_wifi.cmake)
   verifies local driver functions and rejects stock Wi-Fi libraries including
   `libnet80211.a`, `libpp.a`, `libesp_wifi.a` and `libwpa_supplicant.a`.
   Run it separately with

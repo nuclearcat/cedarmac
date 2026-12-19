@@ -38,7 +38,7 @@ static int8_t client_rssi[SOFTAP_MAX_CLIENTS + 1], rx_rssi;
 #define SOFTAP_CHANNEL CONFIG_CEDARMAC_AP_CHANNEL
 #define AP_SECURITY "open"
 #elif defined(CEDARMAC_AP_PROFILE)
-#include "../softap.local.h"
+#include "../../softap.local.h"
 #define AP_SECURITY "WPA2-CCMP"
 #else
 #error "Configure a separate AP with python3 tools/configure.py --softap 'AP name' or explicitly enable open mode"
