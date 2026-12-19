@@ -59,8 +59,7 @@ static softap_t *ap;
 static esp_timer_handle_t beacon_alarm;
 static int64_t next_report;
 #ifdef CONFIG_CEDARMAC_SOFTAP
-static DMA_ATTR rx_queue_t rx;
-static WORD_ALIGNED_ATTR uint8_t rx_buffers[RX_POOL][RX_BUFFER_SIZE];
+static WORD_ALIGNED_ATTR rx_queue_t rx;
 #endif
 static DMA_ATTR tx_dma_t tx;
 static WORD_ALIGNED_ATTR uint8_t frame[1600];
@@ -156,12 +155,11 @@ static void notify_radio(void)
 
 static void drain_rx(void)
 {
-    static uint8_t scratch[RX_DMA_MAX];
     unsigned drained = 0;
     while (drained < RX_POOL) {
         uint8_t *bytes;
         size_t len;
-        unsigned count = rx_collect(rx.head, scratch, &bytes, &len);
+        unsigned count = rx_collect(&rx, &bytes, &len);
         if (!count) {
             break;
         }
@@ -537,7 +535,7 @@ static void radio(void *arg)
 {
     ESP_ERROR_CHECK(esp32_radio_init());
     ESP_ERROR_CHECK(esp32_radio_tune(profile.channel, 0));
-    rx_queue_init(&rx, rx_buffers);
+    rx_queue_init(&rx);
     WMAC_REG(ESP32_WMAC, WMAC_RX_BASE) = (uintptr_t)rx.head;
     intr_handle_t interrupt;
     ESP_ERROR_CHECK(esp32_radio_enable_rx(&interrupt));

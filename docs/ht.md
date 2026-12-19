@@ -101,10 +101,13 @@ The laptop measures application payload delivered per second.
 ## Receive path
 
 * [DMA collection](../components/cedarmac/rx_dma.c) follows the original ESP32's EOF bit
-  across descriptors. A burst can span three 3,936-byte buffers. The first
-  24 bytes of metadata are common. Each member has a separate length and
-  status word. The parser validates all boundaries against the actual DMA
-  length before delivery. It skips members with receive errors.
+  across ten 3,136-byte slots. Two full-sized Ethernet frames fit in one
+  slot. A maximum-size aggregate with CSI can span three. Each completion is
+  read in place. At the end of the ring, the driver copies only the
+  wrapped bytes into space reserved after the last slot. The first 24
+  bytes of metadata are common. Each member has a separate length and
+  status word. The parser checks all boundaries against the actual DMA
+  length before delivery and skips members with receive errors.
 * [Block ACK](../components/cedarmac_hw/wmac.c) uses one hardware receive agreement.
   [The station](../components/cedarmac/station.c) negotiates an immediate agreement with
   up to eight outstanding MPDUs. Its [reorder window](../components/cedarmac/rx_window.c)

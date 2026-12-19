@@ -13,13 +13,13 @@ static uint32_t empty_buffer(void)
     return DMA_OWNED | dma_counts(RX_BUFFER_SIZE, RX_BUFFER_SIZE);
 }
 
-void rx_queue_init(rx_queue_t *q, uint8_t storage[RX_POOL][RX_BUFFER_SIZE])
+void rx_queue_init(rx_queue_t *q)
 {
     q->head = q->descriptors;
     q->tail = q->head + RX_POOL - 1;
     for (unsigned i = 0; i < RX_POOL; ++i) {
         mac_desc_t *d = &q->descriptors[i];
-        d->buffer = storage[i];
+        d->buffer = q->data + i * RX_BUFFER_SIZE;
         d->next = d == q->tail ? NULL : d + 1;
         d->control = empty_buffer();
     }
@@ -61,11 +61,11 @@ mac_desc_t *rx_successor(rx_queue_t *q, uintptr_t address)
     return NULL;
 }
 
-unsigned rx_collect(const mac_desc_t *first, uint8_t scratch[RX_DMA_MAX],
-                    uint8_t **bytes, size_t *len)
+unsigned rx_collect(rx_queue_t *q, uint8_t **bytes, size_t *len)
 {
     *bytes = NULL;
     *len = 0;
+    const mac_desc_t *first = q->head;
     const mac_desc_t *last = first;
     unsigned count = 1;
     while (last && !(last->control & DMA_END)) {
@@ -80,24 +80,34 @@ unsigned rx_collect(const mac_desc_t *first, uint8_t scratch[RX_DMA_MAX],
     }
     // The ESP32 can retain the owner bit on completed RX descriptors.
     atomic_thread_fence(memory_order_acquire);
+    unsigned slot = first - q->descriptors;
+    size_t start = slot * RX_BUFFER_SIZE;
     size_t total = 0;
     for (const mac_desc_t *d = first; ; d = d->next) {
         uint32_t word = d->control;
         unsigned size = word & DMA_CAPACITY_MASK;
         unsigned used = (word >> 12) & DMA_CAPACITY_MASK;
-        if (!d->buffer || !used || used > size || size > RX_BUFFER_SIZE ||
-            (d != last && used != size) || used > RX_DMA_MAX - total) {
+        if (d != &q->descriptors[slot] || d->buffer != q->data + slot * RX_BUFFER_SIZE ||
+            !used || used > size || size > RX_BUFFER_SIZE || used > RX_DMA_MAX - total ||
+            (d != last && used != RX_BUFFER_SIZE)) {
             return count;
-        }
-        if (count > 1) {
-            memcpy(scratch + total, d->buffer, used);
         }
         total += used;
         if (d == last) {
             break;
         }
+        if (++slot == RX_POOL) {
+            slot = 0;
+        }
     }
-    *bytes = count == 1 ? first->buffer : scratch;
+    // The ring is one array, so a split completion is already contiguous
+    // unless it crosses the end. Copy just the wrapped suffix, never into
+    // a descriptor the hardware might still own.
+    size_t available = RX_ARENA_SIZE - start;
+    if (total > available) {
+        memcpy(q->data + RX_ARENA_SIZE, q->data, total - available);
+    }
+    *bytes = q->data + start;
     *len = total;
     return count;
 }

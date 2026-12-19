@@ -17,8 +17,7 @@ static esp_timer_handle_t alarm_timer;
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-static DMA_ATTR rx_queue_t rx;
-static WORD_ALIGNED_ATTR uint8_t buffers[RX_POOL][RX_BUFFER_SIZE];
+static WORD_ALIGNED_ATTR rx_queue_t rx;
 static TaskHandle_t worker;
 
 static void wake(void)
@@ -28,11 +27,10 @@ static void wake(void)
 
 static void drain(uint8_t channel)
 {
-    static uint8_t scratch[RX_DMA_MAX];
     for (unsigned used = 0; used < RX_POOL; ) {
         uint8_t *bytes;
         size_t len;
-        unsigned count = rx_collect(rx.head, scratch, &bytes, &len);
+        unsigned count = rx_collect(&rx, &bytes, &len);
         if (!count) {
             return;
         }
@@ -120,7 +118,7 @@ static void radio(void *arg)
 #ifdef CONFIG_CEDARMAC_NOW_ONLY
     wmac_filter(ESP32_WMAC, local, local);
 #endif
-    rx_queue_init(&rx, buffers);
+    rx_queue_init(&rx);
     WMAC_REG(ESP32_WMAC, WMAC_RX_BASE) = (uintptr_t)rx.head;
     ESP_ERROR_CHECK(esp32_radio_enable_rx(&interrupt));
     int64_t noise = esp_timer_get_time() + 307200;

@@ -217,26 +217,37 @@ static void dma_chain(void)
     for (unsigned i = 0; i < 8; ++i) {
         record(raw + RX_PREFIX + RX_CSI_MAX + i * 1024, 1024, 0, 0x88);
     }
-    mac_desc_t chain[3];
-    for (unsigned i = 0; i < 3; ++i) {
-        unsigned used = i == 2 ? RX_DMA_MAX - 2 * RX_BUFFER_SIZE : RX_BUFFER_SIZE;
-        chain[i] = (mac_desc_t){
-            .buffer = raw + i * RX_BUFFER_SIZE,
-            .control = dma_counts(RX_BUFFER_SIZE, used) | DMA_OWNED | (i == 2 ? DMA_END : 0),
-            .next = i == 2 ? NULL : &chain[i + 1],
-        };
+    // Start in the last slot, so only one descriptor precedes the wrap.
+    rx_queue_t q;
+    rx_queue_init(&q);
+    rx_rearm(&q, RX_POOL - 1);
+    mac_desc_t *last = q.head;
+    unsigned count = 0;
+    for (size_t pos = 0; pos < RX_DMA_MAX; ) {
+        size_t used = RX_DMA_MAX - pos;
+        if (used > RX_BUFFER_SIZE) {
+            used = RX_BUFFER_SIZE;
+        }
+        ++count;
+        memcpy(last->buffer, raw + pos, used);
+        last->control = dma_counts(RX_BUFFER_SIZE, used) | DMA_OWNED;
+        pos += used;
+        if (pos < RX_DMA_MAX) {
+            last = last->next;
+        }
     }
+    last->control |= DMA_END;
     size_t n;
     uint8_t *p;
     unsigned before = observed;
-    assert(rx_collect(chain, original, &p, &n) == 3 && p == original && n == RX_DMA_MAX);
+    assert(rx_collect(&q, &p, &n) == count && p == q.head->buffer && n == RX_DMA_MAX);
     rx_services_read(&p, &n, 6, 1);
     assert(observed == before + 1 && meta.len == 612 && meta.rx_ctrl.ampdu_cnt == 8);
     assert(meta.rx_ctrl.cwb && meta.rx_ctrl.stbc && meta.rx_ctrl.mcs == 4);
     assert(n == RX_MAX_PPDU && !memcmp(p + RX_PREFIX, raw + RX_PREFIX + RX_CSI_MAX, 8192));
-    chain[2].control += 1u << 12;
-    assert(rx_collect(chain, original, &p, &n) == 3 && !p && !n);
-    puts("PASS  CSI normalizes a three-descriptor maximum DMA completion without touching payload");
+    last->control += 1u << 12;
+    assert(rx_collect(&q, &p, &n) == count && !p && !n);
+    puts("PASS  CSI normalizes a wrapped maximum DMA completion without touching payload");
 }
 
 static void controls(void)

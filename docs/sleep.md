@@ -391,8 +391,9 @@ Current and battery life remain unmeasured.
 | Largest free block | 110,592 | 110,592 |
 
 The application image was 28% smaller with CedarMAC. The linked feature
-sets differ. CedarMAC reserves [ten receive buffers](../components/cedarmac/rx_dma.h)
-totaling 39,360 bytes up front. The linker maps give static usage.
+sets differ. This build reserved ten receive buffers totaling 39,360
+bytes. The [current receive layout](ht.md#receive-path) uses smaller
+slots and different wrap storage. The linker maps give static usage.
 The heap readings show available memory after traffic. Peak usage can differ.
 
 With the ESP-IDF PM, profiling and tickless idle options held constant,

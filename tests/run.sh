@@ -66,7 +66,7 @@ authenticator=("$src"/ap/{wpa_auth,wpa_auth_ie,wpa_auth_ft,pmksa_cache_auth}.c
 "$tmp/personal_test"
 
 "$cc" "${flags[@]}" "${upstream[@]}" -Wall -Wextra -Wno-unused-parameter \
-    -I"$base" tests/aggregation_test.c "${station[@]}" \
+    -I"$base" tests/aggregation_test.c "$driver"/rx_dma.c "${station[@]}" \
     "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections -o "$tmp/aggregation_test"
 "$tmp/aggregation_test"
 

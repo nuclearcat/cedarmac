@@ -6,6 +6,7 @@
 #include "private.h"
 #include "crypto/aes_wrap.h"
 #include "station.h"
+#include "rx_dma.h"
 
 static const uint8_t ap[] = {2, 10, 11, 12, 13, 14};
 static const uint8_t mac[] = {2, 1, 2, 3, 4, 5};
@@ -23,6 +24,14 @@ static void check_subframe(sta_ethernet_t packet)
     }
     ++count;
     free(packet.bytes);
+}
+
+static station_t *receiver;
+
+static void accept_amsdu(rx_phy_t phy, const uint8_t *frame, size_t len, size_t stripped)
+{
+    assert(phy.ht && !phy.aggregate && stripped == 8);
+    assert(sta_receive_hw(receiver, frame, len, 3, stripped, phy) == STA_DATA);
 }
 
 static void amsdu(void)
@@ -100,8 +109,30 @@ static void amsdu(void)
     count = 0;
     body[0] = 2;
     memcpy(body + 8, security.work.plain, LEN);
+
+    // A single maximum-length A-MSDU crosses the last descriptor.
+    // Hardware replaces the FCS with status, strips the MIC and pads to words.
+    uint8_t raw[RX_PREFIX + ((sizeof(frame) - 8 + 3) & ~(size_t)3)] = {0};
+    raw[1] = 0x40;
+    raw[3] = 0x10;
+    raw[RX_PREFIX] = sizeof(frame) & 255;
+    raw[RX_PREFIX + 1] = sizeof(frame) >> 8;
+    memcpy(raw + RX_PREFIX + 4, frame, sizeof(frame) - 8 - STA_FCS);
+    rx_queue_t q;
+    rx_queue_init(&q);
+    rx_rearm(&q, RX_POOL - 1);
+    size_t left = sizeof(raw) - RX_BUFFER_SIZE;
+    assert(left && left <= RX_BUFFER_SIZE);
+    memcpy(q.head->buffer, raw, RX_BUFFER_SIZE);
+    memcpy(q.head->next->buffer, raw + RX_BUFFER_SIZE, left);
+    q.head->next->control = DMA_END | dma_counts(RX_BUFFER_SIZE, left);
+    uint8_t *bytes;
+    size_t n;
+    assert(rx_collect(&q, &bytes, &n) == 2 && n == sizeof(raw));
+    receiver = &sta;
+    assert(rx_unpack(bytes, n, accept_amsdu) && count == 3);
+    receiver = NULL;
     rx_phy_t phy = {.ht = true};
-    assert(sta_receive_hw(&sta, frame, sizeof(frame) - 8, 3, 8, phy) == STA_DATA && count == 3);
     assert(sta_receive_hw(&sta, frame, sizeof(frame) - 8, 3, 8, phy) == STA_IDLE);
     puts("PASS  A-MSDU padding, bounds, subframe addresses, CCMP integrity and replay");
 }

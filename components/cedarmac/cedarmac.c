@@ -78,8 +78,9 @@ static _Atomic(TaskHandle_t) radio_worker;
 #define TX_WAIT_MS 50
 
 _Static_assert(STA_MAX_TX + TX_TAILROOM <= DMA_BUFFER_SIZE, "TX descriptor needs 32 bytes of tailroom");
-_Static_assert(RX_PREFIX + 4 + 26 + CEDARMAC_MAX_AMSDU + 16 + 3 <= RX_BUFFER_SIZE &&
-               RX_BUFFER_SIZE <= 4095 && RX_BUFFER_SIZE % 4 == 0, "RX descriptor must fit one A-MSDU");
+_Static_assert(RX_PREFIX + 2 * STA_MAX_TX <= RX_BUFFER_SIZE, "two frames must fit one RX slot");
+_Static_assert(RX_PREFIX + 4 + 26 + CEDARMAC_MAX_AMSDU + 16 + 3 <= RX_MAX_PPDU,
+               "RX completion must fit one A-MSDU");
 #ifndef CONFIG_CEDARMAC_IDF_API
 _Static_assert(sizeof(TEST_SSID) > 1 && sizeof(TEST_SSID) <= STA_MAX_SSID + 1,
                "CedarMAC test SSID must be 1 to 32 bytes");
@@ -94,8 +95,7 @@ _Static_assert(TEST_CHANNEL <= STA_SCAN_CHANNELS,
 // Static payload buffers live in the original ESP32's internal DRAM
 // .bss. They need word alignment for DMA. DMA_ATTR would also put
 // their zero-filled contents in the application image.
-static DMA_ATTR rx_queue_t rx_queue;
-static WORD_ALIGNED_ATTR uint8_t rx_buf[RX_POOL][RX_BUFFER_SIZE];
+static WORD_ALIGNED_ATTR rx_queue_t rx_queue;
 static DMA_ATTR tx_dma_t tx;
 static WORD_ALIGNED_ATTR uint8_t control_buf[DMA_BUFFER_SIZE];
 static WORD_ALIGNED_ATTR uint8_t data_buf[TX_DELIMITER + DMA_BUFFER_SIZE];
@@ -217,7 +217,7 @@ static int64_t now_ms(void)
 
 static void prepare_rx(void)
 {
-    rx_queue_init(&rx_queue, rx_buf);
+    rx_queue_init(&rx_queue);
     WMAC_REG(ESP32_WMAC, WMAC_RX_BASE) = (uintptr_t)rx_queue.head;
 }
 
@@ -964,12 +964,11 @@ static void notify_radio(void)
 // order, even if the packet was malformed. Leave partial DMA writes alone.
 static void drain_rx(void)
 {
-    static uint8_t scratch[RX_DMA_MAX];
     unsigned drained = 0;
     while (drained < RX_POOL) {
         uint8_t *bytes;
         size_t len;
-        unsigned count = rx_collect(rx_queue.head, scratch, &bytes, &len);
+        unsigned count = rx_collect(&rx_queue, &bytes, &len);
         if (!count) {
             return;
         }
