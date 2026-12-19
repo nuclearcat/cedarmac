@@ -1256,6 +1256,25 @@ static void complete_ft(station_t *s, softap_t *target, int64_t ms, ft_test_t te
     size_t n = next(target, ms * 1000);
     assert(n > HEADER + 6 + STA_FCS && downlink[0] == FC_AUTH && !le16(downlink + HEADER + 4));
     assert(online == before);
+    if (test == FT_VALID || test == FT_LATE) {
+        // A lost MAC ACK can cause a retry after the station has
+        // already received the first Authentication Response.
+        uint8_t original[STA_MAX_TX];
+        memcpy(original, downlink, n);
+        uplink[1] |= RETRY;
+        uplink[len - STA_FCS - 1] ^= 1;
+        softap_receive(target, uplink, len, 0, ms * 1000 + 50);
+        assert(!next(target, ms * 1000 + 50));
+        uplink[len - STA_FCS - 1] ^= 1;
+        softap_receive(target, uplink, len, 0, ms * 1000 + 100);
+        assert(next(target, ms * 1000 + 100) == n);
+        assert(!memcmp(original + HEADER, downlink + HEADER, n - HEADER - STA_FCS));
+        uplink[1] &= ~RETRY;
+        put16(uplink + SEQUENCE, 0x20);
+        softap_receive(target, uplink, len, 0, ms * 1000 + 200);
+        assert(next(target, ms * 1000 + 200) == n);
+        assert(!memcmp(original + HEADER, downlink + HEADER, n - HEADER - STA_FCS));
+    }
     downlink[HEADER] = 0;
     assert(sta_receive(s, downlink, n, ms) == STA_IDLE && s->phase == STA_AUTHENTICATING);
     downlink[HEADER] = 2;
@@ -1273,7 +1292,7 @@ static void complete_ft(station_t *s, softap_t *target, int64_t ms, ft_test_t te
         len = idf_ft_pair(target, len, ms * 1000);
     }
     if (test == FT_LATE) {
-        ms += 1100;
+        ms += 1023;
         softap_tick(target, ms * 1000);
         assert(next(target, ms * 1000) && downlink[0] == FC_BEACON);
     }
@@ -1291,10 +1310,19 @@ static void complete_ft(station_t *s, softap_t *target, int64_t ms, ft_test_t te
         return;
     }
     // Lose the first response. A MAC retry must not open the port twice.
+    uint8_t original[STA_MAX_TX];
+    memcpy(original, downlink, n);
     uplink[1] |= RETRY;
+    uplink[HEADER + 4] ^= 2;
     softap_receive(target, uplink, len, 0, ms * 1000);
-    n = next(target, ms * 1000);
-    assert(n && downlink[0] == FC_REASSOC_RESP && !le16(downlink + HEADER + 2));
+    assert(!next(target, ms * 1000));
+    uplink[HEADER + 4] ^= 2;
+    softap_receive(target, uplink, len, 0, ms * 1000);
+    assert(next(target, ms * 1000) == n && !memcmp(original, downlink, n - STA_FCS));
+    uplink[1] &= ~RETRY;
+    put16(uplink + SEQUENCE, 0x30);
+    softap_receive(target, uplink, len, 0, ms * 1000 + 100);
+    assert(next(target, ms * 1000 + 100) == n && !memcmp(original, downlink, n - STA_FCS));
     assert(online == before + 1);
     assert(sta_receive(s, downlink, n, ms) == STA_CONNECTED);
     assert(personal_ready(s->security) && s->fast_transition && s->ht.mcs && !s->reassociating);
@@ -1366,7 +1394,8 @@ static void fast_transition(ft_test_t test)
         assert(same(s.bssid, lab.mac) && meta.key_slot != first_slot);
         visit(&s, target, 11, 220, test);
         assert(meta.key_slot != second_slot);
-        puts("PASS  802.11r FT-PSK repeated handoffs, lost replies and traffic without another EAPOL exchange");
+        puts("PASS  802.11r FT-PSK repeated handoffs and traffic without another EAPOL exchange");
+        puts("PASS  Exact FT authentication and reassociation retries preserve replies and reject changed bodies");
     } else if (test == FT_ASSISTED) {
         assert(!s.rrm.channels && !s.rrm.supported && !s.btm.supported);
         assert(same(s.bssid, destination.bssid) && s.channel == destination.channel);

@@ -270,9 +270,15 @@ inter-AP key transport, enterprise FT or FT-SAE.
 The [host test](../tests/softap_test.c) uses two simultaneous APs,
 returns to the first AP while it still has a client entry and moves
 again. It checks data in both directions and group delivery, lost
-reassociation responses, expired requests and incomplete replies.
-It also uses an 802.11k report to build an 802.11v query, waits for
-acknowledged acceptance and completes the suggested move with FT-PSK.
+authentication and reassociation responses, expired requests and
+incomplete replies. During FT the AP keeps one request and its reply
+per client. An identical retry receives the same reply without a new
+key installation or a later deadline. The AP releases the copy on
+the next handshake step, protected traffic, departure or timeout.
+
+The station in the test also uses an 802.11k report to build an 802.11v
+query, waits for acknowledgment of its acceptance and completes the
+suggested move with FT-PSK.
 The new AP has no neighbor list, so the station clears the old hints.
 
 On two M5StickCs both endpoints reported an initial FT-PSK association
