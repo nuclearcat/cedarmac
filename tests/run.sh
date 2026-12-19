@@ -68,3 +68,18 @@ python3 tests/benchmark_test.py "$tmp/benchmark_host"
 
 "$cc" "${flags[@]}" -Wall -Wextra tests/power_save_test.c main/power_save.c -o "$tmp/power_save_test"
 "$tmp/power_save_test"
+
+# Compile against the installed IDF declarations, independent of the
+# board's generated sdkconfig and private network profile.
+idf=${IDF_PATH:-../esp-idf}/components
+mkdir "$tmp/phy"
+touch "$tmp/phy/sdkconfig.h"
+for pm in "" -DCONFIG_PM_ENABLE=1; do
+    for sleep in "" -DCONFIG_CEDARMAC_MODEM_SLEEP=1; do
+        "$cc" "${flags[@]}" -Wall -Wextra ${pm:+"$pm"} ${sleep:+"$sleep"} \
+            -DCONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=1 -I"$tmp/phy" \
+            -I"$idf/esp_common/include" -I"$idf/esp_pm/include" -I"$idf/esp_phy/include" \
+            tests/radio_phy_test.c main/radio_phy.c -o "$tmp/phy/test"
+        "$tmp/phy/test"
+    done
+done

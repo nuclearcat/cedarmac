@@ -2,6 +2,7 @@
 #include <inttypes.h>
 #include "esp32_radio.h"
 #include "ht.h"
+#include "radio_phy.h"
 
 #include "esp_log.h"
 #include "esp_phy_init.h"
@@ -57,6 +58,13 @@ bool esp32_radio_pause(void)
     return wait_for(WMAC_CONTROL, WMAC_BUSY, 0);
 }
 
+static void release_module(void)
+{
+    periph_module_disable(PERIPH_WIFI_MODULE);
+    esp_wifi_bt_power_domain_off();
+    ESP_ERROR_CHECK(adc2_wifi_release());
+}
+
 esp_err_t esp32_radio_init(void)
 {
     esp_err_t result = adc2_wifi_acquire();
@@ -65,10 +73,11 @@ esp_err_t esp32_radio_init(void)
     }
     esp_wifi_bt_power_domain_on();
     periph_module_enable(PERIPH_WIFI_MODULE);
-    esp_phy_enable(PHY_MODEM_WIFI);
-#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
-    phy_wifi_enable_set(1);
-#endif
+    result = radio_phy_open();
+    if (result != ESP_OK) {
+        release_module();
+        return result;
+    }
     periph_module_reset(PERIPH_WIFI_MODULE);
     coex_bt_high_prio();
 
@@ -77,6 +86,8 @@ esp_err_t esp32_radio_init(void)
     esp32_radio_resume();
     WMAC_REG(ESP32_WMAC, WMAC_READY) |= 2;
     if (!wait_for(WMAC_READY, 1, 1)) {
+        radio_phy_close();
+        release_module();
         return ESP_ERR_TIMEOUT;
     }
     wmac_configure(ESP32_WMAC);
@@ -104,6 +115,8 @@ esp_err_t esp32_radio_enable_rx(intr_handle_t *interrupt)
                                       ESP_INTR_FLAG_LEVEL1 | ESP_INTR_FLAG_IRAM,
                                       mac_isr, xTaskGetCurrentTaskHandle(), interrupt);
     if (result != ESP_OK) {
+        radio_phy_close();
+        release_module();
         return result;
     }
     WMAC_REG(ESP32_WMAC, WMAC_IRQ_CLEAR) = UINT32_MAX;

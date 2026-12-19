@@ -18,8 +18,8 @@
 
 #include "cedarmac.h"
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
-#include "esp_phy_init.h"
 #include "power_save.h"
+#include "radio_phy.h"
 #endif
 #include "esp32_radio.h"
 #include "net_port.h"
@@ -806,17 +806,14 @@ static int64_t phy_wait(int64_t until, cedarmac_ps_t scheduled, uint32_t *cause)
         !(WMAC_REG(ESP32_WMAC, WMAC_IRQ_STATUS) & WMAC_IRQ_MASK) && !net_port_pending(&port) &&
         !xTaskNotifyWait(0, UINT32_MAX, cause, 0) &&
         esp_timer_start_once(wake_timer, delay) == ESP_OK) {
-        // Follow the ESP32 adapter's order. Keep the MAC power domain,
-        // DMA descriptors, keys and sequence state intact.
-        phy_wifi_enable_set(0);
-        esp_phy_disable(PHY_MODEM_WIFI);
+        // Drop the APB lock only for the actual PHY-off interval.
+        radio_phy_sleep();
         int64_t off = esp_timer_get_time();
         // A queued outbound frame notifies the same task as the alarm.
         // A tick timeout bounds the wait even if timer dispatch is late.
         xTaskNotifyWait(0, UINT32_MAX, cause, pdMS_TO_TICKS(delay / 1000) + 1);
         int64_t on = esp_timer_get_time();
-        esp_phy_enable(PHY_MODEM_WIFI);
-        phy_wifi_enable_set(1);
+        ESP_ERROR_CHECK(radio_phy_wake());
         (void)esp_timer_stop(wake_timer);
         elapsed = on - off;
     }
