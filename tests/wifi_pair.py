@@ -7,7 +7,7 @@ import re
 import secrets
 import sys
 import time
-from serial_test import sleep_timing
+from serial_test import light_sleep_counts, sleep_timing
 
 
 class Board:
@@ -86,6 +86,9 @@ class Board:
     def command(self, op, data=b"", stats=None):
         self.port.write(op.encode() + data + b"\n")
         self.port.flush()
+        return self.result(op, stats)
+
+    def result(self, op, stats=None):
         line = self.wait(stats=stats)
         result = re.fullmatch(rb"RESULT (\d+) (\d+) (\d+) (\d+) (\d+) (\d+)", line)
         if not result:
@@ -183,6 +186,88 @@ def single(ap, station, hidden=False, strongest=False):
         print(f"PASS  {station.name} station, {ap.name} {'hidden ' if hidden else ''}AP, "
               f"{'RSSI selection, ' if strongest else ''}"
               f"{'reconnect' if attempt else 'first join'}, DHCP, client AID and ping", flush=True)
+    station.command("Q")
+    ap.command("Q")
+
+
+def sleep_snapshot(board, step):
+    end = time.monotonic() + 20
+    counts = None
+    while time.monotonic() < end:
+        line = board.read_line()
+        sample = light_sleep_counts(line.decode(errors="replace"))
+        if sample:
+            counts = sample
+        heap = re.fullmatch(rb"PAIR HEAP (\d+) (\d+)", line.strip())
+        if heap:
+            print(f"{board.name} internal heap free {int(heap[1])} bytes, "
+                  f"largest block {int(heap[2])} bytes", flush=True)
+        if b"WIRE " in line:
+            marker = line.partition(b"WIRE ")[2].strip()
+            result = re.match(rb"RESULT (\d+) ", marker)
+            if result:
+                raise RuntimeError(f"{board.name} sleep test stopped before snapshot {step}, "
+                                   f"result {int(result[1])}, check station profiling settings")
+            if marker != f"SLEEP {step}".encode():
+                raise RuntimeError(f"{board.name} missing light sleep marker {step}")
+            if counts is None:
+                raise RuntimeError(f"{board.name} missing CPU counters at light sleep snapshot {step}")
+            return counts
+    raise RuntimeError(f"{board.name} timed out waiting for light sleep snapshot {step}")
+
+
+def check_sleep_steps(samples, blocked):
+    if len(samples) != 7:
+        raise RuntimeError("incomplete CPU sleep profile")
+    if any(b < a for prev, cur in zip(samples, samples[1:]) for a, b in zip(prev, cur)):
+        raise RuntimeError("power manager counters reset during test")
+    delta = [b[0] - a[0] for a, b in zip(samples, samples[1:])]
+    continuous, forced, idle, _, downlink, restored = delta
+    if continuous or forced or restored:
+        raise RuntimeError("CPU slept during continuous reception or a force-wake lock")
+    if blocked and any(delta):
+        raise RuntimeError("CPU slept while the application held a no-light-sleep lock")
+    if not blocked and (not idle or not downlink):
+        raise RuntimeError("successful CPU sleep required both before and during downlink")
+    return delta, samples[-1][1] - samples[0][1]
+
+
+def light_sleep(ap, station):
+    auth = profiles()
+    ap.command("A", auth)
+    station.command("8" if station.name == ap.name else "S", auth)
+    station.command("s")
+    station.command("C")
+    ap.command("L")
+    naps = buffered = 0
+    for mode, label in enumerate(("minimum with application lock", "minimum", "maximum")):
+        op = f"L{mode}"
+        station.port.write(op.encode() + b"\n")
+        station.port.flush()
+        samples = [sleep_snapshot(station, step) for step in range(5)]
+        time.sleep(1.2)
+        ap.command("P")
+        samples += [sleep_snapshot(station, step) for step in (5, 6)]
+        station.result(op)
+        delta, rejected = check_sleep_steps(samples, blocked=mode == 0)
+        print(f"{station.name} {label} light sleep entries per step {delta}, rejected {rejected}", flush=True)
+        if station.name == "cedar":
+            stats = {}
+            station.command("T5", stats=stats)
+            s = stats.get("sleep", {})
+            if s.get("effective") != 0 or s.get("locks") != 0:
+                raise RuntimeError("failed to resume continuous reception")
+            print(f"CedarMAC naps {s['naps']}, buffered {s['buffered']}, missed {s['missed']}, "
+                  f"longest PHY nap {s['longest_us']} us", flush=True)
+            if s["naps"] <= naps or s["buffered"] <= buffered:
+                raise RuntimeError("no fresh modem naps or buffered traffic on this policy")
+            naps, buffered = s["naps"], s["buffered"]
+        print(f"PASS  {station.name} {label}, sleep policy, wake lock, local and AP pings, "
+              "same association and DHCP lease", flush=True)
+    station.command("D")
+    joined, left, _, _ = ap.command("E")
+    if (joined, left) != (1, 1):
+        raise RuntimeError("expected one association over both sleep policies")
     station.command("Q")
     ap.command("Q")
 
@@ -625,6 +710,8 @@ def run(cedar, reference, case, country_code=None):
             offchannel(reference, cedar, repeat=True)
         if case == "disconnect":
             disconnect_after_sleep(reference, cedar)
+        if case in ("light-sleep", "light-sleep-idf"):
+            light_sleep(reference, cedar)
         if case in ("all", "ap"):
             single(cedar, reference)
         if case == "hidden-ap":
@@ -686,7 +773,8 @@ def main():
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
                                            "stats", "ofdm", "strongest", "country", "power", "offchannel",
-                                           "offchannel-repeat", "disconnect", "csa", "csa-cedar",
+                                           "offchannel-repeat", "disconnect", "light-sleep", "light-sleep-idf",
+                                           "csa", "csa-cedar",
                                            "roam", "roam-busy", "roam-repeat", "rrm", "rrm-idf", "btm", "btm-idf",
                                            "ft", "ft-idf", "ft-stress", "ft-btm", "all"),
                         default="all")
@@ -702,7 +790,8 @@ def main():
                                                             exclusive=True)), name)
         paired = ("csa-cedar", "roam", "roam-busy", "roam-repeat", "rrm", "btm", "ft", "ft-btm")
         peer = "cedar" if args.case in paired else "idf"
-        run(board(args.cedar, "cedar"), board(args.reference, peer), args.case, args.country_code)
+        first = "idf" if args.case == "light-sleep-idf" else "cedar"
+        run(board(args.cedar, first), board(args.reference, peer), args.case, args.country_code)
 
 
 if __name__ == "__main__":

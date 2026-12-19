@@ -5,6 +5,11 @@
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_now.h"
+#if CONFIG_PM_PROFILING && CONFIG_FREERTOS_USE_TICKLESS_IDLE
+#include "esp_heap_caps.h"
+#include "esp_pm.h"
+#define PAIR_LIGHT_SLEEP
+#endif
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #if defined(CONFIG_CEDARMAC_IDF_API) || defined(CONFIG_ESP_WIFI_WNM_SUPPORT)
@@ -286,6 +291,11 @@ static esp_err_t start(const char *line)
         if (err == ESP_OK) {
             err = esp_wifi_set_bandwidths(WIFI_IF_STA, &widths);
         }
+    }
+#elif defined(PAIR_LIGHT_SLEEP)
+    // A pair of stock ESP32s can otherwise negotiate HT40.
+    if (err == ESP_OK && mode == WIFI_MODE_STA) {
+        err = esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW20);
     }
 #endif
     if (err == ESP_OK) {
@@ -917,8 +927,98 @@ static esp_err_t vendor_test(char op)
     return err;
 }
 
+#ifdef PAIR_LIGHT_SLEEP
+static void sleep_snapshot(unsigned step)
+{
+    // The SDK reports successful esp_light_sleep_start calls separately
+    // from idle time and rejected sleep attempts.
+    ESP_ERROR_CHECK(esp_pm_dump_locks(stdout));
+    if (step == 6) {
+        // Static link maps omit the reference driver's dynamic buffers.
+        const unsigned caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+        printf("PAIR HEAP %u %u\n", (unsigned)heap_caps_get_free_size(caps),
+               (unsigned)heap_caps_get_largest_free_block(caps));
+    }
+    printf("WIRE SLEEP %u\n", step);
+    fflush(stdout);
+}
+
+static esp_err_t light_sleep_test(wifi_ps_type_t policy)
+{
+    esp_pm_config_t config;
+    if (mode != WIFI_MODE_STA || esp_pm_get_configuration(&config) != ESP_OK) {
+        return ESP_ERR_INVALID_STATE;
+    }
+#ifndef CONFIG_CEDARMAC_IDF_API
+    config.light_sleep_enable = true;
+    if (esp_pm_configure(&config) != ESP_OK) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+#endif
+    if (!config.light_sleep_enable || associations != 1 || leases != 1 || reason) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_netif_ip_info_t ip, after;
+    if (esp_netif_get_ip_info(station, &ip) != ESP_OK || !ip.ip.addr) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    // Stop the one-tick console polling loop during the test. The host
+    // sends commands only to the AP while this station can be asleep.
+    sleep_snapshot(0);
+    vTaskDelay(pdMS_TO_TICKS(800)); // WIFI_PS_NONE
+    sleep_snapshot(1);
+    esp_err_t err = esp_wifi_force_wakeup_acquire();
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = esp_wifi_set_ps(policy);
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    sleep_snapshot(2);
+    esp_err_t release = esp_wifi_force_wakeup_release();
+    if (err != ESP_OK || release != ESP_OK) {
+        return ESP_FAIL;
+    }
+    vTaskDelay(pdMS_TO_TICKS(2350));
+    sleep_snapshot(3);
+    err = ping(false); // Locally initiated traffic interrupts a modem nap.
+    if (err == ESP_OK) {
+        sleep_snapshot(4);
+        vTaskDelay(pdMS_TO_TICKS(9100)); // The AP sends five spaced pings.
+        sleep_snapshot(5);
+    }
+    if (esp_wifi_set_ps(WIFI_PS_NONE) != ESP_OK || err != ESP_OK) {
+        return ESP_FAIL;
+    }
+    vTaskDelay(pdMS_TO_TICKS(800));
+    sleep_snapshot(6);
+    uint16_t aid;
+    if (esp_wifi_sta_get_aid(&aid) != ESP_OK || aid != joined_aid ||
+        esp_netif_get_ip_info(station, &after) != ESP_OK || after.ip.addr != ip.ip.addr ||
+        reason || switches || associations != 1 || leases != 1) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    return ESP_OK;
+}
+#endif
+
 static esp_err_t command(const char *line)
 {
+#ifdef PAIR_LIGHT_SLEEP
+    if (running && !strcmp(line, "L0")) {
+        // Model an application which permits modem naps but needs the
+        // CPU awake for another peripheral throughout the exchange.
+        esp_pm_lock_handle_t lock;
+        ESP_ERROR_CHECK(esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "peripheral", &lock));
+        ESP_ERROR_CHECK(esp_pm_lock_acquire(lock));
+        esp_err_t err = light_sleep_test(WIFI_PS_MIN_MODEM);
+        ESP_ERROR_CHECK(esp_pm_lock_release(lock));
+        ESP_ERROR_CHECK(esp_pm_lock_delete(lock));
+        return err;
+    }
+    if (running && (!strcmp(line, "L1") || !strcmp(line, "L2"))) {
+        return light_sleep_test(line[1] == '1' ? WIFI_PS_MIN_MODEM : WIFI_PS_MAX_MODEM);
+    }
+#endif
     if (strlen(line) == 3 && strchr("cgp", line[0])) {
         if (line[0] == 'c') {
             return esp_wifi_set_country_code(line + 1, !strcmp(line + 1, "01"));

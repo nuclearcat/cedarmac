@@ -9,7 +9,7 @@ from softap_serial import Check
 from serial_lines import read_port
 from monitor_serial import verify as verify_counts
 from espnow_pair import Board, SIZES, pair
-from wifi_pair import Board as WifiBoard, roam
+from wifi_pair import Board as WifiBoard, check_sleep_steps, roam, sleep_snapshot
 
 
 class Log:
@@ -289,6 +289,32 @@ with patch("serial_test.probe_sleep"):
     else:
         raise AssertionError("CPU sleep check accepted a counter from before DHCP")
 print("PASS  CPU sleep proof requires successful light sleep entries during the current traffic test")
+
+snapshot = sleeps(4, 1) + ["WIRE SLEEP 2"]
+assert sleep_snapshot(WifiBoard(Log(snapshot), "cedar"), 2) == (4, 1)
+for bad in (snapshot[2:], snapshot[:2] + ["WIRE SLEEP 3"], ["WIRE RESULT 259 0 0 0 0 0"]):
+    try:
+        sleep_snapshot(WifiBoard(Log(bad), "cedar"), 2)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("Accepted a missing or out-of-order sleep snapshot")
+
+held = [(19, 0)] * 7
+idle = held[:3] + [(23, 0), (23, 1), (29, 2), (29, 2)]
+assert check_sleep_steps(held, True) == ([0] * 6, 0)
+assert check_sleep_steps(idle, False) == ([0, 0, 4, 0, 6, 0], 2)
+for blocked, samples in ((True, idle), (False, idle[:6]), (False, held), (False, idle[:5] + [(23, 4)] * 2),
+                         (False, held[:4] + idle[4:]), (False, idle[:5] + [(29, 0)] * 2),
+                         (False, [(17, 0)] + idle[1:]), (False, held[:2] + [(20, 0)] + idle[3:]),
+                         (False, idle[:6] + [(30, 2)]), (False, idle[:4] + [(20, 1)] + idle[5:])):
+    try:
+        check_sleep_steps(samples, blocked)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("Incorrect CPU sleep window accepted in the two-board test")
+print("PASS  Two-board sleep proof checks idle, downlink and both wake locks independently")
 
 start = "wifi-test: CedarMAC for ESP32"
 sample = "wifi-test: Monitor counts mgmt 4, ctrl 0, data 5, misc 0"
