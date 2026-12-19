@@ -12,7 +12,7 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 - [x] Maximum modem sleep
 - [x] Configurable listen interval
 - [x] Runtime switching between sleep policies
-- [ ] Sleep between unsuccessful scans with bounded reconnect backoff
+- [x] Sleep between unsuccessful scans with bounded reconnect backoff
 - [ ] Dynamic frequency scaling (DFS)
 - [ ] Automatic light sleep while connected
 - [ ] Manual light sleep with station restart on wake
@@ -94,8 +94,9 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 ## Proposed implementation order
 
 CedarMAC supports a station or a standalone [SoftAP](docs/softap.md).
-The station supports continuous reception and both minimum and maximum
-modem sleep. **The next power feature is sleep between unsuccessful scan passes.**
+The station can listen continuously, use minimum or maximum modem sleep
+and turn the PHY off between scans. **The next power feature is dynamic
+frequency scaling (DFS).**
 For battery-powered clients that must stay connected, the main goal
 is automatic light sleep between radio wakeups.
 
@@ -109,7 +110,7 @@ driver on the same board before tuning it.
 | Priority | Feature | Effort | How to verify it |
 | --- | --- | --- | --- |
 | 1 | [Maximum modem sleep and configurable listen interval](docs/sleep.md#hardware-comparison) (done) | Low | Verified association fields on the host and wake times above and below the DTIM period on the board. |
-| 2 | Disconnected-state sleep and reconnect backoff | Low | Turn the AP off, confirm the radio sleeps between scan attempts, then restore the AP and obtain a lease. |
+| 2 | [Disconnected-state sleep and reconnect backoff](docs/sleep.md#disconnected-hardware-comparison) (done) | Low | Verified the PHY-off intervals, then simulated AP loss at the receiver and confirmed WPA2, DHCP and gateway replies on recovery. |
 | 3 | Dynamic frequency scaling (DFS) | Medium | Confirm lower idle clocks and reliable RX, TX and key renewal during frequency changes. |
 | 4 | Automatic light sleep while associated | High | Confirm actual CPU sleep, buffered traffic delivery and continued operation on one association. |
 | 5 | Clean driver shutdown and restart | Medium | Repeat start, connect, stop and restart. Check heap, tasks, interrupts, timers, keys and ADC2 ownership. |
@@ -137,7 +138,7 @@ controls its own MAC and PHY transitions.
 | Minimum modem sleep (`WIFI_PS_MIN_MODEM`) | Implemented after DHCP | Kept |
 | Maximum modem sleep (`WIFI_PS_MAX_MODEM`) | Implemented after DHCP | Kept |
 | Configurable listen interval | 1–65535 beacons, default 10 | Advertised at association |
-| Disconnected-state modem sleep | Missing | No active association |
+| Disconnected-state modem sleep | Implemented with 1–8 s scan backoff | No active association |
 | Modem sleep with DFS | Missing | Kept by design |
 | Automatic light sleep | Missing | Kept by design |
 | Manual light sleep with driver stop and restart | Missing | Reconnect on wake |
@@ -170,9 +171,11 @@ recovery. See [sleep timing, counters and hardware tests](docs/sleep.md).
   See [sleep tests and measurements](docs/sleep.md#hardware-comparison).
 - Measure broadcast and multicast loss across skipped DTIMs on a
   controlled AP. See [ESP-IDF station power saving](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-driver/wifi-performance-and-power-save.html).
-- **Disconnected operation.** Sleep between unsuccessful scan passes
-  with bounded backoff. Respect the existing rejection and key failure
-  delays. Keep the receiver awake during each scan window and handshake.
+- **Disconnected operation.** With modem sleep enabled, the station
+  [sleeps between unsuccessful scans](docs/sleep.md#sleep-between-scans)
+  by default. The first scan and first recovery attempt are immediate.
+  The PHY stays awake during scan visits and handshakes. Rejection, key
+  failure and TKIP retry deadlines still apply.
 - **DFS.** Enable `CONFIG_PM_ENABLE`, configure frequency limits and
   use power-management locks to protect timing-sensitive radio work.
   Check that the driver releases locks on every idle and error path.
@@ -325,9 +328,10 @@ supports WPA2-CCMP, an explicit open test mode, an optional hidden SSID,
 ## Verification for each change
 
 1. Extend the relevant [host tests](tests/run.sh) and run
-   `./tests/run.sh`. For sleep changes, cover boundary conditions in
-   [the scheduler tests](tests/power_save_test.c) and exercise serial
-   reporting in [the monitor tests](tests/serial_host.py).
+   `./tests/run.sh`. For sleep changes, check boundary conditions in
+   [beacon scheduling](tests/power_save_test.c) and
+   [scan retries](tests/join_test.c). Exercise serial reporting in
+   [the monitor tests](tests/serial_host.py).
 2. Follow the [build instructions](README.md#build-and-run) and run
    `idf.py build` with the feature enabled and disabled where applicable.
    Check that the firmware still passes the link check.
@@ -336,8 +340,9 @@ supports WPA2-CCMP, an explicit open test mode, an optional hidden SSID,
    Linux host with a route to the board. This resets the board and
    checks DHCP, ten spaced echo replies, buffered traffic and continued
    sleep on the same association. Add `--sleep-policy max --listen-interval 10`
-   to check timing for that configuration. Add separate checks for modes
-   that intentionally disconnect.
+   to check timing for that configuration. For disconnected sleep,
+   [check the retry cap and recovery](docs/sleep.md#check-an-absent-ap-and-recovery)
+   with `--expect scan-sleep` and `--require-scan-sleep` in separate runs.
 4. For SoftAP, use the [phone test](docs/softap.md#phone-test) and
    `python tests/softap_serial.py --reconnect` with the test page enabled.
 5. Record the board, firmware revision, build settings, reference result

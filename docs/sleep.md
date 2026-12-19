@@ -1,8 +1,9 @@
 # Wi-Fi modem sleep on the original ESP32
 
-The station stays associated and powers down the PHY between scheduled
-beacons. The CPU, MAC state, keys, DMA buffers and lwIP remain available.
-This mode leaves the Wi-Fi power domain on and keeps ADC2 reserved.
+The station powers down the PHY between unsuccessful scans and, after
+DHCP, between scheduled beacons. Both paths leave the CPU running, the
+Wi-Fi power domain on and ADC2 reserved. On an established link the
+station retains its association, keys, DMA buffers and IP address.
 CPU light sleep and deep sleep are separate features.
 
 ## Select a schedule
@@ -63,6 +64,102 @@ schedule when switching between minimum and maximum. A valid policy
 before startup returns `ESP_ERR_INVALID_STATE`. An unknown policy returns
 `ESP_ERR_INVALID_ARG`. Without modem sleep compiled in, either sleep
 policy returns `ESP_ERR_NOT_SUPPORTED` and continuous reception still works.
+
+## Sleep between scans
+
+`CONFIG_CEDARMAC_DISCONNECTED_SLEEP` defaults to on when modem sleep
+is enabled. Disable **Sleep between unsuccessful scans** to keep scanning
+continuously while still allowing minimum or maximum sleep after DHCP.
+
+The first [scan](scan.md#channel-selection) starts immediately at boot
+and after an established link is lost. If a full pass finds no compatible
+AP, the station turns the PHY off for **1, 2, 4, then 8 seconds** between
+passes. Subsequent waits stay at 8 seconds. If the AP returns during a
+wait, allow for the remaining delay and a scan pass before discovery.
+Authentication, key negotiation and DHCP take additional time.
+
+A failed join advances the same schedule. The delay resets when the
+station connects, including key negotiation on protected links. The station
+honors the later of the scan deadline and any mandatory retry deadline
+(2 seconds for rejection, 5 seconds for key failure, up to 60 seconds
+for TKIP countermeasures).
+
+The [radio task](../main/cedarmac.c) checks the transmit queues, receive
+DMA and interrupts before switching the PHY off. If work interrupts the
+wait, the task services it and uses the remaining time. Switching between
+minimum and maximum leaves the deadline intact. Continuous reception
+cancels the optional delay and resets the retry schedule. Security
+deadlines still block probes and new joins.
+
+Each `Scan wait` report gives the selected backoff in milliseconds,
+elapsed time and cumulative PHY-off time in microseconds. A zero backoff
+means the application cancelled the wait. Security holds can make elapsed
+time longer than the selected backoff. These times are separate from the
+connected `PS status` counters.
+
+### Check an absent AP and recovery
+
+With the configured test AP unavailable, close the serial monitor and run
+the following check. A fixed channel and a unique, unused open network
+name work for this test.
+
+```sh
+python tests/serial_test.py --expect scan-sleep
+```
+
+The test resets the board and checks five waits, including two at the
+cap. It requires both elapsed and PHY-off time to match each target
+within 50 ms and rejects early discovery or a restart.
+
+For a WPA2 recovery test, start with a separate test AP off. Turn it on
+after the second `Scan wait` report from this command.
+
+```sh
+python tests/serial_test.py --require-scan-sleep --security wpa2 --expect ping
+```
+
+The check requires two complete waits before first discovery, then
+WPA2 keys, a DHCP lease and a gateway reply. The default timeout for
+both checks is 110 seconds. Use `--timeout` for a slower AP startup.
+
+### Disconnected hardware comparison
+
+The M5StickC (ESP32-PICO-D4, 160 MHz) ran the CedarMAC driver from
+`429e0be` and the ESP-IDF v6.1.1 reference with minimum modem sleep.
+Both used passive scans on channel 1 with a requested 350 ms dwell.
+The reference enabled `CONFIG_ESP_WIFI_STA_DISCONNECTED_PM_ENABLE` for
+[disconnected state sleep](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-driver/wifi-performance-and-power-save.html#disconnected-state-sleep)
+and its test application supplied the same gaps between blocking scan
+calls. CedarMAC scheduled its own retries.
+
+| Requested gap | ESP-IDF PHY off | CedarMAC PHY off |
+| ---: | ---: | ---: |
+| 1 s | 998.9 ms | 999.3 ms |
+| 2 s | 1,999.0 ms | 1,999.3 ms |
+| 4 s | 3,999.0 ms | 3,999.3 ms |
+| 8 s | 7,999.0 ms | 7,999.3 ms |
+| 8 s | 7,999.1 ms | 7,999.3 ms |
+
+These software timings cover one sequence on each build. They count
+time from the return of `esp_phy_disable` to the next `esp_phy_enable`
+call within each gap. They exclude scanning and do not measure current.
+The reference scan calls lasted about 400 ms. CedarMAC spent about
+350–360 ms per visit. Selecting continuous reception during another
+8-second wait restarted scanning in under 1 ms. Re-enabling minimum
+sleep restarted at 1 second. Switching to maximum during the 4-second
+wait kept the original deadline. A separate run with maximum sleep
+and wildcard probes across channels 1–11 also passed all five waits
+with the standard station application.
+
+For recovery, a temporary test build used active scanning, channel
+fallback, WPA2-CCMP, HT20 and maximum sleep with a ten-beacon interval.
+A receiver filter hid beacons and probe responses for two full passes
+at boot. Once connected, it dropped incoming frames until the normal
+link timeout, then hid discovery frames for two more passes. The AP
+stayed on. The first recovery pass began 2 ms after link loss was
+reported. Both searches slept for 1 and 2 seconds, installed fresh
+WPA2 keys, obtained DHCP leases and received all three gateway replies.
+The station resumed connected sleep after the second lease.
 
 ## Packet delivery
 

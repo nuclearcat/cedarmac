@@ -33,6 +33,15 @@ Passive visits and fixed-channel visits last 350 ms. A busy transmit
 queue or an authentication backoff leaves the station listening without
 sending a probe. Scheduler delays can extend a visit.
 
+With [disconnected sleep](sleep.md#sleep-between-scans) enabled, an
+unsuccessful pass ends after the last eligible channel's full visit.
+A fixed channel takes one visit per pass. A wildcard scan on channels
+1–11 with every request queued takes about 1.32 seconds per pass, plus
+radio and scheduling overhead. The first retry adds a one-second wait.
+The wait doubles up to eight seconds. A new pass starts on the same
+channel as the last pass unless a join attempt changes the starting
+channel. The receiver stays awake throughout each visit.
+
 ## Matching a response
 
 The [request builder](../main/join.c) uses the station MAC as source,
@@ -66,8 +75,9 @@ Use `python tests/serial_test.py --security wpa2 --expect ping --require-probe`
 to require discovery by Probe Response on the association that reaches
 DHCP and gateway ping. Omit `--require-probe` to include successful beacon
 fallbacks. The `Found` message counts requests accepted by the transmit
-queue since the last scan restart. Its timer ends at AP selection, before
-authentication, key negotiation and DHCP.
+queue since the last scan restart. Its timer includes waits between
+passes and ends at AP selection, before authentication, key negotiation
+and DHCP.
 
 ## ESP32-PICO-D4 results
 

@@ -133,9 +133,9 @@ a fixed channel with fallback disabled to limit where the name is sent.
 All probes use the station's factory MAC address.
 
 CedarMAC sends at most one request per visit to channels 1–11. It schedules
-120 ms after a probe when cycling through channels. Fixed channels
-keep the 350 ms interval between requests. Channels 12 and 13 always use
-passive discovery, so a hidden AP there cannot be discovered by probing.
+120 ms after a probe when cycling through channels. A fixed-channel
+visit lasts 350 ms. Channels 12 and 13 always use passive discovery,
+so a hidden AP there cannot be discovered by probing.
 The station joins the first compatible AP and stops scanning while connected.
 See [scan behavior and hardware results](docs/scan.md).
 
@@ -252,7 +252,14 @@ sleep policy** and set **Listen interval in AP beacon periods**
   can wait that long. Skipping DTIMs can lose broadcast and multicast
   packets, including ARP requests.
 
-Both modes start after DHCP. The AP buffers traffic while the PHY is
+**Sleep between unsuccessful scans** is enabled by default with modem
+sleep. The first scan starts immediately, including after link loss.
+After a full pass without a match or a failed join, the station waits
+1, 2, 4 and then 8 seconds between attempts. Security retry limits can
+extend the wait. Disable this option for continuous scanning. See
+[disconnected sleep and recovery tests](docs/sleep.md#sleep-between-scans).
+
+After DHCP, both policies let the AP buffer traffic while the PHY is
 off. Local transmissions wake the radio early. The CPU keeps running
 and the station keeps its IP address and keys. The driver limits each
 interval to 512 ms in minimum mode or 5 seconds in maximum mode.
@@ -261,7 +268,8 @@ Applications can call `cedarmac_start_with_listen_interval(10)` in
 place of `cedarmac_start()` to override the interval before association.
 After startup, `cedarmac_set_power_save()` accepts `CEDARMAC_PS_NONE`,
 `CEDARMAC_PS_MIN_MODEM` or `CEDARMAC_PS_MAX_MODEM` without reconnecting.
-`cedarmac_set_modem_sleep(false)` selects continuous reception and
+`cedarmac_set_modem_sleep(false)` selects continuous reception, cancels
+any optional scan delay and leaves security retry limits in effect.
 `cedarmac_set_modem_sleep(true)` restores the configured policy.
 
 For a WPA2 build with maximum sleep and ten beacons, close the
