@@ -142,7 +142,7 @@ To return to the existing station profile and build directory, run
 - [The radio task](../components/cedarmac/softap_radio.c) uses the ESP32 SoftAP MAC
   address for the receiver and BSSID filters. It connects to the
   [ESP-NETIF](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_netif_programming.html)
-  AP interface and lwIP DHCP server. [The page](../main/softap_page.c)
+  AP interface and lwIP DHCP server. [The page](../components/cedarmac/softap_page.c)
   has no administration controls or credential fields.
 - [The AP](../components/cedarmac/softap.c) sends a beacon every 100 time units
   (102.4 ms). Every beacon is a DTIM. It handles probe, authentication,
