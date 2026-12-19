@@ -113,20 +113,23 @@ static uint8_t rate_at_most(uint16_t supported, uint8_t basic, unsigned limit)
     return best;
 }
 
-tx_rates_t tx_select_rates(uint16_t supported, uint8_t basic)
+static tx_rates_t legacy_chain(uint16_t supported, uint8_t basic, uint8_t first)
 {
-    // Start at up to 24 Mbps. Halve and quarter the first rate for the
-    // intermediate attempts, selecting only rates advertised by this AP.
-    if (basic >= TX_HT || !legacy_half_mbps[basic] || !(supported & (1u << basic))) {
-        basic = tx_basic_rate(supported);
-    }
-    uint8_t first = rate_at_most(supported, basic, 48);
     return (tx_rates_t){.rate = {
         first,
         rate_at_most(supported, basic, legacy_half_mbps[first] / 2),
         rate_at_most(supported, basic, legacy_half_mbps[first] / 4),
         basic,
     }};
+}
+
+tx_rates_t tx_select_rates(uint16_t supported, uint8_t basic)
+{
+    // Start at up to 24 Mbps, with half and quarter speed fallbacks.
+    if (basic >= TX_HT || !legacy_half_mbps[basic] || !(supported & (1u << basic))) {
+        basic = tx_basic_rate(supported);
+    }
+    return legacy_chain(supported, basic, rate_at_most(supported, basic, 48));
 }
 
 tx_rates_t tx_ht_rates(uint8_t mcs, uint8_t target, tx_rates_t legacy)
@@ -188,8 +191,7 @@ uint8_t tx_attempt_rate(tx_rates_t rates, unsigned attempt, size_t wire_len)
     return rates.rate[attempt];
 }
 
-uint8_t tx_feedback(tx_feedback_t *f, uint8_t mask, uint8_t current,
-                    unsigned retries, bool acked)
+static int rate_step(tx_feedback_t *f, unsigned retries, bool acked)
 {
     // Evaluate completed originals so a many-retry frame gets one vote.
     // Separate up/down thresholds keep isolated missed ACKs from causing
@@ -198,10 +200,42 @@ uint8_t tx_feedback(tx_feedback_t *f, uint8_t mask, uint8_t current,
     f->first_acks += acked && !retries;
     f->exhausted += !acked;
     if (f->frames < 32 && f->exhausted < 2) {
-        return current;
+        return 0;
     }
     int step = f->exhausted >= 2 || f->first_acks < 20 ? -1 : f->first_acks >= 26 ? 1 : 0;
     *f = (tx_feedback_t){0};
+    return step;
+}
+
+void tx_legacy_feedback(tx_feedback_t *f, uint16_t supported, tx_rates_t *rates,
+                        unsigned retries, bool acked)
+{
+    int step = rate_step(f, retries, acked);
+    if (!step) {
+        return;
+    }
+    // Hardware codes are not ordered by speed. Choose the nearest
+    // supported rate in the requested direction above the basic floor.
+    uint8_t basic = rates->rate[TX_RETRY_LIMIT];
+    uint8_t best = rates->rate[0];
+    int current = tx_half_mbps(best);
+    int nearest = UINT8_MAX;
+    for (unsigned i = 0; i < TX_HT; ++i) {
+        int speed = legacy_half_mbps[i];
+        int delta = step * (speed - current);
+        if ((supported & (1u << i)) && speed >= tx_half_mbps(basic) &&
+            delta > 0 && delta < nearest) {
+            best = i;
+            nearest = delta;
+        }
+    }
+    *rates = legacy_chain(supported, basic, best);
+}
+
+uint8_t tx_feedback(tx_feedback_t *f, uint8_t mask, uint8_t current,
+                    unsigned retries, bool acked)
+{
+    int step = rate_step(f, retries, acked);
     if (step) {
         for (int mcs = current + step; mcs >= 0 && mcs <= 7; mcs += step) {
             if (mask & (1u << mcs)) {

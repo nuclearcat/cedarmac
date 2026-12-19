@@ -132,6 +132,7 @@ static void join(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now, c
         softap_receive(ap, uplink, len, 0, now);
         n = next(ap, now);
         assert(n && downlink[0] == (i ? FC_ASSOC_RESP : FC_AUTH));
+        assert(!meta.aid && !meta.rates.rate[0]);
         sta_event_t expected = !i ? STA_IDLE : pmk ? STA_HANDSHAKE : STA_CONNECTED;
         assert(sta_receive(s, downlink, n, now / 1000) == expected);
     }
@@ -166,6 +167,7 @@ static size_t exchange(softap_t *ap, station_t *s, int64_t now)
     assert(softap_ethernet(ap, eth, sizeof(eth)));
     size_t n = next(ap, now);
     assert(n && sta_receive(s, downlink, n, now / 1000) == STA_DATA);
+    assert(meta.aid == s->aid && tx_half_mbps(meta.rates.rate[0]) == 48);
     if (s->security) {
         assert(meta.key_slot == 3 + s->aid && (downlink[1] & PROTECTED));
     }
@@ -174,6 +176,7 @@ static size_t exchange(softap_t *ap, station_t *s, int64_t now)
     assert(softap_ethernet(ap, eth, 60));
     n = next(ap, now);
     assert(n && sta_receive(s, downlink, n, now / 1000) == STA_DATA);
+    assert(!meta.aid && !meta.rates.rate[0]);
     if (s->security) {
         assert((meta.key_slot == 1 || meta.key_slot == 2) && (downlink[1] & PROTECTED));
     }
@@ -299,6 +302,55 @@ static void admission(void)
     puts("PASS  SoftAP admission limit, malformed elements, basic rates and duplicate association");
 }
 
+static void unicast_rate(softap_t *ap, station_t *s, unsigned half_mbps)
+{
+    uint8_t packet[64] = {0};
+    memcpy(packet, s->mac, 6);
+    memcpy(packet + 6, lab.mac, 6);
+    packet[12] = 8;
+    assert(softap_ethernet(ap, packet, sizeof(packet)));
+    assert(next(ap, 9000) && meta.aid == s->aid);
+    assert(tx_half_mbps(meta.rates.rate[0]) == half_mbps);
+    assert(!meta.rates.rate[TX_RETRY_LIMIT]);
+}
+
+static void rate_selection(void)
+{
+    softap_t *ap = softap_create(&lab);
+    station_t a, b;
+    join(ap, &a, phone, 1000, NULL);
+    join(ap, &b, (const uint8_t[]){2, 3, 5, 7, 1, 2}, 2000, NULL);
+    // Reassociate B with just the four DSSS/CCK basic rates.
+    uint8_t *rates = uplink + HEADER + 4 + 2 + b.ssid_len;
+    assert(uplink[0] == FC_ASSOC_REQ && rates[0] == 1 && rates[1] == 8);
+    rates[1] = 4;
+    softap_receive(ap, uplink, dot11_end(uplink, rates + 6), 0, 3000);
+    assert(next(ap, 3000) && !le16(downlink + HEADER + 2));
+    for (unsigned i = 0; i < 32; ++i) {
+        unicast_rate(ap, &a, 48);
+        softap_tx_complete(ap, &meta, 0, true);
+        if (i < 2) {
+            unicast_rate(ap, &b, 22);
+            softap_tx_complete(ap, &meta, 3, false);
+        }
+    }
+    unicast_rate(ap, &a, 72);
+    unicast_rate(ap, &b, 11);
+    softap_tx_t old = meta;
+    dot11_start(&b, uplink, FC_DEAUTH, 0, lab.mac);
+    put16(uplink + HEADER, 3);
+    softap_receive(ap, uplink, HEADER + 2 + STA_FCS, 0, 10000);
+    join(ap, &b, (const uint8_t[]){2, 3, 5, 7, 1, 3}, 11000, NULL);
+    assert(b.aid == old.aid && old.epoch != softap_epoch(ap));
+    softap_tx_complete(ap, &old, 3, false);
+    unicast_rate(ap, &b, 48);
+    softap_tx_complete(ap, &meta, 3, false);
+    unicast_rate(ap, &b, 48);
+    unicast_rate(ap, &a, 72);
+    softap_destroy(ap);
+    puts("PASS  SoftAP independent 11b/g rates, per-client ACK feedback and AID reuse");
+}
+
 static void handshake(softap_t *ap, station_t *s, bool correct)
 {
     unsigned before = online;
@@ -306,6 +358,7 @@ static void handshake(softap_t *ap, station_t *s, bool correct)
         softap_tick(ap, 5000);
         size_t n = next(ap, 5000);
         assert(n > 36 && downlink[0] == FC_DATA && downlink[1] == FROM_DS);
+        assert(!meta.aid && !meta.rates.rate[0]);
         assert(downlink[30] == 0x88 && downlink[31] == 0x8e);
         assert(sta_receive(s, downlink, n, 5) == (turn ? STA_CONNECTED : STA_IDLE));
         assert(up > 36 && uplink[0] == FC_DATA && uplink[1] == TO_DS);
@@ -394,5 +447,6 @@ int main(void)
     discovery();
     clients();
     admission();
+    rate_selection();
     secure();
 }

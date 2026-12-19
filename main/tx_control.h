@@ -25,6 +25,9 @@ uint8_t tx_attempt_rate(tx_rates_t rates, unsigned attempt, size_t wire_len);
 typedef struct {
     uint8_t frames, first_acks, exhausted;
 } tx_feedback_t;
+// Adapt a legacy retry chain within the peer's negotiated rate set.
+void tx_legacy_feedback(tx_feedback_t *f, uint16_t supported, tx_rates_t *rates,
+                        unsigned retries, bool acked);
 // Returns the desired MCS for the next original frame.
 uint8_t tx_feedback(tx_feedback_t *f, uint8_t mask, uint8_t current,
                     unsigned retries, bool acked);

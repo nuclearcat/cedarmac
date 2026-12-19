@@ -120,6 +120,7 @@ static void drain(void)
 
 static bool launch(void)
 {
+    current.rate = tx_attempt_rate(meta.rates, retries, current.len);
     return tx_dma_ap(ESP32_WMAC, &tx, &current, meta.key_slot, retries, esp_random());
 }
 
@@ -132,7 +133,7 @@ static void complete(void)
     }
     ++completions;
     esp32_radio_tx_complete();
-    unsigned limit = frame[RA] & 1 ? 0 : TX_RETRY_LIMIT;
+    unsigned limit = frame[RA] & 1 ? 0 : tx_retry_limit(meta.rates);
     tx_result_t outcome = tx_result(status.pmd, status.collision || status.timeout, retries,
                                     limit, meta.epoch, softap_epoch(ap));
     if (outcome == TX_RETRY) {
@@ -142,6 +143,7 @@ static void complete(void)
         }
     }
     failures += outcome != TX_ACKED;
+    softap_tx_complete(ap, &meta, retries, outcome == TX_ACKED);
 }
 
 static void pump(int64_t now)
@@ -153,7 +155,7 @@ static void pump(int64_t now)
     if (!len) {
         return;
     }
-    current = (tx_frame_t){.payload = frame, .len = len, .rate = meta.rate};
+    current = (tx_frame_t){.payload = frame, .len = len};
     retries = 0;
     if (!launch()) {
         ++failures;

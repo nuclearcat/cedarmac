@@ -106,8 +106,32 @@ int main(void)
                 assert(supported & (1u << tx.rate[j]));
                 assert(!j || tx_half_mbps(tx.rate[j]) <= tx_half_mbps(tx.rate[j - 1]));
             }
+            tx_feedback_t history = {0};
+            for (unsigned step = 0; step < 2 * TX_HT; ++step) {
+                unsigned initial = tx_half_mbps(tx.rate[0]);
+                bool up = step < TX_HT;
+                unsigned nearest = up ? 255 : 0;
+                for (unsigned i = 0; i < TX_HT; ++i) {
+                    unsigned speed = tx_half_mbps(i);
+                    if ((supported & (1u << i)) && speed >= tx_half_mbps(basic) &&
+                        (up ? speed > initial && speed < nearest : speed < initial && speed > nearest)) {
+                        nearest = speed;
+                    }
+                }
+                for (unsigned n = 0; n < (up ? 32 : 2); ++n) {
+                    tx_legacy_feedback(&history, supported, &tx, up ? 0 : 3, up);
+                }
+                unsigned expected = (nearest && nearest != 255) ? nearest : initial;
+                assert(tx_half_mbps(tx.rate[0]) == expected);
+                assert(!history.frames && tx.rate[TX_RETRY_LIMIT] == basic);
+                for (unsigned j = 0; j <= TX_RETRY_LIMIT; ++j) {
+                    assert(supported & (1u << tx.rate[j]));
+                    assert(!j || tx_half_mbps(tx.rate[j]) <= tx_half_mbps(tx.rate[j - 1]));
+                }
+            }
         }
     }
+    puts("PASS  Legacy feedback and fallback at every advertised rate set and basic floor");
     assert(tx_result(0x011c0000, false, 0, TX_RETRY_LIMIT, 1, 1) == TX_ACKED);
     assert(tx_result(0x5064, false, 0, TX_RETRY_LIMIT, 1, 1) == TX_RETRY);
     assert(tx_result(0x4002, false, 1, TX_RETRY_LIMIT, 1, 1) == TX_RETRY);

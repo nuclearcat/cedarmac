@@ -66,7 +66,7 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 
 - [x] Station mode with ESP-NETIF and lwIP
 - [x] Standalone SoftAP with WPA2, DHCP and an optional HTTP test page
-- [ ] SoftAP per-client rate selection
+- [x] SoftAP per-client rate selection
 - [ ] SoftAP WMM
 - [ ] SoftAP HT20
 - [ ] Simultaneous SoftAP and station mode
@@ -309,12 +309,12 @@ See [HT negotiation and aggregation](docs/ht.md) and
 
 Station mode uses ESP-NETIF and lwIP. Standalone [SoftAP](docs/softap.md)
 supports WPA2-CCMP, an explicit open test mode, an optional hidden SSID,
-1–4 clients, DHCP and a local HTTP page.
+1–4 clients, per-client rate selection, DHCP and a local HTTP page.
 
 - Test multiple physical clients together, including a sleeping client,
   group rekey after departure and recovery when all slots are occupied.
   The first board test used one phone.
-- Add SoftAP per-client rate selection, WMM and HT20. Verify legacy
+- Add SoftAP WMM and HT20. Verify legacy
   clients and measure beacon timing with mixed traffic.
 - Run SoftAP and station mode simultaneously.
 - Add monitor mode and a promiscuous receive API.

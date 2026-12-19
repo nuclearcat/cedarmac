@@ -29,13 +29,18 @@ typedef struct {
     uint8_t mac[6], aid;
     bool associated, online, asleep, polled;
     uint16_t assoc_seq, rx_seq[17];
+    uint16_t supported;
+    tx_rates_t rates;
+    tx_feedback_t feedback;
     int64_t last_rx;
 } client_t;
+
+typedef enum { AP_CONTROL, AP_REKEY, AP_PAYLOAD } packet_kind_t;
 
 typedef struct packet {
     struct packet *next;
     uint8_t aid; // 0 for group delivery and unassociated recipients.
-    bool data;
+    packet_kind_t kind;
     size_t len;
     uint8_t bytes[];
 } packet_t;
@@ -114,8 +119,9 @@ static client_t *find(softap_t *ap, const uint8_t *addr)
     return NULL;
 }
 
-static bool enqueue(softap_t *ap, unsigned aid, bool data, const uint8_t *f, size_t len)
+static bool enqueue(softap_t *ap, unsigned aid, packet_kind_t kind, const uint8_t *f, size_t len)
 {
+    bool data = kind != AP_CONTROL;
     unsigned *count = data ? &ap->pending[aid] : &ap->control;
     // Leave room for authentication and association during discovery.
     unsigned limit = data ? DATA_LIMIT : f[0] == FC_PROBE_RESP ? 2 : CONTROL_LIMIT;
@@ -126,10 +132,10 @@ static bool enqueue(softap_t *ap, unsigned aid, bool data, const uint8_t *f, siz
     if (!p) {
         return false;
     }
-    *p = (packet_t){.aid = aid, .data = data, .len = len};
+    *p = (packet_t){.aid = aid, .kind = kind, .len = len};
     memcpy(p->bytes, f, len);
     packet_t **at = &ap->queue;
-    while (*at && (data || !(*at)->data)) {
+    while (*at && (data || (*at)->kind == AP_CONTROL)) {
         at = &(*at)->next;
     }
     p->next = *at;
@@ -141,7 +147,7 @@ static bool enqueue(softap_t *ap, unsigned aid, bool data, const uint8_t *f, siz
 static void discard(softap_t *ap, packet_t **at)
 {
     packet_t *p = *at;
-    if (p->data) {
+    if (p->kind != AP_CONTROL) {
         --ap->pending[p->aid];
         if (!p->aid && ap->group_ready) {
             --ap->group_ready;
@@ -162,7 +168,7 @@ static void forget(softap_t *ap, client_t *c)
     // Group frames queued under an old membership must not reach new peers.
     for (packet_t **at = &ap->queue; *at;) {
         packet_t *p = *at;
-        if (p->aid == c->aid || (p->data && !p->aid)) {
+        if (p->aid == c->aid || (p->kind == AP_PAYLOAD && !p->aid)) {
             discard(ap, at);
         } else {
             at = &p->next;
@@ -243,7 +249,7 @@ static bool send_key(void *ctx, unsigned aid, const uint8_t *data, size_t len, b
     memcpy(p + 8, data, len);
     // Initial handshake traffic goes behind the association reply. A
     // protected rekey also follows the client's power-save buffering rules.
-    return enqueue(ap, aid, encrypt, f, HEADER + 8 + len);
+    return enqueue(ap, aid, encrypt ? AP_REKEY : AP_CONTROL, f, HEADER + 8 + len);
 }
 
 static uint8_t *tag(uint8_t *p, uint8_t id, const uint8_t *bytes, uint8_t len)
@@ -348,7 +354,7 @@ static void probe(softap_t *ap, const uint8_t *f, size_t len, int64_t now)
     }
     uint8_t response[MGMT_LEN];
     size_t n = advertise(ap, response, f + TA, now);
-    enqueue(ap, 0, false, response, n);
+    enqueue(ap, 0, AP_CONTROL, response, n);
 }
 
 static void authenticate(softap_t *ap, const uint8_t *f, size_t len, int64_t now)
@@ -383,7 +389,7 @@ static void authenticate(softap_t *ap, const uint8_t *f, size_t len, int64_t now
     put16(body, le16(f + HEADER));
     put16(body + 2, 2);
     put16(body + 4, status);
-    enqueue(ap, c ? c->aid : 0, false, reply, sizeof(reply));
+    enqueue(ap, c ? c->aid : 0, AP_CONTROL, reply, sizeof(reply));
 }
 
 static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, int64_t now)
@@ -426,7 +432,7 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
     put16(p + 4, status ? 0 : 0xc000 | c->aid);
     p = tag(p + 6, 1, rates, sizeof(rates));
     p = tag(p, 50, extended, sizeof(extended));
-    if (!enqueue(ap, c->aid, false, reply, p - reply) || status) {
+    if (!enqueue(ap, c->aid, AP_CONTROL, reply, p - reply) || status) {
         return;
     }
     c->last_rx = now;
@@ -435,6 +441,8 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
     }
     c->associated = true;
     c->assoc_seq = le16(f + SEQUENCE);
+    c->supported = r.rates;
+    c->rates = tx_select_rates(c->supported, 0);
     notify(ap, c, AP_ASSOCIATED);
     if (ap->auth && !ap_auth_start(ap->auth, c->aid)) {
         forget(ap, c);
@@ -562,7 +570,7 @@ bool softap_ethernet(softap_t *ap, const uint8_t *eth, size_t len)
     frame[1] = FROM_DS;
     memcpy(p, snap, sizeof(snap));
     memcpy(p + sizeof(snap), eth + 12, len - 12);
-    return enqueue(ap, aid, true, frame, HEADER + 6 + len - 12);
+    return enqueue(ap, aid, AP_PAYLOAD, frame, HEADER + 6 + len - 12);
 }
 
 size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap_tx_t *meta)
@@ -588,15 +596,20 @@ size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap
     for (packet_t **at = &ap->queue; *at; at = &(*at)->next) {
         packet_t *p = *at;
         client_t *c = p->aid ? &ap->clients[p->aid - 1] : NULL;
-        if (p->data && (c ? c->asleep && !c->polled : sleepers && !ap->group_ready)) {
+        bool data = p->kind != AP_CONTROL;
+        if (data && (c ? c->asleep && !c->polled : sleepers && !ap->group_ready)) {
             continue;
         }
         size_t len = p->len;
         memcpy(out, p->bytes, len);
-        bool protect = p->data && ap->auth;
-        if (p->data) {
+        bool protect = data && ap->auth;
+        if (data) {
             if (c) {
                 c->polled = false;
+                if (p->kind == AP_PAYLOAD) {
+                    meta->aid = c->aid;
+                    meta->rates = c->rates;
+                }
             }
             if (ap->pending[p->aid] > 1) {
                 out[1] |= MORE_DATA;
@@ -613,4 +626,17 @@ size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap
         return dot11_end(out, out + len);
     }
     return 0;
+}
+
+void softap_tx_complete(softap_t *ap, const softap_tx_t *meta, unsigned retries, bool acked)
+{
+    // Ignore management, group and key traffic, and any completion that
+    // raced departure or reuse of an association ID.
+    if (!meta->aid || meta->aid > ap->limit || meta->epoch != ap->epoch) {
+        return;
+    }
+    client_t *c = &ap->clients[meta->aid - 1];
+    if (c->online) {
+        tx_legacy_feedback(&c->feedback, c->supported, &c->rates, retries, acked);
+    }
 }

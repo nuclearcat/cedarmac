@@ -2,6 +2,7 @@
 #pragma once
 
 #include "station.h"
+#include "tx_control.h"
 
 enum {
     SOFTAP_MAX_CLIENTS = 4,
@@ -23,7 +24,8 @@ typedef struct {
 
 typedef struct {
     uint32_t epoch;
-    uint8_t rate, key_slot;
+    tx_rates_t rates;
+    uint8_t aid, key_slot; // Only unicast payloads train a client's rates.
 } softap_tx_t;
 
 // One task owns the AP. Times are monotonic microseconds. MPDU lengths
@@ -34,4 +36,5 @@ void softap_tick(softap_t *ap, int64_t now);
 void softap_receive(softap_t *ap, const uint8_t *frame, size_t len, size_t stripped, int64_t now);
 bool softap_ethernet(softap_t *ap, const uint8_t *ethernet, size_t len);
 size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap_tx_t *meta);
+void softap_tx_complete(softap_t *ap, const softap_tx_t *meta, unsigned retries, bool acked);
 uint32_t softap_epoch(const softap_t *ap);

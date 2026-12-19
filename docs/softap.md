@@ -106,8 +106,15 @@ To return to the existing station profile and build directory, run
 - Authentication entries expire after 5 seconds without association.
   The handshake has a 12-second timeout. An online client with no received
   traffic for five minutes releases its slot. The AP keeps its own radio
-  awake and uses legacy 1 Mbit/s transmissions. Station HT, aggregation,
+  awake. Station HT, aggregation,
   modem sleep and iPerf settings do not apply to the AP.
+- [Rate control](../main/tx_control.c) keeps a separate retry sequence
+  for each client. Legacy unicast payloads start at the fastest advertised
+  rate up to 24 Mbit/s. After 32 frames, at least 26 first-attempt ACKs
+  move the target up one supported rate, and fewer than 20 move it down.
+  Two exhausted frames trigger an earlier step down. Retries use slower
+  supported rates down to 1 Mbit/s. Management, EAPOL and group traffic
+  stay at 1 Mbit/s. A new association starts with fresh feedback.
 
 The build checks the linker map for the AP, authenticator and local hardware
 driver, and rejects Espressif Wi-Fi MAC and supplicant archives. The radio
@@ -132,5 +139,6 @@ WPA2-CCMP on channel 6 and a four-client limit.
 Run `./tests/run.sh` for [station-to-AP tests in memory](../tests/softap_test.c).
 They cover four open clients, simultaneous protected clients, wrong keys,
 replay and integrity checks, group key changes after departure, power-save
-delivery and reconnects. Multi-client radio operation and a full hidden AP
+delivery, mixed 11b/g rates, slot reuse and reconnects. Multi-client
+radio operation and a full hidden AP
 connection still need on-board tests.
