@@ -1,5 +1,98 @@
 # CedarMAC for ESP32 roadmap
 
+## Progress checklist
+
+Check off each item here after [verification](#verification-for-each-change).
+See the [proposed implementation order](#proposed-implementation-order) for priorities and test plans.
+
+### ⚡ [Power saving](#power-management)
+
+- [x] Continuous reception
+- [x] Minimum modem sleep
+- [x] Maximum modem sleep
+- [x] Configurable listen interval
+- [x] Runtime switching between sleep policies
+- [ ] Sleep between unsuccessful scans with bounded reconnect backoff
+- [ ] Dynamic frequency scaling (DFS)
+- [ ] Automatic light sleep while connected
+- [ ] Manual light sleep with station restart on wake
+- [ ] Deep sleep with fast reconnection
+- [ ] WMM unscheduled automatic power save delivery (U-APSD)
+
+### 🔐 [Security](#station-security)
+
+- [x] Open networks
+- [x] WPA-Personal and WPA2-Personal with CCMP/AES
+- [x] Pairwise and group keys, group key renewal and replay checks
+- [ ] Optional and required Protected Management Frames (PMF, 802.11w)
+- [ ] WPA3-Personal with SAE
+- [ ] WPA2/WPA3-Enterprise with 802.1X/EAP
+- [ ] Enhanced Open with Opportunistic Wireless Encryption (OWE)
+- [ ] PMKSA caching across reconnects
+
+### 📡 [Scanning and connections](#connection-management)
+
+- [x] Passive scanning, channel selection and fallback
+- [x] Active scanning and directed probes for hidden SSIDs
+- [x] Automatic reconnect, DHCP and gateway ping
+- [ ] Application scan API with results and completion events
+- [ ] Strongest compatible AP selection by RSSI
+- [ ] Multiple saved networks
+- [ ] Runtime SSID and credential changes
+- [ ] Runtime connect and disconnect
+- [ ] Clean driver shutdown and restart
+- [ ] Channel Switch Announcements (CSA)
+- [ ] Roaming between APs
+- [ ] 802.11k neighbor reports
+- [ ] 802.11v BSS transition management
+- [ ] 802.11r fast BSS transitions
+
+### 📶 [MAC and 802.11n features](#mac-and-80211n)
+
+- [x] 802.11b/g/n with HT20, optional HT40 and short guard intervals
+- [x] Automatic rate adaptation and legacy fallback
+- [x] A-MSDU reception and validation
+- [x] A-MPDU reception with an eight-frame reorder window
+- [x] Optional A-MPDU transmission in pairs on TID 0
+- [ ] A-MSDU transmission
+- [ ] A-MPDU receive windows larger than eight frames
+- [ ] A-MPDU transmission with more than two frames per aggregate
+- [ ] Multiple simultaneous Block ACK agreements per direction
+- [ ] WMM queues for voice, video and background traffic
+- [ ] 802.11 fragmentation and reassembly
+- [ ] Wi-Fi and Bluetooth coexistence
+
+### 🧩 [Modes and APIs](#operating-modes-and-apis)
+
+- [x] Station mode with ESP-NETIF and lwIP
+- [x] Standalone SoftAP with WPA2, DHCP and an optional HTTP test page
+- [ ] SoftAP per-client rate selection
+- [ ] SoftAP WMM
+- [ ] SoftAP HT20
+- [ ] Simultaneous SoftAP and station mode
+- [ ] Monitor mode and a promiscuous receive API
+- [ ] ESP-NOW compatibility
+- [ ] Channel State Information (CSI) reporting
+- [ ] ESP-IDF `esp_wifi_*` API compatibility
+
+### 🧪 Hardware validation
+
+- [ ] Validate TKIP on the ESP32
+- [ ] Test discovery, reconnect and modem sleep with a physical hidden AP
+- [ ] Test SoftAP with multiple clients, sleeping clients, group rekey and all slots occupied
+- [ ] Measure broadcast and multicast loss when maximum modem sleep skips DTIMs
+
+### 🔋 [Deferred power measurements](#power-measurements-to-collect)
+
+- [ ] Compare AXP192 USB input readings with the ESP-IDF reference
+- [ ] Measure battery discharge with the AXP192 coulomb counters
+- [ ] Measure board current with an external meter
+- [ ] Compare idle current, wake latency, packet loss and reconnection energy by mode
+
+---
+
+## Proposed implementation order
+
 CedarMAC supports a station or a standalone [SoftAP](docs/softap.md).
 The station supports continuous reception and both minimum and maximum
 modem sleep. **The next power feature is sleep between unsuccessful scan passes.**
@@ -8,10 +101,6 @@ is automatic light sleep between radio wakeups.
 
 This roadmap covers the original ESP32, including the ESP32-PICO-D4.
 The reference driver is Espressif's Wi-Fi stack in ESP-IDF v6.1.1.
-Checked items describe existing behavior. Open items include missing
-features and remaining work on partially supported features.
-
-## Proposed implementation order
 
 Effort estimates are relative. Keep changes small enough to test and
 commit independently. Compare each new power mode with the reference
@@ -74,33 +163,33 @@ earlier. Buffered unicast prompts a return to active mode. Group traffic
 extends a 15 ms listening window. Invalid or missed beacons trigger
 recovery. See [sleep timing, counters and hardware tests](docs/sleep.md).
 
-### Power management checklist
+### Power management notes
 
-- [x] **Maximum modem sleep.** Configure the listen interval before
+- **Maximum modem sleep.** Configure the listen interval before
   association, use it for scheduling and switch policies at runtime.
   See [sleep tests and measurements](docs/sleep.md#hardware-comparison).
-- [ ] Measure broadcast and multicast loss across skipped DTIMs on a
+- Measure broadcast and multicast loss across skipped DTIMs on a
   controlled AP. See [ESP-IDF station power saving](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-driver/wifi-performance-and-power-save.html).
-- [ ] **Disconnected operation.** Sleep between unsuccessful scan passes
+- **Disconnected operation.** Sleep between unsuccessful scan passes
   with bounded backoff. Respect the existing rejection and key failure
   delays. Keep the receiver awake during each scan window and handshake.
-- [ ] **DFS.** Enable `CONFIG_PM_ENABLE`, configure frequency limits and
+- **DFS.** Enable `CONFIG_PM_ENABLE`, configure frequency limits and
   use power-management locks to protect timing-sensitive radio work.
   Check that the driver releases locks on every idle and error path.
-- [ ] **Automatic light sleep.** Enable `CONFIG_FREERTOS_USE_TICKLESS_IDLE`
+- **Automatic light sleep.** Enable `CONFIG_FREERTOS_USE_TICKLESS_IDLE`
   and call `esp_pm_configure()` with `light_sleep_enable` set to true.
   Prevent sleep while the MAC, interrupts or DMA need service. Coordinate
   timer deadlines, PHY shutdown and wakeup. Check clock drift, missed
   DTIMs, early TX and key renewal.
   Verify CPU sleep separately from PHY-off time. See [ESP-IDF power
   management and locks](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/system/power_management.html).
-- [ ] **Manual light sleep.** Stop the station, select a wake source,
+- **Manual light sleep.** Stop the station, select a wake source,
   resume the application and restart the station cleanly.
-- [ ] **Deep sleep.** Shut down the radio before sleep. On wake, try
+- **Deep sleep.** Shut down the radio before sleep. On wake, try
   the last working channel, fall back to the configured scan policy,
   negotiate fresh session keys and restore network connectivity.
   See [ESP32 sleep modes and wake sources](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/system/sleep_modes.html).
-- [ ] **WMM U-APSD.** Negotiate delivery per access category, handle
+- **WMM U-APSD.** Negotiate delivery per access category, handle
   trigger frames and service periods, and retain legacy power saving
   for APs without support.
 
@@ -110,14 +199,14 @@ The M5StickC comparison is paused. The initial USB readings are preliminary.
 Keep the display, backlight, LEDs, microphone, external boost and IMU off
 for both CedarMAC and the ESP-IDF reference.
 
-- [ ] **USB input.** On the same board and cable, sample AXP192 VBUS
+- **USB input.** On the same board and cable, sample AXP192 VBUS
   voltage and current at 200 Hz for 120 s per mode. Compare a no-radio
   baseline, continuous reception, minimum and maximum modem sleep (listen
   interval 10), active scanning, idle SoftAP and matched TCP/UDP reception.
   Repeat station modes in reverse order. Report mean current, power and
   energy. Verify both battery counter deltas are zero and record any
   battery current indications separately.
-- [ ] **Battery only, later.** After disconnecting USB, use longer idle
+- **Battery only, later.** After disconnecting USB, use longer idle
   windows for finer average-current resolution. At a fixed ADC rate,
   record elapsed time, battery voltage and both AXP192 coulomb counters
   at each boundary without clearing them. Save results before reconnecting
@@ -140,10 +229,10 @@ WPA2-CCMP, HT20 and DTIM 2 recorded 26.22 s of PHY-off time for ESP-IDF
 and 23.55 s for the earlier station in about 30 s. Both answered 10 of
 10 probes. Those software timings predate the standalone CedarMAC driver.
 
-- [ ] Measure current externally on the same board and supply, recording
+- Measure current externally on the same board and supply, recording
   whether the measurement includes the regulator, LEDs and USB adapter.
   Keep AP, channel, beacon period, security, traffic and logging matched.
-- [ ] Record idle current, wake latency, packet loss, missed beacons and
+- Record idle current, wake latency, packet loss, missed beacons and
   reconnects for each connected mode. For deep sleep, report sleep
   current separately from time and energy to reconnect.
 
@@ -151,18 +240,19 @@ and 23.55 s for the earlier station in about 30 s. Both answered 10 of
 
 ### Station security
 
-- [x] Open networks.
-- [x] WPA-Personal and WPA2-Personal with CCMP/AES.
-- [x] Pairwise and group keys, group key renewal and replay checks.
-- [ ] Validate TKIP on hardware. The software tests cover TKIP, including
+The station supports open networks, WPA-Personal and WPA2-Personal with
+CCMP/AES. It installs pairwise and group keys, renews group keys and checks
+for replays.
+
+- Validate TKIP on hardware. The software tests cover TKIP, including
   key renewal and integrity failures. The hardware path is experimental.
-- [ ] Implement optional and required PMF (802.11w). The current
+- Implement optional and required PMF (802.11w). The current
   [supplicant integration](components/cedarmac_wpa/personal.c) rejects
   APs that require PMF.
-- [ ] Add WPA3-Personal with SAE and mandatory PMF.
-- [ ] Add WPA2/WPA3-Enterprise authentication with 802.1X/EAP.
-- [ ] Add Enhanced Open with Opportunistic Wireless Encryption (OWE).
-- [ ] Support PMKSA caching across reconnects, including expiry and
+- Add WPA3-Personal with SAE and mandatory PMF.
+- Add WPA2/WPA3-Enterprise authentication with 802.1X/EAP.
+- Add Enhanced Open with Opportunistic Wireless Encryption (OWE).
+- Support PMKSA caching across reconnects, including expiry and
   invalidation when credentials change. The current station recreates
   the supplicant state on each join.
 
@@ -171,61 +261,64 @@ and the [in-memory authenticator tests](tests/personal_test.c).
 
 ### Connection management
 
-- [x] Passive scanning on channels 1–11, explicit channel selection
-  through 13 where permitted, and optional channel fallback.
-- [x] Automatic reconnect, DHCP and gateway ping.
-- [x] Add [active scanning](docs/scan.md) on channels 1–11, with optional
-  directed probes for hidden SSIDs. Accept matching beacons during a scan.
-- [ ] Confirm the ESP32 station's directed discovery, reconnect and modem
+The station supports passive and [active scanning](docs/scan.md) on
+channels 1–11, explicit channel selection through 13 where permitted,
+and optional channel fallback. Active scans accept matching beacons and
+can send directed probes for hidden SSIDs. The station reconnects
+automatically, obtains a DHCP lease and can ping the gateway.
+
+- Confirm the ESP32 station's directed discovery, reconnect and modem
   sleep against a physical hidden AP. The station's hidden-network tests
   currently run on the host.
-- [ ] Expose an application scan API with results and completion events.
+- Expose an application scan API with results and completion events.
   The current scan runs before joining the configured profile.
-- [ ] Compare compatible APs by signal strength (RSSI) before joining.
-- [ ] Support multiple saved networks and runtime SSID and credential
+- Compare compatible APs by signal strength (RSSI) before joining.
+- Support multiple saved networks and runtime SSID and credential
   changes. Today the build selects a single profile.
-- [ ] Expose runtime connect, disconnect, stop and restart operations.
-- [ ] Handle Channel Switch Announcements (CSA) from the connected AP.
-- [ ] Support roaming between APs and measure interruption to traffic.
+- Expose runtime connect, disconnect, stop and restart operations.
+- Handle Channel Switch Announcements (CSA) from the connected AP.
+- Support roaming between APs and measure interruption to traffic.
   Add 802.11k neighbor reports, 802.11v BSS transition management and
   802.11r fast transitions.
 
 ### MAC and 802.11n
 
-- [x] 802.11b/g/n, single-stream HT20, optional HT40, MCS 0–7,
-  short guard interval, automatic rate adaptation and legacy fallback.
-  HT requires WMM and an open or WPA2-CCMP link.
-- [x] Receive and validate A-MSDUs before delivering their subframes.
-- [ ] Add A-MSDU transmission.
-- [ ] Extend A-MPDU reception beyond the current eight-frame reorder
+The station supports 802.11b/g/n with single-stream HT20, optional HT40,
+MCS 0–7, short guard intervals, automatic rate adaptation and legacy
+fallback. HT requires WMM and an open or WPA2-CCMP link. The receiver
+validates each A-MSDU before delivering its subframes.
+
+- Add A-MSDU transmission.
+- Extend A-MPDU reception beyond the current eight-frame reorder
   window. Check memory use, gap recovery and sequence wraparound.
-- [ ] Extend optional A-MPDU transmission beyond pairs on TID 0 while
+- Extend optional A-MPDU transmission beyond pairs on TID 0 while
   preserving selective retries.
-- [ ] Support multiple simultaneous Block ACK agreements per direction.
+- Support multiple simultaneous Block ACK agreements per direction.
   The current driver supports one RX and one TX agreement concurrently.
-- [ ] Extend best-effort WMM to voice, video and background traffic
+- Extend best-effort WMM to voice, video and background traffic
   with separate queues and contention parameters.
-- [ ] Implement 802.11 fragmentation and reassembly.
-- [ ] Integrate Wi-Fi and Bluetooth coexistence and test simultaneous use.
+- Implement 802.11 fragmentation and reassembly.
+- Integrate Wi-Fi and Bluetooth coexistence and test simultaneous use.
 
 See [HT negotiation and aggregation](docs/ht.md) and
 [radio behavior and measurements](docs/radio.md).
 
 ### Operating modes and APIs
 
-- [x] Station mode with ESP-NETIF and lwIP.
-- [x] Standalone [SoftAP](docs/softap.md) with WPA2-CCMP, explicit open
-  test mode, optional hidden SSID, 1–4 clients, DHCP and a local HTTP page.
-- [ ] Test multiple physical clients together, including a sleeping client,
+Station mode uses ESP-NETIF and lwIP. Standalone [SoftAP](docs/softap.md)
+supports WPA2-CCMP, an explicit open test mode, an optional hidden SSID,
+1–4 clients, DHCP and a local HTTP page.
+
+- Test multiple physical clients together, including a sleeping client,
   group rekey after departure and recovery when all slots are occupied.
   The first board test used one phone.
-- [ ] Add SoftAP per-client rate selection, WMM and HT20. Verify legacy
+- Add SoftAP per-client rate selection, WMM and HT20. Verify legacy
   clients and measure beacon timing with mixed traffic.
-- [ ] Simultaneous SoftAP and station mode.
-- [ ] Monitor mode and a promiscuous receive API.
-- [ ] ESP-NOW compatibility.
-- [ ] Channel State Information (CSI) reporting.
-- [ ] An `esp_wifi_*` compatibility layer for applications. Keep the
+- Run SoftAP and station mode simultaneously.
+- Add monitor mode and a promiscuous receive API.
+- Support ESP-NOW.
+- Report Channel State Information (CSI).
+- Add an `esp_wifi_*` compatibility layer for applications. Keep the
   [link check](cmake/verify_wifi.cmake) that excludes stock Wi-Fi MAC
   and supplicant archives.
 
