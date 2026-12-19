@@ -250,13 +250,25 @@ esp_err_t esp_wifi_init(const wifi_init_config_t *c)
     if (!c || c->magic != WIFI_INIT_CONFIG_MAGIC) {
         return ESP_ERR_INVALID_ARG;
     }
-    wifi_init_config_t supported = WIFI_INIT_CONFIG_DEFAULT();
-    if (c->nvs_enable || c->osi_funcs || c->wifi_task_core_id ||
-        c->wifi_task_stack_size < supported.wifi_task_stack_size ||
-        c->wifi_task_stack_size > 65536 || c->static_rx_buf_num != supported.static_rx_buf_num ||
-        c->dynamic_rx_buf_num || c->ampdu_rx_enable != supported.ampdu_rx_enable ||
+    // The SDK exposes private dispatch tables and hardware settings in
+    // the public initializer. Reject requests we cannot honor, including
+    // MAC randomization. Compare fields individually to ignore padding.
+    const wifi_init_config_t supported = WIFI_INIT_CONFIG_DEFAULT();
+    const wpa_crypto_funcs_t *w = &c->wpa_crypto_funcs;
+    if (c->osi_funcs || w->size || w->version || w->hmac_sha256_vector ||
+        w->pbkdf2_sha1 || w->aes_128_encrypt || w->aes_128_decrypt ||
+        w->omac1_aes_128 || w->ccmp_decrypt || w->ccmp_encrypt || w->aes_gmac ||
+        w->sha256_vector || w->aes_wrap || w->aes_unwrap ||
+        c->nvs_enable || c->wifi_task_core_id || c->nano_enable ||
+        c->wifi_task_stack_size < supported.wifi_task_stack_size || c->wifi_task_stack_size > 65536 ||
+        c->static_rx_buf_num != supported.static_rx_buf_num || c->dynamic_rx_buf_num ||
+        c->tx_buf_type || c->static_tx_buf_num || c->dynamic_tx_buf_num || c->cache_tx_buf_num ||
+        c->rx_mgmt_buf_type || c->rx_mgmt_buf_num || c->beacon_max_len || c->mgmt_sbuf_num ||
+        c->ampdu_rx_enable != supported.ampdu_rx_enable || c->rx_ba_win ||
         c->ampdu_tx_enable != supported.ampdu_tx_enable || c->amsdu_tx_enable ||
-        c->csi_enable != supported.csi_enable || c->espnow_max_encrypt_num != supported.espnow_max_encrypt_num) {
+        c->csi_enable != supported.csi_enable || c->espnow_max_encrypt_num != supported.espnow_max_encrypt_num ||
+        c->feature_caps || c->sta_disconnected_pm || c->tx_hetb_queue_num || c->dump_hesigb_enable ||
+        c->privacy_enhancements || c->rmac_auto_reset_int) {
         return ESP_ERR_NOT_SUPPORTED;
     }
     return submit((idf_command_t){.op = IDF_INIT, .input = c});

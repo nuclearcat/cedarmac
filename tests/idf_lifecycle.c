@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: MIT
+// Credential-free CedarMAC hardware test. All scans are passive.
+#include "esp_event.h"
+#include "esp_heap_caps.h"
+#include "esp_netif.h"
+#include "esp_now.h"
+#include "esp_private/adc_share_hw_ctrl.h"
+#include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/event_groups.h"
+#include "freertos/task.h"
+#include <stdio.h>
+#ifdef CONFIG_CEDARMAC_STICKC_QUIET
+#include "../main/m5stickc.h"
+#endif
+
+enum { STARTED = 1, STOPPED = 2, CANCELLED = 4, CYCLES = 12 };
+static EventGroupHandle_t events;
+
+static void check(bool ok)
+{
+    ESP_ERROR_CHECK(ok ? ESP_OK : ESP_FAIL);
+}
+
+static void wait_for(unsigned bit)
+{
+    check(xEventGroupWaitBits(events, bit, pdTRUE, pdTRUE, pdMS_TO_TICKS(3000)) & bit);
+}
+
+// The default event loop must be able to call the synchronous API.
+static void on_event(void *ctx, esp_event_base_t base, int32_t id, void *data)
+{
+    if (id == WIFI_EVENT_STA_START) {
+        wifi_mode_t mode;
+        ESP_ERROR_CHECK(esp_wifi_get_mode(&mode));
+        check(mode == WIFI_MODE_STA);
+        xEventGroupSetBits(events, STARTED);
+    } else if (id == WIFI_EVENT_SCAN_DONE) {
+        const wifi_event_sta_scan_done_t *done = data;
+        uint16_t count;
+        ESP_ERROR_CHECK(esp_wifi_scan_get_ap_num(&count));
+        check(!done->status && done->number == count);
+        ESP_ERROR_CHECK(esp_wifi_clear_ap_list());
+        ESP_ERROR_CHECK(esp_wifi_stop());
+    } else if (id == WIFI_EVENT_STA_STOP) {
+        xEventGroupSetBits(events, STOPPED);
+    }
+}
+
+static void cancel(void *stop)
+{
+    for (unsigned i = 0; i < 50; ++i) {
+        uint16_t count;
+        if (esp_wifi_scan_get_ap_num(&count) == ESP_ERR_WIFI_STATE) {
+            ESP_ERROR_CHECK(stop ? esp_wifi_stop() : esp_wifi_scan_stop());
+            xEventGroupSetBits(events, CANCELLED);
+            vTaskDelete(NULL);
+            return;
+        }
+        vTaskDelay(1);
+    }
+    ESP_ERROR_CHECK(ESP_ERR_TIMEOUT);
+}
+
+static void exercise(unsigned iteration)
+{
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+    ESP_ERROR_CHECK(esp_wifi_start());
+    wait_for(STARTED);
+    check(adc_lock_try_acquire(ADC_UNIT_2) == ESP_ERR_TIMEOUT);
+    ESP_ERROR_CHECK(esp_wifi_force_wakeup_acquire());
+    check(esp_wifi_stop() == ESP_ERR_WIFI_STATE);
+    ESP_ERROR_CHECK(esp_wifi_force_wakeup_release());
+    ESP_ERROR_CHECK(esp_now_init());
+    check(esp_wifi_stop() == ESP_ERR_WIFI_STATE);
+    ESP_ERROR_CHECK(esp_now_deinit());
+
+    wifi_scan_config_t scan = {.channel = 6, .scan_type = WIFI_SCAN_TYPE_PASSIVE,
+                               .scan_time.passive = 1000};
+    bool stop = iteration % 2;
+    check(xTaskCreate(cancel, "cancel", 3072, stop ? &events : NULL, 4, NULL) == pdPASS);
+    check(esp_wifi_scan_start(&scan, true) ==
+          (stop ? ESP_ERR_WIFI_NOT_STARTED : ESP_ERR_WIFI_STATE));
+    wait_for(CANCELLED);
+    if (stop) {
+        wait_for(STOPPED);
+        ESP_ERROR_CHECK(esp_wifi_start());
+        wait_for(STARTED);
+    }
+    scan.scan_time.passive = 150;
+    ESP_ERROR_CHECK(esp_wifi_scan_start(&scan, false));
+    wait_for(STOPPED);
+    ESP_ERROR_CHECK(adc_lock_try_acquire(ADC_UNIT_2));
+    ESP_ERROR_CHECK(adc_lock_release(ADC_UNIT_2));
+    ESP_ERROR_CHECK(esp_wifi_deinit());
+    check(esp_wifi_start() == ESP_ERR_WIFI_NOT_INIT);
+}
+
+void app_main(void)
+{
+#ifdef CONFIG_CEDARMAC_STICKC_QUIET
+    ESP_ERROR_CHECK(stick_quiet(NULL));
+#endif
+    ESP_ERROR_CHECK(esp_netif_init());
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
+    events = xEventGroupCreate();
+    check(events != NULL);
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, NULL));
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    cfg.privacy_enhancements = true;
+    check(esp_wifi_init(&cfg) == ESP_ERR_NOT_SUPPORTED);
+    cfg.privacy_enhancements = false;
+    cfg.dynamic_tx_buf_num = 4;
+    check(esp_wifi_init(&cfg) == ESP_ERR_NOT_SUPPORTED);
+
+    // Implicit netifs belong to the driver. Give both idle tasks time to
+    // collect deleted tasks before comparing the steady-state snapshots.
+    size_t heap = 0;
+    unsigned tasks = 0;
+    for (unsigned i = 0; i < CYCLES; ++i) {
+        exercise(i);
+        vTaskDelay(pdMS_TO_TICKS(100));
+        check(heap_caps_check_integrity_all(true));
+        size_t free = heap_caps_get_free_size(MALLOC_CAP_8BIT);
+        unsigned count = uxTaskGetNumberOfTasks();
+        printf("LIFE CHECK %u %u %u\n", i + 1, (unsigned)free, count);
+        if (i == 1) {
+            heap = free;
+            tasks = count;
+        } else if (i > 1) {
+            check(count == tasks && free >= heap);
+        }
+    }
+    puts("LIFE PASS");
+}
