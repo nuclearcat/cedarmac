@@ -7,7 +7,7 @@ else()
     set(role "cedarmac.c" "join.c" "station.c" "rx_window.c")
 endif()
 idf_component_register(SRCS "main.c" ${role} "esp32_radio.c" "radio_phy.c" "net_port.c" "dot11.c"
-                            "ht.c" "tx_control.c" "tx_dma.c" "rx_dma.c"
+                            "ht.c" "wmm.c" "tx_control.c" "tx_dma.c" "rx_dma.c"
                        PRIV_REQUIRES cedarmac_hw cedarmac_wpa esp_event esp_netif esp_phy esp_pm
                                      esp_timer esp_wifi lwip nvs_flash esp_driver_i2c esp_driver_gpio)
 

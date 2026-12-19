@@ -102,8 +102,8 @@ for bad in (join, waits[:1] + join, waits[:2] + join[1:], join + waits + join):
 print("PASS  Serial scan recovery requires two waits before discovery and the requested connection check")
 
 
-def ap_reached(lines, reconnect=False):
-    check = Check(reconnect=reconnect)
+def ap_reached(lines, reconnect=False, **requirements):
+    check = Check(reconnect=reconnect, **requirements)
     with redirect_stdout(StringIO()):
         return any(check.accept(f"cedarmac-ap: {line}") for line in lines)
 
@@ -119,6 +119,15 @@ assert not ap_reached(ready + connected[:-1] + leased + page)
 assert not ap_reached(ready + connected + leased + ["Client 1 left"] + page)
 assert not ap_reached(first + page, reconnect=True)
 assert ap_reached(first + ["Client 1 left"] + connected + page, reconnect=True)
+qos = ["Client 1 acknowledged QoS data, TID 0, 24.0 Mbit/s"]
+with_qos = ready + connected + leased + qos + page
+assert ap_reached(with_qos, require_wmm=True)
+assert not ap_reached(first, require_wmm=True)
+assert not ap_reached(ready + connected + leased + [qos[0].replace("1", "2")] + page,
+                      require_wmm=True)
+assert not ap_reached(with_qos + connected + page, reconnect=True, require_wmm=True)
+assert ap_reached(with_qos + connected + qos + page, reconnect=True, require_wmm=True)
+print("PASS  SoftAP WMM serial test requires a fresh QoS ACK from the associated client")
 for bad in (["DMA error flags"], ["Ready open, channel 6, limit 4, DHCP server active"], ready + ready):
     try:
         ap_reached(bad)

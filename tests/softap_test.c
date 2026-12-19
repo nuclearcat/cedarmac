@@ -3,6 +3,8 @@
 #include "softap.h"
 #include "dot11.h"
 #include "rx_dma.h"
+#include "ie.h"
+#include "wmm.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -102,7 +104,30 @@ static void discovery(void)
     puts("PASS  SoftAP channel limits, hidden beacons, directed discovery and catch-up scheduling");
 }
 
-static void join(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now, const uint8_t *pmk)
+static bool parameters(size_t len, size_t start)
+{
+    static const uint8_t expected[] = {
+        221, 24, 0, 0x50, 0xf2, 2, 1, 1, 0, 0,
+        3, 0xa4, 0, 0, 0x27, 0xa4, 0, 0, 0x42, 0x43, 94, 0, 0x62, 0x32, 47, 0,
+    };
+    assert(len >= start + STA_FCS);
+    ie_reader_t r = {downlink + start, len - start - STA_FCS};
+    const uint8_t *ie;
+    bool found = false;
+    while ((ie = ie_next(&r))) {
+        if (ie[0] == 221 && ie[1] >= 4 && !memcmp(ie + 2, expected + 2, 4)) {
+            assert(!found && ie[1] == 24 && !memcmp(ie, expected, sizeof(expected)));
+            found = true;
+        }
+    }
+    assert(!r.left);
+    return found;
+}
+
+typedef enum { LEGACY_PEER, WMM_PEER } peer_mode_t;
+
+static void join_as(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now,
+                    const uint8_t *pmk, peer_mode_t mode)
 {
     assert(sta_init(s, addr, lab.ssid, lab.channel));
     s->submit = send;
@@ -120,11 +145,26 @@ static void join(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now, c
         n = next(ap, now);
     }
     assert(n && downlink[0] == FC_PROBE_RESP);
+    if (mode == WMM_PEER) {
+        assert(parameters(n, HEADER + 12));
+    }
     assert(sta_receive(s, downlink, n, now / 1000) == STA_FOUND);
     for (int i = 0; i < 2; ++i) {
         assert(sta_tick(s, now / 1000) == STA_SEND_REQUEST);
         size_t len = sta_request(s, uplink);
         assert(len);
+        if (i && mode == WMM_PEER) {
+            static const uint8_t info[] = {221, 7, 0, 0x50, 0xf2, 2, 0, 1, 0x0f};
+            uint8_t *end = uplink + len - STA_FCS;
+            memcpy(end, info, sizeof(info));
+            memcpy(end + sizeof(info), info, sizeof(info));
+            softap_receive(ap, uplink, len + 2 * sizeof(info), 0, now);
+            end[7] = 2;
+            softap_receive(ap, uplink, len + sizeof(info), 0, now);
+            assert(!next(ap, now)); // Duplicate and unsupported version.
+            end[7] = 1;
+            len = dot11_end(uplink, end + sizeof(info));
+        }
         uplink[4] ^= 1;
         softap_receive(ap, uplink, len, 0, now);
         uplink[4] ^= 1;
@@ -133,10 +173,18 @@ static void join(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now, c
         n = next(ap, now);
         assert(n && downlink[0] == (i ? FC_ASSOC_RESP : FC_AUTH));
         assert(!meta.aid && !meta.rates.rate[0]);
+        if (i) {
+            assert(parameters(n, HEADER + 6) == (mode == WMM_PEER));
+        }
         sta_event_t expected = !i ? STA_IDLE : pmk ? STA_HANDSHAKE : STA_CONNECTED;
         assert(sta_receive(s, downlink, n, now / 1000) == expected);
     }
     assert(s->aid && s->phase == (pmk ? STA_SECURING : STA_ASSOCIATED));
+}
+
+static void join(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now, const uint8_t *pmk)
+{
+    join_as(ap, s, addr, now, pmk, LEGACY_PEER);
 }
 
 static size_t exchange(softap_t *ap, station_t *s, int64_t now)
@@ -371,6 +419,87 @@ static void handshake(softap_t *ap, station_t *s, bool correct)
     assert((s->phase == STA_ASSOCIATED) == correct);
 }
 
+static void queue_ip(softap_t *ap, station_t *s, uint8_t tid)
+{
+    uint8_t ip[64] = {[12] = 8, [14] = 0x45, [15] = tid << 5};
+    memcpy(ip, s->mac, 6);
+    memcpy(ip + 6, lab.mac, 6);
+    assert(softap_ethernet(ap, ip, sizeof(ip)));
+}
+
+static void multimedia(void)
+{
+    static const wmm_ac_t priority[] = {
+        WMM_BEST_EFFORT, WMM_BACKGROUND, WMM_BACKGROUND, WMM_BEST_EFFORT,
+        WMM_VIDEO, WMM_VIDEO, WMM_VOICE, WMM_VOICE,
+    };
+    for (unsigned tid = 0; tid < 8; ++tid) {
+        uint8_t pkt[54] = {[12] = 8, [14] = 0x45, [15] = (tid << 5) | 31};
+        assert(wmm_class(tid) == priority[tid]);
+        assert(wmm_tid(pkt, 34) == tid && wmm_tid(pkt, 33) == 0);
+        pkt[12] = 0x86;
+        pkt[13] = 0xdd;
+        pkt[14] = 0x60 | (tid << 1);
+        assert(wmm_tid(pkt, 54) == tid && !wmm_tid(pkt, 53));
+        pkt[12] = 0x81;
+        pkt[13] = 0;
+        pkt[14] = tid << 5;
+        assert(wmm_tid(pkt, 18) == tid && !wmm_tid(pkt, 17));
+    }
+    softap_config_t cfg = lab;
+    cfg.wmm = true;
+    softap_t *ap = softap_create(&cfg);
+    station_t a, b, legacy;
+    size_t n = next(ap, 0);
+    assert(parameters(n, HEADER + 12));
+    join_as(ap, &a, phone, 1000, NULL, WMM_PEER);
+    join_as(ap, &b, (const uint8_t[]){2, 8, 7, 4, 5, 6}, 2000, NULL, WMM_PEER);
+    join(ap, &legacy, (const uint8_t[]){2, 9, 8, 3, 2, 1}, 3000, NULL);
+    for (int i = 0; i < 4; ++i) {
+        queue_ip(ap, &a, (uint8_t[]){1, 0, 6, 4}[i]);
+    }
+    for (int i = 0; i < 4; ++i) {
+        assert(next(ap, 4000) && downlink[0] == FC_QOS_DATA && !le16(downlink + SEQUENCE));
+        assert(le16(downlink + HEADER) == ((uint8_t[]){6, 4, 0, 1})[i]);
+        assert(!!(downlink[1] & 0x20) == (i != 3));
+    }
+    queue_ip(ap, &b, 6);
+    assert(next(ap, 5000) && !le16(downlink + SEQUENCE)); // B's own TID 6 sequence
+    queue_ip(ap, &a, 2);
+    for (unsigned i = 1; i <= 3; ++i) {
+        queue_ip(ap, &a, 6);
+        assert(next(ap, 5100) && downlink[24] == 6 && le16(downlink + SEQUENCE) == i * 16);
+    }
+    queue_ip(ap, &a, 6);
+    assert(next(ap, 5200) && downlink[24] == 2); // Bound starvation.
+    assert(next(ap, 5300) && downlink[24] == 6);
+    queue_ip(ap, &legacy, 7);
+    assert(next(ap, 5400) && downlink[0] == FC_DATA);
+    softap_destroy(ap);
+    puts("PASS  SoftAP WMM negotiation, all priorities, per-recipient sequences and bounded service");
+
+    const uint8_t pmk[32] = {2, 4, 6};
+    cfg.pmk = pmk;
+    ap = softap_create(&cfg);
+    join_as(ap, &a, phone, 1000, pmk, WMM_PEER);
+    handshake(ap, &a, true);
+    exchange(ap, &a, 7000);
+    queue_ip(ap, &a, 6);
+    n = next(ap, 8000);
+    assert(n && downlink[0] == FC_QOS_DATA && downlink[24] == 6 && (downlink[1] & PROTECTED));
+    downlink[24] ^= 1;
+    assert(sta_receive(&a, downlink, n, 8) == STA_IDLE && !delivered.bytes);
+    downlink[24] ^= 1;
+    assert(sta_receive(&a, downlink, n, 8) == STA_DATA && delivered.len == 64);
+    free(delivered.bytes);
+    delivered = (sta_ethernet_t){0};
+    assert(sta_receive(&a, downlink, n, 8) == STA_IDLE && !delivered.bytes);
+    sta_deinit(&a);
+    softap_destroy(ap);
+    personal_poll();
+    puts("PASS  SoftAP WMM full MTU, protected QoS TID integrity, replay and legacy group data");
+}
+
 static void secure(void)
 {
     const uint8_t pmk[32] = {1, 3, 5, 7, 9};
@@ -448,5 +577,6 @@ int main(void)
     clients();
     admission();
     rate_selection();
+    multimedia();
     secure();
 }

@@ -50,6 +50,7 @@ Open **CedarMAC Wi-Fi test** in menuconfig. The supplied AP defaults set
 | --- | --- | --- |
 | `--channel` | 6 | Use a permitted channel from 1 through 11. |
 | `CONFIG_CEDARMAC_AP_CLIENTS` | 4 | Limit the AP to 1–4 simultaneous clients. |
+| `CONFIG_CEDARMAC_AP_WMM` | On | Offer Wi-Fi Multimedia (WMM) and use QoS data with clients that opt in. |
 | `CONFIG_CEDARMAC_AP_PAGE` | On | Serve one static page at the AP address on port 80. Disable it for a DHCP-only connectivity check. |
 | `CONFIG_CEDARMAC_AP_HIDDEN` | Off | Omit the name from beacons and respond only to probes for the exact name. |
 | `CONFIG_CEDARMAC_AP_OPEN` | Off | For isolated tests only. Anyone in range can join and traffic is unencrypted. |
@@ -106,8 +107,8 @@ To return to the existing station profile and build directory, run
 - Authentication entries expire after 5 seconds without association.
   The handshake has a 12-second timeout. An online client with no received
   traffic for five minutes releases its slot. The AP keeps its own radio
-  awake. Station HT, aggregation,
-  modem sleep and iPerf settings do not apply to the AP.
+  awake. Station HT, aggregation, modem sleep and iPerf settings do not
+  apply to the AP.
 - [Rate control](../main/tx_control.c) keeps a separate retry sequence
   for each client. Legacy unicast payloads start at the fastest advertised
   rate up to 24 Mbit/s. After 32 frames, at least 26 first-attempt ACKs
@@ -124,6 +125,25 @@ run the following command.
 ```sh
 cmake -DSOFTAP=ON -DMAP=build-softap/esp32-wifi-test.map -P cmake/verify_wifi.cmake
 ```
+
+### Traffic priorities
+
+The AP advertises [WMM parameters](../main/wmm.c) in beacons and probe
+responses. It confirms WMM in the association response when a client
+requests it. Group traffic, key exchanges and clients without WMM keep
+legacy framing. Each WMM client has a separate sequence counter for each
+traffic identifier (TID).
+
+The AP maps the top three bits of IPv4 or IPv6 traffic class, or the
+priority of a VLAN tag, to the [ESP-IDF access categories](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-driver/wifi-mac-protocols.html#wi-fi-qos).
+Priorities 6 and 7 select voice, 4 and 5 video, 0 and 3 best effort,
+and 1 and 2 background. Each class uses its own contention settings.
+Ready data frames share one hardware queue. Up to three higher-priority
+frames can pass the oldest eligible data frame. The AP sends one frame
+per access and leaves U-APSD and admission control disabled.
+
+Add `--require-wmm` to the [phone test](#phone-test) to require an
+acknowledged QoS transmission before each page visit.
 
 ## Verification
 

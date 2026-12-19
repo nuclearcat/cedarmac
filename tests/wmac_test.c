@@ -225,6 +225,30 @@ static void ap_keys(void)
     puts("PASS  SoftAP pairwise and group TX slots, key ID checks and selective removal");
 }
 
+static void ap_wmm(void)
+{
+    memset(&r, 0, sizeof(r));
+    _Alignas(4) uint8_t p[96] = {0x88, 0x42, [4] = 2, [22] = 0xa0, [27] = 0xc0, [29] = 0x20};
+    assert(wmac_set_ap_key(&r, 4, p + 4, (uint8_t[16]){3}));
+    const uint32_t initial[] = {0x0300f3ff, 0x0700f3ff, 0x020073ff, 0x020033ff};
+    const uint32_t last[] = {0x0307f3ff, 0x0707f3ff, 0x0200f3ff, 0x020073ff};
+    for (unsigned i = 0; i < 4; ++i) {
+        p[24] = (uint8_t[]){0, 1, 5, 7}[i];
+        p[1] = 0x42;
+        tx_dma_t tx = {0};
+        tx_frame_t f = {p, 60, 9};
+        p[29] = 0x60;
+        assert(!tx_dma_ap(&r, &tx, &f, 4, 0, UINT32_MAX));
+        p[29] = 0x20;
+        assert(tx_dma_ap(&r, &tx, &f, 4, 0, UINT32_MAX));
+        assert(REG(0xd1c) == initial[i] && p[22] == 0xa0 && p[1] == 0x42);
+        tx.busy[TXQ_CTRL] = false;
+        assert(tx_dma_ap(&r, &tx, &f, 4, 3, UINT32_MAX));
+        assert(REG(0xd1c) == last[i] && p[22] == 0xa0 && p[1] == 0x4a);
+    }
+    puts("PASS  SoftAP WMM contention, QoS key ID offset and retry sequence preservation");
+}
+
 static void pair(void)
 {
     memset(&r, 0, sizeof(r));
@@ -270,5 +294,6 @@ int main(void)
     single();
     broadcast_probe();
     ap_keys();
+    ap_wmm();
     pair();
 }

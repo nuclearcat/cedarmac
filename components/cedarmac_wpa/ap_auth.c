@@ -269,13 +269,14 @@ size_t ap_auth_encrypt(ap_auth_t *a, unsigned aid, uint8_t *f, size_t len,
                        size_t cap, uint8_t *slot)
 {
     peer_t *p = peer(a, aid);
-    if (len < 24 || f[0] != 8 || (f[1] & 3) != 2 ||
+    if (len < 24 || (f[0] != 8 && f[0] != 0x88) || (f[1] & 3) != 2 ||
+        (f[0] == 0x88 && (!aid || len < 26 || (f[24] & 0x88))) ||
         (aid ? !p || !ap_auth_ready(a, aid) || memcmp(f + 4, p->mac, 6) : !(f[4] & 1))) {
         return 0;
     }
     *slot = aid ? WMAC_PAIRWISE_SLOT + aid - 1 : a->group_id;
     struct temporal_key *k = aid ? &p->ptk : &a->gtk[a->group_id];
-    return ccmp_encrypt(&a->work, k, aid ? 0 : a->group_id, f, 24, len, cap);
+    return ccmp_encrypt(&a->work, k, aid ? 0 : a->group_id, f, f[0] == 0x88 ? 26 : 24, len, cap);
 }
 
 const uint8_t *ap_auth_decrypt(ap_auth_t *a, unsigned aid, const uint8_t *f,

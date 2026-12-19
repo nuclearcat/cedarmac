@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: MIT
+#include "wmm.h"
+#include "tx_control.h"
+#include <string.h>
+
+// ERP contention values. TXOP limits are in 32 us units. The AP sends
+// one MPDU per channel access even when it permits a longer client TXOP.
+static const struct {
+    uint8_t aci, aifsn, min, max, txop;
+} params[] = {
+    [WMM_BACKGROUND]  = {1, 7, 4, 10,  0},
+    [WMM_BEST_EFFORT] = {0, 3, 4, 10,  0},
+    [WMM_VIDEO]       = {2, 2, 3,  4, 94},
+    [WMM_VOICE]       = {3, 2, 2,  3, 47},
+};
+
+size_t wmm_parameters(uint8_t out[WMM_PARAM_LEN])
+{
+    // Parameter set 0, version 1. No U-APSD or admission control.
+    static const uint8_t prefix[] = {221, 24, 0, 0x50, 0xf2, 2, 1, 1, 0, 0};
+    memcpy(out, prefix, sizeof(prefix));
+    for (unsigned ac = 0; ac < 4; ++ac) {
+        unsigned index = params[ac].aci;
+        uint8_t *p = out + sizeof(prefix) + 4 * index;
+        p[0] = (index << 5) | params[ac].aifsn;
+        p[1] = (params[ac].max << 4) | params[ac].min;
+        p[2] = params[ac].txop;
+        p[3] = 0;
+    }
+    return WMM_PARAM_LEN;
+}
+
+uint8_t wmm_tid(const uint8_t *eth, size_t len)
+{
+    if (len < 14) {
+        return 0;
+    }
+    unsigned type = (eth[12] << 8) | eth[13];
+    if ((type == 0x8100 || type == 0x88a8) && len >= 18) {
+        return eth[14] >> 5; // IEEE 802.1Q priority code point
+    }
+    if (type == 0x0800 && len >= 34 && (eth[14] >> 4) == 4 &&
+        (eth[14] & 15) >= 5 && 4u * (eth[14] & 15) <= len - 14) {
+        return eth[15] >> 5;
+    }
+    if (type == 0x86dd && len >= 54 && (eth[14] >> 4) == 6) {
+        return (eth[14] >> 1) & 7;
+    }
+    return 0;
+}
+
+wmm_ac_t wmm_class(uint8_t tid)
+{
+    static const wmm_ac_t classes[8] = {
+        WMM_BEST_EFFORT, WMM_BACKGROUND, WMM_BACKGROUND, WMM_BEST_EFFORT,
+        WMM_VIDEO, WMM_VIDEO, WMM_VOICE, WMM_VOICE,
+    };
+    return tid < 8 ? classes[tid] : WMM_BEST_EFFORT;
+}
+
+uint32_t wmm_access(uint8_t tid, unsigned attempt, uint32_t random)
+{
+    wmm_ac_t ac = wmm_class(tid);
+    return tx_contention(params[ac].aifsn, params[ac].min, params[ac].max, attempt, random);
+}

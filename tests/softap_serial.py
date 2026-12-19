@@ -8,13 +8,15 @@ from contextlib import contextmanager
 
 
 class Check:
-    def __init__(self, security="wpa2", reconnect=False):
+    def __init__(self, security="wpa2", reconnect=False, require_wmm=False):
         self.security = "WPA2-CCMP" if security == "wpa2" else "open"
         self.required = 2 if reconnect else 1
         self.ready = self.leased = self.beacons = False
         self.aid = None
         self.phase = None
         self.pages = 0
+        self.require_wmm = require_wmm
+        self.qos = False
 
     def accept(self, line):
         if any(marker in line for marker in (
@@ -40,6 +42,7 @@ class Check:
             aid, event = match.groups()
             if event == "authenticated":
                 self.aid, self.phase = aid, event
+                self.qos = False
             elif self.aid == aid:
                 if event == "left":
                     self.phase = None
@@ -48,10 +51,15 @@ class Check:
                 elif event == "online" and self.phase == "associated":
                     self.phase = event
                     print("Client online", flush=True)
+        elif match := re.match(r"Client (\d+) acknowledged QoS data, TID [0-7], ", message):
+            if self.phase == "online" and self.aid == match[1]:
+                self.qos = True
+                print("QoS data acknowledged", flush=True)
         elif message.startswith("DHCP lease issued") and self.phase == "online":
             self.leased = True
             print("DHCP lease issued", flush=True)
-        elif message.startswith("Served local test page") and self.leased and self.phase == "online":
+        elif (message.startswith("Served local test page") and self.leased and self.phase == "online"
+              and (self.qos or not self.require_wmm)):
             self.pages += 1
             self.phase = "served"
             if self.pages < self.required:
@@ -89,11 +97,13 @@ def main():
     parser.add_argument("--log", help="check an existing log without resetting the board")
     parser.add_argument("--security", choices=("open", "wpa2"), default="wpa2")
     parser.add_argument("--reconnect", action="store_true")
+    parser.add_argument("--require-wmm", action="store_true",
+                        help="require acknowledged QoS data on each tested association")
     parser.add_argument("--timeout", type=float, default=180.0)
     args = parser.parse_args()
     if args.timeout <= 0:
         parser.error("use a positive timeout")
-    check = Check(args.security, args.reconnect)
+    check = Check(args.security, args.reconnect, args.require_wmm)
     with lines(args) as stream:
         for line in stream:
             if check.accept(line):

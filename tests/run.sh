@@ -36,7 +36,7 @@ mapfile -t sources < "$base/sources.txt"
 "$tmp/join_test"
 
 "$cc" "${flags[@]}" "${upstream[@]}" -DHOSTAPD -DCONFIG_NO_RADIUS \
-    -I"$base" tests/softap_test.c main/softap.c main/rx_dma.c "${station[@]}" \
+    -I"$base" tests/softap_test.c main/softap.c main/wmm.c main/rx_dma.c "${station[@]}" \
     "$base/ap_auth.c" "$src"/ap/{wpa_auth,wpa_auth_ie,pmksa_cache_auth}.c "$src/crypto/aes-wrap.c" \
     "$tmp/cedarmac_wpa.a" -Wl,--gc-sections -o "$tmp/softap_test"
 "$tmp/softap_test"
@@ -57,7 +57,7 @@ mapfile -t sources < "$base/sources.txt"
 "$tmp/rx_dma_test"
 
 "$cc" "${flags[@]}" -Wall -Wextra tests/wmac_test.c "$hardware"/{wmac,keys}.c main/tx_dma.c main/tx_control.c \
-    -o "$tmp/wmac_test"
+    main/wmm.c -o "$tmp/wmac_test"
 "$tmp/wmac_test"
 
 "$cc" "${flags[@]}" -Wall -Wextra tests/benchmark_host.c main/benchmark.c -o "$tmp/benchmark_host"

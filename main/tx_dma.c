@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "tx_dma.h"
+#include "wmm.h"
 
 #include <stdatomic.h>
 #include <string.h>
@@ -99,17 +100,28 @@ bool tx_dma_ap(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f,
     if (tx->busy[TXQ_CTRL] || !valid(f) || f->rate >= TX_HT) {
         return false;
     }
+    bool qos = f->payload[0] == 0x88;
+    bool group = f->payload[4] & 1;
+    if (qos && (group || f->payload[24] > 7)) {
+        return false;
+    }
     if (f->payload[1] & 0x40) {
-        bool group = f->payload[4] & 1;
-        if (f->payload[0] != 8 || f->len < 52 || !wmac_ap_key_enabled(mac, key_slot) ||
+        size_t hdr = qos ? 26 : 24;
+        if ((!qos && f->payload[0] != 8) || f->len < hdr + 28 || !wmac_ap_key_enabled(mac, key_slot) ||
             group != (key_slot < WMAC_GROUP_KEYS) ||
-            (f->payload[27] >> 6) != (group ? key_slot : 0)) {
+            (f->payload[hdr + 3] >> 6) != (group ? key_slot : 0)) {
             return false;
         }
     }
-    tx_sequence(f->payload, &tx->seq, attempt);
+    // Unicast QoS sequence numbers belong to the recipient and TID.
+    // softap_next_tx assigned one before encryption. Only mark retries.
+    if (!qos || attempt) {
+        tx_sequence(f->payload, &tx->seq, attempt);
+    }
+    uint32_t access = qos ? wmm_access(f->payload[24], attempt, random)
+                          : tx_access(NULL, attempt, random);
     describe(&tx->head[TXQ_CTRL], f, NULL, 0);
-    launch(mac, tx, TXQ_CTRL, f, tx_access(NULL, attempt, random), false, f->len, key_slot);
+    launch(mac, tx, TXQ_CTRL, f, access, false, f->len, key_slot);
     return true;
 }
 

@@ -50,6 +50,7 @@ _Static_assert(sizeof(frame) >= STA_MAX_TX + TX_TAILROOM, "AP TX tailroom");
 static tx_frame_t current;
 static softap_tx_t meta;
 static unsigned retries, completions, beacons, probes, received, failures, dropped;
+static bool reported_qos[SOFTAP_MAX_CLIENTS + 1];
 
 static void alarm_fired(void *arg)
 {
@@ -62,6 +63,9 @@ static void client_event(softap_event_t event, unsigned aid)
         [AP_AUTHENTICATED] = "authenticated", [AP_ASSOCIATED] = "associated",
         [AP_ONLINE] = "online", [AP_LEFT] = "left",
     };
+    if (event == AP_ASSOCIATED) {
+        reported_qos[aid] = false;
+    }
     ESP_LOGI(TAG, "Client %u %s", aid, names[event]);
 }
 
@@ -144,6 +148,13 @@ static void complete(void)
     }
     failures += outcome != TX_ACKED;
     softap_tx_complete(ap, &meta, retries, outcome == TX_ACKED);
+    if (outcome == TX_ACKED && frame[0] == FC_QOS_DATA && meta.aid &&
+        meta.epoch == softap_epoch(ap) && !reported_qos[meta.aid]) {
+        reported_qos[meta.aid] = true;
+        unsigned rate = tx_tenths_mbps(current.rate, false);
+        ESP_LOGI(TAG, "Client %u acknowledged QoS data, TID %u, %u.%u Mbit/s",
+                 meta.aid, frame[HEADER], rate / 10, rate % 10);
+    }
 }
 
 static void pump(int64_t now)
@@ -175,6 +186,9 @@ static void pump(int64_t now)
 static softap_config_t profile = {
     .ssid = SOFTAP_SSID, .channel = SOFTAP_CHANNEL, .max_clients = CONFIG_CEDARMAC_AP_CLIENTS,
     .deliver = deliver, .event = client_event,
+#ifdef CONFIG_CEDARMAC_AP_WMM
+    .wmm = true,
+#endif
 #ifdef CONFIG_CEDARMAC_AP_HIDDEN
     .hidden = true,
 #endif

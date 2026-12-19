@@ -337,26 +337,25 @@ void tx_sequence(uint8_t *frame, tx_sequences_t *sequences, unsigned attempt)
     *next = (*next + 1) & 0xfff;
 }
 
-uint32_t tx_access(const ht_link_t *data, unsigned attempt, uint32_t random)
+uint32_t tx_contention(unsigned aifsn, unsigned min, unsigned max,
+                       unsigned attempt, uint32_t random)
 {
     // ESP32 TX_CONFIG. Use a larger contention window after each miss.
-    unsigned exponent = data ? 4 : 2;
-    unsigned aifsn = data ? 3 : 2;
-    unsigned limit = 10;
-    if (data && data->mcs) {
-        exponent = data->cw_min;
-        limit = data->cw_max;
-        aifsn = data->aifsn;
-    }
-    if (data) {
-        unsigned max_retries = data->mcs ? TX_HT_RETRY_LIMIT : TX_RETRY_LIMIT;
-        exponent += attempt < max_retries ? attempt : max_retries;
-        if (exponent > limit) {
-            exponent = limit;
-        }
-    }
+    assert(min <= max && max <= 10);
+    unsigned exponent = attempt < max - min ? min + attempt : max;
     unsigned backoff = random & ((1u << exponent) - 1);
     return (aifsn << 24) | (backoff << 12) | 0x3ff;
+}
+
+uint32_t tx_access(const ht_link_t *data, unsigned attempt, uint32_t random)
+{
+    if (!data) {
+        return tx_contention(2, 2, 2, 0, random);
+    }
+    unsigned limit = data->mcs ? TX_HT_RETRY_LIMIT : TX_RETRY_LIMIT;
+    unsigned retry = attempt < limit ? attempt : limit;
+    return data->mcs ? tx_contention(data->aifsn, data->cw_min, data->cw_max, retry, random)
+                     : tx_contention(3, 4, 10, retry, random);
 }
 
 uint32_t noise_period_us(uint16_t beacon_tu)

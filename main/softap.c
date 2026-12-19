@@ -6,6 +6,7 @@
 #include "dot11.h"
 #include "ie.h"
 #include "tx_control.h"
+#include "wmm.h"
 
 #include <stdlib.h>
 
@@ -13,7 +14,7 @@ enum {
     REASSOC_REQ = 0x20, REASSOC_RESP = 0x30, QOS_NULL = 0xc8, PS_POLL = 0xa4,
     MORE_DATA = 0x20, ESS = 1, PRIVACY = 0x10, EAPOL = 0x888e,
     AUTH_US = 5000000, IDLE_US = 300000000,
-    CONTROL_LIMIT = 12, DATA_LIMIT = 4, MAX_RSN = 80, MGMT_LEN = 192, KEY_US = 12000000,
+    CONTROL_LIMIT = 12, DATA_LIMIT = 4, MAX_RSN = 80, MGMT_LEN = 224, KEY_US = 12000000,
 };
 _Static_assert((int)SOFTAP_MAX_CLIENTS <= (int)WMAC_AP_CLIENTS, "Missing AP pairwise key slots");
 
@@ -21,13 +22,15 @@ static const uint8_t broadcast[6] = {255, 255, 255, 255, 255, 255};
 static const uint8_t rates[] = {0x82, 0x84, 0x8b, 0x96, 12, 18, 24, 36};
 static const uint8_t extended[] = {48, 72, 96, 108};
 static const uint8_t snap[] = {0xaa, 0xaa, 3, 0, 0, 0};
-// Fixed header and beacon fields, SSID, rates, DS, TIM, ERP, RSN and extended rates.
+// Fixed fields, SSID, rates, DS, TIM, ERP, RSN, extended rates and WMM.
 _Static_assert(HEADER + 12 + 2 + STA_MAX_SSID + 2 + sizeof(rates) + 3 + 6 + 3 +
-               MAX_RSN + 2 + sizeof(extended) <= MGMT_LEN, "AP management frame too large");
+               MAX_RSN + 2 + sizeof(extended) + WMM_PARAM_LEN <= MGMT_LEN,
+               "AP management frame too large");
 
 typedef struct {
     uint8_t mac[6], aid;
-    bool associated, online, asleep, polled;
+    bool associated, online, asleep, polled, wmm;
+    tx_sequences_t sequences;
     uint16_t assoc_seq, rx_seq[17];
     uint16_t supported;
     tx_rates_t rates;
@@ -47,7 +50,7 @@ typedef struct packet {
 
 struct softap {
     uint8_t mac[6], ssid[STA_MAX_SSID], ssid_len, channel, limit;
-    bool hidden;
+    bool hidden, wmm;
     ap_auth_t *auth;
     const uint8_t *rsn;
     size_t rsn_len;
@@ -57,7 +60,7 @@ struct softap {
     int64_t next_beacon;
     uint32_t epoch;
     packet_t *queue;
-    unsigned control, pending[SOFTAP_MAX_CLIENTS + 1], group_ready;
+    unsigned control, pending[SOFTAP_MAX_CLIENTS + 1], group_ready, bypasses;
 };
 
 static bool send_key(void *ctx, unsigned aid, const uint8_t *data, size_t len, bool encrypt);
@@ -86,6 +89,7 @@ softap_t *softap_create(const softap_config_t *cfg)
         ap->channel = cfg->channel;
         ap->limit = cfg->max_clients;
         ap->hidden = cfg->hidden;
+        ap->wmm = cfg->wmm;
         ap->deliver = cfg->deliver;
         ap->event = cfg->event;
         if (cfg->pmk) {
@@ -289,12 +293,15 @@ static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t n
         p += ap->rsn_len;
     }
     p = tag(p, 50, extended, sizeof(extended));
+    if (ap->wmm) {
+        p += wmm_parameters(p);
+    }
     return p - f;
 }
 
 typedef struct {
     const uint8_t *name, *rsn;
-    bool wpa, have_rates, have_extended;
+    bool wpa, have_rates, have_extended, wmm;
     uint16_t rates;
 } request_t;
 
@@ -331,6 +338,12 @@ static bool parse(request_t *r, const uint8_t *p, size_t len)
         case 221:
             if (ie[1] >= 4 && !memcmp(ie + 2, "\x00\x50\xf2\x01", 4)) {
                 r->wpa = true;
+            }
+            if (ie[1] >= 5 && !memcmp(ie + 2, "\x00\x50\xf2\x02\x00", 5)) {
+                if (r->wmm || ie[1] != 7 || ie[7] != 1) {
+                    return false;
+                }
+                r->wmm = true;
             }
             break;
         }
@@ -432,6 +445,10 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
     put16(p + 4, status ? 0 : 0xc000 | c->aid);
     p = tag(p + 6, 1, rates, sizeof(rates));
     p = tag(p, 50, extended, sizeof(extended));
+    bool wmm = retry ? c->wmm : ap->wmm && r.wmm;
+    if (!status && wmm) {
+        p += wmm_parameters(p);
+    }
     if (!enqueue(ap, c->aid, AP_CONTROL, reply, p - reply) || status) {
         return;
     }
@@ -440,6 +457,7 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
         return;
     }
     c->associated = true;
+    c->wmm = wmm;
     c->assoc_seq = le16(f + SEQUENCE);
     c->supported = r.rates;
     c->rates = tx_select_rates(c->supported, 0);
@@ -458,7 +476,8 @@ static void receive_data(softap_t *ap, client_t *c, const uint8_t *f, size_t len
     bool null = f[0] == FC_NULL || f[0] == QOS_NULL;
     size_t hdr = qos ? QOS_HEADER : HEADER;
     if (!c || !c->associated || len < hdr || (f[1] & (TO_DS | FROM_DS)) != TO_DS ||
-        (qos && (f[HEADER] & 0x80)) || (null && (len != hdr || (f[1] & PROTECTED))) ||
+        (qos && ((f[HEADER] & 0x88) || (!null && !c->wmm))) ||
+        (null && (len != hdr || (f[1] & PROTECTED))) ||
         (!same(f + ADDR3, ap->mac) && !(f[ADDR3] & 1))) {
         return;
     }
@@ -566,11 +585,51 @@ bool softap_ethernet(softap_t *ap, const uint8_t *eth, size_t len)
         aid = c->aid;
     }
     uint8_t frame[STA_MAX_TX];
-    uint8_t *p = header(ap, frame, FC_DATA, eth);
+    bool qos = aid && ap->clients[aid - 1].wmm;
+    uint8_t *p = header(ap, frame, qos ? FC_QOS_DATA : FC_DATA, eth);
     frame[1] = FROM_DS;
+    if (qos) {
+        put16(p, wmm_tid(eth, len));
+        p += 2;
+    }
     memcpy(p, snap, sizeof(snap));
     memcpy(p + sizeof(snap), eth + 12, len - 12);
-    return enqueue(ap, aid, AP_PAYLOAD, frame, HEADER + 6 + len - 12);
+    return enqueue(ap, aid, AP_PAYLOAD, frame, (p - frame) + 6 + len - 12);
+}
+
+// Select among immediately deliverable frames. Preserve FIFO within
+// each class and bound how often priority traffic can pass older data.
+static packet_t **select_packet(softap_t *ap, bool sleepers)
+{
+    packet_t **first = NULL, **best = NULL;
+    wmm_ac_t priority = WMM_BACKGROUND;
+    for (packet_t **at = &ap->queue; *at; at = &(*at)->next) {
+        packet_t *p = *at;
+        if (p->kind == AP_CONTROL) {
+            return at;
+        }
+        client_t *c = p->aid ? &ap->clients[p->aid - 1] : NULL;
+        if (c ? c->asleep && !c->polled : sleepers && !ap->group_ready) {
+            continue;
+        }
+        if (p->kind == AP_REKEY) {
+            return at;
+        }
+        if (!first) {
+            first = at;
+        }
+        wmm_ac_t ac = p->bytes[0] == FC_QOS_DATA ? wmm_class(p->bytes[HEADER]) : WMM_BEST_EFFORT;
+        if (!best || ac > priority) {
+            best = at;
+            priority = ac;
+        }
+    }
+    if (first != best && ap->bypasses < DATA_LIMIT - 1) {
+        ++ap->bypasses;
+        return best;
+    }
+    ap->bypasses = 0;
+    return first;
 }
 
 size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap_tx_t *meta)
@@ -593,13 +652,11 @@ size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap
             return dot11_end(out, end);
         }
     }
-    for (packet_t **at = &ap->queue; *at; at = &(*at)->next) {
+    packet_t **at = select_packet(ap, sleepers);
+    if (at) {
         packet_t *p = *at;
         client_t *c = p->aid ? &ap->clients[p->aid - 1] : NULL;
         bool data = p->kind != AP_CONTROL;
-        if (data && (c ? c->asleep && !c->polled : sleepers && !ap->group_ready)) {
-            continue;
-        }
         size_t len = p->len;
         memcpy(out, p->bytes, len);
         bool protect = data && ap->auth;
@@ -609,6 +666,9 @@ size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap
                 if (p->kind == AP_PAYLOAD) {
                     meta->aid = c->aid;
                     meta->rates = c->rates;
+                    if (c->wmm) {
+                        tx_sequence(out, &c->sequences, 0);
+                    }
                 }
             }
             if (ap->pending[p->aid] > 1) {

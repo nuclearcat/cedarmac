@@ -50,6 +50,14 @@ menu "CedarMAC Wi-Fi test"
         range 1 4
         default 4
 
+    config CEDARMAC_AP_WMM
+        bool "Offer Wi-Fi Multimedia (WMM) to SoftAP clients"
+        default y
+        help
+            Advertise four access categories and use QoS unicast frames
+            with clients that opt in. Other clients use legacy frames.
+            This does not advertise U-APSD or require admission control.
+
     config CEDARMAC_AP_PAGE
         bool "Serve a local connectivity test page on port 80"
         default y
