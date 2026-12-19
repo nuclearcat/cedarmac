@@ -26,7 +26,8 @@
 #ifdef CONFIG_CEDARMAC_RX_INFO
 #include "rx_services.h"
 #endif
-#ifdef CONFIG_CEDARMAC_APSTA
+#if defined(CONFIG_CEDARMAC_APSTA) || defined(CONFIG_CEDARMAC_IDF_API)
+#define WITH_SOFTAP
 #include "dot11.h"
 #include "softap.h"
 #include "softap_radio.h"
@@ -43,7 +44,12 @@
 static station_t sta;
 static uint8_t tuned_secondary;
 
-#ifdef CEDARMAC_PRIVATE_PROFILE
+#ifdef CONFIG_CEDARMAC_IDF_API
+#include "idf_driver.h"
+#define NETWORK_MODE (idf.profiles[WIFI_IF_STA].auth == WIFI_AUTH_WPA2_PSK ? "WPA2" : \
+                      idf.profiles[WIFI_IF_STA].auth == WIFI_AUTH_WPA_PSK ? "WPA" : "open")
+static _Atomic(TaskHandle_t) radio_worker;
+#elif defined(CEDARMAC_PRIVATE_PROFILE)
 #include "../wifi.local.h"
 #define NETWORK_MODE (TEST_SECURITY == PERSONAL_WPA2 ? "WPA2" : "WPA")
 #else
@@ -62,8 +68,10 @@ static uint8_t tuned_secondary;
 _Static_assert(STA_MAX_TX + TX_TAILROOM <= DMA_BUFFER_SIZE, "TX descriptor needs 32 bytes of tailroom");
 _Static_assert(RX_PREFIX + 4 + 26 + CEDARMAC_MAX_AMSDU + 16 + 3 <= RX_BUFFER_SIZE &&
                RX_BUFFER_SIZE <= 4095 && RX_BUFFER_SIZE % 4 == 0, "RX descriptor must fit one A-MSDU");
+#ifndef CONFIG_CEDARMAC_IDF_API
 _Static_assert(sizeof(TEST_SSID) > 1 && sizeof(TEST_SSID) <= STA_MAX_SSID + 1,
                "CedarMAC test SSID must be 1 to 32 bytes");
+#endif
 #if defined(CONFIG_CEDARMAC_APSTA) && !defined(CONFIG_CEDARMAC_APSTA_FIXED) && \
     !defined(CONFIG_CEDARMAC_SCAN_FALLBACK)
 _Static_assert(TEST_CHANNEL <= STA_SCAN_CHANNELS,
@@ -116,7 +124,9 @@ static intr_handle_t mac_interrupt;
 
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
 static atomic_bool has_ip;
+#ifndef CONFIG_CEDARMAC_IDF_API
 static _Atomic(cedarmac_ps_t) requested_policy = DEFAULT_SLEEP_POLICY;
+#endif
 static power_save_t ps;
 static esp_timer_handle_t wake_timer;
 static int64_t sleep_until, ps_since, next_ps_log, off_us, longest_us;
@@ -131,7 +141,15 @@ static cedarmac_ps_t effective_policy(void)
         return CEDARMAC_PS_NONE;
     }
 #endif
+#ifdef CONFIG_CEDARMAC_IDF_API
+    if (idf_ap() || idf.scanning || idf.wake_locks) {
+        return CEDARMAC_PS_NONE;
+    }
+    return idf.ps == WIFI_PS_MAX_MODEM ? CEDARMAC_PS_MAX_MODEM :
+           idf.ps == WIFI_PS_MIN_MODEM ? CEDARMAC_PS_MIN_MODEM : CEDARMAC_PS_NONE;
+#else
     return atomic_load(&requested_policy);
+#endif
 }
 
 static const char *policy_name(cedarmac_ps_t policy)
@@ -140,6 +158,7 @@ static const char *policy_name(cedarmac_ps_t policy)
            policy == CEDARMAC_PS_MIN_MODEM ? "min" : "off";
 }
 
+#ifndef CONFIG_CEDARMAC_IDF_API
 static void ip_status(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (id == IP_EVENT_STA_GOT_IP && ((ip_event_got_ip_t *)data)->esp_netif == port.iface) {
@@ -149,6 +168,7 @@ static void ip_status(void *arg, esp_event_base_t base, int32_t id, void *data)
         xTaskNotify(port.worker, 0, eNoAction);
     }
 }
+#endif
 
 static void delivery_beacon(sta_tim_t tim)
 {
@@ -535,23 +555,49 @@ static void resume_scan(void)
     scan_probes = 0;
 }
 
-static void tune(uint8_t secondary)
+static esp_err_t tune_channel(uint8_t channel, uint8_t secondary)
 {
-    if (tuned_channel != sta.channel || tuned_secondary != secondary) {
-        ESP_ERROR_CHECK(esp32_radio_tune(sta.channel, secondary));
+    if (tuned_channel != channel || tuned_secondary != secondary) {
+        esp_err_t err = esp32_radio_tune(channel, secondary);
+        if (err != ESP_OK) {
+            return err;
+        }
         tuned_secondary = secondary;
-        tuned_channel = sta.channel;
+        tuned_channel = channel;
     }
+    return ESP_OK;
+}
+
+static bool tune(uint8_t secondary)
+{
+    esp_err_t err = tune_channel(sta.channel, secondary);
+#ifdef CONFIG_CEDARMAC_IDF_API
+    if (err != ESP_OK) {
+        idf_disconnected(WIFI_REASON_CONNECTION_FAIL);
+        return false;
+    }
+    idf.current = sta.channel;
+#else
+    ESP_ERROR_CHECK(err);
+#endif
+    return true;
 }
 
 static void handle_event(sta_event_t event)
 {
     switch (event) {
     case STA_TUNE:
-        tune(0);
-        if (sta_probe(&sta, now_ms())) {
+        if (!tune(0)) {
+            break;
+        }
+        bool active = sta_probe(&sta, now_ms());
+        if (active) {
             ++scan_probes;
         }
+#ifdef CONFIG_CEDARMAC_IDF_API
+        sta.deadline_ms = now_ms() + (active ? idf.times.scan_time.active.max :
+                                              idf.times.scan_time.passive);
+#endif
 #ifdef CONFIG_CEDARMAC_DISCONNECTED_SLEEP
         if (scan_wait_start_us) {
             ESP_LOGI(CLIENT_TAG, "Scan wait, backoff %u ms, elapsed %" PRId64 " us, PHY off %" PRId64 " us",
@@ -581,9 +627,9 @@ static void handle_event(sta_event_t event)
         break;
     case STA_FOUND:
         wmac_filter(ESP32_WMAC, sta.mac, sta.bssid);
-        ESP_LOGI(CLIENT_TAG, "Found " MACSTR " on channel %u via %s, probes %u, scan %" PRId64
+        ESP_LOGI(CLIENT_TAG, "Found AP on channel %u via %s, probes %u, scan %" PRId64
                  " ms, beacons %u",
-                 MAC2STR(sta.bssid), sta.channel, sta.joined_by_probe ? "probe response" : "beacon",
+                 sta.channel, sta.joined_by_probe ? "probe response" : "beacon",
                  scan_probes, now_ms() - scan_started_ms, rx_beacons);
         ESP_LOGI(CLIENT_TAG, "Requesting %s", sta.ht.secondary ? "HT40 + WMM" :
                  sta.ht.mcs ? "HT20 + WMM" : "legacy b/g");
@@ -596,17 +642,25 @@ static void handle_event(sta_event_t event)
         }
         break;
     case STA_HANDSHAKE:
-        tune(sta.ht.secondary);
+        if (!tune(sta.ht.secondary)) {
+            break;
+        }
         ESP_LOGI(CLIENT_TAG, "%s handshake, pairwise %s, group %s", NETWORK_MODE,
                  personal_cipher(sta.security, false), personal_cipher(sta.security, true));
         break;
     case STA_KEY_FAILED:
         ESP_LOGW(CLIENT_TAG, "Key negotiation failed or timed out. RX %u, TX %u, failed %u",
                  rx_frames, tx_frames, tx_failed);
+#ifdef CONFIG_CEDARMAC_IDF_API
+        idf_disconnected(WIFI_REASON_HANDSHAKE_TIMEOUT);
+#else
         resume_scan();
+#endif
         break;
     case STA_CONNECTED:
-        tune(sta.ht.secondary);
+        if (!tune(sta.ht.secondary)) {
+            break;
+        }
 #ifdef CONFIG_CEDARMAC_APSTA
         ESP_ERROR_CHECK(sta_share_channel(&sta, sta.channel) ? ESP_OK : ESP_ERR_INVALID_STATE);
         ESP_ERROR_CHECK(softap_radio_start(sta.channel));
@@ -640,17 +694,28 @@ static void handle_event(sta_event_t event)
                  sta.beacon_interval_tu, sta.listen_interval);
 #endif
         link_up = true;
+#ifdef CONFIG_CEDARMAC_IDF_API
+        idf_connected(&sta);
+        next_dhcp_check = now_ms() + 500;
+#else
         next_dhcp_check = now_ms() + 15000;
+#endif
         esp_netif_action_connected(port.iface, NULL, 0, NULL);
         break;
     case STA_REJECTED:
     case STA_DISCONNECTED:
     case STA_NO_RESPONSE:
+#ifdef CONFIG_CEDARMAC_IDF_API
+        idf_disconnected(event == STA_REJECTED ? WIFI_REASON_ASSOC_FAIL :
+                         event == STA_NO_RESPONSE ? WIFI_REASON_CONNECTION_FAIL :
+                         sta.reason ? sta.reason : WIFI_REASON_BEACON_TIMEOUT);
+#else
         ESP_LOGW(CLIENT_TAG, "%s (code %u), resuming scan. TX %u, failed %u",
                  event == STA_REJECTED ? "AP rejected request" :
                  event == STA_NO_RESPONSE ? "No reply" : "Link lost", sta.reason,
                  tx_frames, tx_failed);
         resume_scan();
+#endif
         break;
     default:
         break;
@@ -693,13 +758,18 @@ static void observe_data(const uint8_t *payload, rx_phy_t phy)
 static void receive_mpdu(rx_phy_t phy, const uint8_t *payload,
                          size_t len, size_t stripped)
 {
-#ifdef CONFIG_CEDARMAC_APSTA
+#ifdef WITH_SOFTAP
     // Wildcard probes can match only the first receiver even when both
     // BSSIDs are active. The AP validates the addresses and SSID itself.
     if ((phy.interfaces & 2) || payload[0] == FC_PROBE_REQ) {
         softap_radio_receive(phy, payload, len, stripped);
     }
     if (!(phy.interfaces & 1)) {
+        return;
+    }
+#endif
+#ifdef CONFIG_CEDARMAC_IDF_API
+    if (len < STA_FCS || !idf_receive(&sta, payload, len - STA_FCS, phy.rssi)) {
         return;
     }
 #endif
@@ -739,7 +809,14 @@ static void receive_mpdu(rx_phy_t phy, const uint8_t *payload,
 #ifdef CONFIG_CEDARMAC_RX_INFO
 static void notify_radio(void)
 {
+#ifdef CONFIG_CEDARMAC_IDF_API
+    TaskHandle_t task = atomic_load(&radio_worker);
+    if (task) {
+        xTaskNotify(task, 0, eNoAction);
+    }
+#else
     xTaskNotify(port.worker, 0, eNoAction);
+#endif
 }
 #endif
 
@@ -767,11 +844,13 @@ static void drain_rx(void)
         ESP_ERROR_CHECK(esp32_radio_recycle(&rx_queue, count));
     }
     // Let TX and protocol timers run between batches, even at high RX load.
-    xTaskNotify(port.worker, 0, eNoAction);
+    xTaskNotify(xTaskGetCurrentTaskHandle(), 0, eNoAction);
 }
 
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+#ifndef CONFIG_CEDARMAC_IDF_API
 static ESP_EVENT_DEFINE_BASE(PS_REPORT);
+#endif
 typedef struct {
     int64_t elapsed_ms, off_ms, longest_us;
     unsigned cycles, buffered, local, missed, failures;
@@ -810,7 +889,11 @@ static bool power_management(void)
             .dtim = dtim_period, .policy = policy, .listen_interval = sta.listen_interval,
             .longest_us = longest_us,
         };
+#ifdef CONFIG_CEDARMAC_IDF_API
+        print_ps(NULL, NULL, 0, &report);
+#else
         (void)esp_event_post(PS_REPORT, 0, &report, sizeof(report), 0);
+#endif
         next_ps_log = now + 10000000;
     }
     bool pending = net_port_pending(&port) || sta.ba.window.queued ||
@@ -951,7 +1034,16 @@ static uint32_t wait_for_work(void)
         wait = 1; // Check DTIM group delivery and missed beacon deadlines.
     }
 #endif
-#ifdef CONFIG_CEDARMAC_APSTA
+#ifdef CONFIG_CEDARMAC_IDF_API
+    unsigned ms = idf_scan_wait(now_ms());
+    if (ms < 50) {
+        TickType_t remaining = ms ? pdMS_TO_TICKS(ms - 1) + 1 : 0;
+        if (remaining < wait) {
+            wait = remaining;
+        }
+    }
+#endif
+#ifdef WITH_SOFTAP
     // Keep the AP's client timers responsive between beacon alarms.
     if (wait > pdMS_TO_TICKS(20)) {
         wait = pdMS_TO_TICKS(20);
@@ -961,6 +1053,104 @@ static uint32_t wait_for_work(void)
     return cause;
 }
 
+static void radio_step(void)
+{
+    esp32_radio_handle_irq(wait_for_work());
+#ifdef CONFIG_CEDARMAC_RX_INFO
+    rx_services_sync(ESP32_WMAC);
+#endif
+    finish_tx();
+#ifdef CONFIG_CEDARMAC_DISCONNECTED_SLEEP
+    bool scan_sleep = effective_policy() != CEDARMAC_PS_NONE;
+    if (scan_sleep != sta.scan_sleep) {
+        sta_set_scan_sleep(&sta, scan_sleep);
+    }
+#endif
+    drain_rx();
+#ifdef WITH_SOFTAP
+    softap_radio_service();
+    if (!link_up && esp_timer_get_time() >= next_noise_us) {
+        esp32_radio_check_noise(NULL);
+        next_noise_us = esp_timer_get_time() + noise_period_us(SOFTAP_BEACON_TU);
+    }
+#endif
+    int64_t now = now_ms();
+    // A beacon can win the race with probe TX completion. Let that
+    // interrupt free the slot before counting an authentication attempt.
+    if (sta.phase == STA_AUTHENTICATING && !sta.attempts && tx.busy[TXQ_CTRL] &&
+        now - sta.deadline_ms < TX_WAIT_MS) {
+        return;
+    }
+#ifdef CONFIG_CEDARMAC_IDF_API
+    idf_scan_tick(now);
+    if (idf_join_tick(&sta, now)) {
+        handle_event(sta_tick(&sta, now));
+    }
+#else
+    handle_event(sta_tick(&sta, now));
+#endif
+#ifdef CONFIG_CEDARMAC_ESPNOW
+    tx_sequences_t *ap_seq = NULL;
+#ifdef WITH_SOFTAP
+    ap_seq = softap_radio_sequences();
+#endif
+#ifdef CONFIG_CEDARMAC_IDF_API
+    bool home = !idf.connecting && tuned_channel == idf.home;
+    now_home(home ? tuned_channel : 0, home && idf_station(), home && idf_ap());
+#else
+    now_home(link_up || ap_seq ? tuned_channel : 0, link_up, ap_seq != NULL);
+#endif
+    now_radio_service(&tx.seq, ap_seq);
+#endif
+    if (link_up) {
+        maintain_phy();
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+        if (power_management()) {
+            return;
+        }
+#endif
+        queue_data();
+        if (next_dhcp_check && now_ms() >= next_dhcp_check) {
+            esp_netif_ip_info_t ip = {0};
+            esp_netif_get_ip_info(port.iface, &ip);
+#ifdef CONFIG_CEDARMAC_IDF_API
+            // Keep the default event loop free to call esp_wifi_stop()
+            // from its own handlers, including after losing an address.
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+            atomic_store(&has_ip, ip.ip.addr != 0);
+#endif
+            next_dhcp_check = now_ms() + (ip.ip.addr ? 5000 : 500);
+#else
+            if (!ip.ip.addr) {
+                ESP_LOGW(CLIENT_TAG, "Still waiting for DHCP. RX %u, beacons %u, "
+                         "protected %u, delivered %u, TX %u, failed %u",
+                         rx_frames, rx_beacons, rx_protected, rx_delivered, tx_frames, tx_failed);
+                next_dhcp_check = now_ms() + 30000;
+            } else {
+                next_dhcp_check = 0;
+            }
+#endif
+        }
+    }
+}
+
+static void bind_station(void)
+{
+    sta.submit = submit_protocol;
+    sta.deliver = deliver;
+    sta.observe = observe_data;
+#ifdef CONFIG_CEDARMAC_SHORT_GI
+    sta.allow_sgi = true;
+#endif
+#ifdef CONFIG_CEDARMAC_RX_AMPDU
+    sta.configure_ba = configure_ba;
+#endif
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+    sta.on_beacon = delivery_beacon;
+#endif
+}
+
+#ifndef CONFIG_CEDARMAC_IDF_API
 static void radio_task(void *arg)
 {
     esp_netif_action_start(port.iface, NULL, 0, NULL);
@@ -976,62 +1166,7 @@ static void radio_task(void *arg)
 #endif
 
     for (;;) {
-        esp32_radio_handle_irq(wait_for_work());
-#ifdef CONFIG_CEDARMAC_RX_INFO
-        rx_services_sync(ESP32_WMAC);
-#endif
-        finish_tx();
-#ifdef CONFIG_CEDARMAC_DISCONNECTED_SLEEP
-        bool scan_sleep = effective_policy() != CEDARMAC_PS_NONE;
-        if (scan_sleep != sta.scan_sleep) {
-            sta_set_scan_sleep(&sta, scan_sleep);
-        }
-#endif
-        drain_rx();
-#ifdef CONFIG_CEDARMAC_APSTA
-        softap_radio_service();
-        if (!link_up && esp_timer_get_time() >= next_noise_us) {
-            esp32_radio_check_noise(NULL);
-            next_noise_us = esp_timer_get_time() + noise_period_us(SOFTAP_BEACON_TU);
-        }
-#endif
-        int64_t now = now_ms();
-        // A beacon can win the race with probe TX completion. Let that
-        // interrupt free the slot before counting an authentication attempt.
-        if (sta.phase == STA_AUTHENTICATING && !sta.attempts && tx.busy[TXQ_CTRL] &&
-            now - sta.deadline_ms < TX_WAIT_MS) {
-            continue;
-        }
-        handle_event(sta_tick(&sta, now));
-#ifdef CONFIG_CEDARMAC_ESPNOW
-        tx_sequences_t *ap_seq = NULL;
-#ifdef CONFIG_CEDARMAC_APSTA
-        ap_seq = softap_radio_sequences();
-#endif
-        now_home(link_up || ap_seq ? tuned_channel : 0, link_up, ap_seq != NULL);
-        now_radio_service(&tx.seq, ap_seq);
-#endif
-        if (link_up) {
-            maintain_phy();
-#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
-            if (power_management()) {
-                continue;
-            }
-#endif
-            queue_data();
-            if (next_dhcp_check && now_ms() >= next_dhcp_check) {
-                esp_netif_ip_info_t ip = {0};
-                esp_netif_get_ip_info(port.iface, &ip);
-                if (!ip.ip.addr) {
-                    ESP_LOGW(CLIENT_TAG, "Still waiting for DHCP. RX %u, beacons %u, "
-                             "protected %u, delivered %u, TX %u, failed %u",
-                             rx_frames, rx_beacons, rx_protected, rx_delivered, tx_frames, tx_failed);
-                    next_dhcp_check = now_ms() + 30000;
-                } else {
-                    next_dhcp_check = 0;
-                }
-            }
-        }
+        radio_step();
     }
 }
 
@@ -1104,20 +1239,12 @@ esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
         return ESP_ERR_INVALID_ARG;
     }
 #endif
-    sta.submit = submit_protocol;
-    sta.deliver = deliver;
-    sta.observe = observe_data;
+    bind_station();
 #ifdef CONFIG_CEDARMAC_HT
     sta.ht_enabled = true;
 #endif
 #ifdef CONFIG_CEDARMAC_HT40
     sta.allow_ht40 = true;
-#endif
-#ifdef CONFIG_CEDARMAC_SHORT_GI
-    sta.allow_sgi = true;
-#endif
-#ifdef CONFIG_CEDARMAC_RX_AMPDU
-    sta.configure_ba = configure_ba;
 #endif
 #ifdef CEDARMAC_PRIVATE_PROFILE
     if (!sta_secure(&sta, TEST_SECURITY, network_pmk, submit_protocol)) {
@@ -1130,7 +1257,6 @@ esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
         return err;
     }
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
-    sta.on_beacon = delivery_beacon;
     const esp_timer_create_args_t alarm = {.callback = wake_radio, .name = "cedarmac"};
     ESP_RETURN_ON_ERROR(esp_timer_create(&alarm, &wake_timer), CLIENT_TAG, "Create wake timer");
     ESP_RETURN_ON_ERROR(esp_event_handler_register(IP_EVENT, ESP_EVENT_ANY_ID, ip_status, NULL),
@@ -1164,3 +1290,207 @@ esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
 #endif
     return ESP_OK;
 }
+#else
+
+net_port_t *idf_sta_port(void)
+{
+    return &port;
+}
+
+bool idf_now_busy(void)
+{
+    return now_active();
+}
+
+bool idf_now_detach(void)
+{
+    return now_detach();
+}
+
+void idf_radio_inactive(wifi_interface_t role, unsigned seconds)
+{
+    if (role == WIFI_IF_STA) {
+        sta_set_inactive(&sta, seconds);
+    } else {
+        softap_radio_inactive(seconds);
+    }
+}
+
+esp_err_t idf_radio_tune(uint8_t channel)
+{
+    return tune_channel(channel, 0);
+}
+
+bool idf_probe(const uint8_t *frame, size_t len)
+{
+    return submit_protocol(frame, len);
+}
+
+void idf_radio_step(void)
+{
+    radio_step();
+}
+
+static void release_roles(void)
+{
+    if (idf_ap()) {
+        softap_radio_stop();
+    }
+    if (idf_station()) {
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+        if (wake_timer) {
+            esp_timer_stop_blocking(wake_timer, portMAX_DELAY);
+            esp_timer_delete(wake_timer);
+            wake_timer = NULL;
+        }
+#endif
+        if (port.worker) {
+            esp_netif_action_stop(port.iface, NULL, 0, NULL);
+        }
+        idf_release_port(NET_PORT_STA);
+    }
+}
+
+static esp_err_t prepare_roles(void)
+{
+    if (idf_station()) {
+        ESP_RETURN_ON_ERROR(idf_open_port(NET_PORT_STA), CLIENT_TAG, "Station interface");
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+        const esp_timer_create_args_t alarm = {.callback = wake_radio, .name = "cedarmac"};
+        ESP_RETURN_ON_ERROR(esp_timer_create(&alarm, &wake_timer), CLIENT_TAG, "Wake timer");
+#endif
+    }
+    return idf_ap() ? softap_radio_prepare() : ESP_OK;
+}
+
+esp_err_t idf_radio_start(void)
+{
+    // No task owns an interface until the radio is ready. Failed starts
+    // unwind allocations without releasing application-owned netifs.
+    esp_err_t err = prepare_roles();
+    if (err == ESP_OK) {
+        err = esp32_radio_init();
+    }
+    if (err != ESP_OK) {
+        release_roles();
+        return err;
+    }
+    tuned_channel = tuned_secondary = 0;
+    tx = (tx_dma_t){0};
+    sta = (station_t){.deadline_ms = INT64_MAX};
+    err = idf_radio_tune(idf.home);
+    if (err != ESP_OK) {
+        esp32_radio_close(NULL);
+        release_roles();
+        return err;
+    }
+    prepare_rx();
+    wmac_filter(ESP32_WMAC, idf_station() ? idf.mac[WIFI_IF_STA] : NULL, NULL);
+    err = esp32_radio_enable_rx(&mac_interrupt);
+    if (err != ESP_OK) {
+        release_roles();
+        return err;
+    }
+    if (idf_station()) {
+        port.worker = xTaskGetCurrentTaskHandle();
+        esp_netif_action_start(port.iface, NULL, 0, NULL);
+    }
+    if (idf_ap()) {
+        err = softap_radio_start(idf.home);
+        if (err != ESP_OK) {
+            release_roles();
+            esp32_radio_close(mac_interrupt);
+            mac_interrupt = NULL;
+            return err;
+        }
+    }
+    next_noise_us = esp_timer_get_time() + noise_period_us(SOFTAP_BEACON_TU);
+    atomic_store(&radio_worker, xTaskGetCurrentTaskHandle());
+    rx_services_init(notify_radio);
+    if (idf_station() || idf_ap()) {
+        now_attach(idf_station() ? idf.mac[WIFI_IF_STA] : NULL,
+                   idf_ap() ? idf.mac[WIFI_IF_AP] : NULL, notify_radio);
+        now_home(idf.home, idf_station(), idf_ap());
+    }
+    return ESP_OK;
+}
+
+esp_err_t idf_radio_stop(void)
+{
+    rx_services_deinit();
+    atomic_store(&radio_worker, NULL);
+    now_keys(ESP32_WMAC);
+    release_roles();
+    esp_err_t result = esp32_radio_close(mac_interrupt);
+    mac_interrupt = NULL;
+    return result;
+}
+
+esp_err_t idf_radio_join(void)
+{
+    const idf_profile_t *p = &idf.profiles[WIFI_IF_STA];
+    const wifi_sta_config_t *c = &p->config.sta;
+    if (tx.busy[TXQ_DATA] || tx.busy[TXQ_CTRL]) {
+        finish_tx();
+        if (tx.busy[TXQ_DATA] || tx.busy[TXQ_CTRL]) {
+            return ESP_ERR_WIFI_STATE;
+        }
+    }
+    uint8_t channel = idf_ap() ? idf.home : c->channel;
+    if (!sta_init(&sta, idf.mac[WIFI_IF_STA], p->ssid, channel)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    bind_station();
+    sta.listen_interval = c->listen_interval;
+    sta.ht_enabled = idf.protocol[WIFI_IF_STA] & WIFI_PROTOCOL_11N;
+    sta.allow_ht40 = !idf_ap() && idf.width[WIFI_IF_STA] == WIFI_BW40;
+    sta.scan_fallback = !idf_ap() && channel;
+#ifdef CONFIG_CEDARMAC_DIRECTED_SCAN
+    sta.scan_mode = STA_SCAN_DIRECTED;
+#else
+    sta.scan_mode = STA_SCAN_ACTIVE;
+#endif
+    sta_set_inactive(&sta, idf.inactive[WIFI_IF_STA]);
+    if (p->auth != WIFI_AUTH_OPEN &&
+        !sta_secure(&sta, p->auth == WIFI_AUTH_WPA_PSK ? PERSONAL_WPA : PERSONAL_WPA2,
+                    p->pmk, submit_protocol)) {
+        sta_deinit(&sta);
+        sta.deadline_ms = INT64_MAX;
+        return ESP_ERR_NO_MEM;
+    }
+    resume_scan();
+    return ESP_OK;
+}
+
+static void drain_station_tx(void)
+{
+    // Preserve pending DMA buffers until the hardware relinquishes them.
+    int64_t limit = now_ms() + TX_WAIT_MS;
+    while ((tx.busy[TXQ_CTRL] || tx.busy[TXQ_DATA]) && now_ms() < limit) {
+        finish_tx();
+        if (tx.busy[TXQ_CTRL] || tx.busy[TXQ_DATA]) {
+            uint32_t cause = 0;
+            xTaskNotifyWait(0, UINT32_MAX, &cause, 1);
+            esp32_radio_handle_irq(cause);
+        }
+    }
+}
+
+void idf_radio_leave(void)
+{
+    ++sta.tx_epoch;
+    drain_station_tx();
+    if (link_up && sta.phase == STA_ASSOCIATED && !tx.busy[TXQ_CTRL]) {
+        uint8_t *body = dot11_start(&sta, control_buf, FC_DISASSOC, 0, sta.bssid);
+        put16(body, WIFI_REASON_ASSOC_LEAVE);
+        submit_control(dot11_end(control_buf, body + 2));
+        drain_station_tx();
+    }
+    resume_scan();
+    sta_deinit(&sta);
+    sta.deadline_ms = INT64_MAX;
+    if (idf_radio_tune(idf.home) == ESP_OK) {
+        idf.current = idf.home;
+    }
+}
+#endif

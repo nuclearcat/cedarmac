@@ -2,4 +2,4 @@
 # and wlanif interface. All radio and MAC operations belong to CedarMAC.
 config ESP_WIFI_SOFTAP_SUPPORT
     bool
-    default y if CEDARMAC_SOFTAP || CEDARMAC_APSTA
+    default y if CEDARMAC_SOFTAP || CEDARMAC_APSTA || CEDARMAC_IDF_API

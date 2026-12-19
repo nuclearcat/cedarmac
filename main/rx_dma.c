@@ -116,7 +116,7 @@ bool rx_unpack(const uint8_t *bytes, size_t len, rx_member_t deliver)
 {
     // Bits 28 and 29 of word zero report which filters accepted the
     // frame. A broadcast can match both interfaces.
-#ifdef CONFIG_CEDARMAC_APSTA
+#if defined(CONFIG_CEDARMAC_APSTA) || defined(CONFIG_CEDARMAC_IDF_API)
     const unsigned enabled = 3;
 #else
     const unsigned enabled = 1;
@@ -134,6 +134,7 @@ bool rx_unpack(const uint8_t *bytes, size_t len, rx_member_t deliver)
 #endif
     }
     rx_phy_t phy = {
+        .rssi = (int)bytes[0] - 96,
         .interfaces = (bytes[3] >> 4) & enabled,
         .ht = (bytes[1] >> 6) == 1, .mcs = bytes[4] & 0x7f, .wide = bytes[4] & 0x80,
         .aggregate = bytes[7] & 8, .short_gi = bytes[7] & 0x80,

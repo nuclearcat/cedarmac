@@ -26,6 +26,12 @@
 #include "softap_radio.h"
 #include "tx_dma.h"
 
+#ifdef CONFIG_CEDARMAC_IDF_API
+#include <string.h>
+#include "idf_driver.h"
+#define AP_SECURITY (profile.pmk ? "WPA2-CCMP" : "open")
+static int8_t client_rssi[SOFTAP_MAX_CLIENTS + 1], rx_rssi;
+#else
 #ifdef CONFIG_CEDARMAC_AP_OPEN
 #define SOFTAP_SSID CONFIG_CEDARMAC_AP_SSID
 #define SOFTAP_CHANNEL CONFIG_CEDARMAC_AP_CHANNEL
@@ -40,6 +46,7 @@
 _Static_assert(sizeof(SOFTAP_SSID) >= 2 && sizeof(SOFTAP_SSID) <= STA_MAX_SSID + 1,
                "SoftAP SSID must have 1 to 32 bytes");
 _Static_assert(SOFTAP_CHANNEL >= 1 && SOFTAP_CHANNEL <= 11, "SoftAP channel must be 1..11");
+#endif
 #ifdef CONFIG_CEDARMAC_AP_PAGE
 esp_err_t softap_page_start(void);
 #endif
@@ -78,9 +85,25 @@ static void client_event(softap_event_t event, unsigned aid)
     if (event == AP_ASSOCIATED) {
         reported[aid] = (struct reports){0};
     }
+#ifdef CONFIG_CEDARMAC_IDF_API
+    softap_client_t c;
+    if (softap_client(ap, aid, &c) && c.associated) {
+        if (event == AP_ASSOCIATED) {
+            client_rssi[aid] = rx_rssi;
+            wifi_event_ap_staconnected_t joined = {.aid = aid};
+            memcpy(joined.mac, c.mac, 6);
+            idf_event(WIFI_EVENT_AP_STACONNECTED, &joined, sizeof(joined));
+        } else if (event == AP_LEFT) {
+            wifi_event_ap_stadisconnected_t left = {.aid = aid, .reason = WIFI_REASON_UNSPECIFIED};
+            memcpy(left.mac, c.mac, 6);
+            idf_event(WIFI_EVENT_AP_STADISCONNECTED, &left, sizeof(left));
+        }
+    }
+#endif
     ESP_LOGI(TAG, "Client %u %s", aid, names[event]);
 }
 
+#ifndef CONFIG_CEDARMAC_IDF_API
 static void lease(void *ctx, esp_event_base_t base, int32_t id, void *data)
 {
     const ip_event_assigned_ip_to_client_t *event = data;
@@ -88,6 +111,7 @@ static void lease(void *ctx, esp_event_base_t base, int32_t id, void *data)
         ESP_LOGI(TAG, "DHCP lease issued");
     }
 }
+#endif
 
 static void deliver(sta_ethernet_t eth)
 {
@@ -106,7 +130,15 @@ void softap_radio_receive(rx_phy_t phy, const uint8_t *f, size_t len, size_t str
         ++dropped;
         return;
     }
+#ifdef CONFIG_CEDARMAC_IDF_API
+    rx_rssi = phy.rssi;
+#endif
     unsigned aid = softap_receive(ap, f, len, stripped, esp_timer_get_time());
+#ifdef CONFIG_CEDARMAC_IDF_API
+    if (aid) {
+        client_rssi[aid] = (3 * client_rssi[aid] + phy.rssi) / 4;
+    }
+#endif
     if (aid && phy.ht && !reported[aid].ht_rx) {
         reported[aid].ht_rx = true;
         ESP_LOGI(TAG, "Client %u HT20 RX delivered MCS%u", aid, phy.mcs);
@@ -229,6 +261,64 @@ static void pump(int64_t now)
     }
 }
 
+#ifdef CONFIG_CEDARMAC_IDF_API
+static softap_config_t profile;
+
+net_port_t *idf_ap_port(void)
+{
+    return &port;
+}
+
+esp_err_t idf_clients(wifi_sta_list_t *list, const uint8_t *mac, uint16_t *aid)
+{
+    if (list) {
+        *list = (wifi_sta_list_t){0};
+    }
+    for (unsigned i = 1; i <= SOFTAP_MAX_CLIENTS; ++i) {
+        softap_client_t c;
+        if (!softap_client(ap, i, &c) || !c.associated) {
+            continue;
+        }
+        if (list) {
+            wifi_sta_info_t *info = &list->sta[list->num++];
+            memcpy(info->mac, c.mac, 6);
+            info->rssi = client_rssi[i];
+            info->phy_11b = !!(c.rates & 0x0f);
+            info->phy_11g = !!(c.rates & 0xff00);
+            info->phy_11n = c.ht;
+        } else if (!memcmp(mac, c.mac, 6)) {
+            *aid = i;
+            return ESP_OK;
+        }
+    }
+    return list ? ESP_OK : ESP_ERR_NOT_FOUND;
+}
+
+void softap_radio_inactive(uint16_t seconds)
+{
+    softap_set_inactive(ap, seconds);
+}
+
+void softap_radio_stop(void)
+{
+    if (beacon_alarm) {
+        esp_timer_stop_blocking(beacon_alarm, portMAX_DELAY);
+        esp_timer_delete(beacon_alarm);
+        beacon_alarm = NULL;
+    }
+    if (ap) {
+        esp_netif_action_stop(port.iface, NULL, 0, NULL);
+        softap_destroy(ap);
+        ap = NULL;
+        wmac_clear_ap_keys(ESP32_WMAC);
+        wmac_ap_filter(ESP32_WMAC, NULL);
+    }
+    idf_release_port(NET_PORT_AP);
+    profile = (softap_config_t){0};
+    tx = (tx_dma_t){0};
+    retries = completions = beacons = probes = received = failures = dropped = 0;
+}
+#else
 static softap_config_t profile = {
     .ssid = SOFTAP_SSID, .channel = SOFTAP_CHANNEL, .max_clients = CONFIG_CEDARMAC_AP_CLIENTS,
     .deliver = deliver, .event = client_event,
@@ -250,6 +340,7 @@ uint8_t softap_radio_channel(void)
 {
     return SOFTAP_CHANNEL;
 }
+#endif
 
 #ifdef CONFIG_CEDARMAC_ESPNOW
 const uint8_t *softap_radio_mac(void)
@@ -265,16 +356,31 @@ tx_sequences_t *softap_radio_sequences(void)
 
 esp_err_t softap_radio_prepare(void)
 {
+#ifdef CONFIG_CEDARMAC_IDF_API
+    const idf_profile_t *p = &idf.profiles[WIFI_IF_AP];
+    profile = (softap_config_t){
+        .ssid = p->ssid, .pmk = p->auth == WIFI_AUTH_OPEN ? NULL : p->pmk,
+        .channel = p->config.ap.channel, .max_clients = p->config.ap.max_connection,
+        .hidden = p->config.ap.ssid_hidden, .wmm = true,
+        .ht20 = idf.protocol[WIFI_IF_AP] & WIFI_PROTOCOL_11N,
+        .deliver = deliver, .event = client_event,
+    };
+    memcpy(profile.mac, idf.mac[WIFI_IF_AP], 6);
+    ESP_RETURN_ON_ERROR(idf_open_port(NET_PORT_AP), TAG, "Create AP interface");
+#else
     if (port.worker || port.iface) {
         return ESP_ERR_INVALID_STATE;
     }
     ESP_RETURN_ON_ERROR(esp_read_mac(profile.mac, ESP_MAC_WIFI_SOFTAP), TAG, "Read AP MAC");
     ESP_RETURN_ON_ERROR(net_port_open(&port, NET_PORT_AP, profile.mac, AP_BACKLOG, 0),
                         TAG, "Create AP interface");
+#endif
     esp_timer_create_args_t alarm = {.callback = alarm_fired, .name = "ap-beacon"};
     ESP_RETURN_ON_ERROR(esp_timer_create(&alarm, &beacon_alarm), TAG, "Create AP timer");
+#ifndef CONFIG_CEDARMAC_IDF_API
     ESP_RETURN_ON_ERROR(esp_event_handler_register(IP_EVENT, IP_EVENT_ASSIGNED_IP_TO_CLIENT,
                                                   lease, NULL), TAG, "Register lease event");
+#endif
     return ESP_OK;
 }
 
@@ -294,20 +400,25 @@ esp_err_t softap_radio_start(uint8_t channel)
     if (!ap) {
         return ESP_FAIL;
     }
-#ifdef CONFIG_CEDARMAC_APSTA
+#ifdef CONFIG_CEDARMAC_IDF_API
+    softap_set_inactive(ap, idf.inactive[WIFI_IF_AP]);
+#endif
+#if defined(CONFIG_CEDARMAC_APSTA) || defined(CONFIG_CEDARMAC_IDF_API)
     wmac_ap_filter(ESP32_WMAC, profile.mac);
 #else
     wmac_filter(ESP32_WMAC, profile.mac, profile.mac);
 #endif
     esp_netif_action_start(port.iface, NULL, 0, NULL);
     esp_netif_dhcp_status_t status;
-    ESP_ERROR_CHECK(esp_netif_dhcps_get_status(port.iface, &status));
-    ESP_ERROR_CHECK(status == ESP_NETIF_DHCP_STARTED ? ESP_OK : ESP_FAIL);
+    ESP_RETURN_ON_ERROR(esp_netif_dhcps_get_status(port.iface, &status), TAG, "Check DHCP server");
+#ifndef CONFIG_CEDARMAC_IDF_API
+    ESP_RETURN_ON_FALSE(status == ESP_NETIF_DHCP_STARTED, ESP_FAIL, TAG, "Start DHCP server");
+#endif
 #ifdef CONFIG_CEDARMAC_AP_PAGE
     ESP_ERROR_CHECK(softap_page_start());
 #endif
-    ESP_LOGI(TAG, "Ready %s, channel %u, limit %u, DHCP server active", AP_SECURITY,
-             profile.channel, profile.max_clients);
+    ESP_LOGI(TAG, "Ready %s, channel %u, limit %u, DHCP server %s", AP_SECURITY,
+             profile.channel, profile.max_clients, status == ESP_NETIF_DHCP_STARTED ? "active" : "off");
     next_report = esp_timer_get_time() + 10000000;
     return ESP_OK;
 }

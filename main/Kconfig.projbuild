@@ -74,8 +74,21 @@ menu "CedarMAC Wi-Fi test"
         default y if CEDARMAC_PROMISCUOUS || CEDARMAC_ESPNOW || CEDARMAC_CSI
 
     if !CEDARMAC_MONITOR && !CEDARMAC_NOW_ONLY
+    config CEDARMAC_IDF_API
+        bool "Use ESP-IDF Wi-Fi APIs and runtime network roles"
+        default n
+        select CEDARMAC_PROMISCUOUS
+        select CEDARMAC_CSI
+        select CEDARMAC_ESPNOW
+        help
+            Use esp_wifi.h with CedarMAC and RAM-only profiles. The
+            example runs a station scan without printing identifiers.
+            Select station, AP, both or null mode before esp_wifi_start.
+            This build excludes the private profiles and AP test page.
+
     config CEDARMAC_SOFTAP
         bool "Run as a standalone Wi-Fi access point"
+        depends on !CEDARMAC_IDF_API
         default n
         help
             Run a local 2.4 GHz access point with DHCP at 192.168.4.1.
@@ -84,7 +97,7 @@ menu "CedarMAC Wi-Fi test"
 
     config CEDARMAC_APSTA
         bool "Run a SoftAP alongside the station"
-        depends on !CEDARMAC_SOFTAP
+        depends on !CEDARMAC_SOFTAP && !CEDARMAC_IDF_API
         default n
         help
             Use separate station and AP profiles, MAC addresses and
@@ -160,6 +173,7 @@ menu "CedarMAC Wi-Fi test"
     endif
 
     if !CEDARMAC_SOFTAP
+    if !CEDARMAC_IDF_API
     config CEDARMAC_SSID
         string "SSID of open test network"
         default "meshtest"
@@ -193,16 +207,17 @@ menu "CedarMAC Wi-Fi test"
             Accept a matching beacon or Probe Response. When cycling through
             channels, listen for 120 ms after a probe. Fixed channels retain
             the 350 ms interval. Channels 12 and 13 stay passive.
+    endif
 
     config CEDARMAC_DIRECTED_SCAN
         bool "Send the configured SSID in probes for a hidden network"
-        depends on CEDARMAC_ACTIVE_SCAN
+        depends on CEDARMAC_ACTIVE_SCAN || CEDARMAC_IDF_API
         default n
         help
             Replace wildcard probes with directed probes. This reveals
             the configured SSID over the air on every probed channel,
-            including when the AP is out of range. Select a fixed channel
-            from 1 through 11 to limit where the name is sent.
+            including when the AP is out of range. Runtime station profiles
+            normally try all channels 1 through 11 after a channel hint.
 
     config CEDARMAC_HT
         bool "Enable 802.11n on compatible access points"
@@ -259,7 +274,7 @@ menu "CedarMAC Wi-Fi test"
 
     config CEDARMAC_DISCONNECTED_SLEEP
         bool "Sleep between unsuccessful scans"
-        depends on CEDARMAC_MODEM_SLEEP
+        depends on CEDARMAC_MODEM_SLEEP && !CEDARMAC_IDF_API
         default y
         help
             Keep the first scan and the first reconnect attempt immediate.
@@ -283,7 +298,7 @@ menu "CedarMAC Wi-Fi test"
 
     choice CEDARMAC_SLEEP_POLICY
         prompt "Modem sleep policy"
-        depends on CEDARMAC_MODEM_SLEEP
+        depends on CEDARMAC_MODEM_SLEEP && !CEDARMAC_IDF_API
         default CEDARMAC_PS_MIN_MODEM
 
         config CEDARMAC_PS_MIN_MODEM
@@ -302,7 +317,7 @@ menu "CedarMAC Wi-Fi test"
 
     config CEDARMAC_LISTEN_INTERVAL
         int "Listen interval in AP beacon periods"
-        depends on CEDARMAC_MODEM_SLEEP
+        depends on CEDARMAC_MODEM_SLEEP && !CEDARMAC_IDF_API
         range 1 65535
         default 10
         help
@@ -314,10 +329,12 @@ menu "CedarMAC Wi-Fi test"
 
     config CEDARMAC_PING_GATEWAY
         bool "Ping the gateway three times after DHCP"
+        depends on !CEDARMAC_IDF_API
         default y
 
     config CEDARMAC_BENCHMARK
         bool "Receive iPerf 2 benchmarks for 180 seconds after DHCP"
+        depends on !CEDARMAC_IDF_API
         default n
         help
             Allow one laptop on the local IPv4 subnet to send ordinary TCP

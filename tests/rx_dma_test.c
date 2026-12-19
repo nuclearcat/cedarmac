@@ -21,6 +21,7 @@ static void accept_open(rx_phy_t phy, const uint8_t *f,
                         size_t len, size_t stripped)
 {
     assert(phy.ht && phy.aggregate && phy.mcs == 5 && !phy.wide && !phy.short_gi);
+    assert(phy.rssi == -51);
     assert(len == OPEN_MEMBER && !stripped && f[0] == 0x88 && f[1] == 2);
     assert(f[22] == received && f[len - 5] == received);
     ++received;
@@ -31,6 +32,7 @@ static void three_descriptors(void)
     _Static_assert(OPEN_TOTAL > 2 * RX_BUFFER_SIZE && OPEN_TOTAL <= (unsigned)RX_MAX_PPDU,
                    "an unencrypted burst may need a third descriptor");
     uint8_t raw[RX_MAX_PPDU + 4] = {0}, joined[RX_MAX_PPDU];
+    raw[0] = 45;
     raw[1] = 0x40;
     raw[3] = 0x10;
     raw[4] = 5;

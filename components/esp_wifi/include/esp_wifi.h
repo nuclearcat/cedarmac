@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+// Keep ESP-IDF's exact structures, function signatures and events. Its
+// default initializer references private OS and crypto dispatch tables
+// from the vendor archives. CedarMAC calls FreeRTOS and hostap directly.
+#include_next <esp_wifi.h>
+
+#ifdef CONFIG_CEDARMAC_IDF_API
+#undef WIFI_INIT_CONFIG_DEFAULT
+#ifdef __cplusplus
+#define WIFI_INIT_CONFIG_DEFAULT() cedarmac_wifi_defaults()
+
+static inline constexpr wifi_init_config_t cedarmac_wifi_defaults(void)
+{
+    wifi_init_config_t c = {};
+    c.static_rx_buf_num = 10;
+    c.csi_enable = 1;
+#ifdef CONFIG_CEDARMAC_RX_AMPDU
+    c.ampdu_rx_enable = 1;
+#endif
+#ifdef CONFIG_CEDARMAC_TX_AMPDU
+    c.ampdu_tx_enable = 1;
+#endif
+    c.espnow_max_encrypt_num = 6;
+    c.wifi_task_stack_size = 20480;
+    c.magic = WIFI_INIT_CONFIG_MAGIC;
+    return c;
+}
+#else
+// An aggregate initializer also works in static storage.
+#ifdef CONFIG_CEDARMAC_RX_AMPDU
+#define CEDARMAC_INIT_AMPDU_RX 1
+#else
+#define CEDARMAC_INIT_AMPDU_RX 0
+#endif
+#ifdef CONFIG_CEDARMAC_TX_AMPDU
+#define CEDARMAC_INIT_AMPDU_TX 1
+#else
+#define CEDARMAC_INIT_AMPDU_TX 0
+#endif
+#define WIFI_INIT_CONFIG_DEFAULT() { \
+    .static_rx_buf_num = 10, .csi_enable = 1, \
+    .ampdu_rx_enable = CEDARMAC_INIT_AMPDU_RX, .ampdu_tx_enable = CEDARMAC_INIT_AMPDU_TX, \
+    .espnow_max_encrypt_num = 6, .wifi_task_stack_size = 20480, .magic = WIFI_INIT_CONFIG_MAGIC \
+}
+#endif
+#endif

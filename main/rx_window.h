@@ -9,6 +9,7 @@ enum { RX_WINDOW = 8, RX_GAP_MS = 30 };
 
 typedef struct {
     uint8_t mcs, interfaces;
+    int8_t rssi;
     bool ht, wide, short_gi, aggregate;
 } rx_phy_t;
 

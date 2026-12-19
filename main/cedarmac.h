@@ -23,6 +23,7 @@ typedef enum {
     CEDARMAC_PS_MAX_MODEM, // May skip DTIMs and lose group traffic
 } cedarmac_ps_t;
 
+#ifndef CONFIG_CEDARMAC_IDF_API
 // Start a station after ESP-NETIF and the default event loop are ready.
 // CONFIG_CEDARMAC_APSTA also starts a local AP on the same channel.
 // Network profiles are selected at build time.
@@ -37,4 +38,5 @@ esp_err_t cedarmac_start_with_listen_interval(unsigned beacons);
 esp_err_t cedarmac_set_power_save(cedarmac_ps_t policy);
 // Convenience switch. True selects the policy configured in menuconfig.
 esp_err_t cedarmac_set_modem_sleep(bool enabled);
+#endif
 #endif

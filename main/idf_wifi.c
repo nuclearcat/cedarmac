@@ -1,0 +1,416 @@
+// SPDX-License-Identifier: MIT
+// The ESP-IDF entry points submit synchronous commands. Exactly one
+// radio task owns the driver state, PHY, key table and network roles.
+#include "idf_driver.h"
+#include "esp_event.h"
+#include "esp_log.h"
+#include "esp_mac.h"
+#include "net_port.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include <stdatomic.h>
+
+ESP_EVENT_DEFINE_BASE(WIFI_EVENT);
+
+static _Atomic(SemaphoreHandle_t) gate;
+static SemaphoreHandle_t done;
+static StaticSemaphore_t done_storage;
+static _Atomic(TaskHandle_t) worker;
+static _Atomic(idf_command_t *) request;
+static bool owned[2];
+
+typedef struct {
+    SemaphoreHandle_t signal;
+    esp_err_t result;
+} scan_waiter_t;
+
+void idf_event(wifi_event_t id, const void *event, size_t n)
+{
+    // A handler on the default loop can itself be waiting for a Wi-Fi
+    // command. Never wait for the queue to drain from the radio task.
+    esp_err_t err = esp_event_post(WIFI_EVENT, id, event, n, 0);
+    if (err != ESP_OK) {
+        ESP_LOGW("cedarmac", "Wi-Fi event %u unavailable (%d)", (unsigned)id, err);
+    }
+}
+
+void idf_scan_signal(void *waiter, esp_err_t result)
+{
+    scan_waiter_t *w = waiter;
+    w->result = result;
+    xSemaphoreGive(w->signal);
+}
+
+esp_err_t idf_read_mac(wifi_interface_t role, uint8_t mac[6])
+{
+    return esp_read_mac(mac, role == WIFI_IF_STA ? ESP_MAC_WIFI_STA : ESP_MAC_WIFI_SOFTAP);
+}
+
+static void radio_task(void *arg)
+{
+    for (;;) {
+        idf_command_t *cmd = atomic_exchange(&request, NULL);
+        if (cmd) {
+            cmd->result = idf_dispatch(cmd);
+            bool quit = (cmd->op == IDF_DEINIT && cmd->result == ESP_OK) ||
+                        (cmd->op == IDF_INIT && cmd->result != ESP_OK);
+            if (quit) {
+                atomic_store(&worker, NULL);
+            }
+            // No access to caller-owned memory after the signal.
+            xSemaphoreGive(done);
+            if (quit) {
+                // The requester retires this task after its final notify.
+                // It can run on the other core and still hold our handle.
+                vTaskSuspend(NULL);
+                return;
+            }
+        }
+        if (idf.started) {
+            idf_radio_step();
+        } else {
+            uint32_t ignored;
+            xTaskNotifyWait(0, UINT32_MAX, &ignored, portMAX_DELAY);
+        }
+    }
+}
+
+static SemaphoreHandle_t api_mutex(void)
+{
+    SemaphoreHandle_t m = atomic_load(&gate);
+    if (!m) {
+        SemaphoreHandle_t next = xSemaphoreCreateMutex();
+        if (!next) {
+            return NULL;
+        }
+        if (!atomic_compare_exchange_strong(&gate, &m, next)) {
+            vSemaphoreDelete(next);
+        } else {
+            m = next;
+        }
+    }
+    return m;
+}
+
+static esp_err_t submit(idf_command_t cmd)
+{
+    // A callback on the radio task cannot synchronously wait for itself.
+    if (atomic_load(&worker) == xTaskGetCurrentTaskHandle()) {
+        return ESP_ERR_WIFI_WOULD_BLOCK;
+    }
+    SemaphoreHandle_t m = api_mutex();
+    if (!m) {
+        return ESP_ERR_NO_MEM;
+    }
+    xSemaphoreTake(m, portMAX_DELAY);
+    TaskHandle_t task = atomic_load(&worker);
+    esp_err_t result = ESP_OK;
+    if (cmd.op == IDF_INIT) {
+        if (task) {
+            result = ESP_ERR_WIFI_INIT_STATE;
+        } else {
+            done = xSemaphoreCreateBinaryStatic(&done_storage);
+            const wifi_init_config_t *c = cmd.input;
+            if (xTaskCreatePinnedToCore(radio_task, "cedarmac", c->wifi_task_stack_size,
+                                        NULL, 22, &task, 0) != pdPASS) {
+                result = ESP_ERR_NO_MEM;
+            } else {
+                atomic_store(&worker, task);
+            }
+        }
+    } else if (!task) {
+        result = ESP_ERR_WIFI_NOT_INIT;
+    }
+    if (result == ESP_OK) {
+        atomic_store(&request, &cmd);
+        xTaskNotify(task, 0, eNoAction);
+        xSemaphoreTake(done, portMAX_DELAY);
+        result = cmd.result;
+        if (!atomic_load(&worker)) {
+            vTaskDelete(task);
+        }
+    }
+    xSemaphoreGive(m);
+    return result;
+}
+
+static esp_err_t run(idf_op_t op)
+{
+    return submit((idf_command_t){.op = op});
+}
+
+static esp_err_t get(idf_op_t op, void *out)
+{
+    return out ? submit((idf_command_t){.op = op, .out = out}) : ESP_ERR_INVALID_ARG;
+}
+
+static esp_err_t set(idf_op_t op, int value)
+{
+    return submit((idf_command_t){.op = op, .value = value});
+}
+
+static esp_err_t write_option(idf_op_t op, wifi_interface_t role, int value)
+{
+    return submit((idf_command_t){.op = op, .role = role, .value = value});
+}
+
+static esp_err_t read_option(idf_op_t op, wifi_interface_t role, void *out)
+{
+    return out ? submit((idf_command_t){.op = op, .role = role, .out = out}) : ESP_ERR_INVALID_ARG;
+}
+
+static net_port_t *port_for(net_role_t role)
+{
+    return role == NET_PORT_STA ? idf_sta_port() : idf_ap_port();
+}
+
+static esp_err_t open_port(net_role_t role, const uint8_t mac[6])
+{
+    net_port_t *port = port_for(role);
+    if (port->iface) {
+        return esp_netif_set_mac(port->iface, (uint8_t *)mac);
+    }
+    return net_port_open(port, role, mac, role == NET_PORT_STA ? 2 * RX_WINDOW : 12,
+                         role == NET_PORT_STA ? pdMS_TO_TICKS(50) : 0);
+}
+
+static esp_netif_t *create_default(net_role_t role)
+{
+    if (atomic_load(&worker) == xTaskGetCurrentTaskHandle()) {
+        return NULL;
+    }
+    SemaphoreHandle_t m = api_mutex();
+    if (!m) {
+        return NULL;
+    }
+    xSemaphoreTake(m, portMAX_DELAY);
+    net_port_t *port = port_for(role);
+    uint8_t mac[6];
+    if (!port->iface && idf_read_mac(role == NET_PORT_STA ? WIFI_IF_STA : WIFI_IF_AP, mac) == ESP_OK) {
+        open_port(role, mac);
+    }
+    esp_netif_t *iface = port->iface;
+    owned[role] = iface != NULL;
+    xSemaphoreGive(m);
+    return iface;
+}
+
+esp_netif_t *esp_netif_create_default_wifi_sta(void) { return create_default(NET_PORT_STA); }
+esp_netif_t *esp_netif_create_default_wifi_ap(void) { return create_default(NET_PORT_AP); }
+
+void esp_netif_destroy_default_wifi(void *iface)
+{
+    if (!iface || atomic_load(&worker) == xTaskGetCurrentTaskHandle()) {
+        return;
+    }
+    SemaphoreHandle_t m = api_mutex();
+    if (!m) {
+        return;
+    }
+    xSemaphoreTake(m, portMAX_DELAY);
+    for (unsigned i = 0; i < 2; ++i) {
+        net_port_t *port = port_for(i);
+        if (port->iface == iface && !port->worker) {
+            net_port_close(port);
+            owned[i] = false;
+        }
+    }
+    xSemaphoreGive(m);
+}
+
+esp_err_t idf_open_port(net_role_t role)
+{
+    const uint8_t *mac = idf.mac[role == NET_PORT_STA ? WIFI_IF_STA : WIFI_IF_AP];
+    return open_port(role, mac);
+}
+
+void idf_release_port(net_role_t role)
+{
+    net_port_t *port = port_for(role);
+    port->worker = NULL;
+    if (!owned[role]) {
+        net_port_close(port);
+    } else if (port->queue) {
+        net_port_flush(port);
+    }
+}
+
+esp_err_t esp_wifi_init(const wifi_init_config_t *c)
+{
+    if (!c || c->magic != WIFI_INIT_CONFIG_MAGIC) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    wifi_init_config_t supported = WIFI_INIT_CONFIG_DEFAULT();
+    if (c->nvs_enable || c->osi_funcs || c->wifi_task_core_id ||
+        c->wifi_task_stack_size < supported.wifi_task_stack_size ||
+        c->wifi_task_stack_size > 65536 || c->static_rx_buf_num != supported.static_rx_buf_num ||
+        c->dynamic_rx_buf_num || c->ampdu_rx_enable != supported.ampdu_rx_enable ||
+        c->ampdu_tx_enable != supported.ampdu_tx_enable || c->amsdu_tx_enable ||
+        c->csi_enable != supported.csi_enable || c->espnow_max_encrypt_num != supported.espnow_max_encrypt_num) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    return submit((idf_command_t){.op = IDF_INIT, .input = c});
+}
+
+esp_err_t esp_wifi_deinit(void) { return run(IDF_DEINIT); }
+esp_err_t esp_wifi_start(void) { return run(IDF_START); }
+esp_err_t esp_wifi_stop(void) { return run(IDF_STOP); }
+esp_err_t esp_wifi_restore(void) { return run(IDF_RESTORE); }
+esp_err_t esp_wifi_connect(void) { return run(IDF_CONNECT); }
+esp_err_t esp_wifi_disconnect(void) { return run(IDF_DISCONNECT); }
+esp_err_t esp_wifi_set_mode(wifi_mode_t mode) { return set(IDF_SET_MODE, mode); }
+esp_err_t esp_wifi_get_mode(wifi_mode_t *mode) { return get(IDF_GET_MODE, mode); }
+esp_err_t esp_wifi_set_storage(wifi_storage_t storage) { return set(IDF_STORAGE, storage); }
+esp_err_t esp_wifi_set_ps(wifi_ps_type_t ps) { return set(IDF_SET_PS, ps); }
+esp_err_t esp_wifi_get_ps(wifi_ps_type_t *ps) { return get(IDF_GET_PS, ps); }
+esp_err_t esp_wifi_force_wakeup_acquire(void) { return run(IDF_WAKE); }
+esp_err_t esp_wifi_force_wakeup_release(void) { return run(IDF_RELEASE); }
+
+esp_err_t esp_wifi_set_config(wifi_interface_t role, wifi_config_t *config)
+{
+    if (!atomic_load(&worker)) {
+        return ESP_ERR_WIFI_NOT_INIT;
+    }
+    if (atomic_load(&worker) == xTaskGetCurrentTaskHandle()) {
+        return ESP_ERR_WIFI_WOULD_BLOCK;
+    }
+    idf_profile_t prepared;
+    esp_err_t err = idf_profile_prepare(role, config, &prepared);
+    if (err == ESP_OK) {
+        err = submit((idf_command_t){.op = IDF_SET_CONFIG, .role = role, .input = &prepared});
+    }
+    idf_profile_clear(&prepared);
+    return err;
+}
+
+esp_err_t esp_wifi_get_config(wifi_interface_t role, wifi_config_t *config)
+{
+    return read_option(IDF_GET_CONFIG, role, config);
+}
+
+esp_err_t esp_wifi_set_mac(wifi_interface_t role, const uint8_t addr[6])
+{
+    return addr ? submit((idf_command_t){.op = IDF_SET_MAC, .role = role, .input = addr})
+                : ESP_ERR_INVALID_ARG;
+}
+
+esp_err_t esp_wifi_get_mac(wifi_interface_t role, uint8_t addr[6])
+{
+    return read_option(IDF_GET_MAC, role, addr);
+}
+
+esp_err_t esp_wifi_set_protocol(wifi_interface_t role, uint8_t mask)
+{
+    return write_option(IDF_SET_PROTOCOL, role, mask);
+}
+
+esp_err_t esp_wifi_get_protocol(wifi_interface_t role, uint8_t *mask)
+{
+    return read_option(IDF_GET_PROTOCOL, role, mask);
+}
+
+esp_err_t esp_wifi_set_bandwidth(wifi_interface_t role, wifi_bandwidth_t bw)
+{
+    return write_option(IDF_SET_WIDTH, role, bw);
+}
+
+esp_err_t esp_wifi_get_bandwidth(wifi_interface_t role, wifi_bandwidth_t *bw)
+{
+    return read_option(IDF_GET_WIDTH, role, bw);
+}
+
+esp_err_t esp_wifi_set_channel(uint8_t primary, wifi_second_chan_t second)
+{
+    return submit((idf_command_t){.op = IDF_SET_CHANNEL, .value = primary, .input = &second});
+}
+
+static esp_err_t channel(idf_op_t op, uint8_t *primary, wifi_second_chan_t *second)
+{
+    if (!primary || !second) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return submit((idf_command_t){.op = op, .out = primary, .extra = second});
+}
+
+esp_err_t esp_wifi_get_channel(uint8_t *primary, wifi_second_chan_t *second)
+{
+    return channel(IDF_GET_CHANNEL, primary, second);
+}
+
+esp_err_t esp_wifi_get_home_channel(uint8_t *primary, wifi_second_chan_t *second)
+{
+    return channel(IDF_GET_HOME, primary, second);
+}
+
+esp_err_t esp_wifi_set_inactive_time(wifi_interface_t role, uint16_t sec)
+{
+    return write_option(IDF_SET_INACTIVE, role, sec);
+}
+
+esp_err_t esp_wifi_get_inactive_time(wifi_interface_t role, uint16_t *sec)
+{
+    return read_option(IDF_GET_INACTIVE, role, sec);
+}
+
+esp_err_t esp_wifi_sta_get_ap_info(wifi_ap_record_t *info) { return get(IDF_AP_INFO, info); }
+esp_err_t esp_wifi_sta_get_aid(uint16_t *aid) { return get(IDF_STA_AID, aid); }
+esp_err_t esp_wifi_sta_get_rssi(int *rssi) { return get(IDF_RSSI, rssi); }
+esp_err_t esp_wifi_set_rssi_threshold(int32_t rssi) { return set(IDF_RSSI_THRESHOLD, rssi); }
+
+esp_err_t esp_wifi_sta_get_negotiated_phymode(wifi_phy_mode_t *mode)
+{
+    return get(IDF_PHY_MODE, mode);
+}
+
+esp_err_t esp_wifi_ap_get_sta_list(wifi_sta_list_t *list) { return get(IDF_CLIENTS, list); }
+
+esp_err_t esp_wifi_ap_get_sta_aid(const uint8_t addr[6], uint16_t *aid)
+{
+    if (!addr || !aid) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return submit((idf_command_t){.op = IDF_CLIENT_AID, .input = addr, .out = aid});
+}
+
+esp_err_t esp_wifi_scan_start(const wifi_scan_config_t *config, bool block)
+{
+    StaticSemaphore_t storage;
+    scan_waiter_t w = {0};
+    if (block) {
+        w.signal = xSemaphoreCreateBinaryStatic(&storage);
+    }
+    esp_err_t err = submit((idf_command_t){.op = IDF_SCAN, .input = config, .out = block ? &w : NULL});
+    if (err == ESP_OK && block) {
+        xSemaphoreTake(w.signal, portMAX_DELAY);
+        err = w.result;
+    }
+    return err;
+}
+
+esp_err_t esp_wifi_set_scan_parameters(const wifi_scan_default_params_t *config)
+{
+    return submit((idf_command_t){.op = IDF_SET_TIMES, .input = config});
+}
+
+esp_err_t esp_wifi_get_scan_parameters(wifi_scan_default_params_t *config)
+{
+    return get(IDF_GET_TIMES, config);
+}
+
+esp_err_t esp_wifi_scan_stop(void) { return run(IDF_CANCEL); }
+esp_err_t esp_wifi_scan_get_ap_num(uint16_t *n) { return get(IDF_COUNT, n); }
+esp_err_t esp_wifi_clear_ap_list(void) { return run(IDF_CLEAR); }
+
+esp_err_t esp_wifi_scan_get_ap_records(uint16_t *n, wifi_ap_record_t *records)
+{
+    if (!n || !records) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return submit((idf_command_t){.op = IDF_RECORDS, .out = records, .extra = n});
+}
+
+esp_err_t esp_wifi_scan_get_ap_record(wifi_ap_record_t *record)
+{
+    return get(IDF_RECORDS, record);
+}

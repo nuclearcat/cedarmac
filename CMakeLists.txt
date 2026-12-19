@@ -15,5 +15,6 @@ add_custom_command(TARGET ${firmware} POST_BUILD
                            "-DNOW_ONLY=${CONFIG_CEDARMAC_NOW_ONLY}"
                            "-DESPNOW=${CONFIG_CEDARMAC_ESPNOW}"
                            "-DCSI=${CONFIG_CEDARMAC_CSI}"
+                           "-DIDF_API=${CONFIG_CEDARMAC_IDF_API}"
                            -P "${verify_map}"
                    VERBATIM)
