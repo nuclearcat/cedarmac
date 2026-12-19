@@ -319,8 +319,8 @@ during station reconnects. The [passive monitor](docs/monitor.md)
 runs standalone or alongside either or both roles. It supports ESP-IDF
 receive callbacks and type and control-subtype filters.
 [ESP-NOW](docs/espnow.md) supports standalone use, station, SoftAP
-and combined mode. Two ESP32 boards verified clear and protected unicast,
-key changes and 802.11b/g/n rates against ESP-IDF.
+and combined mode. Two ESP32 boards verified clear broadcast,
+clear and protected unicast, key changes and 802.11b/g/n rates against ESP-IDF.
 [CSI reporting](docs/csi.md) supports the ESP-IDF configuration,
 enable and callback functions and the ESP32 first-word indicator.
 The [ESP-IDF application layer](docs/api.md) implements 65 of 89 public
@@ -335,7 +335,7 @@ station reconnect while its AP stayed up.
   beacon timing with mixed traffic.
 - Test attached monitoring with multiple AP clients on hardware. Verify
   long A-MPDUs and control traffic against an independent receiver.
-- Exercise broadcast and multiple physical ESP-NOW peers. Add scheduled
+- Exercise multiple physical ESP-NOW peers at once. Add scheduled
   wake windows and off-channel operation with explicit channel ownership.
 - Verify HT40 and STBC CSI on hardware. Compare subcarrier order and
   scaling against an independent receiver. Current live checks cover

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify unicast between a CedarMAC board and an ESP-IDF test peer."""
+"""Verify ESP-NOW delivery between a CedarMAC board and an ESP-IDF test peer."""
 import argparse
 from contextlib import ExitStack
 import re
@@ -17,6 +17,7 @@ class Board:
         self.role = role
         self.mac = None
         self.channel = None
+        self.broadcast = False
 
     def wait(self, event, timeout=2):
         end = time.monotonic() + timeout
@@ -37,6 +38,7 @@ class Board:
             raise RuntimeError(f"timed out waiting for {self.role} {event.decode()}")
 
     def boot(self):
+        self.broadcast = False
         self.port.dtr = False
         self.port.rts = True
         time.sleep(0.13)
@@ -62,9 +64,15 @@ class Board:
     def bind(self, other, keys):
         self.command(b"B" + other.mac + keys)
 
+    def set_broadcast(self, enable):
+        self.command(b"G1" if enable else b"G0")
+        self.broadcast = enable
+
     def send(self, token, size):
         self.command(f"T{token:02x}{size:04x}".encode())
         if self.wait(b"TX") != [b"1"]:
+            if self.broadcast:
+                raise RuntimeError(f"{self.role} broadcast failed for {size} bytes")
             raise RuntimeError(f"{self.role} send lacked an ACK for {size} bytes")
 
     def exchange(self, other, token, size, rate=0, csi_bytes=None):
@@ -112,7 +120,18 @@ def check_csi(cedar, reference):
         print(f"PASS  CSI {name}, 16 encrypted deliveries and expected measurements", flush=True)
 
 
-def pair(cedar, reference, rounds, rates=False, csi=False):
+def check_sizes(name, directions, token, rate=0):
+    for size in SIZES:
+        for tx, rx in directions:
+            token = (token + 1) % 256
+            try:
+                tx.exchange(rx, token, size, rate)
+            except RuntimeError as error:
+                raise RuntimeError(f"{name}, {tx.role} sending {size} bytes, {error}") from error
+    return token
+
+
+def pair(cedar, reference, rounds, rates=False, csi=False, broadcast=False):
     cedar.boot()
     reference.boot()
     if cedar.mac == reference.mac:
@@ -121,32 +140,29 @@ def pair(cedar, reference, rounds, rates=False, csi=False):
         reference.command(f"C{cedar.channel:02x}".encode())
     print("Both ESP-NOW v2 endpoints ready", flush=True)
     token = 0
+    directions = ((cedar, reference), (reference, cedar))
     for name, key in (("clear", b""), ("CCMP", secrets.token_hex(32).encode()),
                       ("fresh CCMP keys", secrets.token_hex(32).encode())):
         cedar.bind(reference, key)
         reference.bind(cedar, key)
         time.sleep(0.15)
         for _ in range(rounds):
-            for size in SIZES:
-                for tx, rx in ((cedar, reference), (reference, cedar)):
-                    token = (token + 1) % 256
-                    try:
-                        tx.exchange(rx, token, size)
-                    except RuntimeError as error:
-                        raise RuntimeError(f"{name}, {tx.role} sending {size} bytes, {error}") from error
+            token = check_sizes(name, directions, token)
         print(f"PASS  {name}, {rounds * len(SIZES)} checked payloads in each direction", flush=True)
+        if name == "clear" and broadcast:
+            for board in (cedar, reference):
+                board.set_broadcast(True)
+            token = check_sizes("broadcast", directions, token)
+            for board in (cedar, reference):
+                board.set_broadcast(False)
+            print(f"PASS  broadcast, {len(SIZES)} checked payloads in each direction", flush=True)
         if name == "CCMP":
             reject_mismatch(cedar, reference)
     if rates:
         for index, name in enumerate(("6 Mbit/s", "HT20 MCS0", "HT20 MCS0 SGI"), 1):
-            for tx, rx in ((cedar, reference), (reference, cedar)):
+            for tx, rx in directions:
                 tx.command(f"R{index}".encode())
-                for size in SIZES:
-                    token = (token + 1) % 256
-                    try:
-                        tx.exchange(rx, token, size, index)
-                    except RuntimeError as error:
-                        raise RuntimeError(f"{name}, {tx.role} sending {size} bytes, {error}") from error
+                token = check_sizes(name, ((tx, rx),), token, index)
             print(f"PASS  {name}, {len(SIZES)} checked CCMP payloads in each direction", flush=True)
     if csi:
         check_csi(cedar, reference)
@@ -163,6 +179,7 @@ def main():
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument("--rates", action="store_true", help="also verify 6 Mbit/s and HT20 rates")
     parser.add_argument("--csi", action="store_true", help="verify the CedarMAC CSI build")
+    parser.add_argument("--broadcast", action="store_true", help="send clear test broadcasts in both directions")
     args = parser.parse_args()
     if args.rounds < 1 or args.cedar == args.reference:
         parser.error("select distinct ports and a positive number of rounds")
@@ -173,7 +190,7 @@ def main():
             return Board(port, role)
         a, b = board(args.cedar, "cedar"), board(args.reference, "idf")
         try:
-            pair(a, b, args.rounds, args.rates, args.csi)
+            pair(a, b, args.rounds, args.rates, args.csi, args.broadcast)
         finally:
             # Drop any volatile test keys even if an exchange failed.
             for endpoint in (a, b):

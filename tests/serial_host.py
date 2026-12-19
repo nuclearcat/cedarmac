@@ -290,6 +290,8 @@ class Link:
         self.csi = None
         self.keys = []
         self.rx_ok = True
+        self.broadcast = False
+        self.broadcasts = 0
 
     def reset_input_buffer(self):
         pass
@@ -304,7 +306,11 @@ class Link:
             assert line == b"C0b\n" and not self.keys
         elif line.startswith(b"B"):
             assert line[1:13] == self.other.mac and len(line) in (14, 78)
+            assert not self.broadcast
             self.keys.append(line[13:-1])
+        elif line.startswith(b"G"):
+            assert self.keys == [b""] and line == (b"G0\n" if self.broadcast else b"G1\n")
+            self.broadcast = not self.broadcast
         elif line.startswith(b"R"):
             self.rate = int(line[1:-1])
         elif line.startswith(b"I"):
@@ -313,6 +319,10 @@ class Link:
             ident = int(line[1:3], 16)
             n = int(line[3:-1], 16)
             self.packets += 1
+            assert self.broadcast == self.other.broadcast
+            if self.broadcast:
+                assert self.keys == [b""] and n == SIZES[self.broadcasts]
+                self.broadcasts += 1
             self.lines.append(b"PAIR TX 1")
             if self.keys[-1] == self.other.keys[-1]:
                 result = f"PAIR RX {int(self.rx_ok)} {ident} {n} {self.rate}"
@@ -335,8 +345,9 @@ with patch("espnow_pair.time.sleep"), patch("espnow_pair.time.monotonic",
     first.lines[0] = first.lines[0].replace(b" 6 ", b" 11 ")
     first.other, second.other = second, first
     left, right = Board(first, "cedar"), Board(second, "idf")
-    pair(left, right, 4, rates=True, csi=True)
-    assert first.packets == 15 * len(SIZES) + 1
+    pair(left, right, 4, rates=True, csi=True, broadcast=True)
+    assert first.broadcasts == second.broadcasts == len(SIZES)
+    assert first.packets == 16 * len(SIZES) + 1
     assert second.packets == first.packets + 80
     assert not first.keys[0] and not second.keys[0]
     assert len(first.keys) == len(second.keys) == 4
@@ -376,6 +387,15 @@ with patch("espnow_pair.time.sleep"), patch("espnow_pair.time.monotonic",
             assert str(error) == "HT20 MCS0, cedar sending 249 bytes, missing acknowledgment"
         else:
             raise AssertionError("rate test accepted a missed acknowledgment")
+    assert not first.broadcasts and not second.broadcasts
+    left.broadcast = True
+    with patch.object(left, "command"), patch.object(left, "wait", return_value=[b"0"]):
+        try:
+            left.send(1, 250)
+        except RuntimeError as error:
+            assert "broadcast failed" in str(error) and "ACK" not in str(error)
+        else:
+            raise AssertionError("failed broadcast was accepted")
 print("PASS  ESP-NOW pair test binds fresh keys, checks data in both directions and hides identifiers")
 
 

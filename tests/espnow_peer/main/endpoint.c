@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The same test application runs over either implementation of esp_now.h.
-// Bind exactly one unicast test peer from USB. No credentials in flash.
+// Bind one unicast test peer from USB. Optionally test clear broadcast
+// with the same pair of boards. No credentials in flash.
 #include "endpoint.h"
 #include "esp_now.h"
 #ifdef CONFIG_CEDARMAC_CSI
@@ -15,7 +16,7 @@ static bool checking_csi;
 #include <unistd.h>
 
 typedef struct {
-    uint8_t addr[6];
+    uint8_t src[6], dest[6];
     bool sent, valid;
     unsigned len, id, rate;
 #ifdef CONFIG_CEDARMAC_CSI
@@ -24,8 +25,9 @@ typedef struct {
 } event_t;
 
 static QueueHandle_t reports;
+static const uint8_t broadcast[6] = {255, 255, 255, 255, 255, 255};
 static uint8_t peer[6];
-static bool paired, pending;
+static bool paired, pending, encrypted, group;
 static wifi_interface_t role;
 
 // Test only a small set of representative one-stream rates. The receive
@@ -52,14 +54,16 @@ static uint8_t pattern(unsigned id, unsigned i)
 
 static void received(const esp_now_recv_info_t *info, const uint8_t *data, int len)
 {
-    if (!info || !info->src_addr || !data || len < 1 || len > ESP_NOW_MAX_DATA_LEN_V2) {
+    if (!info || !info->src_addr || !info->des_addr || !data ||
+        len < 1 || len > ESP_NOW_MAX_DATA_LEN_V2) {
         return;
     }
     event_t event = {.len = len, .id = data[0], .valid = true, .rate = rate_index(info->rx_ctrl)};
 #ifdef CONFIG_CEDARMAC_CSI
     event.csi = test_csi_result(info);
 #endif
-    memcpy(event.addr, info->src_addr, 6);
+    memcpy(event.src, info->src_addr, 6);
+    memcpy(event.dest, info->des_addr, 6);
     for (unsigned i = 0; i < event.len; ++i) {
         if (data[i] != pattern(event.id, i)) {
             event.valid = false;
@@ -73,7 +77,7 @@ static void sent(const esp_now_send_info_t *info, esp_now_send_status_t status)
 {
     event_t event = {.sent = true, .valid = status == ESP_NOW_SEND_SUCCESS};
     if (info && info->des_addr) {
-        memcpy(event.addr, info->des_addr, 6);
+        memcpy(event.dest, info->des_addr, 6);
     }
     xQueueSend(reports, &event, 0);
 }
@@ -128,8 +132,30 @@ static esp_err_t bind_peer(const char *s)
     if (err == ESP_OK) {
         memcpy(peer, p.peer_addr, 6);
         paired = true;
+        encrypted = p.encrypt;
     }
     erase(&p, sizeof(p));
+    return err;
+}
+
+static esp_err_t set_broadcast(bool enable)
+{
+    if (encrypted || group == enable) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_now_peer_info_t p = {.ifidx = role};
+    memcpy(p.peer_addr, broadcast, 6);
+    esp_err_t err = enable ? esp_now_add_peer(&p) : esp_now_del_peer(broadcast);
+    if (err != ESP_OK) {
+        return err;
+    }
+    group = enable;
+    esp_now_peer_num_t count;
+    err = esp_now_get_peer_num(&count);
+    if (err == ESP_OK && (count.total_num != 1 + enable || count.encrypt_num ||
+                          !esp_now_is_peer_exist(peer) || esp_now_is_peer_exist(broadcast) != enable)) {
+        return ESP_ERR_INVALID_STATE;
+    }
     return err;
 }
 
@@ -138,7 +164,7 @@ static esp_err_t command(const char *s, test_tune_t tune)
     if (pending) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (*s == 'B') {
+    if (!group && *s == 'B') {
         return bind_peer(s + 1);
     }
     if (!paired && tune && *s == 'C' && strlen(s) == 3) {
@@ -149,6 +175,12 @@ static esp_err_t command(const char *s, test_tune_t tune)
         return tune(channel);
     }
     if (!paired) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!strcmp(s, "G1") || !strcmp(s, "G0")) {
+        return set_broadcast(s[1] == '1');
+    }
+    if (group && *s != 'T') {
         return ESP_ERR_INVALID_STATE;
     }
 #ifdef CONFIG_CEDARMAC_CSI
@@ -186,7 +218,7 @@ static esp_err_t command(const char *s, test_tune_t tune)
         for (unsigned i = 0; i < len; ++i) {
             data[i] = pattern(fields[0], i);
         }
-        esp_err_t err = esp_now_send(peer, data, len);
+        esp_err_t err = esp_now_send(group ? broadcast : peer, data, len);
         pending = err == ESP_OK;
         return err;
     }
@@ -216,8 +248,10 @@ void now_test_endpoint(const char *name, const uint8_t local[6], unsigned channe
         while (xQueueReceive(reports, &ev, 0) == pdTRUE) {
             if (ev.sent && pending) {
                 pending = false;
+                ev.valid &= !memcmp(ev.dest, group ? broadcast : peer, 6);
                 printf("PAIR TX %u\n", ev.valid);
-            } else if (!ev.sent && paired && !memcmp(ev.addr, peer, 6)) {
+            } else if (!ev.sent && paired && !memcmp(ev.src, peer, 6)) {
+                ev.valid &= !memcmp(ev.dest, group ? broadcast : local, 6);
                 printf("PAIR RX %u %u %u %u", ev.valid, ev.id, ev.len, ev.rate);
 #ifdef CONFIG_CEDARMAC_CSI
                 if (checking_csi) {

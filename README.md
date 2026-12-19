@@ -140,7 +140,8 @@ in those builds.
 ### ESP-NOW
 
 Use the [two-board test](docs/espnow.md#two-board-test) to check
-unicast between CedarMAC and an independent ESP-IDF peer. The standalone
+clear and encrypted unicast between CedarMAC and an ESP-IDF peer.
+Add `--broadcast` to check clear broadcasts in both directions. The standalone
 CedarMAC build uses `sdkconfig.espnow.defaults`, takes no Wi-Fi credentials
 and waits for the test program over USB. To use `esp_now.h` in a networked
 application, enable `CONFIG_CEDARMAC_ESPNOW` and stay on the current channel.
