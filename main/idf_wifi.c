@@ -306,6 +306,7 @@ esp_err_t esp_wifi_set_event_mask(uint32_t mask)
 
 esp_err_t esp_wifi_set_config(wifi_interface_t role, wifi_config_t *config)
 {
+    unsigned generation = idf_profile_generation();
     if (!atomic_load(&worker)) {
         return ESP_ERR_WIFI_NOT_INIT;
     }
@@ -315,7 +316,8 @@ esp_err_t esp_wifi_set_config(wifi_interface_t role, wifi_config_t *config)
     idf_profile_t prepared;
     esp_err_t err = idf_profile_prepare(role, config, &prepared);
     if (err == ESP_OK) {
-        err = submit((idf_command_t){.op = IDF_SET_CONFIG, .role = role, .input = &prepared});
+        err = submit((idf_command_t){.op = IDF_SET_CONFIG, .role = role, .input = &prepared,
+                                     .profile_generation = generation});
     }
     idf_profile_clear(&prepared);
     return err;

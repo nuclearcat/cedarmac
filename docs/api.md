@@ -93,8 +93,10 @@ idf.py -B build-life -D SDKCONFIG="$PWD/sdkconfig.life" \
   disconnects all clients of this local AP.
 - **Protect profile buffers.** `esp_wifi_get_config()` can return the
   password. Stop preserves the profiles in RAM. Restore, replacement
-  and deinit erase the old driver profiles. Clear application copies as
-  well. `WIFI_STORAGE_FLASH` is unsupported. A credential compiled into
+  and deinit erase the old driver profiles. A reset or reinitialization
+  while another task prepares a profile invalidates that request. A
+  stale submission returns `ESP_ERR_WIFI_STATE`. Clear application copies
+  as well. `WIFI_STORAGE_FLASH` is unsupported. A credential compiled into
   an application remains readable from the firmware.
 
 ### Scans and joining
@@ -265,7 +267,8 @@ Each cycle cancelled a blocking scan from a separate task, stopped Wi-Fi
 from a scan-completion event, released ADC2 and deinitialized the driver.
 Each final snapshot showed eight tasks and 213,868 bytes free.
 The test uses an internal IDF lock API to check ADC2 ownership without
-taking any measurements.
+taking any measurements. It also exercises a reset from a second task
+during password processing, using a synthetic profile with Wi-Fi stopped.
 
 A separate station test called `esp_wifi_connect()` from the start event,
 obtained three leases across reconnects and switched to maximum sleep.

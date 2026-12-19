@@ -166,14 +166,16 @@ static void lifecycle(void)
     wifi_config_t ap = {.ap = {.ssid = "ap", .channel = 6}};
     idf_profile_t p;
     assert(idf_profile_prepare(WIFI_IF_AP, &ap, &p) == ESP_OK);
-    assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &p) == ESP_OK);
+    assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &p,
+                .profile_generation = idf_profile_generation()) == ESP_OK);
     idf_profile_clear(&p);
     assert(call(IDF_START) == ESP_OK && idf.home == 6);
     int64_t timestamp;
     clock_us = 12345678;
     assert(call(IDF_GET_TSF, .role = WIFI_IF_AP, .out = &timestamp) == ESP_OK && timestamp == clock_us);
     assert(events[WIFI_EVENT_STA_START] == 1 && events[WIFI_EVENT_AP_START] == 1);
-    assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &p) == ESP_ERR_WIFI_STATE);
+    assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &p,
+                .profile_generation = idf_profile_generation()) == ESP_ERR_WIFI_STATE);
     assert(call(IDF_SCAN) == ESP_ERR_WIFI_STATE);
     uint16_t unknown;
     assert(call(IDF_CLIENT_AID, .input = bssid, .out = &unknown) == ESP_ERR_NOT_FOUND);
@@ -185,6 +187,25 @@ static void lifecycle(void)
     assert(events[WIFI_EVENT_STA_STOP] == 1 && events[WIFI_EVENT_AP_STOP] == 1);
     assert(call(IDF_RESTORE) == ESP_OK && !idf.profiles[1].ssid[0] && idf.home == 1);
     puts("PASS  ESP-IDF role selection, failed start, wake locks, shutdown and RAM reset");
+}
+
+static void reset_during_config(void)
+{
+    wifi_config_t config = {.sta.ssid = "unused"};
+    idf_profile_t p;
+    idf_command_t pending = {.op = IDF_SET_CONFIG, .role = WIFI_IF_STA, .input = &p,
+                             .profile_generation = idf_profile_generation()};
+    assert(idf_profile_prepare(WIFI_IF_STA, &config, &p) == ESP_OK);
+    assert(call(IDF_RESTORE) == ESP_OK);
+    assert(idf_dispatch(&pending) == ESP_ERR_WIFI_STATE && !idf.profiles[0].ssid[0]);
+    pending.profile_generation = idf_profile_generation();
+    assert(call(IDF_DEINIT) == ESP_OK && call(IDF_INIT) == ESP_OK);
+    assert(idf_dispatch(&pending) == ESP_ERR_WIFI_STATE && !idf.profiles[0].ssid[0]);
+    pending.profile_generation = idf_profile_generation();
+    assert(idf_dispatch(&pending) == ESP_OK && idf.profiles[0].ssid[0]);
+    idf_profile_clear(&p);
+    assert(call(IDF_RESTORE) == ESP_OK && !idf.profiles[0].ssid[0]);
+    puts("PASS  ESP-IDF restore and reinitialization invalidate pending profiles");
 }
 
 static void scanning(void)
@@ -244,7 +265,7 @@ static void connection(void)
     memcpy(config.sta.bssid, bssid, 6);
     idf_profile_t p;
     assert(idf_profile_prepare(WIFI_IF_STA, &config, &p) == ESP_OK);
-    assert(call(IDF_SET_CONFIG, .input = &p) == ESP_OK);
+    assert(call(IDF_SET_CONFIG, .input = &p, .profile_generation = idf_profile_generation()) == ESP_OK);
     idf_profile_clear(&p);
     join_error = ESP_ERR_NO_MEM;
     assert(call(IDF_CONNECT) == join_error && !idf.connecting);
@@ -305,6 +326,7 @@ static void connection(void)
 int main(void)
 {
     lifecycle();
+    reset_during_config();
     scanning();
     connection();
 }

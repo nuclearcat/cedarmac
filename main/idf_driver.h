@@ -24,7 +24,10 @@ typedef enum {
 typedef struct {
     idf_op_t op;
     wifi_interface_t role;
-    int value;
+    union {
+        int value;
+        unsigned profile_generation;
+    };
     const void *input;
     void *out, *extra;
     esp_err_t result;
@@ -61,6 +64,7 @@ static inline bool idf_ap(void)
 }
 
 esp_err_t idf_dispatch(idf_command_t *cmd);
+unsigned idf_profile_generation(void);
 void idf_event(wifi_event_t id, const void *event, size_t n);
 void idf_scan_signal(void *waiter, esp_err_t result);
 void idf_scan_tick(int64_t now);

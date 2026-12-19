@@ -1,11 +1,22 @@
 // SPDX-License-Identifier: MIT
-// Portable control state. Only the radio task enters this file.
+// The radio task owns the command state. Callers can read the profile generation.
 #include "idf_driver.h"
 #include "dot11.h"
 #include <limits.h>
+#include <stdatomic.h>
 #include <string.h>
 
 idf_runtime_t idf;
+
+// Password processing runs on the calling task, outside the API mutex.
+// A reset or deinit must invalidate outstanding work, even when a new
+// worker reuses the previous task handle.
+static atomic_uint profile_generation;
+
+unsigned idf_profile_generation(void)
+{
+    return atomic_load(&profile_generation);
+}
 
 static struct {
     wifi_ap_record_t ap;
@@ -35,6 +46,7 @@ static bool available(wifi_interface_t role)
 
 static void clear(void)
 {
+    atomic_fetch_add(&profile_generation, 1);
     idf_profile_clear(&idf.profiles[0]);
     idf_profile_clear(&idf.profiles[1]);
     idf_scan_clear(&survey.records);
@@ -395,7 +407,7 @@ static esp_err_t configure(idf_command_t *cmd)
         *(wifi_config_t *)cmd->out = idf.profiles[role].config;
         return ESP_OK;
     case IDF_SET_CONFIG:
-        if (busy) {
+        if (busy || cmd->profile_generation != idf_profile_generation()) {
             return ESP_ERR_WIFI_STATE;
         }
         idf_profile_clear(&idf.profiles[role]);

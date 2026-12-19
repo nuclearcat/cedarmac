@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Credential-free CedarMAC hardware test. All scans are passive.
+// CedarMAC hardware test with a synthetic profile. All scans are passive.
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_netif.h"
@@ -10,11 +10,12 @@
 #include "freertos/event_groups.h"
 #include "freertos/task.h"
 #include <stdio.h>
+#include <string.h>
 #ifdef CONFIG_CEDARMAC_STICKC_QUIET
 #include "../main/m5stickc.h"
 #endif
 
-enum { STARTED = 1, STOPPED = 2, CANCELLED = 4, CYCLES = 12 };
+enum { STARTED = 1, STOPPED = 2, CANCELLED = 4, RESTORED = 8, CYCLES = 12 };
 static EventGroupHandle_t events;
 
 static void check(bool ok)
@@ -60,6 +61,32 @@ static void cancel(void *stop)
         vTaskDelay(1);
     }
     ESP_ERROR_CHECK(ESP_ERR_TIMEOUT);
+}
+
+static void reset_profiles(void *arg)
+{
+    // On the original ESP32 key derivation takes longer than a few
+    // ticks. Allow the caller to enter esp_wifi_set_config first.
+    vTaskDelay(3);
+    ESP_ERROR_CHECK(esp_wifi_restore());
+    xEventGroupSetBits(events, RESTORED);
+    vTaskDelete(NULL);
+}
+
+static void profile_reset(void)
+{
+    // Wi-Fi stays stopped. This profile is never used on air.
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+    wifi_config_t profile = {.sta.ssid = "unused"};
+    memset(profile.sta.password, 'x', 12);
+    check(xTaskCreate(reset_profiles, "restore", 3072, NULL, 4, NULL) == pdPASS);
+    esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &profile);
+    check(err == ESP_OK || err == ESP_ERR_WIFI_STATE);
+    wait_for(RESTORED);
+    ESP_ERROR_CHECK(esp_wifi_get_config(WIFI_IF_STA, &profile));
+    check(!profile.sta.ssid[0] && !profile.sta.password[0]);
+    ESP_ERROR_CHECK(esp_wifi_deinit());
 }
 
 static void exercise(unsigned iteration)
@@ -114,6 +141,7 @@ void app_main(void)
     cfg.privacy_enhancements = false;
     cfg.dynamic_tx_buf_num = 4;
     check(esp_wifi_init(&cfg) == ESP_ERR_NOT_SUPPORTED);
+    profile_reset();
 
     // Implicit netifs belong to the driver. Give both idle tasks time to
     // collect deleted tasks before comparing the steady-state snapshots.
