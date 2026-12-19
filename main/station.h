@@ -106,6 +106,7 @@ typedef struct {
     ht_link_t ht; // AP offer while joining, confirmed settings after association
     int64_t legacy_until_ms, ht20_until_ms;
     uint16_t listen_interval; // Beacon periods, fixed before association.
+    uint32_t inactive_ms;
     uint16_t beacon_interval_tu, aid;
     uint32_t tx_epoch; // Invalidate pending retries across EAPOL and link loss
     uint16_t last_seq[17]; // sixteen QoS TIDs and one non-QoS stream
@@ -126,6 +127,7 @@ bool sta_init(station_t *sta, const uint8_t mac[6], const char *ssid, unsigned c
 bool sta_share_channel(station_t *sta, uint8_t channel);
 bool sta_secure(station_t *sta, personal_mode_t mode, const uint8_t pmk[32], sta_submit_t submit);
 void sta_deinit(station_t *sta);
+void sta_set_inactive(station_t *sta, uint16_t seconds);
 // The radio task may cancel an optional scan wait. This never clears the
 // security deadline enforced by probe generation and offer selection.
 void sta_set_scan_sleep(station_t *sta, bool enabled);

@@ -32,6 +32,14 @@ typedef struct {
 // include space for the hardware FCS. Ethernet input is copied on success.
 softap_t *softap_create(const softap_config_t *config);
 void softap_destroy(softap_t *ap);
+typedef struct {
+    uint8_t mac[6];
+    bool associated, online, ht;
+    uint16_t rates;
+} softap_client_t;
+
+bool softap_client(const softap_t *ap, unsigned aid, softap_client_t *out);
+void softap_set_inactive(softap_t *ap, uint16_t seconds);
 void softap_tick(softap_t *ap, int64_t now);
 // Returns the client AID for a delivered data frame, zero otherwise.
 unsigned softap_receive(softap_t *ap, const uint8_t *frame, size_t len, size_t stripped, int64_t now);

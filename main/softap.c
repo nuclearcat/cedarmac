@@ -59,6 +59,7 @@ struct softap {
     sta_deliver_t deliver;
     void (*event)(softap_event_t, unsigned);
     int64_t next_beacon;
+    int64_t inactive_us;
     uint32_t epoch;
     packet_t *queue;
     unsigned control, pending[SOFTAP_MAX_CLIENTS + 1], group_ready, bypasses;
@@ -89,6 +90,7 @@ softap_t *softap_create(const softap_config_t *cfg)
         ap->ssid_len = len;
         ap->channel = cfg->channel;
         ap->limit = cfg->max_clients;
+        ap->inactive_us = IDLE_US;
         ap->hidden = cfg->hidden;
         ap->wmm = cfg->wmm;
         ap->ht20 = cfg->ht20 && cfg->wmm;
@@ -202,6 +204,25 @@ uint32_t softap_epoch(const softap_t *ap)
     return ap->epoch;
 }
 
+bool softap_client(const softap_t *ap, unsigned aid, softap_client_t *out)
+{
+    if (!ap || !out || !aid || aid > ap->limit || !ap->clients[aid - 1].aid) {
+        return false;
+    }
+    const client_t *c = &ap->clients[aid - 1];
+    *out = (softap_client_t){
+        .associated = c->associated, .online = c->online, .ht = c->ht.mcs != 0,
+        .rates = c->supported,
+    };
+    memcpy(out->mac, c->mac, 6);
+    return true;
+}
+
+void softap_set_inactive(softap_t *ap, uint16_t seconds)
+{
+    ap->inactive_us = seconds ? (int64_t)seconds * 1000000 : IDLE_US;
+}
+
 static void open_port(softap_t *ap, client_t *c)
 {
     if (c->associated && !c->online && (!ap->auth || ap_auth_ready(ap->auth, c->aid))) {
@@ -220,7 +241,7 @@ void softap_tick(softap_t *ap, int64_t now)
         if (!c->aid) {
             continue;
         }
-        int64_t timeout = c->online ? IDLE_US : c->associated ? KEY_US : AUTH_US;
+        int64_t timeout = c->online ? ap->inactive_us : c->associated ? KEY_US : AUTH_US;
         if (now - c->last_rx >= timeout || (ap->auth && ap_auth_failed(ap->auth, c->aid))) {
             forget(ap, c);
         } else {

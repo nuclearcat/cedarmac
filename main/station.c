@@ -32,6 +32,7 @@ bool sta_init(station_t *s, const uint8_t mac[6], const char *ssid, unsigned cha
     s->ssid_len = n;
     s->configured_channel = channel;
     s->listen_interval = STA_DEFAULT_LISTEN_INTERVAL;
+    s->inactive_ms = STA_LINK_TIMEOUT_MS;
     s->next_channel = channel ? channel : 1;
     s->phase = STA_SCANNING;
     return true;
@@ -121,6 +122,15 @@ static void end_tx_ba(station_t *sta, uint8_t reason)
 void sta_stop_tx_ba(station_t *sta)
 {
     end_tx_ba(sta, 37); // STA leaving the agreement
+}
+
+void sta_set_inactive(station_t *sta, uint16_t seconds)
+{
+    uint32_t limit = seconds ? (uint32_t)seconds * 1000 : STA_LINK_TIMEOUT_MS;
+    if (sta->phase == STA_ASSOCIATED) {
+        sta->deadline_ms += (int64_t)limit - sta->inactive_ms;
+    }
+    sta->inactive_ms = limit;
 }
 
 void sta_deinit(station_t *sta)
@@ -242,7 +252,7 @@ static sta_event_t connected(station_t *s, int64_t now)
     memset(s->last_seq, 0xff, sizeof(s->last_seq));
     s->phase = STA_ASSOCIATED;
     s->scan_backoff_ms = 0;
-    s->deadline_ms = now + STA_LINK_TIMEOUT_MS;
+    s->deadline_ms = now + s->inactive_ms;
     return STA_CONNECTED;
 }
 
@@ -356,7 +366,7 @@ static sta_event_t refresh_link(station_t *s, const join_offer_t *ap, int64_t no
         s->ht.cw_max = ht->cw_max;
         s->ht.ampdu_params = ht->ampdu_params;
     }
-    s->deadline_ms = now + STA_LINK_TIMEOUT_MS;
+    s->deadline_ms = now + s->inactive_ms;
     s->beacon_interval_tu = ap->interval;
     if (s->on_beacon) {
         s->on_beacon(ap->tim);
@@ -427,7 +437,7 @@ static sta_event_t deliver_frame(station_t *s, const rx_mpdu_t *mpdu, int64_t no
         return connected(s, now);
     }
     if (result == STA_DATA) {
-        s->deadline_ms = now + STA_LINK_TIMEOUT_MS;
+        s->deadline_ms = now + s->inactive_ms;
         if (s->observe) {
             s->observe(mpdu->bytes, mpdu->phy);
         }

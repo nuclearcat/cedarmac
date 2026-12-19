@@ -300,10 +300,25 @@ static void clients(void)
     assert(left == 1 && softap_epoch(ap) == 1);
     join(ap, s, phone, 120000, NULL);
     assert(s->aid == 1 && online == 5);
-    softap_tick(ap, 301000000);
+    softap_client_t info;
+    assert(!softap_client(ap, 0, &info) && !softap_client(ap, 5, &info));
+    assert(softap_client(ap, s->aid, &info) && info.online && info.associated);
+    assert(!memcmp(info.mac, phone, 6) && !info.ht && info.rates);
+    softap_set_inactive(ap, 10);
+    softap_tick(ap, 10119999);
+    assert(left == 4 && softap_client(ap, 1, &info));
+    softap_tick(ap, 10120000);
+    assert(!softap_client(ap, 1, &info));
     assert(left == 5);
+    sta_set_inactive(s, 12);
+    assert(s->deadline_ms == 12120);
+    sta_set_inactive(s, 3);
+    assert(s->deadline_ms == 3120);
+    assert(sta_tick(s, 3119) == STA_IDLE);
+    assert(sta_tick(s, 3120) == STA_DISCONNECTED);
     softap_destroy(ap);
     puts("PASS  Four isolated SoftAP clients, full MTU both ways, duplicate filtering, leave and reconnect");
+    puts("PASS  Associated client snapshots and live station and AP inactivity deadlines");
 }
 
 static void admission(void)
