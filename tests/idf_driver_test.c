@@ -218,8 +218,13 @@ void idf_radio_leave(void)
     sta_deinit(&sta);
 }
 
-bool idf_now_busy(void) { return busy; }
-bool idf_now_detach(void) { return !busy; }
+bool idf_now_busy(void) { return busy || now_active(); }
+bool idf_now_detach(void) { return !busy && now_detach(); }
+
+esp_err_t idf_now_channel(const now_channel_request_t *request)
+{
+    return call(IDF_NOW_CHANNEL, .input = request);
+}
 
 esp_err_t idf_clients(wifi_sta_list_t *list, const uint8_t *mac, uint16_t *aid)
 {
@@ -804,7 +809,7 @@ static void finish_frame(bool acked)
     assert(!idf.transmitting);
 }
 
-void idf_radio_drain_raw(void)
+void idf_radio_drain_aux(void)
 {
     finish_frame(false);
 }
@@ -1211,6 +1216,107 @@ static void visits(void)
     puts("PASS  APSTA home-channel requests keep the AP active and isolate interface ownership");
 }
 
+static unsigned delivered, dropped;
+
+static void now_wake(void) {}
+
+static void sent_peer(const esp_now_send_info_t *info, esp_now_send_status_t status)
+{
+    assert(info->ifidx == WIFI_IF_STA && same(info->des_addr, bssid));
+    assert(esp_now_is_peer_exist(info->des_addr)); // No peer lock held.
+    delivered += status == ESP_NOW_SEND_SUCCESS;
+    dropped += status == ESP_NOW_SEND_FAIL;
+}
+
+static void peer_visits(void)
+{
+    wmac_t mac = {0};
+    uint8_t frame[NOW_MAX_WIRE], byte = 42;
+    now_tx_t tx;
+    assert(call(IDF_INIT) == ESP_OK && call(IDF_START) == ESP_OK);
+    esp_now_remain_on_channel_t r = {.type = WIFI_ROC_REQ, .channel = 6, .wait_time_ms = 100};
+    assert(esp_now_remain_on_channel(&r) == ESP_ERR_ESPNOW_NOT_INIT);
+    now_attach(idf.mac[0], NULL, now_wake);
+    now_home(1, true, false);
+    assert(esp_now_init() == ESP_OK && esp_now_register_send_cb(sent_peer) == ESP_OK);
+    esp_now_peer_info_t p = {.channel = 6, .ifidx = WIFI_IF_STA};
+    memcpy(p.peer_addr, bssid, 6);
+    assert(esp_now_add_peer(&p) == ESP_OK);
+    assert(esp_now_send(bssid, &byte, 1) == ESP_ERR_ESPNOW_CHAN);
+    wifi_roc_req_t w = {.type = WIFI_ROC_REQ, .channel = 6, .wait_time_ms = 100};
+    assert(call(IDF_ROC, .out = &w) == ESP_ERR_WIFI_STATE);
+    r.channel = 13;
+    assert(esp_now_remain_on_channel(&r) == ESP_ERR_INVALID_ARG);
+    r.channel = 6;
+    assert(esp_now_remain_on_channel(&r) == ESP_OK && r.op_id);
+    assert(esp_now_send(bssid, &byte, 1) == ESP_ERR_INVALID_STATE);
+    assert(esp_now_remain_on_channel(&r) == ESP_ERR_WIFI_ROC_IN_PROGRESS);
+    idf_visit_tick(true, false);
+    now_home(1, true, false); // the home publisher cannot undo the visit
+    assert(channel == 6 && idf.home == 1 && !idf_visit_raw(WIFI_IF_STA));
+    assert(esp_now_send(bssid, &byte, 1) == ESP_OK);
+    now_keys(&mac);
+    assert(now_take(&mac, frame, &tx) && tx.len == 44 && frame[39] == byte);
+    now_complete(true);
+    assert(delivered == 1 && !dropped);
+    assert(esp_now_send(bssid, &byte, 1) == ESP_OK);
+    r.type = WIFI_ROC_CANCEL;
+    assert(esp_now_remain_on_channel(&r) == ESP_OK);
+    assert(esp_now_send(bssid, &byte, 1) == ESP_ERR_INVALID_STATE);
+    assert(!now_take(&mac, frame, &tx));
+    idf_visit_tick(true, false);
+    assert(dropped == 1 && channel == 1 && !idf_visit_busy());
+    assert(roc.op_id == r.op_id && roc.channel == 6 && roc.status == WIFI_ROC_FAIL && !roc.context);
+    assert(!now_take(&mac, frame, &tx));
+    assert(esp_now_send(bssid, &byte, 1) == ESP_ERR_ESPNOW_CHAN);
+    puts("PASS  ESP-NOW ROC, peer channel, queue admission, expiry and cancellation callbacks");
+
+    esp_now_switch_channel_t *s = calloc(1, sizeof(*s) + ESP_NOW_MAX_DATA_LEN_V2);
+    assert(s);
+    s->channel = 11;
+    s->type = WIFI_OFFCHAN_TX_REQ;
+    s->wait_time_ms = 100;
+    memcpy(s->dest_mac, bssid, 6);
+    assert(esp_now_switch_channel_tx(s) == ESP_ERR_INVALID_ARG);
+    s->data_len = ESP_NOW_MAX_DATA_LEN_V2 + 1;
+    assert(esp_now_switch_channel_tx(s) == ESP_ERR_INVALID_ARG);
+    s->data_len = ESP_NOW_MAX_DATA_LEN_V2;
+    s->dest_mac[0] |= 1;
+    assert(esp_now_switch_channel_tx(s) == ESP_ERR_INVALID_ARG);
+    memset(s->dest_mac, 0, 6);
+    assert(esp_now_switch_channel_tx(s) == ESP_ERR_INVALID_ARG);
+    memcpy(s->dest_mac, bssid, 6);
+    assert(esp_now_switch_channel_tx(s) == ESP_ERR_ESPNOW_CHAN);
+    s->channel = 6;
+    s->data[0] = byte;
+    assert(!s->op_id && esp_now_switch_channel_tx(s) == ESP_OK && s->op_id);
+    s->data[0] = 1;
+    assert(esp_now_del_peer(bssid) == ESP_ERR_INVALID_STATE && esp_now_deinit() == ESP_ERR_INVALID_STATE);
+    assert(!now_take(&mac, frame, &tx));
+    unsigned notifications = events[WIFI_EVENT_ACTION_TX_STATUS];
+    idf_visit_tick(true, false);
+    now_keys(&mac);
+    assert(now_take(&mac, frame, &tx) && tx.len == NOW_MAX_WIRE - 16 && frame[39] == byte);
+    assert(now_can_retry());
+    clock_us += 100000;
+    idf_visit_tick(false, false);
+    assert(channel == 6 && idf_visit_busy() && !now_can_retry());
+    now_complete(true);
+    idf_visit_tick(true, false);
+    assert(channel == 1 && delivered == 2 && dropped == 1);
+    assert(action.status == WIFI_ACTION_TX_DURATION_COMPLETED && action.op_id == s->op_id);
+    assert(events[WIFI_EVENT_ACTION_TX_STATUS] == notifications + 1 && !action.context);
+    assert(esp_now_switch_channel_tx(s) == ESP_OK);
+    s->type = WIFI_OFFCHAN_TX_CANCEL;
+    assert(esp_now_switch_channel_tx(s) == ESP_OK);
+    idf_visit_tick(false, false);
+    assert(action.status == WIFI_ACTION_TX_OP_CANCELLED && dropped == 2 && channel == 1);
+    free(s);
+    assert(esp_now_deinit() == ESP_OK);
+    assert(call(IDF_STOP) == ESP_OK && call(IDF_DEINIT) == ESP_OK);
+    puts("PASS  ESP-NOW off-channel payload copy, DMA drain, independent TX and visit results");
+}
+
 int main(void)
 {
     lifecycle();
@@ -1222,4 +1328,5 @@ int main(void)
     country();
     raw_frames();
     visits();
+    peer_visits();
 }

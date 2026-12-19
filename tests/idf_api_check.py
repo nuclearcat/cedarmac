@@ -17,7 +17,7 @@ def declared(build, sdk):
     args = entry.get("arguments") or shlex.split(entry["command"])
     flags = [a for a in args if a.startswith(("-D", "-I"))]
     # Retain line markers to count each SDK header independently.
-    headers = {"esp_wifi.h": sdk / "components/esp_wifi/include/esp_wifi.h"}
+    headers = {h: sdk / "components/esp_wifi/include" / h for h in ("esp_wifi.h", "esp_now.h")}
     for name in ("esp_rrm.h", "esp_wnm.h"):
         headers[name] = sdk / "components/wpa_supplicant/esp_supplicant/include" / name
     source = subprocess.check_output(
@@ -41,7 +41,7 @@ def provided(build):
     # A final ELF retains only the functions the application calls.
     archive = build / "esp-idf/main/libmain.a"
     symbols = subprocess.check_output(["xtensa-esp32-elf-nm", "--defined-only", str(archive)], text=True)
-    return set(re.findall(r"\bT (esp_(?:wifi|rrm|wnm)_\w+)$", symbols, re.M))
+    return set(re.findall(r"\bT (esp_(?:wifi|now|rrm|wnm)_\w+)$", symbols, re.M))
 
 
 def main():

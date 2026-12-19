@@ -351,7 +351,8 @@ ESP_ERROR_CHECK(esp_wifi_remain_on_channel(&visit));
 - Joining, scanning, roaming, an active ESP-NOW session or a pending
   channel change can prevent admission. During a remain-on-channel
   visit use the same interface for raw action frames. Send from an
-  application task after confirming the active channel.
+  application task after confirming the active channel. While ESP-NOW
+  is active, use its [own channel requests](espnow.md#temporary-channels).
 
 ### Radio and events
 
@@ -470,9 +471,10 @@ SDK header with the build's flags and checks the definitions in CedarMAC's
 component archive before unused functions are removed. The count covers
 function names. It does not measure support for every parameter, return
 code or event. The default ESP-NETIF helpers, `WIFI_EVENT` and
-[ESP-NOW](espnow.md) are separate from this count. The check also
-verifies the [neighbor report](#neighbor-reports) and [BSS transition](#bss-transition-management)
-functions in the installed `esp_rrm.h` and `esp_wnm.h` independently.
+[ESP-NOW](espnow.md) are separate from this count. The check verifies
+all 22 functions in `esp_now.h` and the [neighbor report](#neighbor-reports)
+and [BSS transition](#bss-transition-management) functions in `esp_rrm.h`
+and `esp_wnm.h` independently.
 
 | Area | Implemented functions |
 | --- | --- |
@@ -586,8 +588,9 @@ Both boards use channel 6. They exchange roles to check the scan record,
 automatic policy after association, DHCP, ping and reset on disconnect.
 
 For `offchannel`, the WPA2 station visits channel 1 for 400 ms while
-the AP on channel 6 starts a ping burst. The station then enables
-maximum modem sleep and cancels a second visit. The test requires
+the AP on channel 6 starts a ping burst. The station enables
+maximum modem sleep, cancels a second visit, then makes a 400 ms
+ESP-NOW visit on the same WPA2 connection. The test requires
 all pings, the same association and DHCP lease and no home-channel
 change event. Both boards take each role. Use `offchannel-repeat`
 to exercise 16 cancellations at different points in the CedarMAC
@@ -760,12 +763,13 @@ cedarmac_api_peer_build() {
 cedarmac_api_peer_build build
 cedarmac_api_peer_build -p /dev/ttyUSB0 -b 115200 flash
 idf.py -C tests/espnow_peer -D CEDARMAC_PEER_WIFI_TEST=OFF -p /dev/ttyUSB1 -b 115200 flash
-python tests/espnow_pair.py --rounds 6 --rates --csi
+python tests/espnow_pair.py --offchannel --rates --csi
 ```
 
 The second board uses the [standard ESP-IDF peer](espnow.md#two-board-test)
 with `CEDARMAC_PEER_WIFI_TEST` off.
 The runner checks both roles before transferring any temporary keys.
+Use `--rounds 6` to extend the home-channel test.
 
 ## Hardware results
 

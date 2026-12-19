@@ -2,11 +2,13 @@
 #pragma once
 
 #include "esp_wifi.h"
+#include "now.h"
 
 // Only the radio task owns a channel visit. Public request structures are
 // borrowed until admission, including the appended action body.
 esp_err_t idf_visit_roc(wifi_roc_req_t *req, const uint8_t *bssid);
 esp_err_t idf_visit_action(wifi_action_tx_req_t *req, const uint8_t *bssid);
+esp_err_t idf_visit_now(const now_channel_request_t *req);
 bool idf_visit_busy(void);
 bool idf_visit_paused(void);
 bool idf_visit_leaving(void);
@@ -23,5 +25,5 @@ void idf_visit_abort(void);
 // Platform operations for the owned PHY, station control queue and RX filter.
 esp_err_t idf_radio_visit(uint8_t channel, wifi_second_chan_t secondary, bool home);
 bool idf_radio_pm(bool buffer);
-void idf_radio_drain_raw(void);
+void idf_radio_drain_aux(void);
 void idf_radio_listen(bool enabled);

@@ -12,7 +12,7 @@ enum { CONNECTED_LIMIT_MS = 500, PREPARE_MS = 250, ACTION_MAX = HEADER + 2304,
 typedef enum {
     IDLE, PREPARE, BUFFER, RETRY_BUFFER, DEPART, LISTEN, RETURN, WAKE, RETRY_WAKE, FINISH,
 } phase_t;
-typedef enum { ROC, ACTION } kind_t;
+typedef enum { ROC, ACTION, NOW_ROC, NOW_TX } kind_t;
 
 typedef struct {
     kind_t kind;
@@ -32,6 +32,11 @@ typedef struct {
 
 static visit_t visit;
 static uint8_t next_id;
+
+static bool peer_visit(kind_t kind)
+{
+    return kind == NOW_ROC || kind == NOW_TX;
+}
 
 bool idf_visit_busy(void)
 {
@@ -104,7 +109,7 @@ static esp_err_t validate(const visit_t *v)
         return ESP_ERR_WIFI_ROC_IN_PROGRESS;
     }
     if (idf.current != idf.home || idf.scanning || idf.ap_target || idf.roaming ||
-        idf.transmitting || idf_now_busy()) {
+        idf.transmitting || (!peer_visit(v->kind) && idf_now_busy())) {
         return ESP_ERR_WIFI_STATE;
     }
     // A single radio cannot serve SoftAP clients while tuned elsewhere.
@@ -116,7 +121,7 @@ static esp_err_t validate(const visit_t *v)
 }
 
 static esp_err_t begin(visit_t *v, uint8_t *op_id, const uint8_t *bssid,
-                       const wifi_action_tx_req_t *tx)
+                       const wifi_action_tx_req_t *tx, const now_channel_request_t *peer)
 {
     esp_err_t err = validate(v);
     if (err != ESP_OK) {
@@ -152,6 +157,13 @@ static esp_err_t begin(visit_t *v, uint8_t *op_id, const uint8_t *bssid,
     if (!++next_id) {
         ++next_id;
     }
+    if (peer) {
+        err = now_reserve(peer, next_id, &v->role);
+        if (err != ESP_OK) {
+            free(v->frame);
+            return err;
+        }
+    }
     *op_id = v->id = next_id;
     v->move = v->channel != idf.home;
     v->phase = PREPARE;
@@ -176,7 +188,7 @@ esp_err_t idf_visit_roc(wifi_roc_req_t *r, const uint8_t *bssid)
         .duration = r->wait_time_ms, .rx = r->rx_cb, .done = r->done_cb,
         .broadcast = r->allow_broadcast,
     };
-    return begin(&v, &r->op_id, bssid, NULL);
+    return begin(&v, &r->op_id, bssid, NULL, NULL);
 }
 
 esp_err_t idf_visit_action(wifi_action_tx_req_t *r, const uint8_t *bssid)
@@ -195,7 +207,25 @@ esp_err_t idf_visit_action(wifi_action_tx_req_t *r, const uint8_t *bssid)
         .kind = ACTION, .role = r->ifx, .channel = r->channel, .second = r->sec_channel,
         .duration = r->wait_time_ms, .rx = r->rx_cb, .no_ack = r->no_ack,
     };
-    return begin(&v, &r->op_id, bssid, r);
+    return begin(&v, &r->op_id, bssid, r, NULL);
+}
+
+esp_err_t idf_visit_now(const now_channel_request_t *r)
+{
+    if (!r || !r->id) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    kind_t kind = r->tx ? NOW_TX : NOW_ROC;
+    if (r->cancel) {
+        esp_err_t err = cancel(kind, visit.role, *r->id);
+        // Close the peer queue before the caller can submit another send.
+        return err == ESP_OK ? now_reserve(r, 0, NULL) : err;
+    }
+    visit_t v = {
+        .kind = kind, .role = idf_station() ? WIFI_IF_STA : WIFI_IF_AP,
+        .channel = r->channel, .second = r->second, .duration = r->duration,
+    };
+    return begin(&v, r->id, NULL, NULL, r);
 }
 
 void idf_visit_rx(const uint8_t *p, size_t n, uint8_t channel)
@@ -261,7 +291,14 @@ static void finish(void)
         idf_radio_listen(false);
     }
     free(visit.frame);
-    if (visit.kind == ACTION) {
+    if (peer_visit(visit.kind)) {
+        now_visit_end(idf.current == idf.home);
+    }
+    if (visit.kind == NOW_TX) {
+        // Transmission status goes exclusively to the ESP-NOW callback.
+        tx_status(visit.cancelled || visit.failed ? WIFI_ACTION_TX_OP_CANCELLED :
+                  WIFI_ACTION_TX_DURATION_COMPLETED);
+    } else if (visit.kind == ACTION) {
         tx_status(visit.cancelled ? WIFI_ACTION_TX_OP_CANCELLED :
                   visit.failed || !visit.sent ? WIFI_ACTION_TX_FAILED :
                   WIFI_ACTION_TX_DURATION_COMPLETED);
@@ -294,10 +331,11 @@ void idf_visit_abort(void)
 {
     if (idf_visit_busy()) {
         visit.cancelled = true;
-        if (idf.transmitting) {
-            idf_radio_drain_raw();
+        bool peer = peer_visit(visit.kind);
+        if (idf.transmitting || (peer && !now_visit_drain())) {
+            idf_radio_drain_aux();
         }
-        if (!idf.transmitting) {
+        if (!idf.transmitting && (!peer || now_visit_drain())) {
             restore();
         }
         finish();
@@ -330,6 +368,9 @@ static void depart(void)
     }
     visit.phase = LISTEN;
     visit.deadline = idf_clock_us() + (int64_t)visit.duration * 1000;
+    if (peer_visit(visit.kind)) {
+        now_visit_start();
+    }
     if (visit.kind == ACTION &&
         idf_tx_action(visit.role, visit.frame, visit.length, visit.no_ack) != ESP_OK) {
         visit.failed = true;
@@ -380,6 +421,9 @@ void idf_visit_tick(bool ready, bool conflict)
         depart();
     }
     if ((listening() && !visit.failed) || idf.transmitting) {
+        return;
+    }
+    if (peer_visit(visit.kind) && !now_visit_drain()) {
         return;
     }
     if (visit.phase != FINISH) {

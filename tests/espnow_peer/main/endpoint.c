@@ -3,6 +3,7 @@
 // Bind one unicast test peer from USB. Optionally test clear broadcast
 // with the same pair of boards. No credentials in flash.
 #include "endpoint.h"
+#include "esp_event.h"
 #include "esp_now.h"
 #ifdef CONFIG_CEDARMAC_CSI
 #include "../../csi_check.h"
@@ -12,6 +13,7 @@ static bool checking_csi;
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -24,7 +26,15 @@ typedef struct {
 #endif
 } event_t;
 
-static QueueHandle_t reports;
+typedef struct {
+    bool tx;
+    uint8_t id, channel;
+    unsigned status;
+} visit_t;
+
+static QueueHandle_t reports, visits;
+static visit_t operation;
+static bool visiting;
 static const uint8_t broadcast[6] = {255, 255, 255, 255, 255, 255};
 static uint8_t peer[6];
 static bool paired, pending, encrypted, group;
@@ -174,6 +184,74 @@ static esp_err_t set_test_oui(char setting)
     return err;
 }
 
+static void visit_event(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    if (id == WIFI_EVENT_ROC_DONE) {
+        const wifi_event_roc_done_t *e = data;
+        visit_t result = {false, e->op_id, e->channel, e->status};
+        xQueueSend(visits, &result, 0);
+    } else if (id == WIFI_EVENT_ACTION_TX_STATUS) {
+        const wifi_event_action_tx_status_t *e = data;
+        visit_t result = {true, e->op_id, e->channel, e->status};
+        xQueueSend(visits, &result, 0);
+    }
+}
+
+static esp_err_t visit(bool tx, bool cancel, uint8_t channel, unsigned token, unsigned len)
+{
+    if (!channel || channel > 11 || visiting != cancel || (tx && len > ESP_NOW_MAX_DATA_LEN_V2)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    esp_err_t err;
+    uint8_t id;
+    if (tx) {
+        esp_now_switch_channel_t *r = calloc(1, sizeof(*r) + len);
+        if (!r) {
+            return ESP_ERR_NO_MEM;
+        }
+        r->type = cancel ? WIFI_OFFCHAN_TX_CANCEL : WIFI_OFFCHAN_TX_REQ;
+        r->channel = channel;
+        r->op_id = cancel ? operation.id : 0;
+        r->wait_time_ms = 850;
+        memcpy(r->dest_mac, peer, 6);
+        r->data_len = len;
+        for (unsigned i = 0; i < len; ++i) {
+            r->data[i] = pattern(token, i);
+        }
+        err = esp_now_switch_channel_tx(r);
+        id = r->op_id;
+        erase(r, sizeof(*r) + len);
+        free(r);
+        pending = !cancel && err == ESP_OK;
+    } else {
+        esp_now_remain_on_channel_t r = {
+            .type = cancel ? WIFI_ROC_CANCEL : WIFI_ROC_REQ, .channel = channel,
+            .wait_time_ms = 850, .op_id = cancel ? operation.id : 0,
+        };
+        err = esp_now_remain_on_channel(&r);
+        id = r.op_id;
+    }
+    if (err == ESP_OK && !cancel) {
+        operation = (visit_t){tx, id, channel, 0};
+        visiting = true;
+    }
+    return err;
+}
+
+static esp_err_t visit_end(bool cancelled)
+{
+    visit_t e;
+    if (!visiting || xQueueReceive(visits, &e, pdMS_TO_TICKS(1500)) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+    visiting = false;
+    unsigned expected = operation.tx ?
+        (cancelled ? WIFI_ACTION_TX_OP_CANCELLED : WIFI_ACTION_TX_DURATION_COMPLETED) :
+        (cancelled ? WIFI_ROC_FAIL : WIFI_ROC_DONE);
+    return e.tx == operation.tx && e.id == operation.id && e.channel == operation.channel &&
+           e.status == expected ? ESP_OK : ESP_ERR_INVALID_RESPONSE;
+}
+
 static esp_err_t command(const char *s, test_tune_t tune)
 {
     if (pending) {
@@ -197,6 +275,23 @@ static esp_err_t command(const char *s, test_tune_t tune)
     }
     if (group && *s != 'T') {
         return ESP_ERR_INVALID_STATE;
+    }
+    if (*s == 'V' && strlen(s) == 3) {
+        uint8_t channel;
+        return decode(s + 1, &channel, 1) ? visit(false, false, channel, 0, 0) : ESP_ERR_INVALID_ARG;
+    }
+    if (*s == 'S' && strlen(s) == 9) {
+        uint8_t f[4];
+        if (!decode(s + 1, f, sizeof(f)) || !(f[2] || f[3])) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        return visit(true, false, f[0], f[1], (f[2] << 8) | f[3]);
+    }
+    if (!strcmp(s, "X")) {
+        return visit(operation.tx, true, operation.channel, 0, 1);
+    }
+    if (!strcmp(s, "E0") || !strcmp(s, "E1")) {
+        return visit_end(s[1] == '1');
     }
     if (*s == 'O' && strlen(s) == 2 && s[1] >= '0' && s[1] <= '2') {
         return set_test_oui(s[1]);
@@ -248,7 +343,9 @@ void now_test_endpoint(const char *name, const uint8_t local[6], unsigned channe
 {
     role = iface;
     reports = xQueueCreate(12, sizeof(event_t));
-    ESP_ERROR_CHECK(reports ? ESP_OK : ESP_ERR_NO_MEM);
+    visits = xQueueCreate(4, sizeof(visit_t));
+    ESP_ERROR_CHECK(reports && visits ? ESP_OK : ESP_ERR_NO_MEM);
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, visit_event, NULL));
     ESP_ERROR_CHECK(esp_now_init());
     ESP_ERROR_CHECK(esp_now_register_recv_cb(received));
     ESP_ERROR_CHECK(esp_now_register_send_cb(sent));

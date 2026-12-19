@@ -133,10 +133,11 @@ in those builds.
 
 Use the [two-board test](espnow.md#two-board-test) to check
 clear and encrypted unicast between CedarMAC and an ESP-IDF peer.
-Add `--broadcast` to check clear broadcasts in both directions. The standalone
-CedarMAC build uses `sdkconfig.espnow.defaults`, takes no Wi-Fi credentials
-and waits for the test program over USB. To use `esp_now.h` in a networked
-application, enable `CONFIG_CEDARMAC_ESPNOW` and stay on the current channel.
+Add `--broadcast` for clear broadcasts or `--offchannel` for
+[temporary channel changes](espnow.md#temporary-channels). The standalone
+build uses `sdkconfig.espnow.defaults`, takes no Wi-Fi credentials and
+waits for the test program over USB. For a networked application,
+enable `CONFIG_CEDARMAC_ESPNOW` or use the [Wi-Fi API](api.md#esp-now-through-the-wi-fi-api).
 
 ### Channel State Information
 

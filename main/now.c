@@ -52,6 +52,8 @@ static struct {
     esp_now_send_cb_t sent;
     request_t *queue[QUEUE_SIZE];
     unsigned head, count;
+    now_visit_t visit;
+    bool on_channel;
     bool sending;
     unsigned in_flight;
     uint32_t tx_epoch;
@@ -154,18 +156,24 @@ bool now_detach(void)
     return idle;
 }
 
+static void publish_channel(uint8_t channel, unsigned online)
+{
+    if (channel != radio.channel || online != radio.online) {
+        radio.channel = channel;
+        radio.online = online;
+        ++radio.epoch;
+        atomic_store(&dirty, true);
+    }
+}
+
 void now_home(uint8_t channel, bool station, bool ap)
 {
     if (!atomic_load(&ready)) {
         return;
     }
     lock();
-    unsigned online = (station | (ap << 1)) & radio.roles;
-    if (channel != radio.channel || online != radio.online) {
-        radio.channel = channel;
-        radio.online = online;
-        ++radio.epoch;
-        atomic_store(&dirty, true);
+    if (!ctx.visit.id) {
+        publish_channel(channel, (station | (ap << 1)) & radio.roles);
     }
     unlock();
 }
@@ -198,7 +206,7 @@ esp_err_t esp_now_deinit(void)
     if (!acquire()) {
         return ESP_ERR_ESPNOW_NOT_INIT;
     }
-    if (ctx.sending) {
+    if (ctx.sending || ctx.visit.id) {
         return result(ESP_ERR_INVALID_STATE);
     }
     for (unsigned i = 0; i < ctx.count; ++i) {
@@ -297,13 +305,19 @@ static unsigned free_slot(void)
     return WMAC_NOW_CLEAR;
 }
 
+static bool valid_destination(const uint8_t addr[6])
+{
+    return memcmp(addr, (uint8_t[6]){0}, 6) &&
+           (!(addr[0] & 1) || !memcmp(addr, now_broadcast, 6));
+}
+
 static esp_err_t update_peer(const esp_now_peer_info_t *in, bool replace)
 {
     if (!acquire()) {
         return ESP_ERR_ESPNOW_NOT_INIT;
     }
-    if (!in || in->channel > 13 || !memcmp(in->peer_addr, (uint8_t[6]){0}, 6) ||
-        ((in->peer_addr[0] & 1) && (in->encrypt || memcmp(in->peer_addr, now_broadcast, 6))) ||
+    if (!in || in->channel > 13 || !valid_destination(in->peer_addr) ||
+        ((in->peer_addr[0] & 1) && in->encrypt) ||
         !memcmp(in->peer_addr, radio.addr[0], 6) || !memcmp(in->peer_addr, radio.addr[1], 6)) {
         return result(ESP_ERR_ESPNOW_ARG);
     }
@@ -533,17 +547,52 @@ esp_err_t esp_now_set_wake_window(uint16_t window)
     return window == UINT16_MAX ? ESP_OK : ESP_ERR_NOT_SUPPORTED;
 }
 
+static esp_err_t channel_request(const now_channel_request_t *req)
+{
+    if (!now_active()) {
+        return ESP_ERR_ESPNOW_NOT_INIT;
+    }
+    const esp_now_switch_channel_t *tx = req->tx;
+    if (!req->cancel && (!req->duration || !req->channel || req->channel > 13 ||
+        (tx && (!tx->data_len || tx->data_len > ESP_NOW_MAX_DATA_LEN_V2 ||
+                !valid_destination(tx->dest_mac))))) {
+        return ESP_ERR_INVALID_ARG;
+    }
+#ifdef CONFIG_CEDARMAC_IDF_API
+    return idf_now_channel(req);
+#elif defined(CONFIG_CEDARMAC_NOW_ONLY)
+    if (!req->cancel && (req->channel > 11 || req->second != WIFI_SECOND_CHAN_NONE)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return now_reserve(req, 0, NULL);
+#else
+    return ESP_ERR_NOT_SUPPORTED;
+#endif
+}
+
 esp_err_t esp_now_switch_channel_tx(esp_now_switch_channel_t *cfg)
 {
-    return cfg ? ESP_ERR_NOT_SUPPORTED : ESP_ERR_ESPNOW_ARG;
+    if (!cfg || (cfg->type != WIFI_OFFCHAN_TX_REQ && cfg->type != WIFI_OFFCHAN_TX_CANCEL)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return channel_request(&(now_channel_request_t){
+        .tx = cfg, .id = &cfg->op_id, .channel = cfg->channel, .second = cfg->sec_channel,
+        .duration = cfg->wait_time_ms, .cancel = cfg->type == WIFI_OFFCHAN_TX_CANCEL,
+    });
 }
 
 esp_err_t esp_now_remain_on_channel(esp_now_remain_on_channel_t *cfg)
 {
-    return cfg ? ESP_ERR_NOT_SUPPORTED : ESP_ERR_ESPNOW_ARG;
+    if (!cfg || (cfg->type != WIFI_ROC_REQ && cfg->type != WIFI_ROC_CANCEL)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return channel_request(&(now_channel_request_t){
+        .id = &cfg->op_id, .channel = cfg->channel, .second = cfg->sec_channel,
+        .duration = cfg->wait_time_ms, .cancel = cfg->type == WIFI_ROC_CANCEL,
+    });
 }
 
-static esp_err_t available(const peer_t *p)
+static esp_err_t available_on(const peer_t *p, uint8_t channel)
 {
     if (!(radio.online & (1u << p->role))) {
         return ESP_ERR_ESPNOW_IF;
@@ -554,9 +603,31 @@ static esp_err_t available(const peer_t *p)
 #else
     const unsigned last = 11;
 #endif
-    if (!radio.channel || radio.channel > last || (p->channel && p->channel != radio.channel)) {
+    if (!channel || channel > last || (p->channel && p->channel != channel)) {
         return ESP_ERR_ESPNOW_CHAN;
     }
+    return ESP_OK;
+}
+
+static esp_err_t available(const peer_t *p)
+{
+    return available_on(p, radio.channel);
+}
+
+static esp_err_t enqueue(uint32_t mask, const uint8_t *data, size_t len)
+{
+    if (ctx.count == QUEUE_SIZE) {
+        return ESP_ERR_ESPNOW_NO_MEM;
+    }
+    request_t *r = malloc(sizeof(*r) + len);
+    if (!r) {
+        return ESP_ERR_ESPNOW_NO_MEM;
+    }
+    r->pending = mask;
+    r->len = len;
+    memcpy(r->data, data, len);
+    ctx.queue[(ctx.head + ctx.count) % QUEUE_SIZE] = r;
+    ++ctx.count;
     return ESP_OK;
 }
 
@@ -567,6 +638,9 @@ esp_err_t esp_now_send(const uint8_t *dest, const uint8_t *data, size_t len)
     }
     if (!data || !len || len > ESP_NOW_MAX_DATA_LEN_V2) {
         return result(ESP_ERR_ESPNOW_ARG);
+    }
+    if (ctx.visit.id && (!ctx.on_channel || ctx.visit.cancelled)) {
+        return result(ESP_ERR_INVALID_STATE);
     }
     uint32_t mask = 0;
     for (unsigned i = 0; i < PEERS; ++i) {
@@ -582,20 +656,123 @@ esp_err_t esp_now_send(const uint8_t *dest, const uint8_t *data, size_t len)
     if (!mask) {
         return result(ESP_ERR_ESPNOW_NOT_FOUND);
     }
-    if (ctx.count == QUEUE_SIZE) {
-        return result(ESP_ERR_ESPNOW_NO_MEM);
+    esp_err_t err = enqueue(mask, data, len);
+    if (err == ESP_OK) {
+        radio.wake();
     }
-    request_t *r = malloc(sizeof(*r) + len);
-    if (!r) {
-        return result(ESP_ERR_ESPNOW_NO_MEM);
+    return result(err);
+}
+
+// Freeze ordinary queue admission during the two retunes. Reserve the
+// peer and its payload together so a caller can immediately reuse the
+// request buffer. The driver never holds the peer mutex while tuning.
+esp_err_t now_reserve(const now_channel_request_t *req, uint8_t id, wifi_interface_t *role)
+{
+    if (!acquire()) {
+        return ESP_ERR_ESPNOW_NOT_INIT;
     }
-    r->pending = mask;
-    r->len = len;
-    memcpy(r->data, data, len);
-    ctx.queue[(ctx.head + ctx.count) % QUEUE_SIZE] = r;
-    ++ctx.count;
+    if (req->cancel) {
+        if (!ctx.visit.id || ctx.visit.id != *req->id || ctx.visit.cancelled ||
+            ctx.visit.tx != (req->tx != NULL)) {
+            return result(ESP_ERR_INVALID_ARG);
+        }
+        ctx.visit.cancelled = true;
+        radio.wake();
+        return result(ESP_OK);
+    }
+    if (ctx.visit.id || ctx.count || !radio.channel || !radio.online) {
+        return result(ESP_ERR_INVALID_STATE);
+    }
+    wifi_interface_t iface = radio.online & 1 ? WIFI_IF_STA : WIFI_IF_AP;
+    const esp_now_switch_channel_t *tx = req->tx;
+    if (tx) {
+        peer_t *p = find(tx->dest_mac);
+        if (!p) {
+            return result(ESP_ERR_ESPNOW_NOT_FOUND);
+        }
+        esp_err_t err = available_on(p, req->channel);
+        if (err != ESP_OK) {
+            return result(err);
+        }
+        iface = p->role;
+        err = enqueue(1u << (p - ctx.peers), tx->data, tx->data_len);
+        if (err != ESP_OK) {
+            return result(err);
+        }
+    }
+    // Standalone mode has no Wi-Fi request counter.
+    if (!id) {
+        static uint8_t serial;
+        if (!++serial) {
+            ++serial;
+        }
+        id = serial;
+    }
+    ctx.visit = (now_visit_t){
+        .id = id, .channel = req->channel, .home = radio.channel, .online = radio.online,
+        .duration = req->duration, .role = iface, .tx = tx != NULL,
+    };
+    ctx.on_channel = false;
+    *req->id = id;
+    if (role) {
+        *role = iface;
+    }
+    publish_channel(0, 0);
     radio.wake();
     return result(ESP_OK);
+}
+
+bool now_visit_pending(now_visit_t *out)
+{
+    if (!acquire()) {
+        return false;
+    }
+    *out = ctx.visit;
+    unlock();
+    return out->id != 0;
+}
+
+void now_visit_start(void)
+{
+    lock();
+    if (ctx.visit.id && !ctx.visit.cancelled) {
+        publish_channel(ctx.visit.channel, ctx.visit.online);
+        ctx.on_channel = true;
+    }
+    unlock();
+}
+
+bool now_visit_drain(void)
+{
+    lock();
+    ctx.on_channel = false;
+    publish_channel(0, 0);
+    if (ctx.sending) {
+        unlock();
+        return false;
+    }
+    // A deadline can coincide with another send. Fail each unsent
+    // destination exactly once, without transmitting on the home channel.
+    while (ctx.count) {
+        ctx.sending = true;
+        ctx.in_flight = __builtin_ctz(ctx.queue[ctx.head]->pending);
+        unlock();
+        now_complete(false);
+        lock();
+    }
+    unlock();
+    return true;
+}
+
+bool now_visit_end(bool home)
+{
+    lock();
+    bool cancelled = ctx.visit.cancelled;
+    publish_channel(home ? ctx.visit.home : 0, home ? ctx.visit.online : 0);
+    ctx.visit = (now_visit_t){0};
+    ctx.on_channel = false;
+    unlock();
+    return cancelled;
 }
 
 static unsigned interface(const peer_t *p)
@@ -662,7 +839,8 @@ bool now_take(wmac_t *mac, uint8_t f[NOW_MAX_WIRE], now_tx_t *tx)
     if (!now_active() || !acquire()) {
         return false;
     }
-    if (ctx.sending || !ctx.count || atomic_load(&dirty)) {
+    if (ctx.sending || !ctx.count || atomic_load(&dirty) ||
+        (ctx.visit.id && (!ctx.on_channel || ctx.visit.cancelled))) {
         unlock();
         return false;
     }
@@ -694,7 +872,7 @@ bool now_take(wmac_t *mac, uint8_t f[NOW_MAX_WIRE], now_tx_t *tx)
 bool now_can_retry(void)
 {
     lock();
-    bool retry = ctx.sending && ctx.tx_epoch == radio.epoch;
+    bool retry = ctx.sending && !ctx.visit.cancelled && ctx.tx_epoch == radio.epoch;
     unlock();
     return retry;
 }

@@ -141,14 +141,17 @@ country=(main/idf_country.c "$tmp/domains.o")
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/idf_stats_test.c main/idf_stats.c -o "$tmp/idf_stats"
 "$tmp/idf_stats"
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_HT=1 -DCONFIG_CEDARMAC_MODEM_SLEEP=1 \
-    -DCONFIG_CEDARMAC_HT40=1 \
+    -DCONFIG_CEDARMAC_HT40=1 -DCONFIG_CEDARMAC_IDF_API=1 \
     tests/idf_driver_test.c main/{idf_driver,idf_scan,idf_profile,idf_vendor,idf_btm,idf_tx,idf_offchannel}.c "${station[@]}" "${country[@]}" \
-    "$tmp"/{scan_auth.o,profile_key.o,sha1-pbkdf2.o,cedarmac_wpa.a} -Wl,--gc-sections -o "$tmp/idf_driver"
+    main/{now,now_frame}.c "$hardware"/{wmac,keys}.c "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o} \
+    "$tmp"/{scan_auth.o,profile_key.o,sha1-pbkdf2.o,cedarmac_wpa.a} -pthread -Wl,--gc-sections -o "$tmp/idf_driver"
 "$tmp/idf_driver"
-"$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_APSTA=1 \
-    tests/now_test.c main/{now,now_frame}.c "$hardware"/{wmac,keys}.c \
-    "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o,cedarmac_wpa.a} -pthread -Wl,--gc-sections -o "$tmp/now"
-"$tmp/now"
+for mode in APSTA NOW_ONLY; do
+    "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra "-DCONFIG_CEDARMAC_${mode}=1" \
+        tests/now_test.c main/{now,now_frame}.c "$hardware"/{wmac,keys}.c \
+        "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o,cedarmac_wpa.a} -pthread -Wl,--gc-sections -o "$tmp/now"
+    "$tmp/now"
+done
 for pm in "" -DCONFIG_PM_ENABLE=1; do
     for sleep in "" -DCONFIG_CEDARMAC_MODEM_SLEEP=1; do
         "$cc" "${flags[@]}" -Wall -Wextra ${pm:+"$pm"} ${sleep:+"$sleep"} \

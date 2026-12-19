@@ -12,6 +12,35 @@ bool now_detach(void);
 void now_home(uint8_t channel, bool station, bool ap);
 bool now_active(void);
 
+// The caller owns tx and id until the radio task accepts this request.
+// The peer table then owns a copy and reserves the queue until return.
+typedef struct {
+    const esp_now_switch_channel_t *tx;
+    uint8_t *id;
+    uint8_t channel;
+    wifi_second_chan_t second;
+    uint32_t duration;
+    bool cancel;
+} now_channel_request_t;
+
+typedef struct {
+    uint8_t id, channel, home;
+    unsigned online;
+    wifi_interface_t role;
+    uint32_t duration;
+    bool tx, cancelled;
+} now_visit_t;
+
+esp_err_t now_reserve(const now_channel_request_t *req, uint8_t id, wifi_interface_t *role);
+bool now_visit_pending(now_visit_t *out);
+void now_visit_start(void);
+bool now_visit_drain(void);
+// Returns true if cancellation won the race with the final retune.
+bool now_visit_end(bool home);
+#ifdef CONFIG_CEDARMAC_IDF_API
+esp_err_t idf_now_channel(const now_channel_request_t *req);
+#endif
+
 enum { NOW_MAX_WIRE = NOW_FRAME + 16 + 4 };
 typedef struct {
     unsigned iface, key_slot;

@@ -57,7 +57,7 @@ class Board:
     def command(self, line):
         self.port.write(line + b"\n")
         self.port.flush()
-        status = self.wait(b"COMMAND")
+        status = self.wait(b"COMMAND", 3)
         if status != [b"0"]:
             raise RuntimeError(f"{self.role} rejected command {line[:1].decode()}")
 
@@ -77,6 +77,9 @@ class Board:
 
     def exchange(self, other, token, size, rate=0, csi_bytes=None):
         self.send(token, size)
+        self.check_delivery(other, token, size, rate, csi_bytes)
+
+    def check_delivery(self, other, token, size, rate=0, csi_bytes=None):
         report = other.wait(b"RX")
         if len(report) != 4 + (csi_bytes is not None) or report[:3] != [
                 b"1", str(token).encode(), str(size).encode()]:
@@ -85,6 +88,50 @@ class Board:
             raise RuntimeError(f"{other.role} received an unexpected PHY rate for setting {rate}")
         if csi_bytes is not None and report[4] != str(csi_bytes).encode():
             raise RuntimeError(f"{other.role} expected {csi_bytes} CSI bytes at rate setting {rate}")
+
+
+def offchannel(cedar, reference):
+    cedar.boot()
+    reference.boot()
+    if cedar.mac == reference.mac:
+        raise RuntimeError("expected two different boards")
+    away = 1 if cedar.channel != 1 else 6
+    reference.command(f"C{away:02x}".encode())
+    for name, key in (("clear", b""), ("CCMP", secrets.token_hex(32).encode())):
+        cedar.bind(reference, key)
+        reference.bind(cedar, key)
+        for visitor, peer, ch in ((cedar, reference, away), (reference, cedar, cedar.channel)):
+            for cancel in (0, 1):
+                time.sleep(0.18)
+                visitor.command(f"V{ch:02x}".encode())
+                time.sleep(0.08)
+                visitor.exchange(peer, 33 + cancel, 128)
+                peer.exchange(visitor, 35 + cancel, 251)
+                if cancel:
+                    visitor.command(b"X")
+                visitor.command(f"E{cancel}".encode())
+            print(f"PASS  {visitor.role} {name} ESP-NOW ROC, bidirectional traffic and cancel", flush=True)
+            for cancel, size in enumerate((1470, 250)):
+                time.sleep(0.18)
+                token = 41 + cancel
+                visitor.command(f"S{ch:02x}{token:02x}{size:04x}".encode())
+                if visitor.wait(b"TX") != [b"1"]:
+                    raise RuntimeError(f"{visitor.role} off-channel TX lacked an ACK")
+                visitor.check_delivery(peer, token, size)
+                if cancel:
+                    visitor.command(b"X")
+                visitor.command(f"E{cancel}".encode())
+            print(f"PASS  {visitor.role} {name} ESP-NOW switch, TX completion, duration and cancel",
+                  flush=True)
+    cedar.command(b"D")
+    reference.command(b"D")
+    reference.command(f"C{cedar.channel:02x}".encode())
+    cedar.bind(reference, b"")
+    reference.bind(cedar, b"")
+    time.sleep(0.18)
+    cedar.exchange(reference, 77, 128)
+    reference.exchange(cedar, 78, 128)
+    print("PASS  Normal ESP-NOW traffic after returning to the home channel", flush=True)
 
 
 def reject_mismatch(cedar, reference):
@@ -186,6 +233,7 @@ def main():
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument("--rates", action="store_true", help="also verify 6 Mbit/s and HT20 rates")
+    parser.add_argument("--offchannel", action="store_true", help="also verify temporary channel visits")
     parser.add_argument("--csi", action="store_true", help="verify the CedarMAC CSI build")
     parser.add_argument("--broadcast", action="store_true", help="send clear test broadcasts in both directions")
     parser.add_argument("--oui", action="store_true", help="verify custom and restored vendor identifiers")
@@ -199,6 +247,8 @@ def main():
             return Board(port, role)
         a, b = board(args.cedar, "cedar"), board(args.reference, "idf")
         try:
+            if args.offchannel:
+                offchannel(a, b)
             pair(a, b, args.rounds, args.rates, args.csi, args.broadcast, args.oui)
         finally:
             # Drop any volatile test keys even if an exchange failed.

@@ -48,7 +48,7 @@ Original ESP32 with [ESP-IDF v6.1.1](https://docs.espressif.com/projects/esp-idf
 | [Modem sleep and DFS](docs/sleep.md) | ✅ | ✅ | Minimum, maximum and configurable listen interval |
 | [Automatic light sleep while connected](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/low-power-mode/low-power-mode-wifi.html) | ❌ | ✅ | |
 | [Monitor](docs/monitor.md) and [CSI](docs/csi.md) | ✅ | ✅ | Receive filters and channel estimates |
-| [ESP-NOW](docs/espnow.md) | ✅ | ✅ | v1/v2, broadcast and encrypted unicast |
+| [ESP-NOW](docs/espnow.md) | ✅ | ✅ | v1/v2, broadcast, CCMP and [channel switching](docs/espnow.md#temporary-channels) |
 | [Country settings](docs/api.md#country-settings) | ✅ | ✅ | Channels 1–13, automatic or manual, RAM only |
 | [Transmit power control](docs/api.md#transmit-power) | ✅ | ✅ | Calibrated PHY limit and readback |
 | [Raw 802.11 transmission](docs/api.md#raw-80211-transmission) | ✅ | ✅ | Discovery, action and non-QoS data frames |

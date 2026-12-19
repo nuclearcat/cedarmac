@@ -24,13 +24,18 @@ cedarmac_now_build() {
 cedarmac_now_build build
 cedarmac_now_build -p /dev/ttyUSB0 -b 115200 flash
 idf.py -C tests/espnow_peer -p /dev/ttyUSB1 -b 115200 flash
-python tests/espnow_pair.py --cedar /dev/ttyUSB0 --reference /dev/ttyUSB1
+python tests/espnow_pair.py --cedar /dev/ttyUSB0 --reference /dev/ttyUSB1 --offchannel
 ```
 
 The standalone firmware uses the station address on channel 6 by default.
 Set `CONFIG_CEDARMAC_NOW_CHANNEL` in `cedarmac_now_build menuconfig` to
 select a different channel from 1–11. The reference peer can follow the
 test channel before pairing. Neither board joins an access point.
+
+With `--offchannel`, the boards start on different channels. Each takes
+a turn visiting the other for clear and encrypted traffic, including
+a 1,470-byte switch-channel send. The test checks expiry, cancellation,
+event IDs and home-channel traffic, then runs the usual checks.
 
 On an original M5StickC with no attachments, the optional
 `CONFIG_CEDARMAC_STICKC_QUIET` setting is available in the CedarMAC build.
@@ -73,6 +78,12 @@ on that board.
 
 ### Board results
 
+Two M5StickC boards passed `--offchannel` with both standalone CedarMAC
+and the Wi-Fi API against ESP-IDF v6.1.1. A separate standalone run
+received all 156 clear and encrypted unicast messages with ACKs.
+The [associated station test](api.md#two-board-wi-fi-test) also passed
+a 400 ms ESP-NOW visit in each direction without renewing the lease.
+
 Two M5StickC boards with ESP32-PICO-D4 chips completed
 `--rounds 6 --rates` with 546 verified deliveries. Neither application
 received the mismatched-key test messages. An earlier short run lost
@@ -105,29 +116,54 @@ even though CedarMAC reported a missing ACK after four attempts.
 
 ## Using the API
 
-In a standalone application, call `cedarmac_esp_now_start(channel)`
-before `esp_now_init()`. Replace the USB example in
+In a standalone application, create the default event loop, then call
+`cedarmac_esp_now_start(channel)` and `esp_now_init()`. Replace the USB example in
 [main.c](../main/main.c) with your application. In station, SoftAP and
 combined builds, enable `CONFIG_CEDARMAC_ESPNOW`, call the usual CedarMAC
 start function, then call `esp_now_init()`. Send only after the selected
-network interface is active. Station association or the AP fixes the
-channel. ESP-NOW keeps the radio awake until deinitialization.
+network interface is active. ESP-NOW keeps the radio awake until deinitialization.
 
 | Operation | CedarMAC behavior |
 | --- | --- |
 | Peers | Add, modify, delete, query or enumerate up to 20 peers. Enumeration skips broadcast. Up to six peers can use CCMP. |
-| Sending | Register a peer before sending. Channel zero follows the home channel. An explicit channel must match. The default rate is 1 Mbit/s. Per-peer rates cover 802.11b/g and one-stream HT20. |
+| Sending | Register a peer before sending. Channel zero follows the active channel. An explicit channel must match. The default rate is 1 Mbit/s. Per-peer rates cover 802.11b/g and one-stream HT20. |
 | Broadcast | Add the all-ones address as a clear peer. Passing `NULL` to `esp_now_send` sends to every registered peer. Broadcast has no receiver ACK. |
 | Messages | Receive v1 and v2. Send v2 with up to six vendor elements. Keep messages at or below 250 bytes for older peers. |
 | Vendor identifier | Set the three-byte OUI with `esp_now_set_user_oui()` while the queue is empty. Pass `NULL` to restore the default. The OUI is public and provides no authentication. |
 | Callbacks | Register or remove send and receive callbacks. They run on the radio task without the peer lock. Copy any data you need before returning. |
 | Queue | Eight pending requests, each with one owned payload copy. Wait for the send callback before deleting or modifying a busy peer. |
-| Power and channels | The continuous wake window is supported. Shorter windows, off-channel transmissions and remain-on-channel operations return `ESP_ERR_NOT_SUPPORTED`. |
+| Power | The continuous wake window is supported. Shorter windows return `ESP_ERR_NOT_SUPPORTED`. |
 
 Each send callback includes addresses, interface, configured rate and
 completion status. The raw transmit buffer is unavailable. The send status
 indicates a MAC result. Applications that need delivery confirmation should
 check a reply from their peer.
+
+Unicast gets up to six retries. The last three wait at least 5, 10 and
+20 ms. Retries reuse the sequence number and protected frame. A channel
+change ends the retry sequence. Broadcast is sent once.
+
+## Temporary channels
+
+Use the [Wi-Fi API](api.md#off-channel-requests) or standalone ESP-NOW.
+Standalone visits use channels 1–11 at 20 MHz. The Wi-Fi API follows
+the country plan and limits a connected station to 500 ms away.
+SoftAP, APSTA and the fixed-profile network examples stay on their
+home channel.
+
+Start with an empty send queue. Set the channel and `wait_time_ms`.
+Keep the returned `op_id` for cancellation and event matching.
+
+| Request | Completion | Cancel with the same ID |
+| --- | --- | --- |
+| `esp_now_remain_on_channel` with `WIFI_ROC_REQ` | `WIFI_EVENT_ROC_DONE` | `WIFI_ROC_CANCEL` |
+| `esp_now_switch_channel_tx` with `WIFI_OFFCHAN_TX_REQ` | `WIFI_EVENT_ACTION_TX_STATUS` | `WIFI_OFFCHAN_TX_CANCEL` |
+
+For a switch-channel send, append the payload to `esp_now_switch_channel_t`
+and set `dest_mac` and `data_len`. The driver copies it before returning.
+The send callback reports the MAC result. The Wi-Fi event reports the
+end of the visit. During either retune, ordinary sends return
+`ESP_ERR_INVALID_STATE`. Wait for the event before deinitializing ESP-NOW.
 
 ## Keys
 

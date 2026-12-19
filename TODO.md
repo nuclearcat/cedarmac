@@ -71,7 +71,8 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 - [x] SoftAP HT20
 - [x] Simultaneous SoftAP and station mode
 - [x] Monitor mode and a promiscuous receive API
-- [x] [ESP-NOW peers, on-channel messaging and CCMP](docs/espnow.md)
+- [x] [ESP-NOW peers, broadcast and CCMP](docs/espnow.md)
+- [x] [ESP-NOW temporary channels and switch-channel TX](docs/espnow.md#temporary-channels)
 - [x] [Channel State Information (CSI) reporting](docs/csi.md)
 - [x] [ESP-IDF `esp_wifi_*` compatibility layer](docs/api.md) for station, SoftAP, APSTA and null mode
 - [x] [Country settings and 802.11d](docs/api.md#country-settings)
@@ -342,7 +343,8 @@ runs standalone or alongside either or both roles. It supports ESP-IDF
 receive callbacks and type and control-subtype filters.
 [ESP-NOW](docs/espnow.md) supports standalone use, station, SoftAP
 and combined mode. Two ESP32 boards verified clear broadcast,
-clear and protected unicast, key changes and 802.11b/g/n rates against ESP-IDF.
+clear and protected unicast, key changes, 802.11b/g/n rates and
+temporary channel requests against ESP-IDF.
 [CSI reporting](docs/csi.md) supports the ESP-IDF configuration,
 enable and callback functions and the ESP32 first-word indicator.
 The [ESP-IDF application layer](docs/api.md) defines 82 of 89 public
@@ -366,7 +368,7 @@ stations also kept a WPA2 association through a 400 ms channel visit.
 - Test attached monitoring with multiple AP clients on hardware. Verify
   long A-MPDUs and control traffic against an independent receiver.
 - Exercise multiple physical ESP-NOW peers at once. Add scheduled
-  wake windows and off-channel operation with explicit channel ownership.
+  wake windows.
 - Verify HT40 and STBC CSI on hardware. Compare subcarrier order and
   scaling against an independent receiver. Current live checks cover
   legacy OFDM and HT20.

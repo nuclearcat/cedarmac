@@ -135,6 +135,7 @@ void app_main(void)
     monitor();
 #elif defined(CONFIG_CEDARMAC_NOW_ONLY)
     uint8_t local[6];
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
     ESP_ERROR_CHECK(esp_read_mac(local, ESP_MAC_WIFI_STA));
     ESP_ERROR_CHECK(cedarmac_esp_now_start(CONFIG_CEDARMAC_NOW_CHANNEL));
     now_test_endpoint("cedar", local, CONFIG_CEDARMAC_NOW_CHANNEL, WIFI_IF_STA, NULL);

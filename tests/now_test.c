@@ -234,6 +234,43 @@ static void receive(void)
     puts("PASS  ESP-NOW receive address checks, clear duplicates, protected integrity and replay state");
 }
 
+#ifdef CONFIG_CEDARMAC_NOW_ONLY
+static void visits(void)
+{
+    now_visit_t v;
+    esp_now_remain_on_channel_t r = {
+        .type = WIFI_ROC_REQ, .channel = 11, .wait_time_ms = 1000,
+    };
+    assert(!now_visit_pending(&v));
+    assert(esp_now_remain_on_channel(&r) == ESP_OK && r.op_id);
+    assert(now_visit_pending(&v) && v.id == r.op_id && v.home == 6 && v.channel == 11);
+    assert(esp_now_deinit() == ESP_ERR_INVALID_STATE);
+    assert(esp_now_remain_on_channel(&r) == ESP_ERR_INVALID_STATE);
+    esp_now_peer_info_t peer_info = peer(plain, false);
+    peer_info.channel = 11;
+    assert(esp_now_add_peer(&peer_info) == ESP_OK);
+    now_visit_start();
+    assert(esp_now_send(plain, payload, 250) == ESP_OK);
+    r.type = WIFI_ROC_CANCEL;
+    r.op_id++;
+    assert(esp_now_remain_on_channel(&r) == ESP_ERR_INVALID_ARG);
+    r.op_id = v.id;
+    assert(esp_now_remain_on_channel(&r) == ESP_OK);
+    assert(esp_now_send(plain, payload, 250) == ESP_ERR_INVALID_STATE);
+    assert(now_visit_pending(&v) && v.cancelled);
+    assert(now_visit_drain() && now_visit_end(true));
+    assert(!now_visit_pending(&v) && esp_now_send(plain, payload, 250) == ESP_ERR_ESPNOW_CHAN);
+    r.type = WIFI_ROC_REQ;
+    r.channel = 12;
+    assert(esp_now_remain_on_channel(&r) == ESP_ERR_INVALID_ARG);
+    r.channel = 11;
+    r.sec_channel = WIFI_SECOND_CHAN_BELOW;
+    assert(esp_now_remain_on_channel(&r) == ESP_ERR_INVALID_ARG);
+    assert(esp_now_del_peer(plain) == ESP_OK);
+    puts("PASS  Standalone ESP-NOW channel reservation, cancellation race and home-channel restoration");
+}
+#endif
+
 int main(void)
 {
     keys();
@@ -251,6 +288,12 @@ int main(void)
     esp_now_peer_info_t p = peer(plain, false);
     p.ifidx = WIFI_IF_AP;
     assert(esp_now_add_peer(&p) == ESP_ERR_ESPNOW_IF);
+#ifdef CONFIG_CEDARMAC_NOW_ONLY
+    visits();
+#else
+    esp_now_remain_on_channel_t r = {.type = WIFI_ROC_REQ, .channel = 11, .wait_time_ms = 100};
+    assert(esp_now_remain_on_channel(&r) == ESP_ERR_NOT_SUPPORTED);
+#endif
     assert(esp_now_deinit() == ESP_OK && now_detach());
     puts("PASS  ESP-NOW blocks Wi-Fi teardown while active and forgets disabled roles on restart");
 }

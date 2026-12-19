@@ -4,6 +4,7 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_now.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #if defined(CONFIG_CEDARMAC_IDF_API) || defined(CONFIG_ESP_WIFI_WNM_SUPPORT)
@@ -399,7 +400,7 @@ static esp_err_t visit_result(bool cancelled)
     return ESP_OK;
 }
 
-static esp_err_t visit_start(bool cancel)
+static esp_err_t visit_start(char op)
 {
     initial_joins = associations;
     initial_leases = leases;
@@ -407,11 +408,20 @@ static esp_err_t visit_start(bool cancel)
     wifi_roc_req_t r = {
         .ifx = WIFI_IF_STA, .type = WIFI_ROC_REQ, .channel = 1, .wait_time_ms = 400,
     };
-    esp_err_t err = esp_wifi_remain_on_channel(&r);
+    esp_err_t err;
+    if (op == 'x') {
+        esp_now_remain_on_channel_t peer = {
+            .type = WIFI_ROC_REQ, .channel = r.channel, .wait_time_ms = r.wait_time_ms,
+        };
+        err = esp_now_remain_on_channel(&peer);
+        expected_id = peer.op_id;
+    } else {
+        err = esp_wifi_remain_on_channel(&r);
+        expected_id = r.op_id;
+    }
     if (err != ESP_OK) {
         return err;
     }
-    expected_id = r.op_id;
     uint8_t ch = CHANNEL, home;
     wifi_second_chan_t second = WIFI_SECOND_CHAN_NONE;
     for (unsigned i = 0; i < 75 && ch != 1; ++i) {
@@ -424,7 +434,10 @@ static esp_err_t visit_start(bool cancel)
     if (ch != 1 || esp_wifi_get_home_channel(&home, &second) != ESP_OK || home != CHANNEL) {
         return ESP_ERR_TIMEOUT;
     }
-    if (!cancel) {
+    if (op == 'x') {
+        return visit_result(false);
+    }
+    if (op != 'e') {
         return ESP_OK;
     }
     r.type = WIFI_ROC_CANCEL;
@@ -975,9 +988,17 @@ static esp_err_t command(const char *line)
     case 'V': case 'J': case 'Y': return vendor_test(line[0]);
     case 'R': vendor_seen = 0; return ESP_OK;
     case 'W': return ESP_OK;
-    case 'w': return visit_start(false);
+    case 'w': case 'e': return visit_start(line[0]);
     case 'y': return visit_result(false);
-    case 'e': return visit_start(true);
+    case 'x': {
+        esp_err_t err = esp_now_init();
+        if (err != ESP_OK) {
+            return err;
+        }
+        err = visit_start('x');
+        esp_err_t closed = esp_now_deinit();
+        return err == ESP_OK ? closed : err;
+    }
     case 'F': return scan(NULL);
     case 'C': return connect_station();
     case 'L': return client();

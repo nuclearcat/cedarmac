@@ -1846,12 +1846,12 @@ static void drain_station_tx(void)
     }
 }
 
-void idf_radio_drain_raw(void)
+void idf_radio_drain_aux(void)
 {
     int64_t limit = now_ms() + TX_WAIT_MS;
-    while (idf.transmitting && now_ms() < limit) {
+    while (!now_radio_idle() && now_ms() < limit) {
         now_radio_service(&tx.seq, softap_radio_sequences());
-        if (idf.transmitting) {
+        if (!now_radio_idle()) {
             uint32_t cause = 0;
             xTaskNotifyWait(0, UINT32_MAX, &cause, 1);
             esp32_radio_handle_irq(cause);

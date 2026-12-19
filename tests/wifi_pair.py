@@ -224,6 +224,7 @@ def offchannel(ap, station, repeat=False):
     for pause in delays:
         time.sleep(pause)
         station.command("e")
+    station.command("x")  # ESP-NOW temporary channel on the same association
     station.command("U")
     station.command("D")
     joined, left, _, _ = ap.command("E")
@@ -231,7 +232,7 @@ def offchannel(ap, station, repeat=False):
         raise RuntimeError("the visit interrupted the association")
     station.command("Q")
     ap.command("Q")
-    print(f"PASS  {station.name} connected ROC, downlink, sleep/cancel x{len(delays)}, "
+    print(f"PASS  {station.name} connected Wi-Fi and ESP-NOW ROC, downlink, sleep/cancel x{len(delays)}, "
           "same association and DHCP lease", flush=True)
 
 

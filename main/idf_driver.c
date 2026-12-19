@@ -908,6 +908,8 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         return idf_visit_roc(cmd->out, idf.connected ? association.ap.bssid : NULL);
     case IDF_ACTION_TX:
         return idf_visit_action(cmd->out, idf.connected ? association.ap.bssid : NULL);
+    case IDF_NOW_CHANNEL:
+        return idf_visit_now(cmd->input);
     case IDF_SET_POWER:
         if (cmd->value < 8 || cmd->value > 84) {
             return ESP_ERR_INVALID_ARG;

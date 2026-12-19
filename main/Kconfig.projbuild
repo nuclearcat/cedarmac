@@ -41,24 +41,25 @@ menu "CedarMAC Wi-Fi test"
         default n
         select CEDARMAC_ESPNOW
         help
-            Use the station address on a fixed channel without joining
-            an access point. The example waits for the USB pair test
-            before transmitting. It omits both network profiles.
+            Use the station address without joining an access point.
+            Temporary channel requests return to the selected home
+            channel. The USB example omits both network profiles.
 
     config CEDARMAC_NOW_CHANNEL
-        int "ESP-NOW channel"
+        int "ESP-NOW home channel"
         depends on CEDARMAC_NOW_ONLY
         default 6
         range 1 11
 
     config CEDARMAC_ESPNOW
-        bool "Enable ESP-NOW on the home channel" if !CEDARMAC_NOW_ONLY
+        bool "Enable ESP-NOW" if !CEDARMAC_NOW_ONLY
         depends on !CEDARMAC_MONITOR
         default n
         help
-            Provide esp_now.h for a local peer on the same channel
-            as the station or AP. Calling esp_now_init keeps the radio
-            awake until esp_now_deinit.
+            Provide esp_now.h for local peers. The Wi-Fi API and
+            standalone ESP-NOW builds support temporary channel
+            requests. Calling esp_now_init keeps the radio awake
+            until esp_now_deinit.
 
     config CEDARMAC_CSI
         bool "Build the Channel State Information API"

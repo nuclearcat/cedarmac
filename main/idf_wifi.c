@@ -609,6 +609,11 @@ esp_err_t esp_wifi_action_tx_req(wifi_action_tx_req_t *req)
     return req ? submit((idf_command_t){.op = IDF_ACTION_TX, .out = req}) : ESP_ERR_INVALID_ARG;
 }
 
+esp_err_t idf_now_channel(const now_channel_request_t *request)
+{
+    return submit((idf_command_t){.op = IDF_NOW_CHANNEL, .input = request});
+}
+
 esp_err_t esp_wifi_set_channel(uint8_t primary, wifi_second_chan_t second)
 {
     return submit((idf_command_t){.op = IDF_SET_CHANNEL, .value = primary, .input = &second});
