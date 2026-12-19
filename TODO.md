@@ -81,6 +81,7 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 - [ ] Validate TKIP on the ESP32
 - [x] Test discovery, reconnect and modem sleep with a physical hidden AP
 - [ ] Test SoftAP with multiple clients, sleeping clients, group rekey and all slots occupied
+- [ ] [Investigate unicast packet loss during HT20 bursts with maximum modem sleep](docs/sleep.md#packet-loss-after-joining)
 - [ ] Measure broadcast and multicast loss when maximum modem sleep skips DTIMs
 
 ### 🔋 [Deferred power measurements](#power-measurements-to-collect)

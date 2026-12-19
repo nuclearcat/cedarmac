@@ -364,6 +364,35 @@ echo requests received replies on one DHCP lease. The longest nap was
 707.7 ms. The station recovered from one missed beacon deadline and one
 unconfirmed power transition.
 
+## Packet loss after joining
+
+After the scanning and roaming changes, one M5StickC ran the new
+station, the earlier CedarMAC revision and then the new station again.
+Both builds used ESP-IDF v6.1.1, the same WPA2 profile, HT20 with
+aggregation, DFS and maximum modem sleep at listen interval 10.
+Signal-based roaming and the optional 802.11k/v/r features were off.
+
+Each [sleep check](../tests/serial_test.py) started with a reboot
+and DHCP. The board sent three gateway pings and the laptop sent
+ten spaced echo requests. Each [burst test](../tests/ht_echo.py)
+used a separate boot and `--count 120 --require-width 20`. The laptop
+sent six requests per burst at a nominal 60 requests per second.
+The table shows replies per run in the order observed for each test.
+
+| CedarMAC revision | Gateway out of 3 | Spaced out of 10 | Burst out of 120 | Network interface drops during burst runs |
+| --- | --- | --- | --- | --- |
+| `6ca4075` | 2, 2, 2 | 9, 10, 10 | 109 | 8 |
+| `8b5dd42` | 3, 3 | 9, 10 | 120, 100 | 0, 20 |
+| `6ca4075` restored | 2, 3 | 10, 10 | 119, 120 | 0, 0 |
+
+Both revisions lost replies. The tests still fail on any missing
+laptop reply. The driver counts frames rejected by ESP-NETIF across
+the association, including other traffic. A lost reply can also occur
+with zero recorded drops. These runs do not establish a cause or a
+performance difference between revisions. To isolate the loss, compare
+the same traffic with sleep off and trace queue occupancy, allocation
+failures and TX confirmations during each burst.
+
 ## Earlier hardware comparison
 
 These measurements were collected before the standalone CedarMAC driver.
