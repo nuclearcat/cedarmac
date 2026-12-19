@@ -80,6 +80,19 @@ bool net_port_pending(const net_port_t *port)
     return uxQueueMessagesWaiting(port->queue) != 0;
 }
 
+void net_port_close(net_port_t *port)
+{
+    if (port->iface) {
+        esp_netif_destroy(port->iface);
+        port->iface = NULL;
+    }
+    if (port->queue) {
+        net_port_flush(port);
+        vQueueDelete(port->queue);
+        port->queue = NULL;
+    }
+}
+
 esp_err_t net_port_open(net_port_t *port, net_role_t role, const uint8_t mac[6],
                         unsigned depth, TickType_t max_wait)
 {
@@ -93,7 +106,7 @@ esp_err_t net_port_open(net_port_t *port, net_role_t role, const uint8_t mac[6],
     const esp_netif_netstack_config_t *stack = ESP_NETIF_NETSTACK_DEFAULT_WIFI_STA;
     settings.if_desc = "cedarmac";
     if (role == NET_PORT_AP) {
-#if defined(CONFIG_CEDARMAC_SOFTAP) || defined(CONFIG_CEDARMAC_APSTA)
+#if defined(CONFIG_CEDARMAC_SOFTAP) || defined(CONFIG_CEDARMAC_APSTA) || defined(CONFIG_CEDARMAC_IDF_API)
         settings = (esp_netif_inherent_config_t)ESP_NETIF_INHERENT_DEFAULT_WIFI_AP();
         settings.if_desc = "cedarmac-ap";
         stack = ESP_NETIF_NETSTACK_DEFAULT_WIFI_AP;
@@ -122,12 +135,7 @@ esp_err_t net_port_open(net_port_t *port, net_role_t role, const uint8_t mac[6],
         err = esp_netif_set_hostname(port->iface, settings.if_desc);
     }
     if (err != ESP_OK) {
-        if (port->iface) {
-            esp_netif_destroy(port->iface);
-            port->iface = NULL;
-        }
-        vQueueDelete(port->queue);
-        port->queue = NULL;
+        net_port_close(port);
     }
     return err;
 }

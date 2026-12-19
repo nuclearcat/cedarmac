@@ -27,6 +27,16 @@ typedef struct {
 } net_packet_t;
 
 typedef enum { NET_PORT_STA, NET_PORT_AP } net_role_t;
+#ifdef CONFIG_CEDARMAC_IDF_API
+// The default netifs can be created by the application before Wi-Fi
+// initialization and kept across stop/start. Implicit netifs are owned
+// by the driver for the duration of one start.
+net_port_t *idf_sta_port(void);
+net_port_t *idf_ap_port(void);
+esp_err_t idf_open_port(net_role_t role);
+void idf_release_port(net_role_t role);
+#endif
+void net_port_close(net_port_t *port);
 esp_err_t net_port_open(net_port_t *port, net_role_t role, const uint8_t mac[6],
                         unsigned depth, TickType_t max_wait);
 // The caller frees the returned packet after consuming its contents.

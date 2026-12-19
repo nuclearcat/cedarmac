@@ -132,6 +132,26 @@ esp_err_t esp32_radio_enable_rx(intr_handle_t *interrupt)
     return ESP_OK;
 }
 
+esp_err_t esp32_radio_close(intr_handle_t interrupt)
+{
+    esp_err_t result = ESP_OK;
+    WMAC_REG(ESP32_WMAC, WMAC_IRQ_ENABLE) = 0;
+    if (interrupt) {
+        bb_wdt_int_enable(0);
+        result = esp_intr_free(interrupt);
+    }
+    WMAC_REG(ESP32_WMAC, WMAC_RX_CONTROL) &= ~WMAC_RX_ENABLE;
+    if (!esp32_radio_pause() && result == ESP_OK) {
+        result = ESP_ERR_TIMEOUT;
+    }
+    WMAC_REG(ESP32_WMAC, WMAC_RX_BASE) = 0;
+    WMAC_REG(ESP32_WMAC, WMAC_IRQ_CLEAR) = UINT32_MAX;
+    periph_module_reset(PERIPH_WIFI_MODULE);
+    radio_phy_close();
+    release_module();
+    return result;
+}
+
 void esp32_radio_handle_irq(uint32_t cause)
 {
     if (cause & WMAC_IRQ_BB_WATCHDOG) {

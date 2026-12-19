@@ -7,6 +7,9 @@
 #include "wmac.h"
 
 esp_err_t esp32_radio_init(void);
+// Called on the same core that installed the ISR. A NULL handle means
+// the PHY was initialized but RX has not been started.
+esp_err_t esp32_radio_close(intr_handle_t interrupt);
 // Wake the calling radio task on RX and TX interrupts.
 esp_err_t esp32_radio_enable_rx(intr_handle_t *interrupt);
 // Service coalesced interrupts on the radio task, outside the ISR.
