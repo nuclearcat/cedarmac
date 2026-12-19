@@ -30,6 +30,37 @@ Use separate build directories and sdkconfig files when switching drivers.
 The first source build downloads and verifies the pinned hostap sources.
 The build prints `CedarMAC link check passed` after checking the linker map.
 
+## Install in a dedicated SDK checkout
+
+Use this option to run plain `idf.py build` for **all original ESP32 projects**
+using one ESP-IDF v6.1.1 checkout. Activate that checkout first. Keep the
+CedarMAC directory in place while installed.
+
+```sh
+python3 "$CEDAR/tools/patch_idf.py" install
+python3 "$CEDAR/tools/patch_idf.py" status
+idf.py -B build-cedar -D SDKCONFIG="$PWD/sdkconfig.cedar" build
+```
+
+The installer adds an ESP32-only component override in
+`tools/cmake/project.cmake`. It renames the SDK's
+`components/esp_wifi/lib/esp32` directory to `esp32.cedarmac-disabled`
+so the old MAC archives are unavailable at their normal paths. It leaves the
+headers, PHY, RTC and other chip targets in place. Builds that replace
+`COMPONENT_DIRS` or define another project-local `esp_wifi` are rejected.
+Pass `--idf /path/to/esp-idf` to select a checkout explicitly.
+
+Before updating ESP-IDF, its submodules or the CedarMAC path, restore stock Wi-Fi.
+
+```sh
+python3 "$CEDAR/tools/patch_idf.py" remove
+python3 "$CEDAR/tools/patch_idf.py" status
+```
+
+Removal preserves edits outside the managed block. If both archive directories
+exist, the script stops to protect both copies. Use a fresh build directory
+for the stock driver.
+
 ## Application requirements
 
 - Include `esp_wifi.h` and initialize with `WIFI_INIT_CONFIG_DEFAULT()`.
