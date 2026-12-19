@@ -12,7 +12,7 @@ network. Applications can also enable receive callbacks in either role.
 encrypted unicast and version 2 payloads up to 1,470 bytes.
 [Channel State Information](docs/csi.md) reports per-subcarrier
 measurements from the ESP32 PHY. The optional [ESP-IDF compatibility
-layer](docs/api.md) provides 67 of 89 `esp_wifi.h` functions in the
+layer](docs/api.md) provides 69 of 89 `esp_wifi.h` functions in the
 tested ESP32 configuration.
 
 The station supports 802.11b/g/n, open networks, WPA2-Personal and legacy

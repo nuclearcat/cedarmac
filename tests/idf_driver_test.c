@@ -109,6 +109,13 @@ void idf_radio_inactive(wifi_interface_t role, unsigned seconds)
     assert(seconds == idf.inactive[role]);
 }
 
+void idf_radio_stats(idf_stats_t *s)
+{
+    assert(idf.started && s->ps_policy == (unsigned)idf.ps && s->locks == idf.wake_locks);
+    s->rx_pool = 10;
+    s->channel = channel;
+}
+
 static bool beacon(int rssi)
 {
     uint8_t f[50] = {FC_BEACON};
@@ -125,6 +132,10 @@ static bool beacon(int rssi)
 static void lifecycle(void)
 {
     assert(call(IDF_INIT) == ESP_OK);
+    idf_stats_t stats;
+    memset(&stats, 0xff, sizeof(stats));
+    assert(call(IDF_GET_STATS, .out = &stats) == ESP_OK && !stats.rx_pool && !stats.channel);
+    assert(stats.ps_policy == WIFI_PS_MIN_MODEM && !stats.locks && !stats.off_us);
     assert(idf_station() && !idf_ap() && idf.ps == WIFI_PS_MIN_MODEM);
     uint32_t mask;
     assert(call(IDF_GET_EVENT_MASK, .out = &mask) == ESP_OK && mask == WIFI_EVENT_MASK_AP_PROBEREQRECVED);
@@ -142,6 +153,7 @@ static void lifecycle(void)
     assert(call(IDF_START) == start_error && !idf.started);
     start_error = ESP_OK;
     assert(call(IDF_START) == ESP_OK && call(IDF_START) == ESP_OK && starts == 2);
+    assert(call(IDF_GET_STATS, .out = &stats) == ESP_OK && stats.rx_pool == 10 && stats.channel == 1);
     assert(!events[WIFI_EVENT_STA_START] && !events[WIFI_EVENT_AP_START]);
     assert(call(IDF_SET_TIMES) == ESP_ERR_NOT_SUPPORTED);
     wifi_band_t band;

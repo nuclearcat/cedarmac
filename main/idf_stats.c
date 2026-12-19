@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT
+#include "idf_stats.h"
+#include <inttypes.h>
+
+esp_err_t idf_stats_write(FILE *out, uint32_t modules, const idf_stats_t *s)
+{
+    if ((modules & WIFI_STATIS_BUFFER) &&
+        fprintf(out, "CedarMAC buffers rx_pool %u sta_queued %u ap_queued %u sta_drops %u ap_drops %u\n",
+                s->rx_pool, s->sta_queue, s->ap_queue, s->sta_drops, s->ap_drops) < 0) {
+        return ESP_FAIL;
+    }
+    if ((modules & WIFI_STATIS_RXTX) &&
+        fprintf(out, "CedarMAC traffic sta_rx %u sta_tx %u sta_retries %u ap_rx %u ap_tx_done %u beacons %u\n",
+                s->sta_rx, s->sta_tx, s->sta_retries, s->ap_rx, s->ap_tx_done, s->ap_beacons) < 0) {
+        return ESP_FAIL;
+    }
+    if ((modules & WIFI_STATIS_HW) &&
+        fprintf(out, "CedarMAC radio channel %u secondary %u tx_busy %u rx_invalid %u rx_chains %u\n",
+                s->channel, s->secondary, s->tx_busy, s->rx_invalid, s->rx_chains) < 0) {
+        return ESP_FAIL;
+    }
+    if ((modules & WIFI_STATIS_DIAG) &&
+        fprintf(out, "CedarMAC errors sta_failed %u collisions %u timeouts %u ap_failed %u ap_discarded %u\n",
+                s->sta_failures, s->sta_collisions, s->sta_timeouts, s->ap_failures, s->ap_discarded) < 0) {
+        return ESP_FAIL;
+    }
+    if ((modules & WIFI_STATIS_PS) &&
+        fprintf(out, "CedarMAC sleep policy %u effective %u locks %u naps %u buffered %u missed %u "
+                     "off_us %" PRIu64 " longest_us %" PRIu64 "\n",
+                s->ps_policy, s->ps_effective, s->locks, s->naps, s->buffered, s->missed,
+                s->off_us, s->longest_us) < 0) {
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}

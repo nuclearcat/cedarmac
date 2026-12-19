@@ -3,6 +3,7 @@
 
 #include "idf_profile.h"
 #include "idf_scan.h"
+#include "idf_stats.h"
 #include "idf_vendor.h"
 #include "esp_bit_defs.h"
 
@@ -19,7 +20,7 @@ typedef enum {
     IDF_AP_INFO, IDF_STA_AID, IDF_PHY_MODE, IDF_RSSI, IDF_RSSI_THRESHOLD,
     IDF_CLIENTS, IDF_CLIENT_AID, IDF_DISCONNECT_CLIENT, IDF_SET_INACTIVE, IDF_GET_INACTIVE,
     IDF_WAKE, IDF_RELEASE, IDF_SET_EVENT_MASK, IDF_GET_EVENT_MASK,
-    IDF_SET_VENDOR_IE, IDF_SET_VENDOR_CALLBACK,
+    IDF_SET_VENDOR_IE, IDF_SET_VENDOR_CALLBACK, IDF_GET_STATS,
     IDF_SET_BAND, IDF_GET_BAND, IDF_SET_BAND_MODE, IDF_GET_BAND_MODE, IDF_GET_TSF,
 } idf_op_t;
 
@@ -91,5 +92,7 @@ bool idf_probe(const uint8_t *frame, size_t len);
 esp_err_t idf_clients(wifi_sta_list_t *list, const uint8_t *mac, uint16_t *aid);
 esp_err_t idf_disconnect_client(uint16_t aid);
 void idf_radio_inactive(wifi_interface_t role, unsigned seconds);
+void idf_radio_stats(idf_stats_t *snapshot);
+void idf_ap_stats(idf_stats_t *snapshot);
 bool idf_now_busy(void);
 bool idf_now_detach(void);

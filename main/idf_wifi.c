@@ -231,6 +231,8 @@ void esp_netif_destroy_default_wifi(void *iface)
 esp_err_t idf_open_port(net_role_t role)
 {
     const uint8_t *mac = idf.mac[role == NET_PORT_STA ? WIFI_IF_STA : WIFI_IF_AP];
+    atomic_store(&port_for(role)->drops, 0);
+    atomic_store(&port_for(role)->waits, 0);
     return open_port(role, mac);
 }
 
@@ -304,6 +306,13 @@ esp_err_t esp_wifi_set_event_mask(uint32_t mask)
     return submit((idf_command_t){.op = IDF_SET_EVENT_MASK, .input = &mask});
 }
 
+esp_err_t esp_wifi_clear_fast_connect(void)
+{
+    // ESP-IDF 6.1.1 specifies a no-op. The station keeps no fast-connect
+    // cache. The configured channel and RAM profile must stay intact.
+    return ESP_OK;
+}
+
 esp_err_t esp_wifi_set_vendor_ie(bool enable, wifi_vendor_ie_type_t type,
                                  wifi_vendor_ie_id_t idx, const void *ie)
 {
@@ -315,6 +324,15 @@ esp_err_t esp_wifi_set_vendor_ie_cb(esp_vendor_ie_cb_t cb, void *ctx)
 {
     idf_vendor_hook_t hook = {.callback = cb, .context = ctx};
     return submit((idf_command_t){.op = IDF_SET_VENDOR_CALLBACK, .input = &hook});
+}
+
+esp_err_t esp_wifi_statis_dump(uint32_t modules)
+{
+    // Console I/O can block for many beacon periods. Format the snapshot
+    // here after releasing the radio task and the API mutex.
+    idf_stats_t snapshot;
+    esp_err_t err = get(IDF_GET_STATS, &snapshot);
+    return err == ESP_OK ? idf_stats_write(stdout, modules, &snapshot) : err;
 }
 
 esp_err_t esp_wifi_set_config(wifi_interface_t role, wifi_config_t *config)

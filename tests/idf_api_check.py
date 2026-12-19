@@ -58,15 +58,17 @@ def main():
             print(name)
     # Keep the inventory usable when adding functions or updating ESP-IDF.
     doc = Path(__file__).resolve().parents[1] / "docs/api.md"
-    section = doc.read_text().partition("\n## API inventory\n")[2].partition("\n## ")[0]
-    if not section:
-        raise SystemExit("Missing API inventory in docs/api.md")
-    documented = re.findall(r"`(esp_wifi_\w+)`", section)
-    if len(documented) != len(set(documented)):
-        raise SystemExit("Duplicate API name in docs/api.md")
-    diff = actual ^ set(documented)
-    if diff:
-        raise SystemExit("Review docs/api.md for " + ", ".join(sorted(diff)))
+    text = doc.read_text()
+    for heading, expected in (("API inventory", actual), ("Remaining gaps", sdk - actual)):
+        section = text.partition(f"\n## {heading}\n")[2].partition("\n## ")[0]
+        if not section:
+            raise SystemExit(f"Missing {heading} in docs/api.md")
+        documented = re.findall(r"`(esp_wifi_\w+)`", section)
+        if len(documented) != len(set(documented)):
+            raise SystemExit(f"Duplicate API name in {heading}")
+        diff = expected ^ set(documented)
+        if diff:
+            raise SystemExit(f"Review {heading} for " + ", ".join(sorted(diff)))
 
 
 if __name__ == "__main__":

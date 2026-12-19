@@ -678,7 +678,10 @@ static void handle_event(sta_event_t event)
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
         memset(&pair, 0, sizeof(pair));
 #endif
-        rx_ampdu = rx_amsdu = rx_chains = rx_invalid = rx_netif_drops = 0;
+        rx_ampdu = rx_amsdu = rx_netif_drops = 0;
+#ifndef CONFIG_CEDARMAC_IDF_API
+        rx_chains = rx_invalid = 0;
+#endif
         if (sta.ht.mcs) {
             data_rates = tx_link_rates(&sta.ht, 3, data_rates);
             ESP_LOGI(CLIENT_TAG, "HT%u negotiated, AP MCS mask 0x%02x, WMM BE AIFSN %u CW %u-%u",
@@ -1340,6 +1343,39 @@ void idf_radio_step(void)
     radio_step();
 }
 
+void idf_radio_stats(idf_stats_t *s)
+{
+    s->rx_pool = RX_POOL;
+    s->rx_invalid = rx_invalid;
+    s->rx_chains = rx_chains;
+    s->channel = tuned_channel;
+    s->secondary = tuned_secondary;
+    if (idf_station()) {
+        s->sta_queue = uxQueueMessagesWaiting(port.queue);
+        s->sta_drops = atomic_load(&port.drops);
+        s->sta_rx = rx_frames;
+        s->sta_tx = tx_frames;
+        s->sta_retries = tx_retries;
+        s->sta_failures = tx_failed;
+        s->sta_collisions = tx_collisions;
+        s->sta_timeouts = tx_timeouts;
+        s->tx_busy = tx.busy[TXQ_CTRL] + tx.busy[TXQ_DATA];
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+        if (link_up) {
+            s->ps_effective = atomic_load(&has_ip) ? effective_policy() : CEDARMAC_PS_NONE;
+            s->naps = cycles;
+            s->buffered = ps.buffered;
+            s->missed = ps.missed;
+            s->off_us = off_us;
+            s->longest_us = longest_us;
+        }
+#endif
+    }
+    if (idf_ap()) {
+        idf_ap_stats(s);
+    }
+}
+
 static void release_roles(void)
 {
     if (idf_ap()) {
@@ -1386,6 +1422,9 @@ esp_err_t idf_radio_start(void)
     }
     tuned_channel = tuned_secondary = 0;
     tx = (tx_dma_t){0};
+    rx_frames = rx_beacons = tx_frames = tx_failed = 0;
+    rx_protected = rx_delivered = rx_invalid = rx_chains = 0;
+    tx_retries = tx_collisions = tx_timeouts = 0;
     sta = (station_t){.deadline_ms = INT64_MAX};
     err = idf_radio_tune(idf.home);
     if (err != ESP_OK) {

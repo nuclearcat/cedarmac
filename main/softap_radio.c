@@ -314,6 +314,18 @@ esp_err_t idf_disconnect_client(uint16_t aid)
     return softap_disconnect(ap, aid) ? ESP_OK : ESP_ERR_INVALID_ARG;
 }
 
+void idf_ap_stats(idf_stats_t *s)
+{
+    s->ap_queue = uxQueueMessagesWaiting(port.queue);
+    s->ap_drops = atomic_load(&port.drops);
+    s->ap_rx = received;
+    s->ap_tx_done = completions;
+    s->ap_beacons = beacons;
+    s->ap_failures = failures;
+    s->ap_discarded = dropped;
+    s->tx_busy += tx.busy[TXQ_AP];
+}
+
 void softap_radio_stop(void)
 {
     if (beacon_alarm) {

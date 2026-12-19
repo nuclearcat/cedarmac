@@ -342,6 +342,16 @@ static esp_err_t command(const char *line)
     if (line[0] && strchr("SHAB", line[0])) {
         return start(line);
     }
+    if (!strcmp(line, "Z")) {
+        return esp_wifi_clear_fast_connect();
+    }
+    if (line[0] == 'T' && line[1] >= '0' && line[1] <= '7' && !line[2]) {
+        static const uint32_t masks[] = {
+            0, WIFI_STATIS_BUFFER, WIFI_STATIS_RXTX, WIFI_STATIS_HW,
+            WIFI_STATIS_DIAG, WIFI_STATIS_PS, WIFI_STATIS_ALL, 1u << 30,
+        };
+        return esp_wifi_statis_dump(masks[line[1] - '0']);
+    }
     if (!running || line[1]) {
         return ESP_ERR_INVALID_STATE;
     }

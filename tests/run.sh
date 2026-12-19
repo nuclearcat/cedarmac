@@ -116,6 +116,8 @@ done
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/idf_vendor_test.c \
     main/{idf_vendor,idf_profile,dot11}.c -Wl,--gc-sections -o "$tmp/idf_vendor"
 "$tmp/idf_vendor"
+"$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/idf_stats_test.c main/idf_stats.c -o "$tmp/idf_stats"
+"$tmp/idf_stats"
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_HT=1 -DCONFIG_CEDARMAC_MODEM_SLEEP=1 \
     tests/idf_driver_test.c main/{idf_driver,idf_scan,idf_profile,idf_vendor}.c "${station[@]}" \
     "$tmp"/{scan_auth.o,profile_key.o,sha1-pbkdf2.o,cedarmac_wpa.a} -Wl,--gc-sections -o "$tmp/idf_driver"

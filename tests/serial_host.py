@@ -459,3 +459,30 @@ for expected in (0x0cc, 0x333, 0x044, 0x111):
         else:
             raise AssertionError("unexpected or stale vendor slot accepted")
 print("PASS  Wi-Fi pair test checks both vendor slots and removal in each direction")
+
+
+class SleepReply(Log):
+    def write(self, data):
+        assert data == b"T5\n"
+
+    def flush(self):
+        pass
+
+
+ps = ("CedarMAC sleep policy 2 effective 2 locks 0 naps 6 buffered 2 missed 0 "
+      "off_us 3160000 longest_us 810000")
+result = "WIRE RESULT 0 0 0 0 0 0"
+baseline = WifiBoard(Log([summary]), "cedar").require_buffered_delivery()
+assert baseline == (5, 2980, 1, 808553)
+WifiBoard(SleepReply([ps, result]), "cedar").check_sleep_stats(*baseline)
+for bad in ([], [ps, ps], [ps.replace("locks 0", "locks 1")], [ps.replace("effective 2", "effective 0")],
+            [ps.replace("3160000", "2979999")], [ps.replace("810000", "808552")],
+            [ps.replace("naps 6", "naps 4")], [ps.replace("buffered 2", "buffered 0")],
+            ["CedarMAC traffic sta_rx 2", ps]):
+    try:
+        WifiBoard(SleepReply([*bad, result]), "cedar").check_sleep_stats(*baseline)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("inconsistent statistics accepted")
+print("PASS  Power-save statistics agree with this connection's sleep and buffered delivery report")

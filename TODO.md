@@ -323,8 +323,9 @@ and combined mode. Two ESP32 boards verified clear broadcast,
 clear and protected unicast, key changes and 802.11b/g/n rates against ESP-IDF.
 [CSI reporting](docs/csi.md) supports the ESP-IDF configuration,
 enable and callback functions and the ESP32 first-word indicator.
-The [ESP-IDF application layer](docs/api.md) implements 67 of 89 public
-`esp_wifi.h` functions in the tested configuration. The same test
+The [ESP-IDF application layer](docs/api.md) defines 69 of 89 public
+`esp_wifi.h` functions in the tested configuration. This includes the
+SDK's no-op fast-connect cleanup call. The same test
 application on two M5StickC boards verified both APSTA links and a
 station reconnect while its AP stayed up. Both boards also exchanged
 [vendor information elements](docs/api.md#vendor-information-elements)

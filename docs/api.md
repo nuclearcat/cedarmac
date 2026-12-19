@@ -1,6 +1,6 @@
 # Using ESP-IDF applications with CedarMAC
 
-The optional compatibility layer provides **67 of 89 functions** declared in
+The optional compatibility layer provides **69 of 89 functions** declared in
 [ESP-IDF v6.1.1's Wi-Fi header](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html)
 for the original ESP32 with the configuration below. It supports switching
 between station, SoftAP, APSTA and null mode at runtime. Applications use
@@ -187,6 +187,33 @@ until it returns. Copy any needed bytes and queue longer work.
 Pass a null callback to unregister. Stop preserves slots and the
 callback. Restore and deinit release both.
 
+### Diagnostics
+
+Use `esp_wifi_statis_dump()` with one or more of the
+[SDK statistics masks](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html).
+The Wi-Fi task takes one snapshot. The caller prints it to standard output
+after releasing the driver mutex. It contains no network names, addresses
+or keys. The text and counters are specific to CedarMAC. Unknown mask
+bits are ignored. `WIFI_STATIS_ALL` selects all five lines.
+
+| Mask | Snapshot |
+| --- | --- |
+| `WIFI_STATIS_BUFFER` | RX pool capacity, queued network packets and queue drops for each role. |
+| `WIFI_STATIS_RXTX` | Station RX, TX and retries. AP RX, TX completions including retries, and beacon submissions. |
+| `WIFI_STATIS_HW` | Current channel, secondary channel code, busy station and AP queues, invalid RX completions and multi-descriptor receptions. |
+| `WIFI_STATIS_DIAG` | Station failures, collisions and timeouts, AP failures and discards. |
+| `WIFI_STATIS_PS` | Requested and effective policy, wake locks, naps, buffered packets, missed beacons, total and longest PHY-off times in microseconds. |
+
+The traffic and error counters cover the current start. Sleep counters
+cover the current association. With Wi-Fi stopped the driver reports
+its configured policy and zero hardware and traffic counters. These
+statistics exclude the separate ESP-NOW queue.
+
+The [reference API](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html)
+defines `esp_wifi_clear_fast_connect()` as a no-op in this release.
+CedarMAC returns success and keeps the active link, configured channel
+and profile. It has no separate fast-connect cache.
+
 ### IPv4 startup traffic
 
 The API example increases `CONFIG_CEDARMAC_ARP_QUEUE_LEN` from 3 to
@@ -212,6 +239,7 @@ code or event. The default ESP-NETIF helpers, `WIFI_EVENT` and
 | Band and channel | `esp_wifi_set_band`, `esp_wifi_get_band`, `esp_wifi_set_band_mode`, `esp_wifi_get_band_mode`, `esp_wifi_set_channel`, `esp_wifi_get_channel`, `esp_wifi_get_home_channel`, `esp_wifi_get_tsf_time` |
 | Protocols and width | `esp_wifi_set_protocol`, `esp_wifi_get_protocol`, `esp_wifi_set_protocols`, `esp_wifi_get_protocols`, `esp_wifi_set_bandwidth`, `esp_wifi_get_bandwidth`, `esp_wifi_set_bandwidths`, `esp_wifi_get_bandwidths` |
 | Event filters | `esp_wifi_set_event_mask`, `esp_wifi_get_event_mask` |
+| [Diagnostics and compatibility](#diagnostics) | `esp_wifi_statis_dump`, `esp_wifi_clear_fast_connect` (SDK no-op) |
 | [Vendor elements](#vendor-information-elements) | `esp_wifi_set_vendor_ie`, `esp_wifi_set_vendor_ie_cb` |
 | Station queries | `esp_wifi_sta_get_ap_info`, `esp_wifi_sta_get_aid`, `esp_wifi_sta_get_rssi`, `esp_wifi_set_rssi_threshold`, `esp_wifi_sta_get_negotiated_phymode` |
 | SoftAP clients | `esp_wifi_ap_get_sta_list`, `esp_wifi_ap_get_sta_aid`, `esp_wifi_deauth_sta` |
@@ -221,11 +249,18 @@ code or event. The default ESP-NETIF helpers, `WIFI_EVENT` and
 
 ## Remaining gaps
 
-The 22 uncovered declarations include country and transmit power controls,
-fixed-rate options, raw and action frame transmission, off-channel
-operation, connectionless wake intervals, FTM ranging,
-dynamic carrier sense, fast-connect cleanup, the PMF override and statistics
-dump. Calling an unavailable function causes a link error. Unsupported
+These 20 declarations are missing from the tested ESP32 build.
+
+| Area | Missing functions |
+| --- | --- |
+| Country and transmit power | `esp_wifi_set_country`, `esp_wifi_get_country`, `esp_wifi_set_country_code`, `esp_wifi_get_country_code`, `esp_wifi_set_max_tx_power`, `esp_wifi_get_max_tx_power` |
+| Rate and carrier sense | `esp_wifi_config_11b_rate`, `esp_wifi_set_dynamic_cs` |
+| Frame transmission | `esp_wifi_80211_tx`, `esp_wifi_register_80211_tx_cb`, `esp_wifi_config_80211_tx`, `esp_wifi_config_80211_tx_rate`, `esp_wifi_action_tx_req` |
+| Connectionless operation | `esp_wifi_connectionless_module_set_wake_interval`, `esp_wifi_remain_on_channel` |
+| Fine timing measurement | `esp_wifi_ftm_initiate_session`, `esp_wifi_ftm_end_session`, `esp_wifi_ftm_get_report`, `esp_wifi_ftm_resp_set_offset` |
+| Protected management frames | `esp_wifi_disable_pmf_config` |
+
+Calling an unavailable function causes a link error. Unsupported
 settings on available functions can return `ESP_ERR_NOT_SUPPORTED`.
 Flash-backed profiles, required protected management frames, WPA3 and
 enterprise authentication remain outside the supported subset.
@@ -257,6 +292,7 @@ cedarmac_reference_build -p /dev/ttyUSB1 -b 115200 flash
 python tests/wifi_pair.py --cedar /dev/ttyUSB0 --reference /dev/ttyUSB1
 python tests/wifi_pair.py --case hidden-ap
 python tests/wifi_pair.py --case vendor
+python tests/wifi_pair.py --case stats
 ```
 
 On an original M5StickC with DIO flash and no accessories, optionally
@@ -275,7 +311,9 @@ The hidden reference AP uses 100 TU beacons. On each CedarMAC station
 connection the runner requires buffered delivery and at least one nap
 close to eight beacon periods (819.2 ms). The first power-save report
 can precede the downlink packets. In that case the runner waits for
-the next report before it disconnects.
+the next report before it disconnects. It also queries `WIFI_STATIS_PS`
+and compares the nap count, total PHY-off time, buffered deliveries
+and longest nap against that connection's report.
 
 ## ESP-NOW through the Wi-Fi API
 
@@ -322,6 +360,13 @@ connection exposed two markers in each of the five management frame
 types. After removing slot 1, a new scan and WPA2 association showed
 only slot 0 in each type. All four connections obtained a DHCP lease
 and returned five ping replies each.
+
+The `stats` case checked the five individual masks, all groups,
+zero and an unknown bit before start, in each role and after stop.
+Both drivers returned success, including for fast-connect cleanup.
+The reference emitted no counter lines with the test log settings.
+CedarMAC reported active traffic in both roles and zero counters after
+stop. The boards exchanged 20 successful pings across both links.
 
 The `hidden-ap` case had intermittent discovery misses. An explicit scan
 occasionally returned no record. A connection attempt also reported

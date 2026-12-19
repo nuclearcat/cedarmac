@@ -590,6 +590,14 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
     case IDF_SET_VENDOR_CALLBACK:
         idf_vendor_watch(cmd->input);
         return ESP_OK;
+    case IDF_GET_STATS: {
+        idf_stats_t *s = cmd->out;
+        *s = (idf_stats_t){.ps_policy = idf.ps, .locks = idf.wake_locks};
+        if (idf.started) {
+            idf_radio_stats(s);
+        }
+        return ESP_OK;
+    }
     case IDF_SET_CONFIG: case IDF_GET_CONFIG:
     case IDF_SET_MAC: case IDF_GET_MAC:
     case IDF_SET_PROTOCOL: case IDF_GET_PROTOCOL:

@@ -24,12 +24,21 @@ class Board:
             raise RuntimeError(f"{self.name} reported a firmware fault")
         return line
 
-    def wait(self, timeout=22):
+    def wait(self, timeout=22, stats=None):
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             line = self.read_line()
             if b"WIRE " in line:
                 return line.partition(b"WIRE ")[2].strip()
+            if stats is not None:
+                m = re.fullmatch(rb"CedarMAC (buffers|traffic|radio|errors|sleep)((?: [a-z_]+ [0-9]+)+)",
+                                 line.strip())
+                if m:
+                    group = m[1].decode()
+                    if group in stats:
+                        raise RuntimeError("duplicate statistics group")
+                    fields = m[2].decode().split()
+                    stats[group] = dict(zip(fields[::2], map(int, fields[1::2])))
         raise RuntimeError(f"{self.name} timed out")
 
     def require_buffered_delivery(self):
@@ -42,13 +51,23 @@ class Board:
                 raise RuntimeError("unexpected command reply while checking modem sleep")
             if b"PS status" not in line or b"policy max" not in line:
                 continue
-            m = re.search(rb"cycles (\d+), off (\d+) ms.*buffered (\d+)", line)
+            m = re.search(rb"cycles (\d+), off (\d+) ms.*buffered (\d+).*longest (\d+) us", line)
             if m and all(int(n) for n in m.groups()):
                 # The reference AP has a 100 TU beacon period.
                 _, full = sleep_timing(line.decode(errors="replace"), 100 * 1024, "max", 8)
                 if full:
-                    return
+                    return tuple(map(int, m.groups()))
         raise RuntimeError("no buffered delivery with an eight-beacon nap on this connection")
+
+    def check_sleep_stats(self, cycles, off_ms, buffered, longest):
+        stats = {}
+        self.command("T5", stats=stats)
+        s = stats.get("sleep", {})
+        if (list(stats) != ["sleep"] or s.get("policy") != 2 or s.get("effective") != 2 or
+                s.get("locks") != 0 or s.get("naps", 0) < cycles or
+                s.get("off_us", 0) < 1000 * off_ms or s.get("buffered", 0) < buffered or
+                not longest <= s.get("longest_us", 0) <= s.get("off_us", 0)):
+            raise RuntimeError("sleep counters disagree with the current connection")
 
     def boot(self):
         self.ready = False
@@ -61,10 +80,10 @@ class Board:
             raise RuntimeError(f"wrong firmware on {self.name}")
         self.ready = True
 
-    def command(self, op, data=b""):
+    def command(self, op, data=b"", stats=None):
         self.port.write(op.encode() + data + b"\n")
         self.port.flush()
-        line = self.wait()
+        line = self.wait(stats=stats)
         result = re.fullmatch(rb"RESULT (\d+) (\d+) (\d+) (\d+) (\d+) (\d+)", line)
         if not result:
             raise RuntimeError(f"invalid {self.name} reply for {op}")
@@ -83,6 +102,31 @@ class Board:
         seen = int(result[1])
         if seen != expected:
             raise RuntimeError(f"{self.name} saw vendor slots {seen:#05x}, expected {expected:#05x}")
+
+    def diagnostics(self, role=None):
+        self.command("Z")
+        names = ["buffers", "traffic", "radio", "errors", "sleep"]
+        groups = [[], *([name] for name in names), names, []]
+        for index, expected in enumerate(groups):
+            stats = {}
+            self.command(f"T{index}", stats=stats)
+            if self.name != "cedar":
+                continue
+            if list(stats) != expected:
+                raise RuntimeError(f"unexpected statistics groups for mask test {index}")
+            if index != 6:
+                continue
+            running = role is not None
+            if (stats["buffers"].get("rx_pool") != (10 if running else 0) or
+                    stats["radio"].get("channel") != (6 if running else 0)):
+                raise RuntimeError("statistics contain stale radio state")
+            traffic = stats["traffic"]
+            if running:
+                fields = ("sta_tx", "sta_rx") if role == "station" else ("ap_tx_done", "ap_rx", "beacons")
+                if not all(traffic.get(key, 0) for key in fields):
+                    raise RuntimeError(f"missing {role} traffic counters")
+            elif any(traffic.values()):
+                raise RuntimeError("statistics retained traffic after shutdown")
 
 
 def profiles():
@@ -107,7 +151,7 @@ def single(ap, station, hidden=False):
         time.sleep(2)
         ap.command("P")
         if station.name == "cedar":
-            station.require_buffered_delivery()
+            station.check_sleep_stats(*station.require_buffered_delivery())
         station.command("D")
         ap.command("E")
         print(f"PASS  {station.name} station, {ap.name} {'hidden ' if hidden else ''}AP, "
@@ -173,6 +217,28 @@ def vendor(ap, station):
           flush=True)
 
 
+def diagnostics(cedar, reference):
+    for board in (cedar, reference):
+        board.diagnostics()
+    for ap, station in ((cedar, reference), (reference, cedar)):
+        auth = profiles()
+        ap.command("A", auth)
+        station.command("S", auth)
+        station.command("C")
+        ap.command("L")
+        station.command("U")
+        ap.diagnostics("ap")
+        station.diagnostics("station")
+        station.command("U")
+        station.command("D")
+        ap.command("E")
+        for board in (station, ap):
+            board.command("Q")
+            board.diagnostics()
+        print(f"PASS  {ap.name} AP and {station.name} station, statistics, cleanup and live traffic",
+              flush=True)
+
+
 def run(cedar, reference, case):
     try:
         cedar.boot()
@@ -189,6 +255,8 @@ def run(cedar, reference, case):
         if case == "vendor":
             vendor(cedar, reference)
             vendor(reference, cedar)
+        if case == "stats":
+            diagnostics(cedar, reference)
     finally:
         # A reset drops RAM-only settings and leaves each test app idle.
         for board in (cedar, reference):
@@ -206,7 +274,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
-    parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor", "all"),
+    parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor", "stats", "all"),
                         default="all")
     args = parser.parse_args()
     if Path(args.cedar).resolve() == Path(args.reference).resolve():
