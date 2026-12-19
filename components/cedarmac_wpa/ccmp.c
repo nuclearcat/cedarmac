@@ -2,20 +2,28 @@
 // Shared station and SoftAP CCMP-128 framing with hostap's AES-CCM.
 #include "frame_cipher.h"
 #include "crypto/aes_wrap.h"
+#include "common/ieee802_11_defs.h"
+
+static bool robust_header(const uint8_t *f)
+{
+    return (f[0] == 0xa0 || f[0] == 0xc0 || f[0] == 0xd0) &&
+           !(f[1] & 0x87) && !(f[22] & 15);
+}
 
 // CCMP-128, IEEE 802.11. Duration, sequence number and mutable header bits
 // are excluded from authentication. The hardware assigns the sequence at TX.
 static size_t aad_nonce(const uint8_t *frame, size_t hdr, uint64_t pn,
                         uint8_t aad[24], uint8_t nonce[13])
 {
-    aad[0] = frame[0] & 0x8f;
+    bool mgmt = (frame[0] & 0x0c) == 0;
+    aad[0] = mgmt ? frame[0] : frame[0] & 0x8f;
     aad[1] = frame[1] & 0xc7;
     memcpy(aad + 2, frame + 4, 18);
     aad[20] = frame[22] & 15;
     aad[21] = 0;
     aad[22] = hdr == 26 ? frame[24] & 15 : 0;
     aad[23] = 0;
-    nonce[0] = aad[22];
+    nonce[0] = mgmt ? 0x10 : aad[22];
     memcpy(nonce + 1, frame + 10, 6);
     for (unsigned i = 0; i < 6; ++i) {
         nonce[12 - i] = pn >> (8 * i);
@@ -27,8 +35,10 @@ size_t ccmp_encrypt(struct cipher_buffer *work, struct temporal_key *key, unsign
                     uint8_t *f, size_t hdr, size_t len, size_t capacity)
 {
     if (key->alg != WPA_ALG_CCMP || key_id > 3 || key->tx_pn >= UINT64_C(0xffffffffffff) ||
-        (hdr != 24 && hdr != 26) || len < hdr + 8 || len > hdr + MAX_LLC ||
-        len + 16 > capacity || (f[1] & 0x40)) {
+        (hdr != 24 && hdr != 26) || len < hdr + 2 || len > hdr + MAX_LLC ||
+        len + 16 > capacity || (f[1] & 0x40) ||
+        ((f[0] & 0x0c) == 0 ? hdr != 24 || key_id || (f[4] & 1) || !robust_header(f)
+                            : len < hdr + 8)) {
         return 0;
     }
     uint64_t pn = ++key->tx_pn;
@@ -61,7 +71,11 @@ const uint8_t *ccmp_decrypt(struct cipher_buffer *work, struct temporal_key *key
                             size_t stripped, bool commit)
 {
     if (key->alg != WPA_ALG_CCMP || (hdr != 24 && hdr != 26) ||
-        (stripped && stripped != 8) || *length < hdr + 24 - stripped || !(f[1] & 0x40)) {
+        (stripped && stripped != 8) || *length < hdr + 18 - stripped || !(f[1] & 0x40)) {
+        return NULL;
+    }
+    bool mgmt = (f[0] & 0x0c) == 0;
+    if (mgmt ? hdr != 24 || (f[4] & 1) || !robust_header(f) : *length < hdr + 24 - stripped) {
         return NULL;
     }
     const uint8_t *iv = f + hdr, *data = iv + 8;
@@ -70,7 +84,7 @@ const uint8_t *ccmp_decrypt(struct cipher_buffer *work, struct temporal_key *key
     }
     size_t payload = *length - hdr - 16 + stripped;
     uint64_t pn = ((uint64_t)WPA_GET_LE32(iv + 4) << 16) | WPA_GET_LE16(iv);
-    unsigned stream = hdr == 26 ? f[24] & 15 : 16;
+    unsigned stream = mgmt ? 17 : hdr == 26 ? f[24] & 15 : 16;
     bool amsdu = hdr == 26 && (f[24] & 0x80);
     if ((amsdu && (f[4] & 1)) || payload > (amsdu ? CEDARMAC_MAX_AMSDU : MAX_LLC) ||
         pn <= key->rx_pn[stream]) {
@@ -92,4 +106,77 @@ const uint8_t *ccmp_decrypt(struct cipher_buffer *work, struct temporal_key *key
     }
     *length = payload;
     return data;
+}
+
+const uint8_t *ccmp_open_mgmt(struct cipher_buffer *work, struct temporal_key *key,
+                              const uint8_t *f, size_t *length, size_t stripped)
+{
+    size_t len = *length;
+    if (len < 24 || !robust_header(f)) {
+        return NULL;
+    }
+    const uint8_t *body = ccmp_decrypt(work, key, f, 24, &len, stripped, true);
+    if (!body) {
+        return NULL;
+    }
+    memcpy(work->crypt, f, 24);
+    memcpy(work->crypt + 24, body, len);
+    *length = 24 + len;
+    return work->crypt;
+}
+
+static uint64_t read_ipn(const uint8_t seq[6])
+{
+    return WPA_GET_LE32(seq) | ((uint64_t)WPA_GET_LE16(seq + 4) << 32);
+}
+
+bool bip_install(struct integrity_key keys[2], int id, const uint8_t *key, size_t len,
+                 const uint8_t *seq, size_t slen)
+{
+    if ((id != 4 && id != 5) || !key || len != 16 || !seq || slen != 6) {
+        return false;
+    }
+    struct integrity_key *slot = &keys[id - 4];
+    uint64_t ipn = read_ipn(seq);
+    if (!slot->valid || os_memcmp_const(slot->key, key, 16)) {
+        memcpy(slot->key, key, 16);
+        slot->valid = true;
+        slot->ipn = ipn;
+    } else if (ipn > slot->ipn) {
+        slot->ipn = ipn;
+    }
+    return true;
+}
+
+bool bip_verify(struct integrity_key keys[2], const uint8_t *f, size_t *length)
+{
+    // BIP-CMAC-128 covers the masked FC and addresses, then the entire body
+    // including the trailing MMIE, with its eight MIC bytes treated as zero.
+    size_t len = *length;
+    if (len < 24 + 2 + 18 || len > 24 + MAX_LLC || !(f[4] & 1) || (f[1] & 0x40) ||
+        !robust_header(f)) {
+        return false;
+    }
+    const uint8_t *mmie = f + len - 18;
+    unsigned id = WPA_GET_LE16(mmie + 2);
+    if (mmie[0] != WLAN_EID_MMIE || mmie[1] != 16 || (id != 4 && id != 5)) {
+        return false;
+    }
+    struct integrity_key *slot = &keys[id - 4];
+    uint64_t ipn = read_ipn(mmie + 4);
+    if (!slot->valid || ipn <= slot->ipn) {
+        return false;
+    }
+    uint8_t aad[20] = { f[0], f[1] & 0xc7 }, mic[16];
+    memcpy(aad + 2, f + 4, 18);
+    static const uint8_t zero[8] = {0};
+    const uint8_t *parts[] = { aad, f + 24, zero };
+    const size_t sizes[] = { sizeof(aad), len - 24 - 8, sizeof(zero) };
+    if (omac1_aes_128_vector(slot->key, ARRAY_SIZE(parts), parts, sizes, mic) ||
+        os_memcmp_const(mic, mmie + 10, 8)) {
+        return false;
+    }
+    slot->ipn = ipn;
+    *length -= 18;
+    return true;
 }

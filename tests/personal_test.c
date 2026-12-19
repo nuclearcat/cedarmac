@@ -580,8 +580,64 @@ static void saved_profiles(void)
     puts("PASS  Saved profile recovery retries the current network first and honors APSTA channel lock");
 }
 
+static void management_integrity(void)
+{
+    // Independent fixtures from OpenSSL AESCCM(tag_length=8) and AES-CMAC.
+    struct temporal_key tk = { .alg = WPA_ALG_CCMP };
+    for (unsigned i = 0; i < 16; i++) {
+        tk.material[i] = i;
+    }
+    struct cipher_buffer work;
+    uint8_t query[44] = { 0xd0, [24] = 8, 0, 2, 4 };
+    memcpy(query + 4, client, 6);
+    memcpy(query + 10, ap, 6);
+    memcpy(query + 16, ap, 6);
+    const uint8_t encrypted[] = {
+        0xae, 0x66, 0x71, 0x37, 0x7a, 0x27, 0xe2, 0x78, 0x49, 0x06, 0x09, 0xc0,
+    };
+    assert(!ccmp_encrypt(&work, &tk, 0, query, 24, 28, 43));
+    size_t len = ccmp_encrypt(&work, &tk, 0, query, 24, 28, sizeof(query));
+    assert(len == 44 && !memcmp(query + 32, encrypted, sizeof(encrypted)));
+    tk.rx_pn[16] = 42;
+    query[0] = 0xc0;
+    assert(!ccmp_open_mgmt(&work, &tk, query, &len, 0) && !tk.rx_pn[17]);
+    query[0] = 0xd0;
+    query[1] |= 8;
+    const uint8_t *opened = ccmp_open_mgmt(&work, &tk, query, &len, 0);
+    assert(opened && len == 28 && !memcmp(opened + 24, "\x08\0\x02\x04", 4));
+    assert(tk.rx_pn[17] == 1 && tk.rx_pn[16] == 42);
+    len = sizeof(query);
+    assert(!ccmp_open_mgmt(&work, &tk, query, &len, 0));
+    assert(!ccmp_open_mgmt(&work, &tk, query, &len, 4));
+
+    struct integrity_key keys[2] = {0};
+    uint8_t seq[6] = {2};
+    uint8_t broadcast[] = {
+        0xa0, 0x38, [24] = 8, 0, 76, 16, 4, 0, 3, 0, 0, 0, 0, 0,
+        0x01, 0xc3, 0x89, 0x7e, 0xb9, 0x88, 0x0e, 0x6f,
+    };
+    memcpy(broadcast + 4, group, 6);
+    memcpy(broadcast + 10, ap, 6);
+    memcpy(broadcast + 16, ap, 6);
+    len = sizeof(broadcast);
+    assert(!bip_verify(keys, broadcast, &len));
+    assert(!bip_install(keys, 3, tk.material, 16, seq, 6));
+    assert(!bip_install(keys, 4, tk.material, 16, seq, 5));
+    assert(bip_install(keys, 4, tk.material, 16, seq, 6));
+    broadcast[24] ^= 1;
+    assert(!bip_verify(keys, broadcast, &len) && keys[0].ipn == 2);
+    broadcast[24] ^= 1;
+    assert(bip_verify(keys, broadcast, &len) && len == 26);
+    assert(bip_install(keys, 4, tk.material, 16, seq, 6) && keys[0].ipn == 3);
+    for (len = 0; len <= sizeof(broadcast); len++) {
+        assert(!bip_verify(keys, broadcast, &len));
+    }
+    puts("PASS  Unicast management CCMP, separate replay state, multicast BIP and IGTK reinstall");
+}
+
 int main(void)
 {
+    management_integrity();
     saved_profiles();
     protected_vectors();
     qos_ccmp();

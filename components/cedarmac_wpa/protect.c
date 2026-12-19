@@ -158,7 +158,8 @@ static void mic_failure(personal_t *p, bool pairwise, int64_t now)
 static const uint8_t *decrypt(personal_t *p, const uint8_t *f, size_t hdr,
                               size_t *length, int64_t now, size_t stripped, bool commit)
 {
-    if (p->failed || (hdr != 24 && hdr != 26) || *length < hdr + 8 || !(f[1] & 0x40)) {
+    if (p->failed || (hdr != 24 && hdr != 26) || *length < hdr + 8 || !(f[1] & 0x40) ||
+        (f[0] & 0x0c) != 8) {
         return NULL;
     }
     const uint8_t *iv = f + hdr, *data = iv + 8;
