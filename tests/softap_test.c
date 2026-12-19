@@ -926,7 +926,9 @@ static void sae_cache(softap_t *ap, station_t *sta, const softap_config_t *cfg)
     softap_destroy(restart);
 }
 
-typedef enum { NEW_SAE, RESUME_SAE, STALE_ID, STALE_DEAUTH, TWO_REJECTIONS } sae_path_t;
+typedef enum {
+    NEW_SAE, RESUME_SAE, STALE_ID, STALE_DEAUTH, TWO_REJECTIONS, INVALID_IE, OPEN_REJECTED
+} sae_path_t;
 
 static void sae_rejoin(softap_t *ap, const uint8_t mac[6], cedar_pmksa_t *session,
                        sae_path_t path, int64_t us)
@@ -952,8 +954,15 @@ static void sae_rejoin(softap_t *ap, const uint8_t mac[6], cedar_pmksa_t *sessio
         softap_receive(ap, uplink, n, 0, us);
         n = next(ap, us);
         assert(n);
-        if (downlink[0] == FC_ASSOC_RESP && le16(downlink + HEADER + 2) == 53) {
+        if (path == OPEN_REJECTED && downlink[0] == FC_AUTH && !le16(downlink + HEADER)) {
+            // A WPA3-only AP can reject Open System before seeing the PMKID.
             ++rejected;
+            put16(downlink + HEADER + 4, 13);
+        } else if (downlink[0] == FC_ASSOC_RESP && le16(downlink + HEADER + 2) == 53) {
+            ++rejected;
+            if (path == INVALID_IE) {
+                put16(downlink + HEADER + 2, 40);
+            }
             if (path == TWO_REJECTIONS) {
                 assert(sta_receive(&sta, downlink, n, ms) == STA_IDLE && sta.retrying_sae);
             }
@@ -982,6 +991,27 @@ static void sae_rejoin(softap_t *ap, const uint8_t mac[6], cedar_pmksa_t *sessio
     sta_deinit(&sta);
 }
 
+static void sae_no_reply(softap_t *ap, cedar_pmksa_t *session, int64_t us)
+{
+    station_t sta;
+    sae_start(&sta, phone, false, session);
+    size_t n = next(ap, us);
+    assert(n && downlink[0] == FC_BEACON && sta_receive(&sta, downlink, n, us / 1000) == STA_FOUND);
+    // Drop every response. A cached join can restart as full SAE only
+    // once, even if the peer also stays silent during that exchange.
+    for (unsigned i = 0; i < 8; ++i) {
+        assert(sta_tick(&sta, sta.deadline_ms) == STA_SEND_REQUEST);
+        assert(sta_request(&sta, uplink) && uplink[0] == FC_AUTH);
+        assert(le16(uplink + HEADER) == (i < 4 ? 0 : 3));
+        assert(le16(uplink + HEADER + 2) == 1);
+        assert(personal_uses_sae(sta.security) && !session->expires);
+    }
+    assert(sta_tick(&sta, sta.deadline_ms) == STA_NO_RESPONSE);
+    assert(sta.phase == STA_SCANNING && !personal_has_ptk(sta.security));
+    assert(!memcmp(session, &(cedar_pmksa_t){0}, sizeof(*session)));
+    sta_deinit(&sta);
+}
+
 static void sae_reconnects(const softap_config_t *cfg)
 {
     softap_t *ap = softap_create(cfg);
@@ -989,7 +1019,7 @@ static void sae_reconnects(const softap_config_t *cfg)
     int64_t us = 2000;
     assert(ap);
     sae_rejoin(ap, phone, &session, NEW_SAE, us);
-    for (sae_path_t path = RESUME_SAE; path <= TWO_REJECTIONS; ++path) {
+    for (sae_path_t path = RESUME_SAE; path <= OPEN_REJECTED; ++path) {
         if (path != RESUME_SAE) {
             softap_destroy(ap);
             ap = softap_create(cfg);
@@ -1009,6 +1039,7 @@ static void sae_reconnects(const softap_config_t *cfg)
         us += SOFTAP_BEACON_US;
         sae_rejoin(ap, phone, &session, NEW_SAE, us);
     }
+    sae_no_reply(ap, &session, us + SOFTAP_BEACON_US);
     advance_sec = 0;
     cedar_pmksa_clear(&session);
     softap_destroy(ap);
@@ -1079,6 +1110,7 @@ static void sae_ap(void)
     puts("PASS  WPA3 SoftAP, SAE methods, exact retries, invalid credentials, PMF and protected traffic");
     puts("PASS  SAE resumption checks PMKID, peer, expiration and AP lifetime before a new handshake");
     puts("PASS  Station resumes SAE once, renews after AP restart and skips expired or unrelated sessions");
+    puts("PASS  Rejected or unanswered cached authentication retries full SAE once and discards stale keys");
     puts("PASS  SoftAP retains four SAE sessions and renews the oldest after a fifth client");
 
     cfg.pwe = CEDAR_SAE_BOTH;
