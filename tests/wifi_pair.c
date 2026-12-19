@@ -1,0 +1,375 @@
+// SPDX-License-Identifier: MIT
+// The same test application runs on CedarMAC and on an isolated IDF
+// reference peer. Only tests/wifi_pair.py provides temporary test data.
+#include "esp_event.h"
+#include "esp_log.h"
+#include "esp_netif.h"
+#include "esp_timer.h"
+#include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/event_groups.h"
+#include "ping/ping_sock.h"
+#include <stdatomic.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+#if defined(CONFIG_CEDARMAC_STICKC_QUIET) || defined(CONFIG_CEDARMAC_PEER_STICKC_QUIET)
+#include "../main/m5stickc.h"
+#endif
+
+#ifdef CONFIG_CEDARMAC_IDF_API
+#define BOARD "cedar"
+enum { LOCAL = 4, OTHER = 5 };
+#else
+#define BOARD "idf"
+enum { LOCAL = 5, OTHER = 4 };
+#endif
+
+enum { CHANNEL = 6, PINGS = 5, GOT_IP = 1, LOST = 2, LEASE = 4, DONE = 8, STOPPED = 16 };
+static esp_netif_t *station, *ap;
+static EventGroupHandle_t events;
+static atomic_uint reason, joined, left, probes, replies, client_ip;
+static bool running;
+static _Atomic(wifi_mode_t) mode;
+
+static void wipe(void *ptr, size_t len)
+{
+    volatile unsigned char *p = ptr;
+    while (len--) {
+        *p++ = 0;
+    }
+}
+
+static void on_event(void *ctx, esp_event_base_t base, int32_t id, void *data)
+{
+    if (base == IP_EVENT) {
+        if (id == IP_EVENT_STA_GOT_IP && ((ip_event_got_ip_t *)data)->esp_netif == station) {
+            xEventGroupSetBits(events, GOT_IP);
+        } else if (id == IP_EVENT_ASSIGNED_IP_TO_CLIENT) {
+            ip_event_assigned_ip_to_client_t *lease = data;
+            if (lease->esp_netif == ap) {
+                client_ip = lease->ip.addr;
+                xEventGroupSetBits(events, LEASE);
+            }
+        }
+    } else if (id == WIFI_EVENT_STA_DISCONNECTED) {
+        reason = ((wifi_event_sta_disconnected_t *)data)->reason;
+        xEventGroupSetBits(events, LOST);
+    } else if (id == WIFI_EVENT_AP_STACONNECTED) {
+        ++joined;
+    } else if (id == WIFI_EVENT_AP_STADISCONNECTED) {
+        ++left;
+    } else if (id == WIFI_EVENT_AP_PROBEREQRECVED) {
+        ++probes;
+    } else if (id == WIFI_EVENT_STA_STOP && mode != WIFI_MODE_AP) {
+        xEventGroupSetBits(events, STOPPED);
+    } else if (id == WIFI_EVENT_AP_STOP && mode == WIFI_MODE_AP) {
+        xEventGroupSetBits(events, STOPPED);
+    }
+}
+
+static void ping_done(esp_ping_handle_t session, void *ctx)
+{
+    uint32_t n = 0;
+    esp_ping_get_profile(session, ESP_PING_PROF_REPLY, &n, sizeof(n));
+    replies = n;
+    esp_ping_delete_session(session);
+    xEventGroupSetBits(events, DONE);
+}
+
+static bool wait_for(unsigned bits, unsigned ms)
+{
+    return (xEventGroupWaitBits(events, bits, pdTRUE, pdFALSE, pdMS_TO_TICKS(ms)) & bits) != 0;
+}
+
+static esp_err_t ping(bool down)
+{
+    esp_netif_ip_info_t ip = {0};
+    esp_netif_t *iface = down ? ap : station;
+    esp_err_t err = esp_netif_get_ip_info(iface, &ip);
+    uint32_t dest = down ? atomic_load(&client_ip) : ip.gw.addr;
+    if (err != ESP_OK || !dest || !ip.ip.addr || ((ip.ip.addr ^ dest) & ip.netmask.addr)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_ping_config_t cfg = ESP_PING_DEFAULT_CONFIG();
+    cfg.count = PINGS;
+    cfg.interval_ms = down ? 1250 : 240;
+    cfg.timeout_ms = 1600;
+    cfg.data_size = 960;
+    cfg.interface = esp_netif_get_netif_impl_index(iface);
+    ip_addr_set_ip4_u32(&cfg.target_addr, dest);
+    esp_ping_callbacks_t cb = {.on_ping_end = ping_done};
+    esp_ping_handle_t session;
+    err = esp_ping_new_session(&cfg, &cb, &session);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = esp_ping_start(session);
+    if (err != ESP_OK) {
+        esp_ping_delete_session(session);
+        return err;
+    }
+    return wait_for(DONE, 15000) && replies == PINGS ? ESP_OK : ESP_ERR_TIMEOUT;
+}
+
+static esp_err_t set_profiles(const char *line)
+{
+    // Eight hexadecimal name characters followed by two independent
+    // 24-character passphrases. Do not accept a user-provided SSID.
+    if (strlen(line) != 57 || strspn(line + 1, "0123456789abcdef") != 56) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    mode = line[0] == 'S' ? WIFI_MODE_STA : line[0] == 'B' ? WIFI_MODE_APSTA : WIFI_MODE_AP;
+    esp_err_t err = esp_wifi_set_mode(mode);
+    wifi_config_t cfg = {0};
+    if (err == ESP_OK && mode != WIFI_MODE_STA) {
+        snprintf((char *)cfg.ap.ssid, sizeof(cfg.ap.ssid), "link-%u-%.8s", LOCAL, line + 1);
+        memcpy(cfg.ap.password, line + (LOCAL == 4 ? 9 : 33), 24);
+        cfg.ap.authmode = WIFI_AUTH_WPA2_PSK;
+        cfg.ap.pairwise_cipher = WIFI_CIPHER_TYPE_CCMP;
+        cfg.ap.channel = CHANNEL;
+        cfg.ap.ssid_hidden = line[0] == 'H';
+        cfg.ap.max_connection = 1;
+        err = esp_wifi_set_config(WIFI_IF_AP, &cfg);
+        wipe(&cfg, sizeof(cfg));
+    }
+    if (err == ESP_OK && mode != WIFI_MODE_AP) {
+        snprintf((char *)cfg.sta.ssid, sizeof(cfg.sta.ssid), "link-%u-%.8s", OTHER, line + 1);
+        memcpy(cfg.sta.password, line + (LOCAL == 4 ? 33 : 9), 24);
+        cfg.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+        cfg.sta.channel = CHANNEL;
+        cfg.sta.listen_interval = 8;
+        err = esp_wifi_set_config(WIFI_IF_STA, &cfg);
+        wipe(&cfg, sizeof(cfg));
+    }
+    return err;
+}
+
+static esp_err_t start(const char *line)
+{
+    if (running) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    joined = left = reason = probes = replies = client_ip = 0;
+    xEventGroupClearBits(events, GOT_IP | LOST | LEASE | DONE | STOPPED);
+    esp_err_t err = set_profiles(line);
+#ifdef CONFIG_CEDARMAC_IDF_API
+    if (err == ESP_OK && mode != WIFI_MODE_AP) {
+        wifi_protocols_t protocols = {.ghz_2g = WIFI_PROTOCOL_11N};
+        wifi_bandwidths_t widths = {.ghz_2g = WIFI_BW20};
+        err = esp_wifi_set_protocols(WIFI_IF_STA, &protocols);
+        if (err == ESP_OK) {
+            err = esp_wifi_set_bandwidths(WIFI_IF_STA, &widths);
+        }
+    }
+#endif
+    if (err == ESP_OK) {
+        err = esp_wifi_set_event_mask(WIFI_EVENT_MASK_NONE);
+    }
+    if (err == ESP_OK) {
+        err = esp_wifi_set_ps(WIFI_PS_NONE);
+    }
+    if (err == ESP_OK) {
+        err = esp_wifi_start();
+        running = err == ESP_OK;
+    }
+    if (err != ESP_OK) {
+        return err;
+    }
+    wifi_band_t band;
+    wifi_band_mode_t band_mode;
+    if (esp_wifi_get_band(&band) != ESP_OK || band != WIFI_BAND_2G ||
+        esp_wifi_get_band_mode(&band_mode) != ESP_OK || band_mode != WIFI_BAND_MODE_2G_ONLY) {
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
+static esp_err_t scan(void)
+{
+    wifi_config_t cfg;
+    esp_err_t err = esp_wifi_get_config(WIFI_IF_STA, &cfg);
+    if (err != ESP_OK) {
+        return err;
+    }
+    wipe(cfg.sta.password, sizeof(cfg.sta.password));
+    wifi_scan_config_t s = {.channel = CHANNEL, .ssid = cfg.sta.ssid, .show_hidden = true,
+                            .scan_time.active.max = 260};
+    err = esp_wifi_scan_start(&s, true);
+    if (err == ESP_OK) {
+        wifi_ap_record_t r;
+        err = esp_wifi_scan_get_ap_record(&r);
+        if (err == ESP_OK && (memcmp(r.ssid, cfg.sta.ssid, sizeof(cfg.sta.ssid)) ||
+                             r.primary != CHANNEL || r.authmode != WIFI_AUTH_WPA2_PSK)) {
+            err = ESP_FAIL;
+        }
+        esp_wifi_clear_ap_list();
+    }
+    wipe(&cfg, sizeof(cfg));
+    return err;
+}
+
+static esp_err_t connect_station(void)
+{
+    reason = 0;
+    xEventGroupClearBits(events, GOT_IP | LOST);
+    esp_err_t err = esp_wifi_connect();
+    if (err != ESP_OK) {
+        return err;
+    }
+    EventBits_t bits = xEventGroupWaitBits(events, GOT_IP | LOST, pdTRUE, pdFALSE, pdMS_TO_TICKS(16000));
+    if ((bits & (GOT_IP | LOST)) != GOT_IP) {
+        return ESP_ERR_TIMEOUT;
+    }
+    wifi_ap_record_t r;
+    uint16_t aid;
+    wifi_protocols_t protocols = {0};
+    wifi_bandwidths_t widths = {0};
+    wifi_phy_mode_t phy;
+    if (esp_wifi_sta_get_ap_info(&r) != ESP_OK || r.primary != CHANNEL ||
+        r.authmode != WIFI_AUTH_WPA2_PSK || esp_wifi_sta_get_aid(&aid) != ESP_OK || !aid ||
+        esp_wifi_sta_get_negotiated_phymode(&phy) != ESP_OK || phy != WIFI_PHY_MODE_HT20 ||
+        esp_wifi_get_protocols(WIFI_IF_STA, &protocols) != ESP_OK ||
+        !(protocols.ghz_2g & WIFI_PROTOCOL_11N) ||
+        esp_wifi_get_bandwidths(WIFI_IF_STA, &widths) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
+static esp_err_t client(void)
+{
+    if (!wait_for(LEASE, 3000) || !client_ip || joined <= left) {
+        return ESP_ERR_TIMEOUT;
+    }
+    wifi_sta_list_t list;
+    uint16_t aid;
+    if (esp_wifi_ap_get_sta_list(&list) != ESP_OK || list.num != 1 ||
+        !list.sta[0].phy_11n || esp_wifi_ap_get_sta_aid(list.sta[0].mac, &aid) != ESP_OK || !aid) {
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
+static esp_err_t stop(void)
+{
+    if (running) {
+        esp_err_t err = esp_wifi_stop();
+        if (err != ESP_OK) {
+            return err;
+        }
+        running = false;
+        if (!wait_for(STOPPED, 3000)) {
+            return ESP_ERR_TIMEOUT;
+        }
+    }
+    return ESP_OK;
+}
+
+static esp_err_t command(const char *line)
+{
+    if (line[0] && strchr("SHAB", line[0])) {
+        return start(line);
+    }
+    if (!running || line[1]) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    switch (line[0]) {
+    case 'F': return scan();
+    case 'C': return connect_station();
+    case 'L': return client();
+    case 'U': return ping(false);
+    case 'P': return ping(true);
+    case 'M': return esp_wifi_set_ps(WIFI_PS_MAX_MODEM);
+    case 'D': {
+        esp_err_t err = esp_wifi_disconnect();
+        if (err != ESP_OK) {
+            return err;
+        }
+        return wait_for(LOST, 3000) ? ESP_OK : ESP_ERR_TIMEOUT;
+    }
+    case 'K': {
+        wifi_sta_list_t list;
+        uint16_t aid;
+        if (esp_wifi_ap_get_sta_list(&list) != ESP_OK || list.num != 1 ||
+            esp_wifi_ap_get_sta_aid(list.sta[0].mac, &aid) != ESP_OK || !aid) {
+            return ESP_ERR_INVALID_STATE;
+        }
+        return esp_wifi_deauth_sta(aid);
+    }
+    case 'X': return wait_for(LOST, 3000) && reason == WIFI_REASON_AUTH_LEAVE ? ESP_OK : ESP_FAIL;
+    case 'E': {
+        for (unsigned i = 0; i < 60; ++i) {
+            wifi_sta_list_t list;
+            if (esp_wifi_ap_get_sta_list(&list) == ESP_OK && !list.num && left && left == joined) {
+                return ESP_OK;
+            }
+            vTaskDelay(pdMS_TO_TICKS(50));
+        }
+        return ESP_ERR_TIMEOUT;
+    }
+    case 'Q': return stop();
+    default: return ESP_ERR_INVALID_ARG;
+    }
+}
+
+void app_main(void)
+{
+#if defined(CONFIG_CEDARMAC_STICKC_QUIET) || defined(CONFIG_CEDARMAC_PEER_STICKC_QUIET)
+    ESP_ERROR_CHECK(stick_quiet(NULL));
+#endif
+    esp_log_level_set("wifi", ESP_LOG_WARN);
+    ESP_ERROR_CHECK(esp_netif_init());
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
+    events = xEventGroupCreate();
+    ESP_ERROR_CHECK(events ? ESP_OK : ESP_ERR_NO_MEM);
+    station = esp_netif_create_default_wifi_sta();
+    ap = esp_netif_create_default_wifi_ap();
+    ESP_ERROR_CHECK(ap && station ? ESP_OK : ESP_ERR_NO_MEM);
+    // Distinct subnets let both boards use both roles at once.
+    esp_netif_ip_info_t info = {0};
+    info.ip.addr = ESP_IP4TOADDR(192, 168, LOCAL, 1);
+    info.gw = info.ip;
+    info.netmask.addr = ESP_IP4TOADDR(255, 255, 255, 0);
+    ESP_ERROR_CHECK(esp_netif_dhcps_stop(ap));
+    ESP_ERROR_CHECK(esp_netif_set_ip_info(ap, &info));
+    ESP_ERROR_CHECK(esp_netif_dhcps_start(ap));
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, NULL));
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, ESP_EVENT_ANY_ID, on_event, NULL));
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    cfg.nvs_enable = false;
+    ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+    ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
+    puts("WIRE READY " BOARD);
+    char line[64];
+    size_t used = 0;
+    int64_t last = esp_timer_get_time();
+    while (esp_timer_get_time() - last < 90000000) {
+        char c;
+        while (read(STDIN_FILENO, &c, 1) == 1) {
+            if (c != '\n' && c != '\r') {
+                if (used < sizeof(line)) {
+                    line[used++] = c;
+                }
+            } else if (used) {
+                esp_err_t err = ESP_ERR_INVALID_SIZE;
+                if (used < sizeof(line)) {
+                    line[used] = 0;
+                    err = command(line);
+                }
+                wipe(line, sizeof(line));
+                used = 0;
+                printf("WIRE RESULT %u %u %u %u %u %u\n", (unsigned)err, reason, joined, left, probes, replies);
+                last = esp_timer_get_time();
+            }
+        }
+        fflush(stdout);
+        vTaskDelay(1);
+    }
+    wipe(line, sizeof(line));
+    stop();
+    ESP_ERROR_CHECK(esp_wifi_deinit());
+    esp_netif_destroy_default_wifi(station);
+    esp_netif_destroy_default_wifi(ap);
+}
