@@ -148,7 +148,7 @@ static bool matches_name(const station_t *s, const uint8_t *name)
            name[1] <= STA_MAX_SSID && !memcmp(name + 2, (const uint8_t[STA_MAX_SSID]){0}, name[1]);
 }
 
-bool join_offer(const station_t *s, const uint8_t *f, size_t len, join_offer_t *out)
+static bool offer(const station_t *s, const uint8_t *f, size_t len, join_offer_t *out, bool match)
 {
     size_t fixed = HEADER + OFFER_FIELDS;
     if (!s->channel || len < fixed ||
@@ -167,7 +167,7 @@ bool join_offer(const station_t *s, const uint8_t *f, size_t len, join_offer_t *
     }
     elements_t ap = {0};
     if (!collect(&ap, f + fixed, len - fixed, s->channel) || !ap.name ||
-        !matches_name(s, ap.name)) {
+        ap.name[1] > STA_MAX_SSID || (match && !matches_name(s, ap.name))) {
         return false;
     }
     uint16_t interval = le16(body + 8);
@@ -176,14 +176,24 @@ bool join_offer(const station_t *s, const uint8_t *f, size_t len, join_offer_t *
         return false;
     }
     *out = (join_offer_t){
-        .peer = f + TA, .security = ap.security, .rates = ap.rates, .basic = ap.basic,
+        .peer = f + TA, .name = ap.name, .security = ap.security, .rates = ap.rates, .basic = ap.basic,
         .interval = interval, .privacy = caps & PRIVACY,
         .tim = traffic(&ap, s->aid, interval),
     };
-    if (s->ht_enabled || s->ht.mcs) {
+    if (match && (s->ht_enabled || s->ht.mcs)) {
         out->ht = capabilities(s, f + fixed, len - fixed);
     }
     return true;
+}
+
+bool join_offer(const station_t *s, const uint8_t *f, size_t len, join_offer_t *out)
+{
+    return offer(s, f, len, out, true);
+}
+
+bool join_announcement(const station_t *s, const uint8_t *f, size_t len, join_offer_t *out)
+{
+    return offer(s, f, len, out, false);
 }
 
 bool join_reply(const station_t *s, const uint8_t *f, size_t len, join_reply_t *out)
@@ -261,7 +271,8 @@ bool sta_probe(station_t *s, int64_t now)
 {
     if (s->phase != STA_SCANNING || !s->submit || s->probe_sent ||
         (s->scan_mode != STA_SCAN_ACTIVE && s->scan_mode != STA_SCAN_DIRECTED) ||
-        !s->channel || s->channel > STA_SCAN_CHANNELS || !s->ssid_len ||
+        !s->channel || s->channel > STA_SCAN_CHANNELS ||
+        (!s->ssid_len && s->scan_mode == STA_SCAN_DIRECTED) ||
         s->ssid_len > STA_MAX_SSID || now < s->retry_after_ms || now >= s->deadline_ms) {
         return false;
     }

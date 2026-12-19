@@ -5,7 +5,7 @@
 
 // Pointers borrow data from the beacon or probe response until the caller returns.
 typedef struct {
-    const uint8_t *peer;
+    const uint8_t *peer, *name;
     personal_ies_t security;
     uint16_t rates, basic, interval;
     bool privacy;
@@ -21,4 +21,7 @@ typedef struct {
 // Parse complete management frames excluding FCS. Neither function changes
 // the station or the supplicant. Use the result only after a true return.
 bool join_offer(const station_t *s, const uint8_t *f, size_t len, join_offer_t *out);
+// Read a beacon or directed response without applying a join profile.
+// The name includes the element ID and length like the security elements.
+bool join_announcement(const station_t *s, const uint8_t *f, size_t len, join_offer_t *out);
 bool join_reply(const station_t *s, const uint8_t *f, size_t len, join_reply_t *out);
