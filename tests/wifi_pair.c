@@ -32,11 +32,31 @@
 
 #ifdef CONFIG_CEDARMAC_IDF_API
 #include "../main/cedarmac.h"
+#include "ap_auth.h"
 #include "profile_key.h"
 #define BOARD "cedar"
 enum { LOCAL = 4, OTHER = 5 };
 static const uint8_t domain[2] = {0x63, 0x6d};
 static bool domain_ap;
+static bool expect_sae;
+static atomic_bool verified_sae;
+extern uint16_t __real_ap_auth_prepare(ap_auth_t *, unsigned, const uint8_t *, unsigned,
+                                       const ap_auth_request_t *);
+
+// The stock station can report the AP's mixed mode. Confirm that the
+// CedarMAC authenticator actually accepted a completed SAE exchange.
+uint16_t __wrap_ap_auth_prepare(ap_auth_t *auth, unsigned aid, const uint8_t *mac, unsigned channel,
+                                const ap_auth_request_t *request)
+{
+    uint16_t status = __real_ap_auth_prepare(auth, aid, mac, channel, request);
+    if (!status) {
+        verified_sae = ap_auth_uses_sae(auth, aid);
+        if (verified_sae) {
+            printf("Pair SAE %s\n", request->sae ? "fresh" : "resumed");
+        }
+    }
+    return status;
+}
 // Optional AP peer fixture, absent from the standard build.
 extern void pair_prepare_bss(bool enabled) __attribute__((weak));
 extern void pair_advertise_bss(void) __attribute__((weak));
@@ -52,7 +72,7 @@ static atomic_uint reason, joined, left, probes, replies, client_ip;
 static atomic_uint switches, old_channel, new_channel;
 static atomic_uint associations, leases;
 static atomic_uint associated_auth;
-static wifi_auth_mode_t expected_auth;
+static wifi_auth_mode_t expected_auth, expected_record;
 static atomic_uint neighbor_channel;
 static uint16_t joined_aid;
 enum { VISIT_DONE = 256 };
@@ -216,6 +236,21 @@ static esp_err_t ping(bool down)
     return ESP_OK;
 }
 
+#ifdef CONFIG_CEDARMAC_IDF_API
+static bool use_psk(const uint8_t ssid[32], uint8_t password[64])
+{
+    static const char hex[] = "0123456789abcdef";
+    uint8_t key[32];
+    bool ok = profile_key((const char *)ssid, password, key);
+    for (unsigned i = 0; ok && i < sizeof(key); ++i) {
+        password[2 * i] = hex[key[i] >> 4];
+        password[2 * i + 1] = hex[key[i] & 15];
+    }
+    wipe(key, sizeof(key));
+    return ok;
+}
+#endif
+
 static esp_err_t set_profiles(const char *line)
 {
     // Eight hexadecimal name characters followed by two independent
@@ -229,11 +264,11 @@ static esp_err_t set_profiles(const char *line)
         return ESP_ERR_NOT_SUPPORTED;
     }
 #else
-    if (staged) {
+    if (staged || line[0] == '9') {
         return ESP_ERR_NOT_SUPPORTED;
     }
 #endif
-    mode = strchr("SOK8tig567", line[0]) ? WIFI_MODE_STA :
+    mode = strchr("SOK8tig5679", line[0]) ? WIFI_MODE_STA :
            line[0] == 'B' ? WIFI_MODE_APSTA : WIFI_MODE_AP;
     neighbor_channel = staged ? CHANNEL : 11;
     esp_err_t err = esp_wifi_set_mode(mode);
@@ -246,21 +281,11 @@ static esp_err_t set_profiles(const char *line)
             pair_prepare_bss(staged);
         }
         domain_ap = line[0] == 'f' || staged;
-        if (line[0] == '0' || domain_ap) {
-            // The dedicated roaming fixture restarts as the second AP
-            // during a single dwell. Derive its key before either join.
-            static const char hex[] = "0123456789abcdef";
-            uint8_t key[32];
-            if (!profile_key((const char *)cfg.ap.ssid, cfg.ap.password, key)) {
-                wipe(&cfg, sizeof(cfg));
-                wipe(key, sizeof(key));
-                return ESP_FAIL;
-            }
-            for (unsigned i = 0; i < sizeof(key); ++i) {
-                cfg.ap.password[2 * i] = hex[key[i] >> 4];
-                cfg.ap.password[2 * i + 1] = hex[key[i] & 15];
-            }
-            wipe(key, sizeof(key));
+        expect_sae = strchr("123", line[0]) != NULL;
+        // A roaming fixture can restart as the second AP during a single dwell.
+        if ((line[0] == '0' || domain_ap) && !use_psk(cfg.ap.ssid, cfg.ap.password)) {
+            wipe(&cfg, sizeof(cfg));
+            return ESP_FAIL;
         }
 #endif
         bool pure = line[0] == '1' || line[0] == '2';
@@ -287,12 +312,24 @@ static esp_err_t set_profiles(const char *line)
         unsigned peer = line[0] == '8' || line[0] == 't' ? LOCAL : OTHER;
         snprintf((char *)cfg.sta.ssid, sizeof(cfg.sta.ssid), "link-%u-%.8s", peer, line + 1);
         memcpy(cfg.sta.password, line + (peer == 4 ? 9 : 33), 24);
+#ifdef CONFIG_CEDARMAC_IDF_API
+        if (line[0] == '9' && !use_psk(cfg.sta.ssid, cfg.sta.password)) {
+            wipe(&cfg, sizeof(cfg));
+            return ESP_FAIL;
+        }
+#endif
         bool strict = line[0] == '5' || line[0] == '6';
+#ifndef CONFIG_CEDARMAC_IDF_API
+        strict |= line[0] == '7';
+#endif
         expected_auth = strict || line[0] == '7' ? WIFI_AUTH_WPA3_PSK : WIFI_AUTH_WPA2_PSK;
+        expected_record = line[0] == '7' || line[0] == '9' ?
+                          WIFI_AUTH_WPA2_WPA3_PSK : expected_auth;
         cfg.sta.threshold.authmode = strict ? WIFI_AUTH_WPA3_PSK : WIFI_AUTH_WPA2_PSK;
         cfg.sta.pmf_cfg.required = strict || line[0] == 'g';
         cfg.sta.sae_pwe_h2e = line[0] == '5' ? WPA3_SAE_PWE_HUNT_AND_PECK :
-                              line[0] == '6' ? WPA3_SAE_PWE_HASH_TO_ELEMENT : WPA3_SAE_PWE_BOTH;
+                              strict || line[0] == '7' ? WPA3_SAE_PWE_HASH_TO_ELEMENT :
+                              WPA3_SAE_PWE_BOTH;
         cfg.sta.scan_method = line[0] == 'O' ? WIFI_ALL_CHANNEL_SCAN : WIFI_FAST_SCAN;
         cfg.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
         cfg.sta.channel = CHANNEL;
@@ -415,9 +452,16 @@ static esp_err_t connect_station(void)
     wifi_protocols_t protocols = {0};
     wifi_bandwidths_t widths = {0};
     wifi_phy_mode_t phy;
-    if (esp_wifi_sta_get_ap_info(&r) != ESP_OK || r.primary != CHANNEL ||
-        r.authmode != expected_auth || associated_auth != expected_auth ||
-        esp_wifi_sta_get_aid(&aid) != ESP_OK || !aid ||
+    if (esp_wifi_sta_get_ap_info(&r) != ESP_OK || r.primary != CHANNEL) {
+        return ESP_FAIL;
+    }
+    if (r.authmode != expected_record || associated_auth != expected_auth) {
+        printf("Pair security event %u, record %u, expected %u and %u\n",
+               (unsigned)associated_auth, (unsigned)r.authmode, (unsigned)expected_auth,
+               (unsigned)expected_record);
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    if (esp_wifi_sta_get_aid(&aid) != ESP_OK || !aid ||
         esp_wifi_sta_get_negotiated_phymode(&phy) != ESP_OK || phy != WIFI_PHY_MODE_HT20 ||
         esp_wifi_get_protocols(WIFI_IF_STA, &protocols) != ESP_OK ||
         !(protocols.ghz_2g & WIFI_PROTOCOL_11N) ||
@@ -524,6 +568,12 @@ static esp_err_t client(void)
     if (!wait_for(LEASE, 3000) || !client_ip || joined <= left) {
         return ESP_ERR_TIMEOUT;
     }
+#ifdef CONFIG_CEDARMAC_IDF_API
+    if (verified_sae != expect_sae) {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    verified_sae = false;
+#endif
     wifi_sta_list_t list;
     uint16_t aid;
     if (esp_wifi_ap_get_sta_list(&list) != ESP_OK || list.num != 1 ||
@@ -1181,7 +1231,7 @@ static esp_err_t command(const char *line)
         disable_b = line[1] - '0';
         return ESP_OK;
     }
-    if (line[0] && line[1] && strchr("SHABOK80ftijGg123567", line[0])) {
+    if (line[0] && line[1] && strchr("SHABOK80ftijGg1235679", line[0])) {
         return start(line);
     }
     if (!strcmp(line, "Z")) {

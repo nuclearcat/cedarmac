@@ -406,15 +406,18 @@ void idf_connected(const station_t *sta)
                      personal_uses_ft(sta->security) ? CEDARMAC_FT_INITIAL : CEDARMAC_FT_NONE;
     association.phy = sta->ht.mcs ? (sta->ht.secondary ? WIFI_PHY_MODE_HT40 : WIFI_PHY_MODE_HT20)
                            : (sta->supported_rates & 0xff00 ? WIFI_PHY_MODE_11G : WIFI_PHY_MODE_11B);
+    // A transition BSS advertises two suites. Keep its scan record intact
+    // and report the suite actually negotiated in the connection event.
+    wifi_auth_mode_t auth = personal_uses_sae(sta->security) ? WIFI_AUTH_WPA3_PSK :
+                            idf.profiles[WIFI_IF_STA].auth;
     if (!same(association.ap.bssid, sta->bssid) || association.ap.primary != sta->channel) {
         association.ap.country = (wifi_country_t){0};
+        association.ap.authmode = auth;
     }
     association.ap.primary = sta->channel;
     association.ap.second = sta->ht.secondary == 3 ? WIFI_SECOND_CHAN_BELOW :
                      sta->ht.secondary == 1 ? WIFI_SECOND_CHAN_ABOVE : WIFI_SECOND_CHAN_NONE;
     association.ap.bandwidth = sta->ht.secondary ? WIFI_BW40 : WIFI_BW20;
-    association.ap.authmode = personal_uses_sae(sta->security) ? WIFI_AUTH_WPA3_PSK :
-                              idf.profiles[WIFI_IF_STA].auth;
     memcpy(association.ap.bssid, sta->bssid, 6);
     memcpy(association.ap.ssid, sta->ssid, sta->ssid_len);
     if (apply_country(&idf.configured) != ESP_OK) {
@@ -423,7 +426,7 @@ void idf_connected(const station_t *sta)
     }
     wifi_event_sta_connected_t event = {
         .ssid_len = sta->ssid_len, .channel = sta->channel, .aid = sta->aid,
-        .authmode = association.ap.authmode,
+        .authmode = auth,
     };
     memcpy(event.ssid, sta->ssid, sta->ssid_len);
     memcpy(event.bssid, sta->bssid, 6);

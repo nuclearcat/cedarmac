@@ -771,7 +771,7 @@ def sae_restarts(ap, station):
     for i in range(20):
         auth = profiles()
         ap.command("3" if i % 2 else "2", auth)
-        station.command("6", auth)
+        station.command("7" if i % 2 else "6", auth)
         station.command("C")
         ap.command("L")
         if i % 5 == 0:
@@ -850,6 +850,11 @@ def run(cedar, reference, case, country_code=None):
             protected_link(reference, cedar, "1", "5", "WPA3 SAE hunting-and-pecking")
             protected_link(reference, cedar, "2", "6", "WPA3 SAE hash-to-element")
             protected_link(reference, cedar, "3", "7", "WPA3 preferred on a transition network")
+            protected_link(reference, cedar, "3", "9", "WPA2 PSK on a transition network")
+        if case in ("wpa3", "wpa3-ap"):
+            protected_link(cedar, reference, "1", "5", "WPA3 SAE hunting-and-pecking")
+            protected_link(cedar, reference, "2", "6", "WPA3 SAE hash-to-element")
+            protected_link(cedar, reference, "3", "7", "WPA3 required on a transition network")
         if case == "wpa3-stress":
             sae_restarts(reference, cedar)
         if case == "offchannel":
@@ -926,7 +931,7 @@ def main():
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
                                            "stats", "ofdm", "strongest", "country", "power", "carrier", "pmf",
-                                           "wpa3", "wpa3-station", "wpa3-stress", "offchannel",
+                                           "wpa3", "wpa3-station", "wpa3-ap", "wpa3-stress", "offchannel",
                                            "offchannel-repeat", "disconnect", "light-sleep", "light-sleep-idf",
                                            "wake", "wake-idf", "wake-light-sleep", "csa", "csa-cedar",
                                            "roam", "roam-busy", "roam-repeat", "rrm", "rrm-idf", "btm", "btm-idf",

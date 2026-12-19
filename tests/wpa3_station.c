@@ -58,7 +58,7 @@ static bool check_link(unsigned attempt)
     esp_netif_ip_info_t info;
     if (esp_wifi_connect() != ESP_OK || !wait_for(LEASE | LOST, LEASE, 20000) ||
         authmode != WIFI_AUTH_WPA3_PSK || esp_wifi_sta_get_ap_info(&record) != ESP_OK ||
-        record.authmode != WIFI_AUTH_WPA3_PSK ||
+        (record.authmode != WIFI_AUTH_WPA3_PSK && record.authmode != WIFI_AUTH_WPA2_WPA3_PSK) ||
         esp_netif_get_ip_info(iface, &info) != ESP_OK || !info.ip.addr || !info.gw.addr ||
         ((info.ip.addr ^ info.gw.addr) & info.netmask.addr)) {
         return false;

@@ -33,6 +33,7 @@ void radio_phy_limit(uint8_t power, int8_t country_dbm)
 
 int8_t radio_phy_power(void) { return phy_power; }
 static unsigned reason;
+static wifi_auth_mode_t negotiated;
 static esp_err_t start_error, join_error, signal_result;
 static bool busy;
 static unsigned clients, callbacks;
@@ -86,6 +87,7 @@ void idf_event(wifi_event_t event, const void *p, size_t n)
     }
     if (event == WIFI_EVENT_STA_CONNECTED) {
         const wifi_event_sta_connected_t *e = p;
+        negotiated = e->authmode;
         assert(n == sizeof(*e) && e->aid == 9 && e->ssid_len == 4);
         assert(!memcmp(e->ssid, "test", 4) && !memcmp(e->bssid, bssid, 6));
     }
@@ -744,6 +746,43 @@ static void connection(void)
     puts("PASS  ESP-IDF roaming checks BSSID and state, isolates application scans and cancels on stop");
     assert(!memcmp(&idf, &(idf_runtime_t){0}, sizeof(idf)));
     puts("PASS  ESP-IDF association events, one-pass join timeout, live RSSI and explicit disconnect");
+}
+
+static void mixed_record(void)
+{
+    uint8_t f[96] = {FC_BEACON};
+    memset(f + RA, 255, 6);
+    memcpy(f + TA, bssid, 6);
+    memcpy(f + ADDR3, bssid, 6);
+    f[32] = 100;
+    f[34] = 0x11; // ESS with privacy
+    const uint8_t tags[] = {
+        0, 4, 't', 'e', 's', 't', 1, 2, 0x82, 12, 3, 1, 6,
+        48, 24, 1, 0, 0, 15, 172, 4, 1, 0, 0, 15, 172, 4,
+        2, 0, 0, 15, 172, 2, 0, 15, 172, 8, 0x80, 0,
+    };
+    memcpy(f + 36, tags, sizeof(tags));
+    assert(call(IDF_INIT) == ESP_OK && call(IDF_START) == ESP_OK);
+    for (unsigned i = 0; i < 2; ++i) {
+        wifi_auth_mode_t mode = i ? WIFI_AUTH_WPA3_PSK : WIFI_AUTH_WPA2_PSK;
+        wifi_config_t cfg = {.sta = {.ssid = "test", .password = "public-test",
+                                    .threshold.authmode = mode}};
+        idf_profile_t p;
+        assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &p) == ESP_OK);
+        assert(call(IDF_SET_CONFIG, .input = &p, .profile_generation = idf_profile_generation()) == ESP_OK);
+        idf_profile_clear(&p);
+        assert(call(IDF_CONNECT) == ESP_OK && sta_tick(&sta, 100) == STA_TUNE);
+        assert(idf_receive(&sta, f, 36 + sizeof(tags), -50));
+        sta.aid = 9;
+        memcpy(sta.bssid, bssid, 6);
+        idf_connected(&sta);
+        wifi_ap_record_t info;
+        assert(call(IDF_AP_INFO, .out = &info) == ESP_OK);
+        assert(negotiated == mode && info.authmode == WIFI_AUTH_WPA2_WPA3_PSK);
+        assert(call(IDF_DISCONNECT) == ESP_OK);
+    }
+    assert(call(IDF_STOP) == ESP_OK && call(IDF_DEINIT) == ESP_OK);
+    puts("PASS  Transition BSS reports both suites in the AP record and the selected one in the event");
 }
 
 static unsigned markers;
@@ -1462,6 +1501,7 @@ int main(void)
     reset_during_config();
     scanning();
     connection();
+    mixed_record();
     vendor_lifetime();
     transition_list();
     country();
