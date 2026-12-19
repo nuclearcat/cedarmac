@@ -52,7 +52,7 @@ typedef struct packet {
 
 struct softap {
     uint8_t mac[6], ssid[STA_MAX_SSID], ssid_len, channel, limit;
-    bool hidden, wmm, ht20;
+    bool hidden, wmm, ht20, disable_11b;
     ap_auth_t *auth;
     const uint8_t *rsn;
     size_t rsn_len;
@@ -96,6 +96,7 @@ softap_t *softap_create(const softap_config_t *cfg)
         ap->hidden = cfg->hidden;
         ap->wmm = cfg->wmm;
         ap->ht20 = cfg->ht20 && cfg->wmm;
+        ap->disable_11b = cfg->disable_11b;
         ap->deliver = cfg->deliver;
         ap->event = cfg->event;
         ap->on_probe = cfg->on_probe;
@@ -422,12 +423,19 @@ static bool matches(const softap_t *ap, const uint8_t *name)
     return name[1] == ap->ssid_len && !memcmp(name + 2, ap->ssid, ap->ssid_len);
 }
 
+static uint16_t client_tx_rates(const softap_t *ap, const client_t *c)
+{
+    // Keep the peer's full capabilities for esp_wifi_ap_get_sta_list().
+    return ap->disable_11b ? c->supported & TX_OFDM_MASK : c->supported;
+}
+
 static void probe(softap_t *ap, const uint8_t *f, size_t len, int64_t now)
 {
     request_t r = {0};
     if ((!same(f + RA, ap->mac) && !is_broadcast(f + RA)) ||
         (!same(f + ADDR3, ap->mac) && !is_broadcast(f + ADDR3)) ||
         !parse(&r, f + HEADER, len - HEADER) ||
+        (ap->disable_11b && !(r.rates & (1u << TX_OFDM_6))) ||
         (r.name[1] ? !matches(ap, r.name) : ap->hidden)) {
         return;
     }
@@ -484,6 +492,11 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
     }
     uint16_t caps = le16(f + HEADER);
     unsigned status = (caps & 3) != ESS || !le16(f + HEADER + 2) ? 10 : 0;
+    // The SDK keeps 11b in the Supported Rates IE even when it sends
+    // management and group traffic at 6 Mbps. Require that rate too.
+    if (!status && ap->disable_11b && !(r.rates & (1u << TX_OFDM_6))) {
+        status = 18;
+    }
     // The client must support every basic rate advertised by this BSS.
     for (unsigned i = 0; !status && i < sizeof(rates); ++i) {
         if ((rates[i] & 0x80) && !(r.rates & tx_rate_mask(rates[i] & 0x7f))) {
@@ -540,7 +553,7 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
     c->assoc_seq = le16(f + SEQUENCE);
     c->supported = r.rates;
     c->ht = ht;
-    c->rates = tx_link_rates(&c->ht, 3, tx_select_rates(c->supported, 0));
+    c->rates = tx_link_rates(&c->ht, 3, tx_select_rates(client_tx_rates(ap, c), TX_CCK_1));
     notify(ap, c, AP_ASSOCIATED);
     if (ap->auth && !ap_auth_start(ap->auth, c->aid)) {
         forget(ap, c, REASON_KEY_TIMEOUT);
@@ -749,6 +762,9 @@ static packet_t **select_packet(softap_t *ap, bool sleepers)
 size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap_tx_t *meta)
 {
     *meta = (softap_tx_t){.epoch = ap->epoch};
+    if (ap->disable_11b) {
+        memset(meta->rates.rate, TX_OFDM_6, sizeof(meta->rates.rate));
+    }
     if (now >= ap->next_beacon) {
         // Stay on the original schedule without sending a burst after a stall.
         ap->next_beacon = now + SOFTAP_BEACON_US - now % SOFTAP_BEACON_US;
@@ -810,13 +826,14 @@ void softap_tx_complete(softap_t *ap, const softap_tx_t *meta, unsigned retries,
         return;
     }
     client_t *c = &ap->clients[meta->aid - 1];
+    uint16_t supported = client_tx_rates(ap, c);
     if (c->online && c->ht.mcs) {
         uint8_t current = c->rates.rate[0] & 7;
         uint8_t next = tx_feedback(&c->feedback, c->ht.mcs, current, retries, acked);
         if (next != current) {
-            c->rates = tx_link_rates(&c->ht, next, tx_select_rates(c->supported, 0));
+            c->rates = tx_link_rates(&c->ht, next, tx_select_rates(supported, TX_CCK_1));
         }
     } else if (c->online) {
-        tx_legacy_feedback(&c->feedback, c->supported, &c->rates, retries, acked);
+        tx_legacy_feedback(&c->feedback, supported, &c->rates, retries, acked);
     }
 }

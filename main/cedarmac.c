@@ -332,14 +332,19 @@ static void finish_tx(void)
 // Management, EAPOL and power management use a separate slot at a basic rate.
 static bool submit_control(size_t len)
 {
+    uint8_t rate = sta.rate;
 #ifdef CONFIG_CEDARMAC_IDF_API
+    // Explicit scans can run before the first station profile is bound.
+    if (len && control_buf[0] == FC_PROBE_REQ && idf.disable_11b[WIFI_IF_STA]) {
+        rate = TX_OFDM_6;
+    }
     // Only the first submission appends elements. A retry reuses the buffer.
     len = idf_vendor_append(control_buf, len, STA_MAX_TX);
 #endif
     initial_key_reply = sta.phase == STA_SECURING && tx_clear_key_reply(control_buf, len);
     control_epoch = sta.tx_epoch;
     control_attempt = 0;
-    control_frame = (tx_frame_t){.payload = control_buf, .len = len, .rate = sta.rate};
+    control_frame = (tx_frame_t){.payload = control_buf, .len = len, .rate = rate};
     if (!len || !start_tx(TXQ_CTRL, &control_frame, 0)) {
         return false;
     }
@@ -624,7 +629,7 @@ static void handle_event(sta_event_t event)
         break;
     case STA_INCOMPATIBLE:
         if (now_ms() >= next_protected_log) {
-            ESP_LOGW(CLIENT_TAG, "Ignoring incompatible AP, configured for %s-Personal", NETWORK_MODE);
+            ESP_LOGW(CLIENT_TAG, "Ignoring incompatible AP, check security and rates");
             next_protected_log = now_ms() + 10000;
         }
         break;
@@ -1491,6 +1496,7 @@ esp_err_t idf_radio_join(void)
     bind_station();
     sta.listen_interval = c->listen_interval;
     sta.sync_clock = idf_sync_clock;
+    sta.disable_11b = idf.disable_11b[WIFI_IF_STA];
     sta.ht_enabled = idf.protocol[WIFI_IF_STA] & WIFI_PROTOCOL_11N;
     sta.allow_ht40 = !idf_ap() && idf.width[WIFI_IF_STA] == WIFI_BW40;
     sta.scan_fallback = !idf_ap() && channel;

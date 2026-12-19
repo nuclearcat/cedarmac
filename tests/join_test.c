@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "station.h"
+#include "tx_control.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -521,6 +522,48 @@ static void responses(void)
     puts("PASS  Join phase ordering, responder identity, truncated replies and fresh reconnect state");
 }
 
+static void ofdm(void)
+{
+    station_t s;
+    assert(sta_init(&s, local, "lab", 6));
+    s.disable_11b = true;
+    assert(sta_tick(&s, 0) == STA_TUNE);
+    uint8_t p[64];
+    beacon(p);
+    size_t n = 36 + sizeof(elements);
+    assert(sta_receive(&s, p, n + STA_FCS, 1) == STA_INCOMPATIBLE);
+    const uint8_t cck[] = {1, 4, 0x82, 0x84, 0x8b, 0x96};
+    memcpy(p + n, cck, sizeof(cck));
+    n += sizeof(cck);
+    assert(sta_receive(&s, p, n + STA_FCS, 2) == STA_INCOMPATIBLE);
+    assert(s.phase == STA_SCANNING && !s.supported_rates);
+    const uint8_t mixed[] = {50, 4, 12, 18, 24, 48};
+    memcpy(p + n, mixed, sizeof(mixed));
+    n += sizeof(mixed);
+    assert(sta_receive(&s, p, n + STA_FCS, 3) == STA_FOUND);
+    assert(s.rate == TX_OFDM_6 && !(s.supported_rates & ~TX_OFDM_MASK));
+    tx_rates_t rates = tx_select_rates(s.supported_rates, s.rate);
+    for (unsigned i = 0; i <= TX_RETRY_LIMIT; ++i) {
+        assert((1u << rates.rate[i]) & TX_OFDM_MASK);
+    }
+    // A newly selected AP can require a different OFDM basic rate.
+    assert(sta_tick(&s, 3) == STA_SEND_REQUEST);
+    header(p, 0xb0, local);
+    p[26] = 2;
+    p[28] = 1;
+    assert(sta_receive(&s, p, 30 + STA_FCS, 4) == STA_REJECTED);
+    assert(s.disable_11b && s.rate == TX_OFDM_6 && !s.supported_rates);
+    assert(sta_tick(&s, s.retry_after_ms) == STA_TUNE);
+    beacon(p);
+    memcpy(p + n - sizeof(mixed) - sizeof(cck), cck, sizeof(cck));
+    memcpy(p + n - sizeof(mixed), mixed, sizeof(mixed));
+    p[n - 2] |= 0x80;
+    assert(sta_receive(&s, p, n + STA_FCS, s.retry_after_ms + 1) == STA_FOUND);
+    assert(tx_half_mbps(s.rate) == 24);
+    sta_deinit(&s);
+    puts("PASS  Station excludes 11b-only offers and retries, preserving OFDM basic rates on rejoin");
+}
+
 static void shared_radio(void)
 {
     for (uint8_t channel = 1; channel <= STA_SCAN_CHANNELS; ++channel) {
@@ -560,6 +603,7 @@ static void shared_radio(void)
 int main(void)
 {
     shared_radio();
+    ofdm();
     scan();
     scan_sleep();
     scan_recovery();

@@ -7,7 +7,7 @@
 // to OFDM rates, so list the actual codes in increasing speed order.
 static const uint8_t legacy_half_mbps[TX_HT] = {
     [0] = 2, [1] = 4, [2] = 11, [3] = 22, // long-preamble DSSS/CCK
-    [11] = 12, [15] = 18, [10] = 24, [14] = 36,
+    [TX_OFDM_6] = 12, [15] = 18, [10] = 24, [14] = 36,
     [9] = 48, [13] = 72, [8] = 96, [12] = 108,
 };
 
@@ -183,10 +183,9 @@ uint8_t tx_attempt_rate(tx_rates_t rates, unsigned attempt, size_t wire_len)
     // A 1 KiB MPDU needs over 8 ms at 1 Mbps before contention and ACK.
     // For large HT data, repeat the AP-supported 6 Mbps fallback if it
     // is already in the retry chain. A second member can be waiting too.
-    enum { CCK_1 = 0, OFDM_6 = 11 };
     if (attempt == TX_RETRY_LIMIT && rates.rate[0] >= TX_HT && wire_len >= 1024 &&
-        rates.rate[attempt] == CCK_1 && rates.rate[attempt - 1] == OFDM_6) {
-        return OFDM_6;
+        rates.rate[attempt] == TX_CCK_1 && rates.rate[attempt - 1] == TX_OFDM_6) {
+        return TX_OFDM_6;
     }
     return rates.rate[attempt];
 }

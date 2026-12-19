@@ -232,7 +232,7 @@ static sta_event_t leave(station_t *s, sta_event_t cause, uint16_t reason, int64
     s->probe_sent = false;
     s->joined_by_probe = false;
     s->supported_rates = 0;
-    s->rate = 0;
+    s->rate = s->disable_11b ? TX_OFDM_6 : TX_CCK_1;
     memset(s->bssid, 0, sizeof(s->bssid));
     s->phase = STA_SCANNING;
     s->reason = reason;
@@ -326,6 +326,13 @@ static void request_phase(station_t *s, sta_phase_t phase, int64_t now)
 
 static sta_event_t accept_offer(station_t *s, const join_offer_t *ap, int64_t now)
 {
+    uint16_t supported = ap->rates;
+    if (s->disable_11b) {
+        supported &= TX_OFDM_MASK;
+        if (!supported) {
+            return STA_INCOMPATIBLE;
+        }
+    }
     if (s->security) {
         if (!ap->privacy || !personal_prepare(s->security, &ap->security, s->mac,
                                                ap->peer, s->ssid, s->ssid_len)) {
@@ -337,8 +344,9 @@ static sta_event_t accept_offer(station_t *s, const join_offer_t *ap, int64_t no
 
     memcpy(s->bssid, ap->peer, sizeof(s->bssid));
     s->beacon_interval_tu = ap->interval;
-    s->supported_rates = ap->rates;
-    s->rate = tx_basic_rate(ap->basic ? ap->basic : ap->rates);
+    s->supported_rates = supported;
+    uint16_t basic = ap->basic & supported;
+    s->rate = tx_basic_rate(basic ? basic : supported);
     bool eligible = s->ht_enabled && now >= s->legacy_until_ms &&
                     (!s->security || personal_allows_ht(s->security));
     s->ht = eligible ? ap->ht : (ht_link_t){0};

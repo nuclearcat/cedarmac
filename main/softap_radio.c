@@ -390,6 +390,7 @@ esp_err_t softap_radio_prepare(void)
         .channel = p->config.ap.channel, .max_clients = p->config.ap.max_connection,
         .hidden = p->config.ap.ssid_hidden, .wmm = true,
         .ht20 = idf.protocol[WIFI_IF_AP] & WIFI_PROTOCOL_11N,
+        .disable_11b = idf.disable_11b[WIFI_IF_AP],
         .deliver = deliver, .event = client_event, .on_probe = probe_event,
     };
     memcpy(profile.mac, idf.mac[WIFI_IF_AP], 6);

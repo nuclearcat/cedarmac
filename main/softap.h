@@ -17,7 +17,7 @@ typedef struct {
     const char *ssid;
     const uint8_t *pmk; // 32 bytes for WPA2-CCMP. NULL selects an open AP.
     unsigned channel, max_clients;
-    bool hidden, wmm, ht20;
+    bool hidden, wmm, ht20, disable_11b;
     sta_deliver_t deliver;
     void (*event)(softap_event_t event, unsigned aid);
     void (*on_probe)(const uint8_t mac[6]);

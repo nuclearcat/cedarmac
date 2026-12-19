@@ -13,7 +13,7 @@
 typedef enum {
     IDF_INIT, IDF_DEINIT, IDF_START, IDF_STOP, IDF_RESTORE,
     IDF_SET_MODE, IDF_GET_MODE, IDF_STORAGE, IDF_SET_CONFIG, IDF_GET_CONFIG,
-    IDF_SET_MAC, IDF_GET_MAC, IDF_SET_PROTOCOL, IDF_GET_PROTOCOL,
+    IDF_SET_MAC, IDF_GET_MAC, IDF_SET_PROTOCOL, IDF_GET_PROTOCOL, IDF_SET_11B,
     IDF_SET_WIDTH, IDF_GET_WIDTH, IDF_SET_CHANNEL, IDF_GET_CHANNEL, IDF_GET_HOME,
     IDF_SET_PS, IDF_GET_PS, IDF_CONNECT, IDF_DISCONNECT,
     IDF_SET_TIMES, IDF_GET_TIMES, IDF_SCAN, IDF_CANCEL, IDF_COUNT, IDF_RECORDS, IDF_CLEAR,
@@ -45,6 +45,7 @@ typedef struct {
     wifi_scan_default_params_t times;
     idf_profile_t profiles[2];
     bool started, connecting, connected, scanning;
+    bool disable_11b[2];
     unsigned wake_locks, inactive[2];
 } idf_runtime_t;
 

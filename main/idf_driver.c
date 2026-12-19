@@ -389,6 +389,13 @@ static esp_err_t configure(idf_command_t *cmd)
         memcpy(cmd->out, idf.mac[role], 6);
         return ESP_OK;
     }
+    if (cmd->op == IDF_SET_11B) {
+        if (idf.started) {
+            return ESP_ERR_WIFI_NOT_STOPPED;
+        }
+        idf.disable_11b[role] = cmd->value != 0;
+        return ESP_OK;
+    }
     if (cmd->op == IDF_SET_MAC) {
         if (idf.started) {
             return ESP_ERR_WIFI_NOT_STOPPED;
@@ -601,6 +608,7 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
     case IDF_SET_CONFIG: case IDF_GET_CONFIG:
     case IDF_SET_MAC: case IDF_GET_MAC:
     case IDF_SET_PROTOCOL: case IDF_GET_PROTOCOL:
+    case IDF_SET_11B:
     case IDF_SET_WIDTH: case IDF_GET_WIDTH:
     case IDF_SET_INACTIVE: case IDF_GET_INACTIVE:
         return configure(cmd);

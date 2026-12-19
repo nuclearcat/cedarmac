@@ -8,6 +8,7 @@
 
 // The ESP32 encodes PHY rates out of order. Masks use the hardware codes.
 enum { TX_RETRY_LIMIT = 3, TX_HT_RETRY_LIMIT = TX_RETRY_LIMIT + 1, TX_HT = 0x10 };
+enum { TX_CCK_1 = 0, TX_OFDM_6 = 11, TX_OFDM_MASK = 0xff00 };
 typedef struct {
     // The extra HT data attempt reuses the basic rate in the last slot.
     uint8_t rate[TX_RETRY_LIMIT + 1];

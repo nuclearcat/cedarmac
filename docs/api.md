@@ -1,6 +1,6 @@
 # Using ESP-IDF applications with CedarMAC
 
-The optional compatibility layer provides **69 of 89 functions** declared in
+The optional compatibility layer provides **70 of 89 functions** declared in
 [ESP-IDF v6.1.1's Wi-Fi header](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html)
 for the original ESP32 with the configuration below. It supports switching
 between station, SoftAP, APSTA and null mode at runtime. Applications use
@@ -144,6 +144,18 @@ idf.py -B build-life -D SDKCONFIG="$PWD/sdkconfig.life" \
   a station-only build with `CONFIG_CEDARMAC_HT40`. In APSTA mode
   both roles stay on the configured AP channel at 20 MHz. The two
   interfaces are isolated and have no forwarding or NAT.
+- To disable 802.11b transmission on a station or AP, call
+  `esp_wifi_config_11b_rate(ifx, true)` after initialization and before
+  starting Wi-Fi. Each role keeps its own setting across stop and start.
+  Pass `false` while stopped to enable 11b again. Restoring defaults
+  clears both settings. Changing a setting while running returns
+  `ESP_ERR_WIFI_NOT_STOPPED`.
+- Disabling 11b leaves the protocol mask and advertised receive rates
+  intact. Active probes and AP management and group frames use 6 Mbps.
+  The station selects an OFDM rate supported by the AP. Data retries
+  stay within OFDM and negotiated HT rates. A station skips 11b-only
+  networks, and the AP requires clients to support 6 Mbps. ESP-NOW
+  uses its own per-peer rates.
 - With modem sleep compiled in, the station starts with minimum power
   saving and a default listen interval of three beacons. Set the interval
   in `sta.listen_interval` before joining. The policy takes effect after
@@ -237,7 +249,7 @@ code or event. The default ESP-NETIF helpers, `WIFI_EVENT` and
 | Profiles and connections | `esp_wifi_connect`, `esp_wifi_disconnect`, `esp_wifi_set_config`, `esp_wifi_get_config`, `esp_wifi_set_mac`, `esp_wifi_get_mac` |
 | Power and inactivity | `esp_wifi_set_ps`, `esp_wifi_get_ps`, `esp_wifi_force_wakeup_acquire`, `esp_wifi_force_wakeup_release`, `esp_wifi_set_inactive_time`, `esp_wifi_get_inactive_time` |
 | Band and channel | `esp_wifi_set_band`, `esp_wifi_get_band`, `esp_wifi_set_band_mode`, `esp_wifi_get_band_mode`, `esp_wifi_set_channel`, `esp_wifi_get_channel`, `esp_wifi_get_home_channel`, `esp_wifi_get_tsf_time` |
-| Protocols and width | `esp_wifi_set_protocol`, `esp_wifi_get_protocol`, `esp_wifi_set_protocols`, `esp_wifi_get_protocols`, `esp_wifi_set_bandwidth`, `esp_wifi_get_bandwidth`, `esp_wifi_set_bandwidths`, `esp_wifi_get_bandwidths` |
+| Protocols, rates and width | `esp_wifi_set_protocol`, `esp_wifi_get_protocol`, `esp_wifi_set_protocols`, `esp_wifi_get_protocols`, `esp_wifi_config_11b_rate`, `esp_wifi_set_bandwidth`, `esp_wifi_get_bandwidth`, `esp_wifi_set_bandwidths`, `esp_wifi_get_bandwidths` |
 | Event filters | `esp_wifi_set_event_mask`, `esp_wifi_get_event_mask` |
 | [Diagnostics and compatibility](#diagnostics) | `esp_wifi_statis_dump`, `esp_wifi_clear_fast_connect` (SDK no-op) |
 | [Vendor elements](#vendor-information-elements) | `esp_wifi_set_vendor_ie`, `esp_wifi_set_vendor_ie_cb` |
@@ -249,12 +261,12 @@ code or event. The default ESP-NETIF helpers, `WIFI_EVENT` and
 
 ## Remaining gaps
 
-These 20 declarations are missing from the tested ESP32 build.
+These 19 declarations are missing from the tested ESP32 build.
 
 | Area | Missing functions |
 | --- | --- |
 | Country and transmit power | `esp_wifi_set_country`, `esp_wifi_get_country`, `esp_wifi_set_country_code`, `esp_wifi_get_country_code`, `esp_wifi_set_max_tx_power`, `esp_wifi_get_max_tx_power` |
-| Rate and carrier sense | `esp_wifi_config_11b_rate`, `esp_wifi_set_dynamic_cs` |
+| Carrier sense | `esp_wifi_set_dynamic_cs` |
 | Frame transmission | `esp_wifi_80211_tx`, `esp_wifi_register_80211_tx_cb`, `esp_wifi_config_80211_tx`, `esp_wifi_config_80211_tx_rate`, `esp_wifi_action_tx_req` |
 | Connectionless operation | `esp_wifi_connectionless_module_set_wake_interval`, `esp_wifi_remain_on_channel` |
 | Fine timing measurement | `esp_wifi_ftm_initiate_session`, `esp_wifi_ftm_end_session`, `esp_wifi_ftm_get_report`, `esp_wifi_ftm_resp_set_offset` |

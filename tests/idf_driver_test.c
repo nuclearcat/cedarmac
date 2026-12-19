@@ -148,6 +148,13 @@ static void lifecycle(void)
     assert(call(IDF_CONNECT) == ESP_ERR_WIFI_NOT_STARTED);
     assert(call(IDF_STORAGE, .value = WIFI_STORAGE_FLASH) == ESP_ERR_NOT_SUPPORTED);
     assert(call(IDF_SET_MAC, .input = idf.mac[1]) == ESP_ERR_WIFI_MAC);
+    assert(!idf.disable_11b[WIFI_IF_STA] && !idf.disable_11b[WIFI_IF_AP]);
+    assert(call(IDF_SET_11B, .role = WIFI_IF_MAX, .value = 1) == ESP_ERR_WIFI_IF);
+    assert(call(IDF_SET_11B, .role = WIFI_IF_AP, .value = 1) == ESP_OK);
+    assert(!idf.disable_11b[WIFI_IF_STA] && idf.disable_11b[WIFI_IF_AP]);
+    assert(call(IDF_SET_11B, .role = WIFI_IF_STA, .value = 1) == ESP_OK);
+    assert(idf.disable_11b[WIFI_IF_STA] && idf.disable_11b[WIFI_IF_AP]);
+    assert(call(IDF_SET_11B, .role = WIFI_IF_AP, .value = 0) == ESP_OK);
     assert(call(IDF_SET_MODE, .value = WIFI_MODE_NULL) == ESP_OK);
     start_error = ESP_ERR_NO_MEM;
     assert(call(IDF_START) == start_error && !idf.started);
@@ -163,6 +170,7 @@ static void lifecycle(void)
     assert(call(IDF_GET_BAND, .out = &band) == ESP_OK && band == WIFI_BAND_2G);
     assert(call(IDF_GET_BAND_MODE, .out = &mode) == ESP_OK && mode == WIFI_BAND_MODE_2G_ONLY);
     assert(call(IDF_SET_MODE, .value = WIFI_MODE_AP) == ESP_ERR_WIFI_NOT_STOPPED);
+    assert(call(IDF_SET_11B, .role = WIFI_IF_STA, .value = 0) == ESP_ERR_WIFI_NOT_STOPPED);
     assert(call(IDF_DEINIT) == ESP_ERR_WIFI_NOT_STOPPED);
     assert(call(IDF_CONNECT) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_DISCONNECT_CLIENT) == ESP_ERR_WIFI_MODE);
@@ -182,6 +190,8 @@ static void lifecycle(void)
                 .profile_generation = idf_profile_generation()) == ESP_OK);
     idf_profile_clear(&p);
     assert(call(IDF_START) == ESP_OK && idf.home == 6);
+    assert(idf.disable_11b[WIFI_IF_STA] && !idf.disable_11b[WIFI_IF_AP]);
+    assert(idf.protocol[WIFI_IF_STA] & WIFI_PROTOCOL_11B);
     int64_t timestamp;
     clock_us = 12345678;
     assert(call(IDF_GET_TSF, .role = WIFI_IF_AP, .out = &timestamp) == ESP_OK && timestamp == clock_us);
@@ -198,6 +208,8 @@ static void lifecycle(void)
     assert(call(IDF_STOP) == ESP_OK);
     assert(events[WIFI_EVENT_STA_STOP] == 1 && events[WIFI_EVENT_AP_STOP] == 1);
     assert(call(IDF_RESTORE) == ESP_OK && !idf.profiles[1].ssid[0] && idf.home == 1);
+    assert(!idf.disable_11b[WIFI_IF_STA] && !idf.disable_11b[WIFI_IF_AP]);
+    puts("PASS  Independent station and SoftAP 11b rate settings across stop, restart and restore");
     puts("PASS  ESP-IDF role selection, failed start, wake locks, shutdown and RAM reset");
 }
 

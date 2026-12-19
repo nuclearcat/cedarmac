@@ -370,6 +370,11 @@ esp_err_t esp_wifi_get_mac(wifi_interface_t role, uint8_t addr[6])
     return read_option(IDF_GET_MAC, role, addr);
 }
 
+esp_err_t esp_wifi_config_11b_rate(wifi_interface_t role, bool disable)
+{
+    return write_option(IDF_SET_11B, role, disable);
+}
+
 esp_err_t esp_wifi_set_protocol(wifi_interface_t role, uint8_t mask)
 {
     return write_option(IDF_SET_PROTOCOL, role, mask);

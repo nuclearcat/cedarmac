@@ -136,10 +136,11 @@ static bool parameters(size_t len, size_t start)
 
 typedef enum { LEGACY_PEER, WMM_PEER, HT_PEER, HT_LONG_GI } peer_mode_t;
 
-static void join_as(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now,
-                    const uint8_t *pmk, peer_mode_t mode)
+static void join_at(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now,
+                    const uint8_t *pmk, peer_mode_t mode, uint8_t basic)
 {
     assert(sta_init(s, addr, lab.ssid, lab.channel));
+    s->disable_11b = basic == TX_OFDM_6;
     s->ht_enabled = mode == HT_PEER || mode == HT_LONG_GI;
     s->allow_sgi = mode == HT_PEER;
     s->allow_ht40 = true;
@@ -155,13 +156,15 @@ static void join_as(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now
     up = 0;
     size_t n = next(ap, now);
     if (n && downlink[0] == FC_BEACON) {
+        assert(meta.rates.rate[0] == basic);
         n = next(ap, now);
     }
-    assert(n && downlink[0] == FC_PROBE_RESP);
+    assert(n && downlink[0] == FC_PROBE_RESP && meta.rates.rate[0] == basic);
     if (mode != LEGACY_PEER) {
         assert(parameters(n, HEADER + 12));
     }
     assert(sta_receive(s, downlink, n, now / 1000) == STA_FOUND);
+    assert(s->rate == basic);
     for (int i = 0; i < 2; ++i) {
         assert(sta_tick(s, now / 1000) == STA_SEND_REQUEST);
         size_t len = sta_request(s, uplink);
@@ -185,7 +188,10 @@ static void join_as(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now
         softap_receive(ap, uplink, len, 0, now);
         n = next(ap, now);
         assert(n && downlink[0] == (i ? FC_ASSOC_RESP : FC_AUTH));
-        assert(!meta.aid && !meta.rates.rate[0]);
+        assert(!meta.aid);
+        for (unsigned r = 0; r <= TX_RETRY_LIMIT; ++r) {
+            assert(meta.rates.rate[r] == basic);
+        }
         if (i) {
             assert(parameters(n, HEADER + 6) == (mode != LEGACY_PEER));
         }
@@ -193,6 +199,12 @@ static void join_as(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now
         assert(sta_receive(s, downlink, n, now / 1000) == expected);
     }
     assert(s->aid && s->phase == (pmk ? STA_SECURING : STA_ASSOCIATED));
+}
+
+static void join_as(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now,
+                    const uint8_t *pmk, peer_mode_t mode)
+{
+    join_at(ap, s, addr, now, pmk, mode, TX_CCK_1);
 }
 
 static void join(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now, const uint8_t *pmk)
@@ -427,6 +439,47 @@ static void rate_selection(void)
     unicast_rate(ap, &a, 72);
     softap_destroy(ap);
     puts("PASS  SoftAP independent 11b/g rates, per-client ACK feedback and AID reuse");
+}
+
+static void ofdm(void)
+{
+    softap_config_t cfg = lab;
+    cfg.disable_11b = true;
+    for (unsigned ht = 0; ht < 2; ++ht) {
+        cfg.wmm = cfg.ht20 = ht;
+        softap_t *ap = softap_create(&cfg);
+        station_t s;
+        join_at(ap, &s, phone, 1000, NULL, ht ? HT_PEER : LEGACY_PEER, TX_OFDM_6);
+        assert(s.supported_rates == TX_OFDM_MASK);
+        softap_client_t client;
+        assert(softap_client(ap, s.aid, &client) && client.rates == (TX_OFDM_MASK | 15));
+        // The same client cannot reassociate with only 11b rates.
+        uint8_t *rates = uplink + HEADER + 4 + 2 + s.ssid_len;
+        assert(uplink[0] == FC_ASSOC_REQ && rates[0] == 1 && rates[1] == 8);
+        rates[1] = 4;
+        softap_receive(ap, uplink, dot11_end(uplink, rates + 6), 0, 2000);
+        assert(next(ap, 2000) && le16(downlink + HEADER + 2) == 18);
+        uint8_t packet[64] = {0};
+        memcpy(packet, s.mac, 6);
+        memcpy(packet + 6, lab.mac, 6);
+        packet[12] = 8;
+        for (unsigned i = 0; i < 24; ++i) {
+            assert(softap_ethernet(ap, packet, sizeof(packet)) && next(ap, 3000));
+            assert(meta.aid == s.aid && meta.rates.rate[TX_RETRY_LIMIT] == TX_OFDM_6);
+            unsigned last = tx_retry_limit(meta.rates);
+            for (unsigned r = 0; r <= last; ++r) {
+                assert(tx_attempt_rate(meta.rates, r, sizeof(packet)) >= 8);
+            }
+            softap_tx_complete(ap, &meta, last, false);
+        }
+        assert(ht ? (meta.rates.rate[0] & 0x17) == TX_HT : meta.rates.rate[0] == TX_OFDM_6);
+        memset(packet, 255, 6);
+        assert(softap_ethernet(ap, packet, sizeof(packet)) && next(ap, 4000));
+        assert(!meta.aid && meta.rates.rate[0] == TX_OFDM_6);
+        sta_deinit(&s);
+        softap_destroy(ap);
+    }
+    puts("PASS  SoftAP 6 Mbps management and group traffic, 11g and HT20 fallback without 11b");
 }
 
 static void handshake(softap_t *ap, station_t *s, bool correct)
@@ -762,6 +815,7 @@ int main(void)
     clients();
     admission();
     rate_selection();
+    ofdm();
     multimedia();
     ht_clients();
     ht_aggregate();

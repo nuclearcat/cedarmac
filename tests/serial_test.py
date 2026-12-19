@@ -191,7 +191,7 @@ def monitor(port, expect, timeout, security=None, sleep_policy=None, listen_inte
         elif 'cedarmac: Ignoring protected AP' in line:
             last = 'waiting for an open AP with this SSID'
         elif 'cedarmac: Ignoring incompatible AP' in line:
-            last = 'waiting for an AP with the configured security mode'
+            last = 'waiting for an AP with compatible security and rates'
         elif ' handshake, pairwise ' in line:
             last = 'waiting for key negotiation'
         elif 'cedarmac: Key negotiation failed' in line:
