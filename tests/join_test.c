@@ -128,6 +128,118 @@ static void probe_response(uint8_t *p)
     memcpy(p + 44, "\1\1\x82", 3);
 }
 
+static void scan_sleep(void)
+{
+    static const unsigned gaps[] = {1000, 2000, 4000, 8000, 8000};
+    for (unsigned first = 0; first <= STA_MAX_CHANNEL; ++first) {
+        for (unsigned fixed = 0; fixed <= (first != 0); ++fixed) {
+            for (unsigned mode = STA_SCAN_PASSIVE; mode <= STA_SCAN_DIRECTED; ++mode) {
+                station_t s;
+                assert(sta_init(&s, local, "lab", first));
+                s.scan_fallback = first && !fixed;
+                s.scan_mode = mode;
+                s.submit = capture_probe;
+                sta_set_scan_sleep(&s, true);
+                int64_t now = (1LL << 32) - 100;
+                for (unsigned pass = 0; pass < sizeof(gaps) / sizeof(*gaps); ++pass) {
+                    unsigned visits = fixed ? 1 : 11 + (first > 11);
+                    unsigned seen = 0;
+                    for (unsigned i = 0; i < visits; ++i) {
+                        assert(sta_tick(&s, now) == STA_TUNE && s.phase == STA_SCANNING);
+                        assert(i || s.channel == (first ? first : 1));
+                        assert(s.channel && (s.channel <= 11 || s.channel == first));
+                        assert(!(seen & (1u << s.channel)));
+                        seen |= 1u << s.channel;
+                        bool active = mode != STA_SCAN_PASSIVE && s.channel <= 11;
+                        assert(sta_probe(&s, now) == active);
+                        probe_len = 0;
+                        now += active && !fixed ? 120 : 350;
+                        assert(sta_tick(&s, now - 1) == STA_IDLE && s.phase == STA_SCANNING);
+                    }
+                    assert(sta_tick(&s, now) == STA_IDLE && s.phase == STA_SCAN_WAIT);
+                    assert(!s.channel && !s.probe_sent && !sta_probe(&s, now));
+                    now += gaps[pass];
+                    assert(s.deadline_ms == now && sta_tick(&s, now - 1) == STA_IDLE);
+                    assert(s.phase == STA_SCAN_WAIT && s.deadline_ms == now);
+                }
+            }
+        }
+    }
+    puts("PASS  Full scan windows on every channel plan, then 1/2/4/8 s capped backoff");
+}
+
+static void scan_recovery(void)
+{
+    station_t s;
+    uint8_t p[64] = {0};
+    assert(sta_init(&s, local, "lab", 6));
+    s.scan_mode = STA_SCAN_DIRECTED;
+    s.submit = capture_probe;
+    sta_set_scan_sleep(&s, true);
+    assert(sta_tick(&s, 0) == STA_TUNE && sta_probe(&s, 0));
+    probe_len = 0;
+    assert(sta_tick(&s, 350) == STA_IDLE && s.phase == STA_SCAN_WAIT);
+    probe_response(p);
+    assert(sta_receive(&s, p, 47 + STA_FCS, 351) == STA_IDLE);
+    beacon(p);
+    assert(sta_receive(&s, p, 44 + STA_FCS, 1350) == STA_IDLE);
+    assert(sta_tick(&s, 1350) == STA_TUNE && sta_probe(&s, 1350));
+    probe_len = 0;
+    assert(sta_receive(&s, p, 44 + STA_FCS, 1351) == STA_FOUND);
+    for (unsigned i = 0; i < 4; ++i) {
+        assert(sta_tick(&s, s.deadline_ms) == STA_SEND_REQUEST);
+    }
+    assert(sta_tick(&s, 3351) == STA_NO_RESPONSE && s.phase == STA_SCAN_WAIT);
+    assert(s.deadline_ms == 5351); // Finding an AP alone does not reset the delay.
+    assert(sta_tick(&s, 5351) == STA_TUNE);
+    assert(sta_receive(&s, p, 44 + STA_FCS, 5352) == STA_FOUND);
+    assert(sta_tick(&s, 5352) == STA_SEND_REQUEST);
+    header(p, 0xb0, local);
+    p[26] = 2;
+    assert(sta_receive(&s, p, 30 + STA_FCS, 5353) == STA_IDLE);
+    assert(sta_tick(&s, 5353) == STA_SEND_REQUEST);
+    header(p, 0x10, local);
+    p[28] = 1;
+    assert(sta_receive(&s, p, 30 + STA_FCS, 5354) == STA_CONNECTED);
+    assert(s.phase == STA_ASSOCIATED && !s.scan_backoff_ms);
+    int64_t now = s.deadline_ms;
+    assert(sta_tick(&s, now) == STA_DISCONNECTED);
+    assert(sta_tick(&s, now) == STA_TUNE && s.channel == 6);
+    assert(sta_tick(&s, now + 350) == STA_IDLE && s.deadline_ms == now + 1350);
+    sta_set_scan_sleep(&s, false);
+    assert(sta_tick(&s, now + 351) == STA_TUNE && !s.scan_backoff_ms);
+    assert(sta_tick(&s, now + 701) == STA_TUNE);
+    puts("PASS  Late offers, silent AP, backoff reset on join, immediate reconnect and sleep cancellation");
+}
+
+static void rejection_wait(void)
+{
+    station_t s;
+    uint8_t p[64] = {0};
+    assert(sta_init(&s, local, "lab", 6));
+    s.scan_mode = STA_SCAN_ACTIVE;
+    s.submit = capture_probe;
+    sta_set_scan_sleep(&s, true);
+    assert(sta_tick(&s, 0) == STA_TUNE);
+    beacon(p);
+    assert(sta_receive(&s, p, 44 + STA_FCS, 1) == STA_FOUND);
+    assert(sta_tick(&s, 1) == STA_SEND_REQUEST);
+    header(p, 0xb0, local);
+    p[26] = 2;
+    p[28] = 13;
+    assert(sta_receive(&s, p, 30 + STA_FCS, 2) == STA_REJECTED);
+    assert(s.phase == STA_SCAN_WAIT && s.deadline_ms == 2002 && s.retry_after_ms == 2002);
+    station_t awake = s;
+    sta_set_scan_sleep(&awake, false);
+    assert(sta_tick(&awake, 3) == STA_TUNE && !sta_probe(&awake, 3));
+    beacon(p);
+    assert(sta_receive(&awake, p, 44 + STA_FCS, 2001) == STA_IDLE);
+    assert(sta_tick(&s, 2001) == STA_IDLE && sta_tick(&s, 2002) == STA_TUNE);
+    assert(sta_probe(&s, 2002));
+    probe_len = 0;
+    puts("PASS  Disabling disconnected sleep preserves the rejection deadline");
+}
+
 static void probe_offers(void)
 {
     uint8_t storage[128] = {0}, *p = storage + 1;
@@ -402,6 +514,9 @@ static void responses(void)
 int main(void)
 {
     scan();
+    scan_sleep();
+    scan_recovery();
+    rejection_wait();
     probe_offers();
     hidden();
     scan_retry();

@@ -69,6 +69,7 @@ static void scan_fallback(void)
     // and has HT Operation but no DS parameter set.
     assert(sta_init(&s, mac, "lab", 13));
     s.scan_fallback = s.ht_enabled = s.allow_ht40 = true;
+    sta_set_scan_sleep(&s, true);
     uint8_t beacon[41 + sizeof(ht_ies) + STA_FCS] = {0};
     header(beacon, 0x80, all);
     beacon[34] = 1;
@@ -98,6 +99,15 @@ static void scan_fallback(void)
     s.phase = STA_ASSOCIATED;
     assert(sta_tick(&s, s.deadline_ms) == STA_DISCONNECTED);
     assert(sta_tick(&s, s.deadline_ms) == STA_TUNE && s.channel == 11);
+    // Reconnect now starts on 11. Passing the configured channel (13)
+    // must not end the pass before the remaining channels are checked.
+    station_t missing = s;
+    for (unsigned i = 0; i < 11; ++i) {
+        assert(sta_tick(&missing, missing.deadline_ms) == STA_TUNE);
+        assert(missing.channel == (i ? i : 13));
+    }
+    assert(sta_tick(&missing, missing.deadline_ms) == STA_IDLE && missing.phase == STA_SCAN_WAIT);
+    assert(sta_tick(&missing, missing.deadline_ms) == STA_TUNE && missing.channel == 11);
     assert(sta_receive(&s, beacon, sizeof(beacon), s.deadline_ms) == STA_FOUND);
     assert(s.ht.mcs && !s.ht.secondary); // HT20 cooldown
     puts("PASS  Fixed and preferred channels, AP channel change and HT40 fallback bounds");

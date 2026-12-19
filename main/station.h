@@ -24,6 +24,7 @@ enum {
 
 typedef enum {
     STA_SCANNING,
+    STA_SCAN_WAIT, // No open dwell. The PHY may sleep until deadline_ms.
     STA_AUTHENTICATING,
     STA_ASSOCIATING,
     STA_SECURING,
@@ -97,6 +98,9 @@ typedef struct {
     uint16_t reason;
     uint16_t supported_rates; // One bit per ESP32 legacy PHY code
     sta_scan_mode_t scan_mode;
+    uint8_t scan_first_channel;
+    bool scan_sleep;
+    uint16_t scan_backoff_ms;
     bool probe_sent, joined_by_probe;
     bool scan_fallback, ht_enabled, allow_ht40, allow_sgi;
     ht_link_t ht; // AP offer while joining, confirmed settings after association
@@ -120,6 +124,9 @@ typedef struct {
 bool sta_init(station_t *sta, const uint8_t mac[6], const char *ssid, unsigned channel);
 bool sta_secure(station_t *sta, personal_mode_t mode, const uint8_t pmk[32], sta_submit_t submit);
 void sta_deinit(station_t *sta);
+// The radio task may cancel an optional scan wait. This never clears the
+// security deadline enforced by probe generation and offer selection.
+void sta_set_scan_sleep(station_t *sta, bool enabled);
 sta_event_t sta_tick(station_t *sta, int64_t now_ms);
 // Call once after STA_TUNE, with RX ready on the new channel. If the
 // control queue is busy, keep listening for beacons for the full dwell.

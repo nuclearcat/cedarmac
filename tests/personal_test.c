@@ -340,9 +340,12 @@ static void tkip_countermeasures(station_t *sta)
         from_client_len = 0;
         assert(personal_failed(sta->security) == (i == 1));
     }
-    assert(sta_tick(sta, now) == STA_KEY_FAILED && sta->phase == STA_SCANNING);
-    assert(sta->retry_after_ms == now + 60000);
-    puts("PASS  TKIP Michael failure reports and reconnect delay");
+    sta_set_scan_sleep(sta, true);
+    assert(sta_tick(sta, now) == STA_KEY_FAILED && sta->phase == STA_SCAN_WAIT);
+    assert(sta->retry_after_ms == now + 60000 && sta->deadline_ms == sta->retry_after_ms);
+    assert(sta_tick(sta, now + 59999) == STA_IDLE && !sta->channel);
+    assert(sta_tick(sta, now + 60000) == STA_TUNE);
+    puts("PASS  TKIP Michael failure reports and 60 s delay beyond the scan backoff cap");
 }
 
 static void handshake(personal_mode_t mode, int cipher, int group_cipher, sta_scan_mode_t scan_mode)
@@ -366,10 +369,18 @@ static void handshake(personal_mode_t mode, int cipher, int group_cipher, sta_sc
     peer = wpa_auth_sta_init(auth, client, NULL);
     assert(peer);
     join(&sta, auth, mode, (const uint8_t[32]){1}, scan_mode);
+    bool sleep = scan_mode != STA_SCAN_PASSIVE;
+    sta_set_scan_sleep(&sta, sleep);
     exchange(&sta, auth);
     assert(!authorized && !personal_ready(sta.security) && !personal_has_ptk(sta.security));
-    assert(sta_tick(&sta, now + 12001) == STA_KEY_FAILED && sta.phase == STA_SCANNING);
-    assert(sta.retry_after_ms > now + 12001);
+    assert(sta_tick(&sta, now + 12001) == STA_KEY_FAILED);
+    assert(sta.phase == (sleep ? STA_SCAN_WAIT : STA_SCANNING));
+    assert(sta.retry_after_ms == now + 17001);
+    if (sleep) {
+        assert(sta.deadline_ms == sta.retry_after_ms);
+        assert(sta_tick(&sta, now + 17000) == STA_IDLE);
+        assert(sta_tick(&sta, now + 17001) == STA_TUNE);
+    }
     sta_deinit(&sta);
     wpa_auth_sta_deinit(peer);
     peer = wpa_auth_sta_init(auth, client, NULL);

@@ -9,6 +9,7 @@
 enum {
     RESPONSE_MS = 500, REQUEST_LIMIT = 4,
     KEY_MS = 12000, REJECT_MS = 2000, KEY_RETRY_MS = 5000,
+    SCAN_MIN_MS = 1000, SCAN_MAX_MS = 8000,
     HT_COOLDOWN_MS = 60000,
     ADDBA_WAIT_MS = 200, ADDBA_RETRY_MS = 1000, ADDBA_ATTEMPTS = 3, TX_BA_LIMIT = 8,
 };
@@ -146,10 +147,36 @@ static void poll_agreements(station_t *sta, int64_t now)
     }
 }
 
-// Disconnects, refusals and timeouts all retire the same link state. Only
-// the cause determines how long to wait before accepting another offer.
+void sta_set_scan_sleep(station_t *s, bool enabled)
+{
+    s->scan_sleep = enabled;
+    if (!enabled) {
+        s->scan_backoff_ms = 0;
+        if (s->phase == STA_SCAN_WAIT) {
+            s->phase = STA_SCANNING;
+            s->deadline_ms = 0;
+        }
+    }
+}
+
+static void scan_wait(station_t *s, int64_t now)
+{
+    unsigned delay = s->scan_backoff_ms ? 2u * s->scan_backoff_ms : SCAN_MIN_MS;
+    s->scan_backoff_ms = delay > SCAN_MAX_MS ? SCAN_MAX_MS : delay;
+    s->phase = STA_SCAN_WAIT;
+    s->channel = 0;
+    s->probe_sent = false;
+    s->deadline_ms = now + s->scan_backoff_ms;
+    // Rejection, key failure and TKIP countermeasures are independent
+    // lower bounds. Never shorten them to the scan backoff cap.
+    if (s->deadline_ms < s->retry_after_ms) {
+        s->deadline_ms = s->retry_after_ms;
+    }
+}
+
 static sta_event_t leave(station_t *s, sta_event_t cause, uint16_t reason, int64_t now)
 {
+    bool lost_link = s->phase == STA_ASSOCIATED && cause == STA_DISCONNECTED;
     int64_t retry = now;
     if (cause == STA_KEY_FAILED) {
         retry += KEY_RETRY_MS;
@@ -190,6 +217,11 @@ static sta_event_t leave(station_t *s, sta_event_t cause, uint16_t reason, int64
     s->attempts = 0;
     s->retry_after_ms = retry;
     s->deadline_ms = now;
+    // Give an established link one immediate recovery pass. A failed
+    // join counts even when a visible AP keeps answering our probes.
+    if (s->scan_sleep && !lost_link) {
+        scan_wait(s, now);
+    }
     return cause;
 }
 
@@ -197,6 +229,7 @@ static sta_event_t connected(station_t *s, int64_t now)
 {
     memset(s->last_seq, 0xff, sizeof(s->last_seq));
     s->phase = STA_ASSOCIATED;
+    s->scan_backoff_ms = 0;
     s->deadline_ms = now + STA_LINK_TIMEOUT_MS;
     return STA_CONNECTED;
 }
@@ -229,7 +262,17 @@ sta_event_t sta_tick(station_t *s, int64_t now)
         return STA_IDLE;
     }
     switch (s->phase) {
+    case STA_SCAN_WAIT:
     case STA_SCANNING:
+        // A pass ends after the final dwell, wherever the pass started.
+        // This also covers a fixed channel and fallback from 12 or 13.
+        if (!s->channel) {
+            s->scan_first_channel = s->next_channel;
+        } else if (s->scan_sleep && s->next_channel == s->scan_first_channel) {
+            scan_wait(s, now);
+            return STA_IDLE;
+        }
+        s->phase = STA_SCANNING;
         s->probe_sent = false;
         s->channel = s->next_channel;
         s->next_channel = following_channel(s);
@@ -535,7 +578,7 @@ static sta_event_t management(station_t *s, const uint8_t *f, size_t len, int64_
 sta_event_t sta_receive_hw(station_t *s, const uint8_t *f, size_t len,
                            int64_t now, size_t stripped, rx_phy_t phy)
 {
-    if (!f || len < 2 + STA_FCS || (f[1] & (MORE_FRAG | ORDER)) ||
+    if (s->phase == STA_SCAN_WAIT || !f || len < 2 + STA_FCS || (f[1] & (MORE_FRAG | ORDER)) ||
         (stripped && (!(f[1] & PROTECTED) || (stripped != 4 && stripped != 8)))) {
         return STA_IDLE;
     }
