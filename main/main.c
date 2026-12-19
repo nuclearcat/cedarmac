@@ -45,6 +45,9 @@ static void monitor(void)
                  atomic_load(&counts[WIFI_PKT_DATA]), atomic_load(&counts[WIFI_PKT_MISC]));
     }
 }
+#elif defined(CONFIG_CEDARMAC_NOW_ONLY)
+#include "esp_mac.h"
+#include "../tests/espnow_peer/main/endpoint.h"
 #elif !defined(CONFIG_CEDARMAC_SOFTAP)
 #ifdef CONFIG_CEDARMAC_PING_GATEWAY
 static void ping_finished(esp_ping_handle_t session, void *ctx)
@@ -130,6 +133,11 @@ void app_main(void)
 #endif
 #ifdef CONFIG_CEDARMAC_MONITOR
     monitor();
+#elif defined(CONFIG_CEDARMAC_NOW_ONLY)
+    uint8_t local[6];
+    ESP_ERROR_CHECK(esp_read_mac(local, ESP_MAC_WIFI_STA));
+    ESP_ERROR_CHECK(cedarmac_esp_now_start(CONFIG_CEDARMAC_NOW_CHANNEL));
+    now_test_endpoint("cedar", local, CONFIG_CEDARMAC_NOW_CHANNEL, WIFI_IF_STA, NULL);
 #else
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());

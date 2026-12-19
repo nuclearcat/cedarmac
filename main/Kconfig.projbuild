@@ -35,7 +35,32 @@ menu "CedarMAC Wi-Fi test"
             and AP builds. Enabling it keeps the PHY awake until disabled.
             Use on a network you control.
 
-    if !CEDARMAC_MONITOR
+    config CEDARMAC_NOW_ONLY
+        bool "Run a standalone ESP-NOW peer"
+        depends on !CEDARMAC_MONITOR
+        default n
+        select CEDARMAC_ESPNOW
+        help
+            Use the station address on a fixed channel without joining
+            an access point. The example waits for the USB pair test
+            before transmitting. It omits both network profiles.
+
+    config CEDARMAC_NOW_CHANNEL
+        int "ESP-NOW channel"
+        depends on CEDARMAC_NOW_ONLY
+        default 6
+        range 1 11
+
+    config CEDARMAC_ESPNOW
+        bool "Enable ESP-NOW on the home channel" if !CEDARMAC_NOW_ONLY
+        depends on !CEDARMAC_MONITOR
+        default n
+        help
+            Provide esp_now.h for a local peer on the same channel
+            as the station or AP. Calling esp_now_init keeps the radio
+            awake until esp_now_deinit.
+
+    if !CEDARMAC_MONITOR && !CEDARMAC_NOW_ONLY
     config CEDARMAC_SOFTAP
         bool "Run as a standalone Wi-Fi access point"
         default n

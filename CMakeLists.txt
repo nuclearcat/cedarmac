@@ -12,5 +12,7 @@ add_custom_command(TARGET ${firmware} POST_BUILD
                            "-DSOFTAP=${CONFIG_CEDARMAC_SOFTAP}"
                            "-DAPSTA=${CONFIG_CEDARMAC_APSTA}"
                            "-DMONITOR=${CONFIG_CEDARMAC_MONITOR}"
+                           "-DNOW_ONLY=${CONFIG_CEDARMAC_NOW_ONLY}"
+                           "-DESPNOW=${CONFIG_CEDARMAC_ESPNOW}"
                            -P "${verify_map}"
                    VERBATIM)

@@ -9,6 +9,9 @@
 // Start the receive-only radio. Register a callback with esp_wifi.h,
 // configure filters and enable delivery with esp_wifi_set_promiscuous().
 esp_err_t cedarmac_monitor_start(unsigned channel);
+#elif defined(CONFIG_CEDARMAC_NOW_ONLY)
+// Start an unassociated ESP-NOW station before calling esp_now_init().
+esp_err_t cedarmac_esp_now_start(unsigned channel);
 #elif defined(CONFIG_CEDARMAC_SOFTAP)
 // Standalone AP builds own the radio and run the local DHCP server.
 esp_err_t cedarmac_softap_start(void);

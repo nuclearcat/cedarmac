@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: MIT
-// Passive fixed-channel receiver. Leave the address and auto-ACK filters off.
+// Shared fixed-channel worker. Only ESP-NOW enables an address and auto-ACK.
 #include "cedarmac.h"
 #include "esp32_radio.h"
+#ifdef CONFIG_CEDARMAC_PROMISCUOUS
 #include "promiscuous.h"
+#endif
+#ifdef CONFIG_CEDARMAC_NOW_ONLY
+#include "now_radio.h"
+#include "esp_mac.h"
+static uint8_t local[6];
+#endif
 #include "esp_attr.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -27,7 +34,12 @@ static void drain(uint8_t channel)
         if (!count) {
             return;
         }
+#ifdef CONFIG_CEDARMAC_PROMISCUOUS
         promiscuous_receive(bytes, len, channel, 0);
+#endif
+#ifdef CONFIG_CEDARMAC_NOW_ONLY
+        now_radio_receive(bytes, len, channel, 0);
+#endif
         ESP_ERROR_CHECK(esp32_radio_recycle(&rx, count));
         used += count;
     }
@@ -40,13 +52,21 @@ static void radio(void *arg)
     intr_handle_t interrupt;
     ESP_ERROR_CHECK(esp32_radio_init());
     ESP_ERROR_CHECK(esp32_radio_tune(channel, 0));
+#ifdef CONFIG_CEDARMAC_NOW_ONLY
+    wmac_filter(ESP32_WMAC, local, local);
+#endif
     rx_queue_init(&rx, buffers);
     WMAC_REG(ESP32_WMAC, WMAC_RX_BASE) = (uintptr_t)rx.head;
     ESP_ERROR_CHECK(esp32_radio_enable_rx(&interrupt));
     int64_t noise = esp_timer_get_time() + 307200;
     for (;;) {
+#ifdef CONFIG_CEDARMAC_PROMISCUOUS
         promiscuous_sync(ESP32_WMAC);
+#endif
         drain(channel);
+#ifdef CONFIG_CEDARMAC_NOW_ONLY
+        now_radio_service(NULL, NULL);
+#endif
         int64_t now = esp_timer_get_time();
         if (now >= noise) {
             esp32_radio_check_noise(NULL);
@@ -58,18 +78,38 @@ static void radio(void *arg)
     }
 }
 
+#ifdef CONFIG_CEDARMAC_NOW_ONLY
+esp_err_t cedarmac_esp_now_start(unsigned channel)
+#else
 esp_err_t cedarmac_monitor_start(unsigned channel)
+#endif
 {
     if (worker) {
         return ESP_ERR_INVALID_STATE;
     }
+#ifdef CONFIG_CEDARMAC_NOW_ONLY
+    if (!channel || channel > 11) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    esp_err_t err = esp_read_mac(local, ESP_MAC_WIFI_STA);
+    if (err != ESP_OK) {
+        return err;
+    }
+#else
     if (!channel || channel > 13) {
         return ESP_ERR_INVALID_ARG;
     }
-    if (xTaskCreatePinnedToCore(radio, "cedarmac-rx", 8192, (void *)(uintptr_t)channel,
+#endif
+    if (xTaskCreatePinnedToCore(radio, "cedarmac-radio", 8192, (void *)(uintptr_t)channel,
                                 22, &worker, 0) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
+#ifdef CONFIG_CEDARMAC_PROMISCUOUS
     promiscuous_init(wake);
+#endif
+#ifdef CONFIG_CEDARMAC_NOW_ONLY
+    now_attach(local, NULL, wake);
+    now_home(channel, true, false);
+#endif
     return ESP_OK;
 }

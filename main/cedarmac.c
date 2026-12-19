@@ -20,6 +20,9 @@
 #endif
 
 #include "cedarmac.h"
+#ifdef CONFIG_CEDARMAC_ESPNOW
+#include "now_radio.h"
+#endif
 #ifdef CONFIG_CEDARMAC_PROMISCUOUS
 #include "promiscuous.h"
 #endif
@@ -123,6 +126,11 @@ static bool null_pending;
 
 static cedarmac_ps_t effective_policy(void)
 {
+#ifdef CONFIG_CEDARMAC_ESPNOW
+    if (now_active()) {
+        return CEDARMAC_PS_NONE;
+    }
+#endif
 #ifdef CONFIG_CEDARMAC_PROMISCUOUS
     if (promiscuous_enabled()) {
         return CEDARMAC_PS_NONE;
@@ -733,8 +741,8 @@ static void receive_mpdu(rx_phy_t phy, const uint8_t *payload,
     }
 }
 
-#ifdef CONFIG_CEDARMAC_PROMISCUOUS
-static void notify_monitor(void)
+#if defined(CONFIG_CEDARMAC_PROMISCUOUS) || defined(CONFIG_CEDARMAC_ESPNOW)
+static void notify_radio(void)
 {
     xTaskNotify(port.worker, 0, eNoAction);
 }
@@ -756,6 +764,9 @@ static void drain_rx(void)
         rx_chains += count > 1;
 #ifdef CONFIG_CEDARMAC_PROMISCUOUS
         promiscuous_receive(bytes, len, tuned_channel, tuned_secondary);
+#endif
+#ifdef CONFIG_CEDARMAC_ESPNOW
+        now_radio_receive(bytes, len, tuned_channel, tuned_secondary);
 #endif
         if (!rx_unpack(bytes, len, receive_mpdu)) {
             ++rx_invalid;
@@ -1000,6 +1011,14 @@ static void radio_task(void *arg)
             continue;
         }
         handle_event(sta_tick(&sta, now));
+#ifdef CONFIG_CEDARMAC_ESPNOW
+        tx_sequences_t *ap_seq = NULL;
+#ifdef CONFIG_CEDARMAC_APSTA
+        ap_seq = softap_radio_sequences();
+#endif
+        now_home(link_up || ap_seq ? tuned_channel : 0, link_up, ap_seq != NULL);
+        now_radio_service(&tx.seq, ap_seq);
+#endif
         if (link_up) {
             maintain_phy();
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
@@ -1142,7 +1161,14 @@ esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
         return ESP_ERR_NO_MEM;
     }
 #ifdef CONFIG_CEDARMAC_PROMISCUOUS
-    promiscuous_init(notify_monitor);
+    promiscuous_init(notify_radio);
+#endif
+#ifdef CONFIG_CEDARMAC_ESPNOW
+#ifdef CONFIG_CEDARMAC_APSTA
+    now_attach(sta.mac, softap_radio_mac(), notify_radio);
+#else
+    now_attach(sta.mac, NULL, notify_radio);
+#endif
 #endif
     return ESP_OK;
 }

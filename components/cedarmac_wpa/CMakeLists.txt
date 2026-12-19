@@ -15,18 +15,28 @@ execute_process(COMMAND "${python}" "${prepare}" OUTPUT_VARIABLE upstream
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${prepare}"
              "${CMAKE_CURRENT_LIST_DIR}/sources.txt")
 file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/sources.txt" sources)
-if(CONFIG_CEDARMAC_SOFTAP)
+if(CONFIG_CEDARMAC_NOW_ONLY)
+    list(FILTER sources INCLUDE REGEX "^(crypto/aes-(internal.*|unwrap)|utils/common)\\.c$")
+elseif(CONFIG_CEDARMAC_SOFTAP)
     list(FILTER sources EXCLUDE REGEX "^rsn_supp/")
 else()
     set(role personal.c protect.c)
+endif()
+if(CONFIG_CEDARMAC_ESPNOW)
+    list(APPEND role now_key.c)
+    list(APPEND sources crypto/aes-wrap.c crypto/aes-encblock.c)
 endif()
 if(CONFIG_CEDARMAC_SOFTAP OR CONFIG_CEDARMAC_APSTA)
     set(authenticator ap/wpa_auth.c ap/wpa_auth_ie.c ap/pmksa_cache_auth.c crypto/aes-wrap.c)
     list(APPEND sources ${authenticator})
     list(APPEND role ap_auth.c)
 endif()
+list(REMOVE_DUPLICATES sources)
 list(TRANSFORM sources PREPEND "${upstream}/")
-idf_component_register(SRCS ${role} "ccmp.c" "port.c" ${sources}
+if(NOT CONFIG_CEDARMAC_NOW_ONLY)
+    list(APPEND role ccmp.c)
+endif()
+idf_component_register(SRCS ${role} "port.c" ${sources}
                        INCLUDE_DIRS "include"
                        PRIV_INCLUDE_DIRS "${upstream}" "${upstream}/utils"
                        PRIV_REQUIRES ${deps})

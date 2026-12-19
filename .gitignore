@@ -8,6 +8,7 @@
 !/sdkconfig.softap.defaults
 !/sdkconfig.apsta.defaults
 !/sdkconfig.monitor.defaults
+!/sdkconfig.espnow.defaults
 /managed_components/
 /dependencies.lock
 /.deps/

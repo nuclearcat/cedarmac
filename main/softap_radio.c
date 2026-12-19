@@ -19,6 +19,9 @@
 #include "dot11.h"
 #include "esp32_radio.h"
 #include "net_port.h"
+#ifdef CONFIG_CEDARMAC_ESPNOW
+#include "now_radio.h"
+#endif
 #include "softap.h"
 #include "softap_radio.h"
 #include "tx_dma.h"
@@ -111,8 +114,8 @@ void softap_radio_receive(rx_phy_t phy, const uint8_t *f, size_t len, size_t str
 }
 
 #ifdef CONFIG_CEDARMAC_SOFTAP
-#ifdef CONFIG_CEDARMAC_PROMISCUOUS
-static void notify_monitor(void)
+#if defined(CONFIG_CEDARMAC_PROMISCUOUS) || defined(CONFIG_CEDARMAC_ESPNOW)
+static void notify_radio(void)
 {
     xTaskNotify(port.worker, 0, eNoAction);
 }
@@ -131,6 +134,9 @@ static void drain_rx(void)
         }
 #ifdef CONFIG_CEDARMAC_PROMISCUOUS
         promiscuous_receive(bytes, len, SOFTAP_CHANNEL, 0);
+#endif
+#ifdef CONFIG_CEDARMAC_ESPNOW
+        now_radio_receive(bytes, len, SOFTAP_CHANNEL, 0);
 #endif
         if (!rx_unpack(bytes, len, softap_radio_receive)) {
             ++dropped;
@@ -248,6 +254,18 @@ uint8_t softap_radio_channel(void)
     return SOFTAP_CHANNEL;
 }
 
+#ifdef CONFIG_CEDARMAC_ESPNOW
+const uint8_t *softap_radio_mac(void)
+{
+    return profile.mac;
+}
+
+tx_sequences_t *softap_radio_sequences(void)
+{
+    return ap ? &tx.seq : NULL;
+}
+#endif
+
 esp_err_t softap_radio_prepare(void)
 {
     if (port.worker || port.iface) {
@@ -328,6 +346,9 @@ static void radio(void *arg)
     for (;;) {
         drain_rx();
         softap_radio_service();
+#ifdef CONFIG_CEDARMAC_ESPNOW
+        now_radio_service(NULL, &tx.seq);
+#endif
         int64_t now = esp_timer_get_time();
         if (now >= noise) {
             esp32_radio_check_noise(NULL);
@@ -349,7 +370,11 @@ esp_err_t cedarmac_softap_start(void)
         return ESP_ERR_NO_MEM;
     }
 #ifdef CONFIG_CEDARMAC_PROMISCUOUS
-    promiscuous_init(notify_monitor);
+    promiscuous_init(notify_radio);
+#endif
+#ifdef CONFIG_CEDARMAC_ESPNOW
+    now_attach(NULL, profile.mac, notify_radio);
+    now_home(profile.channel, false, true);
 #endif
     return ESP_OK;
 }
