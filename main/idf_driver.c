@@ -11,7 +11,7 @@ static struct {
     wifi_ap_record_t ap;
     uint16_t aid;
     wifi_phy_mode_t phy;
-    int64_t timestamp, received_us;
+    int64_t timestamp, received_us, dwell_limit;
     bool synchronized;
     int threshold;
     bool threshold_pending;
@@ -22,9 +22,8 @@ static struct {
     station_t receiver;
     void *waiter;
     uint16_t remaining;
-    int64_t deadline, earliest;
+    int64_t deadline, dwell_limit;
     uint8_t id;
-    bool traffic;
 } survey;
 
 enum { LEGACY = WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G, HT = LEGACY | WIFI_PROTOCOL_11N };
@@ -88,7 +87,8 @@ static void end_scan(esp_err_t result)
         }
     }
     idf.scanning = false;
-    if (result != ESP_OK) {
+    memset(&survey.receiver, 0, sizeof(survey.receiver));
+    if (result != ESP_OK || !survey.records.count) {
         idf_scan_clear(&survey.records);
     }
     if (survey.waiter) {
@@ -123,15 +123,23 @@ static esp_err_t begin_scan(const wifi_scan_config_t *input, void *waiter)
     ++survey.id;
     survey.waiter = waiter;
     survey.remaining = plan.channels;
-    survey.deadline = survey.earliest = 0;
-    survey.traffic = false;
+    survey.deadline = survey.dwell_limit = 0;
     idf.scanning = true;
     return ESP_OK;
 }
 
-static int64_t scan_deadline(void)
+// A nonzero active minimum shortens a quiet visit. Any valid AP
+// announcement extends the visit to its original maximum, even when
+// the AP does not meet the caller's SSID, BSSID or RSSI filter.
+static int64_t dwell(const wifi_scan_time_t *t, int64_t now, bool active, int64_t *limit)
 {
-    return survey.traffic || !survey.earliest ? survey.deadline : survey.earliest;
+    *limit = now + (active ? t->active.max : t->passive);
+    return active && t->active.min ? now + t->active.min : *limit;
+}
+
+void idf_join_dwell(station_t *sta, int64_t now, bool active)
+{
+    sta->deadline_ms = dwell(&idf.times.scan_time, now, active, &association.dwell_limit);
 }
 
 unsigned idf_scan_wait(int64_t now)
@@ -139,13 +147,13 @@ unsigned idf_scan_wait(int64_t now)
     if (!idf.scanning) {
         return UINT_MAX;
     }
-    int64_t left = scan_deadline() - now;
+    int64_t left = survey.deadline - now;
     return left > 0 ? (unsigned)left : 0;
 }
 
 void idf_scan_tick(int64_t now)
 {
-    if (!idf.scanning || now < scan_deadline()) {
+    if (!idf.scanning || now < survey.deadline) {
         return;
     }
     if (!survey.remaining) {
@@ -164,9 +172,7 @@ void idf_scan_tick(int64_t now)
     }
     const idf_scan_plan_t *p = &survey.records.plan;
     bool active = p->active && channel <= STA_SCAN_CHANNELS;
-    survey.deadline = now + (active ? p->time.active.max : p->time.passive);
-    survey.earliest = active && p->time.active.min ? now + p->time.active.min : 0;
-    survey.traffic = false;
+    survey.deadline = dwell(&p->time, now, active, &survey.dwell_limit);
     station_t *s = &survey.receiver;
     memset(s, 0, sizeof(*s));
     memcpy(s->mac, idf.mac[WIFI_IF_STA], 6);
@@ -195,7 +201,7 @@ static void signal_strength(int8_t rssi)
     }
 }
 
-bool idf_receive(const station_t *sta, const uint8_t *f, size_t n, int8_t rssi)
+bool idf_receive(station_t *sta, const uint8_t *f, size_t n, int8_t rssi)
 {
     if (n < 2) {
         return false;
@@ -204,7 +210,7 @@ bool idf_receive(const station_t *sta, const uint8_t *f, size_t n, int8_t rssi)
     if (idf.scanning && announcement) {
         wifi_ap_record_t r;
         if (idf_scan_record(&survey.receiver, f, n, rssi, &r)) {
-            survey.traffic = true;
+            survey.deadline = survey.dwell_limit;
             idf_scan_add(&survey.records, &r);
         }
     }
@@ -219,13 +225,16 @@ bool idf_receive(const station_t *sta, const uint8_t *f, size_t n, int8_t rssi)
     }
     if (sta->phase == STA_SCANNING && announcement) {
         const wifi_sta_config_t *c = &idf.profiles[WIFI_IF_STA].config.sta;
+        wifi_ap_record_t r;
+        bool valid = idf_scan_record(sta, f, n, rssi, &r);
+        if (valid && sta->deadline_ms < association.dwell_limit) {
+            sta->deadline_ms = association.dwell_limit;
+        }
         if (n < TA + 6 || (c->bssid_set && !same(f + TA, c->bssid)) ||
             (c->threshold.rssi && rssi < c->threshold.rssi)) {
             return false;
         }
-        wifi_ap_record_t r;
-        if (idf_scan_record(sta, f, n, rssi, &r) &&
-            !memcmp(r.ssid, sta->ssid, sta->ssid_len) && !r.ssid[sta->ssid_len]) {
+        if (valid && !memcmp(r.ssid, sta->ssid, sta->ssid_len) && !r.ssid[sta->ssid_len]) {
             association.ap = r;
         }
     }
@@ -570,8 +579,11 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
     case IDF_SET_INACTIVE: case IDF_GET_INACTIVE:
         return configure(cmd);
     case IDF_SET_TIMES:
+        if (!idf_station()) {
+            return ESP_ERR_NOT_SUPPORTED;
+        }
         if (idf.scanning || idf.connecting) {
-            return ESP_ERR_WIFI_STATE;
+            return ESP_ERR_INVALID_STATE;
         }
         return idf_scan_defaults(cmd->input, &idf.times);
     case IDF_GET_TIMES:

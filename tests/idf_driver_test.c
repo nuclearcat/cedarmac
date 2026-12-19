@@ -143,6 +143,7 @@ static void lifecycle(void)
     start_error = ESP_OK;
     assert(call(IDF_START) == ESP_OK && call(IDF_START) == ESP_OK && starts == 2);
     assert(!events[WIFI_EVENT_STA_START] && !events[WIFI_EVENT_AP_START]);
+    assert(call(IDF_SET_TIMES) == ESP_ERR_NOT_SUPPORTED);
     wifi_band_t band;
     wifi_band_mode_t mode;
     assert(call(IDF_SET_BAND, .value = WIFI_BAND_2G) == ESP_OK);
@@ -192,6 +193,7 @@ static void scanning(void)
     wifi_scan_config_t c = {.channel_bitmap.ghz_2_channels = (1 << 6) | (1 << 13),
                             .scan_time = {.active = {.min = 10, .max = 60}, .passive = 120}};
     assert(call(IDF_SCAN, .input = &c) == ESP_OK);
+    assert(call(IDF_SET_TIMES) == ESP_ERR_INVALID_STATE);
     assert(call(IDF_SCAN) == ESP_ERR_WIFI_STATE && call(IDF_CONNECT) == ESP_ERR_WIFI_STATE);
     idf_scan_tick(1000);
     assert(channel == 6 && probes == 1 && idf_scan_wait(1001) == 9);
@@ -220,6 +222,17 @@ static void scanning(void)
     idf_scan_tick(4000);
     assert(call(IDF_STOP) == ESP_OK && signals == 3 && signal_result == ESP_ERR_WIFI_NOT_STARTED);
     assert(!idf.scanning && events[WIFI_EVENT_SCAN_DONE] == 1);
+    // A frame from the interrupted visit to channel 6 may be queued
+    // when a new scan starts. Only count frames after the first tune.
+    assert(call(IDF_START) == ESP_OK && call(IDF_SCAN, .input = &c) == ESP_OK);
+    assert(!beacon(-40) && idf_scan_wait(4999) == 0);
+    idf_scan_tick(5000);
+    idf_scan_tick(5010);
+    assert(channel == 13);
+    idf_scan_tick(5130);
+    assert(call(IDF_COUNT, .out = &count) == ESP_OK && count == 0);
+    assert(call(IDF_RECORDS, .out = &ap) == ESP_FAIL && call(IDF_STOP) == ESP_OK);
+    puts("PASS  ESP-IDF shutdown drops pending scan state before a new first visit");
     puts("PASS  ESP-IDF active and passive dwell, results, cancellation, timeout and waiter release");
 }
 
@@ -236,11 +249,25 @@ static void connection(void)
     join_error = ESP_ERR_NO_MEM;
     assert(call(IDF_CONNECT) == join_error && !idf.connecting);
     join_error = ESP_OK;
+    wifi_scan_default_params_t times = {.scan_time = {.active = {.min = 12, .max = 132},
+                                                      .passive = 400}};
+    assert(call(IDF_SET_TIMES, .input = &times) == ESP_OK);
     assert(call(IDF_CONNECT) == ESP_OK && call(IDF_CONNECT) == ESP_ERR_WIFI_STATE);
+    assert(call(IDF_SET_TIMES) == ESP_ERR_INVALID_STATE);
     assert(sta_tick(&sta, 10) == STA_TUNE);
+    idf_join_dwell(&sta, 10, true);
+    assert(sta.deadline_ms == 22);
+    assert(!idf_receive(&sta, (uint8_t[]){FC_BEACON, 0}, 2, -50) && sta.deadline_ms == 22);
     assert(!beacon(-61) && idf_join_tick(&sta, sta.deadline_ms - 1));
+    assert(sta.deadline_ms == 142);
     assert(!idf_join_tick(&sta, sta.deadline_ms) && reason == WIFI_REASON_NO_AP_FOUND);
-    assert(call(IDF_CONNECT) == ESP_OK && sta_tick(&sta, 20) == STA_TUNE);
+    assert(call(IDF_SET_TIMES) == ESP_OK);
+    assert(call(IDF_CONNECT) == ESP_OK && sta_tick(&sta, 200) == STA_TUNE);
+    idf_join_dwell(&sta, 200, false);
+    assert(sta.deadline_ms == 560);
+    idf_join_dwell(&sta, 200, true);
+    assert(sta.deadline_ms == 320);
+    puts("PASS  ESP-IDF connection scans honor configured active minimum, maximum and passive dwell");
     assert(beacon(-48));
     sta.aid = 9;
     sta.ht.mcs = 255;

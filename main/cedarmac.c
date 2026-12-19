@@ -595,8 +595,7 @@ static void handle_event(sta_event_t event)
             ++scan_probes;
         }
 #ifdef CONFIG_CEDARMAC_IDF_API
-        sta.deadline_ms = now_ms() + (active ? idf.times.scan_time.active.max :
-                                              idf.times.scan_time.passive);
+        idf_join_dwell(&sta, now_ms(), active);
 #endif
 #ifdef CONFIG_CEDARMAC_DISCONNECTED_SLEEP
         if (scan_wait_start_us) {

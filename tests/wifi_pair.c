@@ -188,6 +188,17 @@ static esp_err_t start(const char *line)
     if (err != ESP_OK) {
         return err;
     }
+#ifdef CONFIG_CEDARMAC_IDF_API
+    if (mode != WIFI_MODE_AP) {
+        wifi_scan_default_params_t times = {.scan_time.active = {.min = 90, .max = 160}};
+        if (esp_wifi_set_scan_parameters(&times) != ESP_OK ||
+            esp_wifi_get_scan_parameters(&times) != ESP_OK ||
+            times.scan_time.active.min != 90 || times.scan_time.active.max != 160 ||
+            times.scan_time.passive != 360) {
+            return ESP_FAIL;
+        }
+    }
+#endif
     wifi_band_t band;
     wifi_band_mode_t band_mode;
     if (esp_wifi_get_band(&band) != ESP_OK || band != WIFI_BAND_2G ||

@@ -111,6 +111,12 @@ idf.py -B build-life -D SDKCONFIG="$PWD/sdkconfig.life" \
   remaining channels in 1–11. A failed attempt ends after one pass.
   Fast scan joins the first compatible AP. An optional BSSID and RSSI
   threshold further restrict eligibility.
+- `esp_wifi_set_scan_parameters()` sets the defaults for explicit
+  scans and connection attempts. The active maximum defaults to 120 ms,
+  the passive dwell to 360 ms. A nonzero active minimum lets a quiet
+  channel finish early. A valid beacon or probe response extends the
+  visit to the maximum even if the AP fails the profile filters. Pass
+  `NULL` to restore the defaults when no scan or join is running.
 - A blocking scan returns on completion. A nonblocking scan posts
   `WIFI_EVENT_SCAN_DONE` on the default loop. Check its status before
   fetching results. Cancellation wakes a blocked caller or sends a
