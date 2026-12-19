@@ -11,6 +11,31 @@ menu "CedarMAC Wi-Fi test"
             RTC, charger, ESP32 power and ADC settings unchanged.
             Other boards may use these pins for flash.
 
+    config CEDARMAC_MONITOR
+        bool "Run a receive-only monitor on a fixed channel"
+        default n
+        select CEDARMAC_PROMISCUOUS
+        help
+            Use the ESP32 as a passive receiver. The example reports
+            frame counts only. It does not associate, send frames, start
+            a DHCP server or include either network profile.
+
+    config CEDARMAC_MONITOR_CHANNEL
+        int "Monitor channel"
+        range 1 13
+        default 6
+        depends on CEDARMAC_MONITOR
+
+    config CEDARMAC_PROMISCUOUS
+        bool "Build the ESP-IDF promiscuous receive API" if !CEDARMAC_MONITOR
+        default n
+        help
+            Let an application register a filtered receive callback on
+            the current channel. Monitoring is off at startup in station
+            and AP builds. Enabling it keeps the PHY awake until disabled.
+            Use on a network you control.
+
+    if !CEDARMAC_MONITOR
     config CEDARMAC_SOFTAP
         bool "Run as a standalone Wi-Fi access point"
         default n
@@ -260,5 +285,6 @@ menu "CedarMAC Wi-Fi test"
             Allow one laptop on the local IPv4 subnet to send ordinary TCP
             or UDP tests to port 5001. The listeners require no password.
             Enable only on a trusted test network. Reset to start a new window.
+    endif
     endif
 endmenu

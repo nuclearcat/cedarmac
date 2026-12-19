@@ -5,7 +5,11 @@
 #include "esp_err.h"
 #include "sdkconfig.h"
 
-#ifdef CONFIG_CEDARMAC_SOFTAP
+#ifdef CONFIG_CEDARMAC_MONITOR
+// Start the receive-only radio. Register a callback with esp_wifi.h,
+// configure filters and enable delivery with esp_wifi_set_promiscuous().
+esp_err_t cedarmac_monitor_start(unsigned channel);
+#elif defined(CONFIG_CEDARMAC_SOFTAP)
 // Standalone AP builds own the radio and run the local DHCP server.
 esp_err_t cedarmac_softap_start(void);
 #else

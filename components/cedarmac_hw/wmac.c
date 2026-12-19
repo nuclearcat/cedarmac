@@ -55,6 +55,14 @@ void wmac_ap_filter(wmac_t *r, const uint8_t *ap)
     filter(r, 1, ap, ap);
 }
 
+void wmac_monitor(wmac_t *r, bool enabled, uint32_t control_types)
+{
+    // Keep both associations' receive and auto-ACK filters untouched.
+    // ESP-IDF uses the fourth receive bank for its passive listener.
+    WMAC_REG(r, RX_OPTIONS + 12) = enabled ? control_types & 0xff800000u : 0;
+    WMAC_REG(r, RX_POLICY + 12) = enabled ? 0xf0e0 : 0x700f;
+}
+
 bool wmac_block_ack(wmac_t *r, const uint8_t *peer, uint8_t tid, uint16_t start)
 {
     if (peer && (tid > 15 || start > 4095)) {

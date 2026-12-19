@@ -12,15 +12,40 @@
 #include "m5stickc.h"
 #endif
 
-#ifdef CONFIG_CEDARMAC_BENCHMARK
-#include "benchmark.h"
+#if defined(CONFIG_CEDARMAC_BENCHMARK) || defined(CONFIG_CEDARMAC_MONITOR)
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#endif
+#ifdef CONFIG_CEDARMAC_BENCHMARK
+#include "benchmark.h"
 #endif
 
 static const char *TAG = "wifi-test";
 
-#ifndef CONFIG_CEDARMAC_SOFTAP
+#ifdef CONFIG_CEDARMAC_MONITOR
+#include <stdatomic.h>
+#include "esp_wifi.h"
+
+static atomic_uint counts[WIFI_PKT_MISC + 1];
+
+static void count_frame(void *buffer, wifi_promiscuous_pkt_type_t type)
+{
+    atomic_fetch_add_explicit(&counts[type], 1, memory_order_relaxed);
+}
+
+static void monitor(void)
+{
+    ESP_ERROR_CHECK(cedarmac_monitor_start(CONFIG_CEDARMAC_MONITOR_CHANNEL));
+    ESP_ERROR_CHECK(esp_wifi_set_promiscuous_rx_cb(count_frame));
+    ESP_ERROR_CHECK(esp_wifi_set_promiscuous(true));
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(5000));
+        ESP_LOGI(TAG, "Monitor counts mgmt %u, ctrl %u, data %u, misc %u",
+                 atomic_load(&counts[WIFI_PKT_MGMT]), atomic_load(&counts[WIFI_PKT_CTRL]),
+                 atomic_load(&counts[WIFI_PKT_DATA]), atomic_load(&counts[WIFI_PKT_MISC]));
+    }
+}
+#elif !defined(CONFIG_CEDARMAC_SOFTAP)
 #ifdef CONFIG_CEDARMAC_PING_GATEWAY
 static void ping_finished(esp_ping_handle_t session, void *ctx)
 {
@@ -92,7 +117,7 @@ static void got_ip(void *ctx, esp_event_base_t base, int32_t id, void *data)
 #endif
 }
 
-#endif // !CONFIG_CEDARMAC_SOFTAP
+#endif
 
 void app_main(void)
 {
@@ -103,6 +128,9 @@ void app_main(void)
 #ifdef CONFIG_ESP_PHY_CALIBRATION_AND_DATA_STORAGE
     ESP_ERROR_CHECK(nvs_flash_init());
 #endif
+#ifdef CONFIG_CEDARMAC_MONITOR
+    monitor();
+#else
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
 #ifdef CONFIG_CEDARMAC_SOFTAP
@@ -110,5 +138,6 @@ void app_main(void)
 #else
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, got_ip, NULL));
     ESP_ERROR_CHECK(cedarmac_start());
+#endif
 #endif
 }

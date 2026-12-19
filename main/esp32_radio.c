@@ -3,6 +3,9 @@
 #include "esp32_radio.h"
 #include "ht.h"
 #include "radio_phy.h"
+#ifdef CONFIG_CEDARMAC_PROMISCUOUS
+#include "rx_info.h"
+#endif
 
 #include "esp_log.h"
 #include "esp_phy_init.h"
@@ -150,11 +153,26 @@ bool esp32_radio_tx_complete(void)
     return true;
 }
 
+static int sample_noise(void)
+{
+    int value = (read_hw_noisefloor() + 2) >> 2;
+#ifdef CONFIG_CEDARMAC_PROMISCUOUS
+    rx_info_set_noise(value);
+#endif
+    return value;
+}
+
 void esp32_radio_check_noise(int *floor_dbm)
 {
     noise_check_loop(1, 1);
+#ifndef CONFIG_CEDARMAC_PROMISCUOUS
+    if (!floor_dbm) {
+        return;
+    }
+#endif
+    int value = sample_noise();
     if (floor_dbm) {
-        *floor_dbm = (read_hw_noisefloor() + 2) >> 2;
+        *floor_dbm = value;
     }
 }
 
@@ -173,6 +191,9 @@ esp_err_t esp32_radio_tune(uint8_t primary, uint8_t secondary)
     disable_wifi_agc();
     esp32_radio_resume();
     enable_wifi_agc();
+#ifdef CONFIG_CEDARMAC_PROMISCUOUS
+    sample_noise();
+#endif
     return ESP_OK;
 }
 

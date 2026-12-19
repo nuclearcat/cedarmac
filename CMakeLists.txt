@@ -11,5 +11,6 @@ add_custom_command(TARGET ${firmware} POST_BUILD
                    COMMAND "${CMAKE_COMMAND}" "-DMAP=${CMAKE_BINARY_DIR}/${CMAKE_PROJECT_NAME}.map"
                            "-DSOFTAP=${CONFIG_CEDARMAC_SOFTAP}"
                            "-DAPSTA=${CONFIG_CEDARMAC_APSTA}"
+                           "-DMONITOR=${CONFIG_CEDARMAC_MONITOR}"
                            -P "${verify_map}"
                    VERBATIM)

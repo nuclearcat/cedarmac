@@ -13,6 +13,9 @@
 #include "esp_timer.h"
 
 #include "cedarmac.h"
+#ifdef CONFIG_CEDARMAC_PROMISCUOUS
+#include "promiscuous.h"
+#endif
 #include "dot11.h"
 #include "esp32_radio.h"
 #include "net_port.h"
@@ -108,6 +111,13 @@ void softap_radio_receive(rx_phy_t phy, const uint8_t *f, size_t len, size_t str
 }
 
 #ifdef CONFIG_CEDARMAC_SOFTAP
+#ifdef CONFIG_CEDARMAC_PROMISCUOUS
+static void notify_monitor(void)
+{
+    xTaskNotify(port.worker, 0, eNoAction);
+}
+#endif
+
 static void drain_rx(void)
 {
     static uint8_t scratch[RX_MAX_PPDU];
@@ -119,6 +129,9 @@ static void drain_rx(void)
         if (!count) {
             break;
         }
+#ifdef CONFIG_CEDARMAC_PROMISCUOUS
+        promiscuous_receive(bytes, len, SOFTAP_CHANNEL, 0);
+#endif
         if (!rx_unpack(bytes, len, softap_radio_receive)) {
             ++dropped;
         }
@@ -323,6 +336,9 @@ static void radio(void *arg)
         uint32_t cause = 0;
         xTaskNotifyWait(0, UINT32_MAX, &cause, pdMS_TO_TICKS(20));
         esp32_radio_handle_irq(cause);
+#ifdef CONFIG_CEDARMAC_PROMISCUOUS
+        promiscuous_sync(ESP32_WMAC);
+#endif
     }
 }
 
@@ -332,6 +348,9 @@ esp_err_t cedarmac_softap_start(void)
     if (xTaskCreatePinnedToCore(radio, "cedarmac-ap", 16384, NULL, 22, &port.worker, 0) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
+#ifdef CONFIG_CEDARMAC_PROMISCUOUS
+    promiscuous_init(notify_monitor);
+#endif
     return ESP_OK;
 }
 #endif

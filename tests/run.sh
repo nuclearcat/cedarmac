@@ -78,6 +78,16 @@ python3 tests/benchmark_test.py "$tmp/benchmark_host"
 idf=${IDF_PATH:-../esp-idf}/components
 mkdir "$tmp/phy"
 touch "$tmp/phy/sdkconfig.h"
+# Compile against the real public Wi-Fi declarations. Omit the unrelated
+# default netif helpers and FreeRTOS event loop on the host.
+wifi=(-DCONFIG_IDF_TARGET_ESP32=1 -DCONFIG_SOC_WIFI_ENABLED=1
+      -DESP_EVENT_H_ -D_ESP_WIFI_DEFAULT_H -I"$tmp/phy"
+      -I"$idf/esp_common/include" -I"$idf/esp_event/include"
+      -I"$idf/esp_wifi/include" -I"$idf/esp_wifi/include/local")
+"$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_PROMISCUOUS=1 \
+    -DCONFIG_CEDARMAC_APSTA=1 tests/promiscuous_test.c main/{promiscuous,rx_info,rx_dma}.c \
+    "$hardware"/{wmac,keys}.c -lz -o "$tmp/promiscuous"
+"$tmp/promiscuous"
 for pm in "" -DCONFIG_PM_ENABLE=1; do
     for sleep in "" -DCONFIG_CEDARMAC_MODEM_SLEEP=1; do
         "$cc" "${flags[@]}" -Wall -Wextra ${pm:+"$pm"} ${sleep:+"$sleep"} \

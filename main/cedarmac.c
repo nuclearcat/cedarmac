@@ -20,6 +20,9 @@
 #endif
 
 #include "cedarmac.h"
+#ifdef CONFIG_CEDARMAC_PROMISCUOUS
+#include "promiscuous.h"
+#endif
 #ifdef CONFIG_CEDARMAC_APSTA
 #include "dot11.h"
 #include "softap.h"
@@ -117,6 +120,16 @@ static int64_t sleep_until, ps_since, next_ps_log, off_us, longest_us;
 static unsigned cycles, local_wakes;
 static uint8_t dtim_period;
 static bool null_pending;
+
+static cedarmac_ps_t effective_policy(void)
+{
+#ifdef CONFIG_CEDARMAC_PROMISCUOUS
+    if (promiscuous_enabled()) {
+        return CEDARMAC_PS_NONE;
+    }
+#endif
+    return atomic_load(&requested_policy);
+}
 
 static const char *policy_name(cedarmac_ps_t policy)
 {
@@ -620,7 +633,7 @@ static void handle_event(sta_event_t event)
         cycles = local_wakes = dtim_period = 0;
         off_us = longest_us = 0;
         ESP_LOGI(CLIENT_TAG, "Modem sleep %s, beacon interval %u TU, listen interval %u",
-                 policy_name(atomic_load(&requested_policy)),
+                 policy_name(effective_policy()),
                  sta.beacon_interval_tu, sta.listen_interval);
 #endif
         link_up = true;
@@ -720,6 +733,13 @@ static void receive_mpdu(rx_phy_t phy, const uint8_t *payload,
     }
 }
 
+#ifdef CONFIG_CEDARMAC_PROMISCUOUS
+static void notify_monitor(void)
+{
+    xTaskNotify(port.worker, 0, eNoAction);
+}
+#endif
+
 // A burst can occupy several descriptors. Recycle the whole completion in
 // order, even if the packet was malformed. Leave partial DMA writes alone.
 static void drain_rx(void)
@@ -734,6 +754,9 @@ static void drain_rx(void)
             return;
         }
         rx_chains += count > 1;
+#ifdef CONFIG_CEDARMAC_PROMISCUOUS
+        promiscuous_receive(bytes, len, tuned_channel, tuned_secondary);
+#endif
         if (!rx_unpack(bytes, len, receive_mpdu)) {
             ++rx_invalid;
         }
@@ -774,7 +797,7 @@ static void print_ps(void *arg, esp_event_base_t base, int32_t id, void *data)
 static bool power_management(void)
 {
     int64_t now = esp_timer_get_time();
-    cedarmac_ps_t policy = atomic_load(&requested_policy);
+    cedarmac_ps_t policy = effective_policy();
     ps_set_maximum(&ps, policy == CEDARMAC_PS_MAX_MODEM, now);
     if (now >= next_ps_log) {
         ps_report_t report = {
@@ -834,7 +857,7 @@ static int64_t phy_wait(int64_t until, cedarmac_ps_t scheduled, uint32_t *cause)
     const mac_desc_t *head = rx_queue.head;
     int64_t delay = until - esp_timer_get_time();
     int64_t elapsed = 0;
-    if (delay >= 4000 && atomic_load(&requested_policy) == scheduled && head && dma_idle(head) &&
+    if (delay >= 4000 && effective_policy() == scheduled && head && dma_idle(head) &&
         !(WMAC_REG(ESP32_WMAC, WMAC_IRQ_STATUS) & WMAC_IRQ_MASK) && !net_port_pending(&port) &&
         !xTaskNotifyWait(0, UINT32_MAX, cause, 0) &&
         esp_timer_start_once(wake_timer, delay) == ESP_OK) {
@@ -889,10 +912,10 @@ static void wait_between_scans(uint32_t *cause)
     }
     // A notification can interrupt the wait. Keep the original deadline
     // and let the task service the event before trying the remaining time.
-    int64_t elapsed = phy_wait(sta.deadline_ms * 1000, atomic_load(&requested_policy), cause);
+    int64_t elapsed = phy_wait(sta.deadline_ms * 1000, effective_policy(), cause);
     scan_off_us += elapsed;
     if (!elapsed && !*cause && now_ms() < sta.deadline_ms &&
-        atomic_load(&requested_policy) != CEDARMAC_PS_NONE) {
+        effective_policy() != CEDARMAC_PS_NONE) {
         // Avoid spinning on a busy MAC or a gap too short to gate the PHY.
         xTaskNotifyWait(0, UINT32_MAX, cause, 1);
     }
@@ -951,9 +974,12 @@ static void radio_task(void *arg)
 
     for (;;) {
         esp32_radio_handle_irq(wait_for_work());
+#ifdef CONFIG_CEDARMAC_PROMISCUOUS
+        promiscuous_sync(ESP32_WMAC);
+#endif
         finish_tx();
 #ifdef CONFIG_CEDARMAC_DISCONNECTED_SLEEP
-        bool scan_sleep = atomic_load(&requested_policy) != CEDARMAC_PS_NONE;
+        bool scan_sleep = effective_policy() != CEDARMAC_PS_NONE;
         if (scan_sleep != sta.scan_sleep) {
             sta_set_scan_sleep(&sta, scan_sleep);
         }
@@ -1115,5 +1141,8 @@ esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
     if (xTaskCreatePinnedToCore(radio_task, "cedarmac", stack, NULL, 22, &port.worker, 0) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
+#ifdef CONFIG_CEDARMAC_PROMISCUOUS
+    promiscuous_init(notify_monitor);
+#endif
     return ESP_OK;
 }

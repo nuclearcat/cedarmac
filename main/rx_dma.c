@@ -121,8 +121,17 @@ bool rx_unpack(const uint8_t *bytes, size_t len, rx_member_t deliver)
 #else
     const unsigned enabled = 1;
 #endif
-    if (!bytes || len < RX_PREFIX + 4 || len > RX_MAX_PPDU || !((bytes[3] >> 4) & enabled)) {
+    if (!bytes || len < RX_PREFIX + 4 || len > RX_MAX_PPDU) {
         return false;
+    }
+    if (!((bytes[3] >> 4) & enabled)) {
+#ifdef CONFIG_CEDARMAC_PROMISCUOUS
+        // A completion accepted only by the monitor is expected. Never
+        // deliver it to the station or AP, even if monitoring just stopped.
+        return (bytes[3] & 0x80) != 0;
+#else
+        return false;
+#endif
     }
     rx_phy_t phy = {
         .interfaces = (bytes[3] >> 4) & enabled,

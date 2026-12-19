@@ -1,4 +1,8 @@
 set(deps cedarmac_hw esp_timer esp_hw_support lwip)
+if(CONFIG_CEDARMAC_MONITOR)
+    idf_component_register()
+    return()
+endif()
 if(CMAKE_BUILD_EARLY_EXPANSION)
     idf_component_register(PRIV_REQUIRES ${deps})
     return()

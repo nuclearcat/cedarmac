@@ -5,7 +5,9 @@ from io import StringIO
 from unittest.mock import patch
 
 from serial_test import monitor
-from softap_serial import Check, read_port
+from softap_serial import Check
+from serial_lines import read_port
+from monitor_serial import verify as verify_counts
 
 
 class Log:
@@ -144,7 +146,7 @@ for bad in (["DMA error flags"], ["Brownout"], ["Ready open, channel 6, limit 4,
         pass
     else:
         raise AssertionError("SoftAP check accepted a fault, restart or wrong security")
-with patch("softap_serial.time.monotonic", side_effect=[1, 1.5, 2]):
+with patch("serial_lines.time.monotonic", side_effect=[1, 1.5, 2]):
     assert list(read_port(Log(["one"]), 1)) == ["one"]
 print("PASS  SoftAP serial checks require authorization, lease, HTTP and a distinct reconnect")
 
@@ -260,3 +262,18 @@ with patch("serial_test.probe_sleep"):
         else:
             raise AssertionError("DFS check accepted stale counters or an invalid lock or clock")
 print("PASS  DFS proof needs fresh time in all three modes and repeated radio APB lock acquisitions")
+
+start = "wifi-test: CedarMAC for ESP32"
+sample = "wifi-test: Monitor counts mgmt 4, ctrl 0, data 5, misc 0"
+more = sample.replace("data 5", "data 6")
+assert verify_counts([start, sample, sample, more]) == (4, 6)
+for bad in ([], [sample, more], [start, sample, sample], [start, sample, start, more],
+            [start, more, sample], [start, sample, more.replace("ctrl 0", "ctrl 1")],
+            [start, sample, "DMA error flags", more], [start, *boot, sample, more]):
+    try:
+        verify_counts(bad)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("passive receiver check accepted invalid counts or network startup")
+print("PASS  Monitor serial check requires fresh counters with the default filter and no network startup")

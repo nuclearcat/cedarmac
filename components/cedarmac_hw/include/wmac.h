@@ -44,6 +44,8 @@ void wmac_configure(wmac_t *mac);
 void wmac_filter(wmac_t *mac, const uint8_t station[6], const uint8_t *peer);
 // Install the second BSSID/receiver pair or disable it with a NULL address.
 void wmac_ap_filter(wmac_t *mac, const uint8_t *ap);
+// Monitor bank 3 has no local MAC and never enables an address match.
+void wmac_monitor(wmac_t *mac, bool enabled, uint32_t control_types);
 // A NULL peer invalidates the single receive agreement.
 bool wmac_block_ack(wmac_t *mac, const uint8_t *peer, uint8_t tid, uint16_t start);
 

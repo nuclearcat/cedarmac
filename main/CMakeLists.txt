@@ -1,5 +1,10 @@
-if(NOT CONFIG_CEDARMAC_SOFTAP)
-    set(role "cedarmac.c" "join.c" "station.c" "rx_window.c")
+if(CONFIG_CEDARMAC_MONITOR)
+    set(role "monitor_radio.c")
+else()
+    set(role "net_port.c" "dot11.c" "wmm.c" "tx_control.c" "tx_dma.c")
+    if(NOT CONFIG_CEDARMAC_SOFTAP)
+        list(APPEND role "cedarmac.c" "join.c" "station.c" "rx_window.c")
+    endif()
 endif()
 if(CONFIG_CEDARMAC_SOFTAP OR CONFIG_CEDARMAC_APSTA)
     list(APPEND role "softap.c" "softap_radio.c")
@@ -7,8 +12,10 @@ if(CONFIG_CEDARMAC_SOFTAP OR CONFIG_CEDARMAC_APSTA)
         list(APPEND role "softap_page.c")
     endif()
 endif()
-idf_component_register(SRCS "main.c" ${role} "esp32_radio.c" "radio_phy.c" "net_port.c" "dot11.c"
-                            "ht.c" "wmm.c" "tx_control.c" "tx_dma.c" "rx_dma.c"
+if(CONFIG_CEDARMAC_PROMISCUOUS)
+    list(APPEND role "promiscuous.c" "rx_info.c")
+endif()
+idf_component_register(SRCS "main.c" ${role} "esp32_radio.c" "radio_phy.c" "ht.c" "rx_dma.c"
                        PRIV_REQUIRES cedarmac_hw cedarmac_wpa esp_event esp_netif esp_phy esp_pm
                                      esp_timer esp_wifi lwip nvs_flash esp_driver_i2c esp_driver_gpio)
 
@@ -30,6 +37,10 @@ endif()
 
 if(CONFIG_APP_NO_BLOBS)
     message(FATAL_ERROR "The ESP32 radio still requires libphy.a and librtc.a. Disable APP_NO_BLOBS.")
+endif()
+if(CONFIG_CEDARMAC_MONITOR)
+    message(STATUS "CedarMAC receive-only monitor, no network profiles")
+    return()
 endif()
 if(NOT CONFIG_LWIP_IPV4)
     message(FATAL_ERROR "The CedarMAC DHCP test needs IPv4 support in lwIP.")
