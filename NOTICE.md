@@ -1,5 +1,9 @@
 # CedarMAC notices and acknowledgments
 
+CedarMAC’s own code is available under the [MIT License](LICENSE).
+The notices below cover the projects that informed this work and the
+third-party components used to build and test it.
+
 ## Acknowledgments
 
 CedarMAC was inspired by [ESP32 OpenMAC](https://github.com/esp32-open-mac/esp32-open-mac),
@@ -44,7 +48,7 @@ SOFTWARE.
 
 The build uses [ESP-IDF v6.1.1](https://github.com/espressif/esp-idf/tree/v6.1.1)
 as an external SDK. It supplies the system services, networking stack and
-the ESP32 PHY and RTC libraries. The [Apache License 2.0](LICENSE-ESP-IDF.txt)
+the ESP32 PHY and RTC libraries. The [Apache License 2.0](ESP-IDF-LICENSE.txt)
 is reproduced from the SDK's `LICENSE`. The PHY and Wi-Fi library distributions
 carry the same license text. CedarMAC excludes the stock Wi-Fi MAC and
 supplicant archives from the firmware. The separate

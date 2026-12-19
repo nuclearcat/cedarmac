@@ -1,39 +1,70 @@
 # CedarMAC for ESP32
 
-An open-source Wi-Fi MAC in C for the **original ESP32**, including ESP32-PICO-D4.
-The MAC and WPA handshake build from source. The PHY and RTC still use Espressif binaries.
+**Open-source Wi-Fi and ESP-NOW for the original ESP32.** CedarMAC replaces
+Espressif’s precompiled Wi-Fi MAC and ESP-NOW libraries. Your app still calls
+[`esp_wifi_connect()`](components/cedarmac/idf_wifi.c#L288).
+Now you can follow it [into the driver](components/cedarmac/idf_driver.c#L740).
+
+[Build](#build-your-project) · [Features](#feature-comparison) · [Benchmarks](#benchmarks) · [Why CedarMAC?](#why-cedarmac) · [Sponsor a feature](#support-development)
+
+Run an 802.11b/g/n station, access point or both. CedarMAC builds
+[WPA2 and WPA3-Personal authentication](NOTICE.md#hostap-and-test-data) from source.
+[Espressif’s station example](docs/api.md#hardware-results) runs unchanged.
+Our [SoftAP switched channels twice](docs/scan.md#channel-switches) without
+disconnecting a stock ESP-IDF client.
+
+**[ESP-IDF v6.1.1](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/get-started/) · 2.4 GHz.**
+The Wi-Fi API stores [profiles in RAM only](docs/api.md#remaining-gaps).
+The PHY and RTC still require Espressif binaries.
 
 ## Build your project
 
-Run from your project root with ESP-IDF v6.1.1 active.
+With ESP-IDF active, run this from your project root. Your original
+`sdkconfig` stays intact.
 
 ```sh
 git clone https://github.com/nuclearcat/cedarmac.git ../cedarmac
+if [ -f sdkconfig ] && [ ! -e sdkconfig.cedar ]; then
+    cp sdkconfig sdkconfig.cedar
+fi
 idf.py -B build-cedar -D SDKCONFIG="$PWD/sdkconfig.cedar" \
     -D EXTRA_COMPONENT_DIRS=../cedarmac/components build
 ```
 
-Look for `CedarMAC link check passed`. [More build options](docs/integration.md)
+Look for `CedarMAC link check passed`. Use `-B build-cedar` for subsequent
+`idf.py` commands. Keep private settings and build outputs out of Git.
+
+[Application requirements](docs/integration.md#application-requirements) · [Prebuilt library](docs/integration.md#use-a-prebuilt-library) · [Standalone run](#standalone-run)
 
 ## Patch ESP-IDF (optional)
 
-After cloning, install once for **all original ESP32 projects** using the active SDK.
-The [installer](docs/integration.md#install-in-a-dedicated-sdk-checkout) renames the stock Wi-Fi archives.
+<details>
+<summary>Use CedarMAC for all original ESP32 projects in one SDK checkout</summary>
+
+After cloning, run the [installer](docs/integration.md#install-in-a-dedicated-sdk-checkout)
+with a dedicated ESP-IDF v6.1.1 checkout active. It renames the stock ESP32
+Wi-Fi archive directory. Keep the CedarMAC checkout in place.
 
 ```sh
 python3 ../cedarmac/tools/patch_idf.py install
-idf.py build
+idf.py -B build-cedar-sdk build
 ```
 
-Restore stock Wi-Fi with
-`python3 ../cedarmac/tools/patch_idf.py remove`.
+Before updating the SDK or moving CedarMAC, restore stock Wi-Fi with
+`python3 ../cedarmac/tools/patch_idf.py remove`. Use a fresh build directory
+when switching drivers.
+
+</details>
 
 ## Standalone run
 
-Use a 4 MB ESP32, a USB data cable and a 2.4 GHz WPA2-Personal network.
-Start in the directory containing your [ESP-IDF v6.1.1 installation](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/get-started/).
-Enter the SSID and passphrase at the hidden prompts. For channels 12 or 13,
-add `--channel 12` or `--channel 13` to the configure command where permitted.
+To try CedarMAC without an existing project, use a 4 MB original ESP32, a USB
+data cable and a 2.4 GHz WPA2-Personal network. Start in the directory
+containing `esp-idf`. Skip the clone if you already have `cedarmac` there.
+
+The setup tool prompts privately for your SSID and passphrase. The board
+scans channels 1–11 by default. For channels 12 or 13, add `--channel 12`
+or `--channel 13` to the configure command where permitted.
 
 ```sh
 git clone https://github.com/nuclearcat/cedarmac.git
@@ -45,44 +76,106 @@ idf.py build
 python -m serial.tools.list_ports
 ```
 
-Replace `/dev/ttyUSB0` with your port. Flashing replaces the firmware.
+**Keep `wifi.local.h` and builds private.** The derived key is readable from
+unencrypted flash. Replace `/dev/ttyUSB0` with your port. Flashing replaces
+the firmware on that board.
 
 ```sh
 idf.py -p /dev/ttyUSB0 -b 115200 flash monitor
 ```
 
 Look for `DHCP address` and `Gateway ping received`. Exit with **Ctrl+]**.
-**Keep `wifi.local.h` and builds private.** The derived key is readable from unencrypted flash.
 
-[Test WPA3 over USB](docs/api.md#test-a-wpa3-station-over-usb) · [Scan without credentials](docs/api.md#try-a-passive-scan) · [Troubleshooting](docs/guide.md#check-the-station-connection) · [Build and test guide](docs/guide.md)
+[Scan without credentials](docs/api.md#try-a-passive-scan) · [Test WPA3 over USB](docs/api.md#test-a-wpa3-station-over-usb) · [Troubleshooting](docs/guide.md#check-the-station-connection) · [Build and test guide](docs/guide.md)
 
 ## Feature comparison
 
-Original ESP32 with [ESP-IDF v6.1.1](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-driver/overview.html).
+IDF refers to [Espressif’s stock driver](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-driver/overview.html)
+on the original ESP32 with ESP-IDF v6.1.1. Notes under each feature describe CedarMAC.
+
 ✅ Supported · 🟡 Partial · ❌ Missing
 
-| Feature | CedarMAC | [Espressif](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html) | CedarMAC scope |
-| --- | :---: | :---: | --- |
-| Station, [SoftAP and APSTA](docs/softap.md) | ✅ | ✅ | Up to four AP clients, one shared channel |
-| [802.11b/g/n](docs/ht.md) | ✅ | ✅ | Station HT20/HT40, AP HT20 |
-| A-MPDU / A-MSDU | 🟡 | ✅ | Eight-frame RX window, paired A-MPDU TX, A-MSDU RX only |
-| [Active, passive and hidden scans](docs/scan.md) | ✅ | ✅ | Directed probes are optional |
-| [Roaming](docs/scan.md#roaming) | 🟡 | ✅ | 802.11k neighbor reports, 11v BTM, 11r FT-PSK |
-| Open, WPA and WPA2-Personal | ✅ | ✅ | Legacy WPA on station only |
-| [Protected management frames](docs/api.md#protected-management-frames) | ✅ | ✅ | Optional or required, CCMP and BIP-CMAC-128 |
-| [WPA3-Personal](docs/api.md#wpa3-personal) | ✅ | ✅ | Station and SoftAP APIs, SAE group 19, PMF, WPA2/WPA3 transition mode |
-| [Enterprise and OWE](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-security.html) | ❌ | ✅ | |
-| [Modem sleep and DFS](docs/sleep.md) | ✅ | ✅ | Minimum, maximum and configurable listen interval |
-| [Automatic light sleep while connected](docs/sleep.md#automatic-light-sleep) | ✅ | ✅ | Opt-in with minimum or maximum modem sleep after DHCP |
-| [Monitor](docs/monitor.md) and [CSI](docs/csi.md) | ✅ | ✅ | Receive filters and channel estimates |
-| [ESP-NOW](docs/espnow.md) | ✅ | ✅ | v1/v2, broadcast, CCMP and [channel switching](docs/espnow.md#temporary-channels) |
-| [Scheduled ESP-NOW wake windows](docs/espnow.md#scheduled-receive-windows) | ✅ | ✅ | Standalone or station, millisecond interval and receive window |
-| [Country settings](docs/api.md#country-settings) | ✅ | ✅ | Channels 1–13, automatic or manual, RAM only |
-| [Transmit power control](docs/api.md#transmit-power) | ✅ | ✅ | Calibrated PHY limit and readback |
-| [Dynamic carrier sense](docs/api.md#dynamic-carrier-sense) | ✅ | ✅ | Station sensitivity follows the AP beacon signal |
-| [FTM ranging](docs/api.md#fine-timing-measurement) | ❌ | ❌ | Original ESP32, compatible return values only |
-| [Raw 802.11 transmission](docs/api.md#raw-80211-transmission) | ✅ | ✅ | Discovery, action and non-QoS data frames |
-| [Remain on channel and action TX](docs/api.md#off-channel-requests) | 🟡 | ✅ | Station visits up to 500 ms while connected, AP stays home |
-| [Wi-Fi API](docs/api.md#api-inventory) | 🟡 | ✅ | 89 of 89 `esp_wifi.h` functions, RAM profiles, partial option support |
+| Feature and CedarMAC limits | CedarMAC | [IDF](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html) |
+| --- | :---: | :---: |
+| [Station, SoftAP and APSTA](docs/softap.md)<br>*Up to four AP clients on one shared channel* | ✅ | ✅ |
+| [802.11b/g/n](docs/ht.md)<br>*Station HT20/HT40, AP HT20* | ✅ | ✅ |
+| [A-MPDU / A-MSDU](docs/ht.md#receive-path)<br>*Eight-frame RX window, paired A-MPDU TX, A-MSDU RX only* | 🟡 | ✅ |
+| [Active, passive and hidden scans](docs/scan.md)<br>*Optional directed probes* | ✅ | ✅ |
+| [Roaming](docs/scan.md#roaming)<br>*802.11k neighbor reports, 11v BTM, 11r FT-PSK* | 🟡 | ✅ |
+| Open, WPA and WPA2-Personal<br>*Legacy WPA on station only* | ✅ | ✅ |
+| [WPA3-Personal](docs/api.md#wpa3-personal)<br>*Station and SoftAP, SAE group 19, WPA2/WPA3 transition mode* | ✅ | ✅ |
+| [Protected management frames](docs/api.md#protected-management-frames)<br>*Optional or required, CCMP and BIP-CMAC-128* | ✅ | ✅ |
+| [Enterprise and OWE](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-security.html) | ❌ | ✅ |
+| [Modem sleep and dynamic frequency scaling](docs/sleep.md)<br>*Minimum, maximum and configurable listen interval* | ✅ | ✅ |
+| [Automatic light sleep while connected](docs/sleep.md#automatic-light-sleep)<br>*Opt in with either modem sleep policy after DHCP* | ✅ | ✅ |
+| [ESP-NOW](docs/espnow.md)<br>*v1/v2, broadcast, CCMP and [channel switching](docs/espnow.md#temporary-channels)* | ✅ | ✅ |
+| [Scheduled ESP-NOW wake windows](docs/espnow.md#scheduled-receive-windows)<br>*Standalone or station, millisecond intervals and receive windows* | ✅ | ✅ |
+| [Monitor mode](docs/monitor.md) and [CSI](docs/csi.md)<br>*Receive filters and channel estimates* | ✅ | ✅ |
+| [Country settings](docs/api.md#country-settings)<br>*Channels 1–13, automatic or manual, RAM only* | ✅ | ✅ |
+| [Transmit power control](docs/api.md#transmit-power)<br>*Calibrated PHY limit and readback* | ✅ | ✅ |
+| [Dynamic carrier sense](docs/api.md#dynamic-carrier-sense)<br>*Station sensitivity follows the AP beacon signal* | ✅ | ✅ |
+| [Raw 802.11 transmission](docs/api.md#raw-80211-transmission)<br>*Discovery, action and non-QoS data frames* | ✅ | ✅ |
+| [Off-channel requests](docs/api.md#off-channel-requests)<br>*Station visits up to 500 ms while connected, AP stays on its channel* | 🟡 | ✅ |
+| [Wi-Fi and Bluetooth coexistence](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/coexist.html) | ❌ | ✅ |
+| [FTM ranging](docs/api.md#fine-timing-measurement)<br>*Original ESP32, compatibility calls only* | ❌ | ❌ |
+| [Wi-Fi API](docs/api.md#api-inventory)<br>*89 of 89 `esp_wifi.h` functions, [some options differ](docs/api.md#remaining-gaps)* | 🟡 | ✅ |
+| [Flash-backed profiles](docs/api.md#behavior-and-limits)<br>*Use RAM storage in your app* | ❌ | ✅ |
 
-[Roadmap](TODO.md) · [Benchmarks](docs/guide.md#benchmark-laptop-to-esp32-throughput) · [Memory comparison](docs/sleep.md#automatic-sleep-results-on-the-m5stickc) · [Driver internals](docs/guide.md#what-runs-on-the-board) · [Attribution and licenses](NOTICE.md)
+[Hardware tests](docs/api.md#hardware-results) · [Driver internals](docs/guide.md#what-runs-on-the-board) · [Roadmap](TODO.md)
+
+## Benchmarks
+
+Test your own access point with the [iPerf 2 receiver](docs/guide.md#benchmark-laptop-to-esp32-throughput).
+It measures TCP throughput, UDP loss and jitter on the ESP32. The laptop
+runner checks both ends of each transfer and reports the median over
+repeated runs.
+
+[Compare firmware size and RAM](docs/integration.md#compare-build-sizes) · [Light sleep measurements](docs/sleep.md#automatic-sleep-results-on-the-m5stickc) · [802.11n test history](docs/ht.md#matched-ht20-check)
+
+## Why CedarMAC?
+
+**When you choose a Wi-Fi chip for your next product, who will be able to fix its driver five years from now?**
+
+Your device may stay in service for a decade. Espressif provides
+[30 months of security fixes per ESP-IDF release line](https://docs.espressif.com/projects/esp-product-security/en/latest/security-response.html).
+What if the only fix for a Wi-Fi bug requires a new SDK, and that update
+breaks reconnection after sleep?
+
+For covered devices placed on the EU market from 11 December 2027, the
+[EU Cyber Resilience Act](https://eur-lex.europa.eu/eli/reg/2024/2847/oj/eng#art_13)
+generally requires manufacturers to handle vulnerabilities for at least
+five years. That includes vulnerabilities in third-party components.
+
+With access to the driver source, your team can review a change, backport a
+fix and test it on the hardware you shipped. You can also add a missing
+feature, trim the firmware to fit your product and share the improvement
+with the next team.
+
+**A message to silicon vendors.** When you ship a binary blob, engineers who
+could have submitted patches end up filing support tickets. Some potential
+customers will simply choose another chip. You may never hear from them.
+
+**And to our friends at Espressif,** you make excellent hardware. Let’s make
+the software equally open. CedarMAC is here, and I’d be happy to work with
+you to bring an open-source Wi-Fi driver to ESP-IDF.
+
+## Support development
+
+If CedarMAC saves your company engineering time or makes a product possible,
+consider reinvesting a small part of those savings into its development.
+
+**Sponsor a feature your product needs** or help fund compatibility testing.
+Spare ESP32 boards would help me [test all four SoftAP clients at once](TODO.md#-hardware-validation)
+while clients sleep and group keys change. Access points and test equipment
+are welcome too, especially a router that gives your product trouble.
+
+I’m also available for **custom development, hardware integration,
+troubleshooting and commercial support**.
+
+📧 [cedar32@nuclearcat.com](mailto:cedar32@nuclearcat.com) · 💬 [Telegram @nuclearcatlb](https://t.me/nuclearcatlb)
+
+## License and acknowledgments
+
+CedarMAC’s own code is available under the [MIT License](LICENSE).
+See [NOTICE.md](NOTICE.md) for acknowledgments and third-party licenses,
+including the [ESP-IDF license](ESP-IDF-LICENSE.txt).

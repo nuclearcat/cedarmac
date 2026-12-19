@@ -23,8 +23,9 @@ FILES = (
     "cmake/integration.cmake",
     "cmake/verify_wifi.cmake",
     "tools/patch_idf.py",
+    "LICENSE",
     "NOTICE.md",
-    "LICENSE-ESP-IDF.txt",
+    "ESP-IDF-LICENSE.txt",
 )
 
 

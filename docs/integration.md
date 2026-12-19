@@ -7,14 +7,24 @@ to the existing requirements.
 
 ## Build from source
 
-Activate ESP-IDF, then run this in the application directory. Set
-`CEDAR` to the absolute path of your CedarMAC checkout.
+Activate ESP-IDF, then run this in the application directory. Adjust
+`CEDAR` if you cloned CedarMAC somewhere else.
 
 ```sh
-CEDAR="$HOME/Documents/ESP32/cedarmac"
+CEDAR="$PWD/../cedarmac"
+if [ -f sdkconfig ] && [ ! -e sdkconfig.cedar ]; then
+    cp sdkconfig sdkconfig.cedar
+fi
 idf.py -B build-cedar -D SDKCONFIG="$PWD/sdkconfig.cedar" \
     -D EXTRA_COMPONENT_DIRS="$CEDAR/components" build
 ```
+
+The first build starts with a copy of your existing project settings.
+If there is no `sdkconfig`, ESP-IDF starts from your project's defaults.
+If you use a custom configuration file, copy that file instead. Keep
+`sdkconfig.cedar` and `build-cedar/` out of version control if they contain
+private settings. Later builds reuse the CedarMAC configuration. Review
+driver-specific options with `idf.py -B build-cedar menuconfig`.
 
 For a permanent project setting, append the directory before `project(...)`
 in the application's top-level `CMakeLists.txt`. This preserves any other
@@ -29,6 +39,35 @@ Remove any competing project-local `components/esp_wifi` override.
 Use separate build directories and sdkconfig files when switching drivers.
 The first source build downloads and verifies the pinned hostap sources.
 The build prints `CedarMAC link check passed` after checking the linker map.
+
+## Compare build sizes
+
+Use [ESP-IDF’s station example](https://github.com/espressif/esp-idf/tree/v6.1.1/examples/wifi/getting_started/station)
+to compare the stock and CedarMAC builds with the same application settings.
+Activate an unpatched ESP-IDF v6.1.1 checkout. Run the following in a
+fresh directory next to the `cedarmac` checkout. The example uses placeholder
+network settings. Neither build needs to be flashed.
+
+```sh
+git -C "$IDF_PATH" archive HEAD:examples/wifi/getting_started/station | tar -x
+printf '%s\n' CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y CONFIG_ESPTOOLPY_FLASHMODE_DIO=y > sdkconfig
+idf.py build
+cp sdkconfig sdkconfig.cedar
+idf.py -B build-cedar -D SDKCONFIG="$PWD/sdkconfig.cedar" \
+    -D EXTRA_COMPONENT_DIRS=../cedarmac/components build
+wc -c build/wifi_station.bin build-cedar/wifi_station.bin
+idf.py size
+idf.py -B build-cedar size
+```
+
+Use the `.bin` lengths for flash usage. The size tool’s image estimate
+can differ slightly because of padding. For exact RAM totals, run
+`python -m esp_idf_size --format json2` on each `wifi_station.map` file
+and read the `used` values for DRAM and IRAM.
+
+Static DRAM includes buffers that CedarMAC reserves at build time. Also
+check free heap after Wi-Fi starts in your own application. The drivers
+allocate different amounts of memory at runtime.
 
 ## Use a prebuilt library
 
@@ -46,8 +85,9 @@ idf.py -B build-cedarmac -D SDKCONFIG="$PWD/sdkconfig.library" \
 ```
 
 Share only `build-cedarmac/cedarmac-package.zip`. It contains the driver,
-headers, build support and notices. The application, profiles and SDK
-libraries stay out of the package.
+headers, build support, CedarMAC’s MIT license, the ESP-IDF license and
+third-party notices. The application, profiles and SDK libraries stay out
+of the package.
 
 Use the [same target and compatible configuration](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/build-system.html#using-prebuilt-libraries-with-components).
 The package checks the SDK and compiler versions, driver features and selected
@@ -64,8 +104,12 @@ CedarMAC source or extracted package directory in place while installed.
 ```sh
 python3 "$CEDAR/tools/patch_idf.py" install
 python3 "$CEDAR/tools/patch_idf.py" status
-idf.py -B build-cedar -D SDKCONFIG="$PWD/sdkconfig.cedar" build
+idf.py -B build-cedar-sdk build
 ```
+
+This example uses the application's normal `sdkconfig` in a separate build
+directory. To keep driver-specific changes separate, prepare `sdkconfig.cedar`
+as above and pass `-D SDKCONFIG="$PWD/sdkconfig.cedar"` on the first build.
 
 The installer adds an ESP32-only component override in
 `tools/cmake/project.cmake`. It renames the SDK's
