@@ -1,4 +1,16 @@
 menu "CedarMAC Wi-Fi test"
+    config CEDARMAC_STICKC_QUIET
+        bool "Keep original M5StickC peripherals off"
+        depends on IDF_TARGET_ESP32 && ESPTOOLPY_FLASHMODE_DIO
+        default n
+        help
+            Only for the original M5StickC with AXP192, MPU6886, DIO
+            flash and no attached accessories. Disable LCD, backlight,
+            microphone supply, IR and red LEDs and the external boost
+            converter at startup. Put the MPU6886 to sleep. Leave the
+            RTC, charger, ESP32 power and ADC settings unchanged.
+            Other boards may use these pins for flash.
+
     config CEDARMAC_SOFTAP
         bool "Run as a standalone Wi-Fi access point"
         default n

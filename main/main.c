@@ -8,6 +8,9 @@
 #include "ping/ping_sock.h"
 
 #include "cedarmac.h"
+#ifdef CONFIG_CEDARMAC_STICKC_QUIET
+#include "m5stickc.h"
+#endif
 
 #ifdef CONFIG_CEDARMAC_BENCHMARK
 #include "benchmark.h"
@@ -94,6 +97,9 @@ static void got_ip(void *ctx, esp_event_base_t base, int32_t id, void *data)
 void app_main(void)
 {
     ESP_LOGI(TAG, "CedarMAC for ESP32");
+#ifdef CONFIG_CEDARMAC_STICKC_QUIET
+    ESP_ERROR_CHECK(stick_quiet(NULL));
+#endif
 #ifdef CONFIG_ESP_PHY_CALIBRATION_AND_DATA_STORAGE
     ESP_ERROR_CHECK(nvs_flash_init());
 #endif
