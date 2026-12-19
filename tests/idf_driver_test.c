@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: MIT
+// Run the public command state machine with a simulated clock and radio.
+#include "idf_driver.h"
+#include "dot11.h"
+#include <assert.h>
+#include <limits.h>
+#include <stdio.h>
+#include <string.h>
+
+static unsigned events[WIFI_EVENT_MAX], probes, starts, stops, signals, leaves;
+static uint8_t channel, failed_channel;
+static unsigned reason;
+static esp_err_t start_error, join_error, signal_result;
+static bool busy;
+static station_t sta;
+static const uint8_t bssid[6] = {2, 1, 2, 3, 4, 5};
+
+#define call(operation, ...) idf_dispatch(&(idf_command_t){.op = (operation), __VA_ARGS__})
+
+esp_err_t idf_read_mac(wifi_interface_t role, uint8_t mac[6])
+{
+    memcpy(mac, (const uint8_t[]){2, 0, 0, 0, 1, role}, 6);
+    return ESP_OK;
+}
+
+void idf_event(wifi_event_t event, const void *p, size_t n)
+{
+    assert((unsigned)event < WIFI_EVENT_MAX);
+    ++events[event];
+    if (event == WIFI_EVENT_STA_DISCONNECTED) {
+        assert(n == sizeof(wifi_event_sta_disconnected_t));
+        reason = ((const wifi_event_sta_disconnected_t *)p)->reason;
+    }
+    if (event == WIFI_EVENT_STA_CONNECTED) {
+        const wifi_event_sta_connected_t *e = p;
+        assert(n == sizeof(*e) && e->aid == 9 && e->ssid_len == 4);
+        assert(!memcmp(e->ssid, "test", 4) && !memcmp(e->bssid, bssid, 6));
+    }
+}
+
+esp_err_t idf_radio_start(void)
+{
+    ++starts;
+    channel = idf.home;
+    return start_error;
+}
+
+esp_err_t idf_radio_stop(void)
+{
+    ++stops;
+    return ESP_OK;
+}
+
+esp_err_t idf_radio_tune(uint8_t next)
+{
+    if (next == failed_channel) {
+        return ESP_ERR_TIMEOUT;
+    }
+    channel = next;
+    return ESP_OK;
+}
+
+void idf_scan_signal(void *waiter, esp_err_t result)
+{
+    assert(waiter == &signals);
+    ++signals;
+    signal_result = result;
+}
+
+bool idf_probe(const uint8_t *request, size_t n)
+{
+    assert(channel <= 11 && n >= HEADER + STA_FCS && request[0] == FC_PROBE_REQ);
+    assert(!memcmp(request + TA, idf.mac[WIFI_IF_STA], 6));
+    ++probes;
+    return true;
+}
+
+esp_err_t idf_radio_join(void)
+{
+    assert(sta_init(&sta, idf.mac[0], idf.profiles[0].ssid, 6));
+    return join_error;
+}
+
+void idf_radio_leave(void)
+{
+    ++leaves;
+    sta_deinit(&sta);
+}
+
+bool idf_now_busy(void) { return busy; }
+bool idf_now_detach(void) { return !busy; }
+
+esp_err_t idf_clients(wifi_sta_list_t *list, const uint8_t *mac, uint16_t *aid)
+{
+    assert(idf_ap() && (list || (mac && aid)));
+    return list ? ESP_OK : ESP_ERR_NOT_FOUND;
+}
+
+void idf_radio_inactive(wifi_interface_t role, unsigned seconds)
+{
+    assert(seconds == idf.inactive[role]);
+}
+
+static bool beacon(int rssi)
+{
+    uint8_t f[50] = {FC_BEACON};
+    memset(f + RA, 255, 6);
+    memcpy(f + TA, bssid, 6);
+    memcpy(f + ADDR3, bssid, 6);
+    f[32] = 100;
+    f[34] = 1;
+    const uint8_t tags[] = {0, 4, 't', 'e', 's', 't', 1, 2, 0x82, 12, 3, 1, 6};
+    memcpy(f + 36, tags, sizeof(tags));
+    return idf_receive(&sta, f, 36 + sizeof(tags), rssi);
+}
+
+static void lifecycle(void)
+{
+    assert(call(IDF_INIT) == ESP_OK);
+    assert(idf_station() && !idf_ap() && idf.ps == WIFI_PS_MIN_MODEM);
+    assert(call(IDF_CONNECT) == ESP_ERR_WIFI_NOT_STARTED);
+    assert(call(IDF_STORAGE, .value = WIFI_STORAGE_FLASH) == ESP_ERR_NOT_SUPPORTED);
+    assert(call(IDF_SET_MAC, .input = idf.mac[1]) == ESP_ERR_WIFI_MAC);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_NULL) == ESP_OK);
+    start_error = ESP_ERR_NO_MEM;
+    assert(call(IDF_START) == start_error && !idf.started);
+    start_error = ESP_OK;
+    assert(call(IDF_START) == ESP_OK && call(IDF_START) == ESP_OK && starts == 2);
+    assert(!events[WIFI_EVENT_STA_START] && !events[WIFI_EVENT_AP_START]);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_AP) == ESP_ERR_WIFI_NOT_STOPPED);
+    assert(call(IDF_DEINIT) == ESP_ERR_WIFI_NOT_STOPPED);
+    assert(call(IDF_CONNECT) == ESP_ERR_WIFI_MODE);
+    assert(call(IDF_WAKE) == ESP_OK && call(IDF_WAKE) == ESP_OK);
+    assert(call(IDF_RELEASE) == ESP_OK && call(IDF_STOP) == ESP_ERR_WIFI_STATE);
+    assert(call(IDF_RELEASE) == ESP_OK && call(IDF_RELEASE) == ESP_ERR_WIFI_STATE);
+    busy = true;
+    assert(call(IDF_STOP) == ESP_ERR_WIFI_STATE && !stops);
+    busy = false;
+    assert(call(IDF_STOP) == ESP_OK && call(IDF_STOP) == ESP_OK && stops == 1);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == ESP_OK);
+    assert(call(IDF_START) == ESP_ERR_WIFI_SSID);
+    wifi_config_t ap = {.ap = {.ssid = "ap", .channel = 6}};
+    idf_profile_t p;
+    assert(idf_profile_prepare(WIFI_IF_AP, &ap, &p) == ESP_OK);
+    assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &p) == ESP_OK);
+    idf_profile_clear(&p);
+    assert(call(IDF_START) == ESP_OK && idf.home == 6);
+    assert(events[WIFI_EVENT_STA_START] == 1 && events[WIFI_EVENT_AP_START] == 1);
+    assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &p) == ESP_ERR_WIFI_STATE);
+    assert(call(IDF_SCAN) == ESP_ERR_WIFI_STATE);
+    uint16_t unknown;
+    assert(call(IDF_CLIENT_AID, .input = bssid, .out = &unknown) == ESP_ERR_NOT_FOUND);
+    assert(call(IDF_SET_INACTIVE, .role = WIFI_IF_AP, .value = 9) == ESP_ERR_INVALID_ARG);
+    assert(call(IDF_SET_INACTIVE, .role = WIFI_IF_AP, .value = 10) == ESP_OK);
+    assert(call(IDF_STOP) == ESP_OK);
+    assert(events[WIFI_EVENT_STA_STOP] == 1 && events[WIFI_EVENT_AP_STOP] == 1);
+    assert(call(IDF_RESTORE) == ESP_OK && !idf.profiles[1].ssid[0] && idf.home == 1);
+    puts("PASS  ESP-IDF role selection, failed start, wake locks, shutdown and RAM reset");
+}
+
+static void scanning(void)
+{
+    assert(call(IDF_START) == ESP_OK);
+    wifi_scan_config_t c = {.channel_bitmap.ghz_2_channels = (1 << 6) | (1 << 13),
+                            .scan_time = {.active = {.min = 10, .max = 60}, .passive = 120}};
+    assert(call(IDF_SCAN, .input = &c) == ESP_OK);
+    assert(call(IDF_SCAN) == ESP_ERR_WIFI_STATE && call(IDF_CONNECT) == ESP_ERR_WIFI_STATE);
+    idf_scan_tick(1000);
+    assert(channel == 6 && probes == 1 && idf_scan_wait(1001) == 9);
+    assert(!beacon(-40) && idf_scan_wait(1002) == 58);
+    idf_scan_tick(1060);
+    assert(channel == 13 && probes == 1 && idf_scan_wait(1060) == 120);
+    idf_scan_tick(1180);
+    assert(channel == 1 && !idf.scanning && idf_scan_wait(1180) == UINT_MAX);
+    uint16_t count;
+    wifi_ap_record_t ap;
+    assert(call(IDF_COUNT, .out = &count) == ESP_OK && count == 1);
+    assert(call(IDF_RECORDS, .out = &ap) == ESP_OK && ap.primary == 6 && ap.rssi == -40);
+    assert(call(IDF_RECORDS, .out = &ap) == ESP_FAIL);
+    assert(call(IDF_SCAN, .input = &c, .out = &signals) == ESP_OK);
+    idf_scan_tick(2000);
+    idf_scan_tick(2010);
+    assert(channel == 13 && idf.scanning);
+    assert(call(IDF_CANCEL) == ESP_OK && signals == 1 && signal_result == ESP_ERR_WIFI_STATE);
+    assert(channel == 1 && events[WIFI_EVENT_SCAN_DONE] == 1);
+    failed_channel = 6;
+    assert(call(IDF_SCAN, .input = &c, .out = &signals) == ESP_OK);
+    idf_scan_tick(3000);
+    assert(signals == 2 && signal_result == ESP_ERR_TIMEOUT && !idf.scanning);
+    failed_channel = 0;
+    assert(call(IDF_SCAN, .input = &c, .out = &signals) == ESP_OK);
+    idf_scan_tick(4000);
+    assert(call(IDF_STOP) == ESP_OK && signals == 3 && signal_result == ESP_ERR_WIFI_NOT_STARTED);
+    assert(!idf.scanning && events[WIFI_EVENT_SCAN_DONE] == 1);
+    puts("PASS  ESP-IDF active and passive dwell, results, cancellation, timeout and waiter release");
+}
+
+static void connection(void)
+{
+    assert(call(IDF_START) == ESP_OK);
+    assert(call(IDF_CONNECT) == ESP_ERR_WIFI_SSID);
+    wifi_config_t config = {.sta = {.ssid = "test", .threshold.rssi = -60, .bssid_set = true}};
+    memcpy(config.sta.bssid, bssid, 6);
+    idf_profile_t p;
+    assert(idf_profile_prepare(WIFI_IF_STA, &config, &p) == ESP_OK);
+    assert(call(IDF_SET_CONFIG, .input = &p) == ESP_OK);
+    idf_profile_clear(&p);
+    join_error = ESP_ERR_NO_MEM;
+    assert(call(IDF_CONNECT) == join_error && !idf.connecting);
+    join_error = ESP_OK;
+    assert(call(IDF_CONNECT) == ESP_OK && call(IDF_CONNECT) == ESP_ERR_WIFI_STATE);
+    assert(sta_tick(&sta, 10) == STA_TUNE);
+    assert(!beacon(-61) && idf_join_tick(&sta, sta.deadline_ms - 1));
+    assert(!idf_join_tick(&sta, sta.deadline_ms) && reason == WIFI_REASON_NO_AP_FOUND);
+    assert(call(IDF_CONNECT) == ESP_OK && sta_tick(&sta, 20) == STA_TUNE);
+    assert(beacon(-48));
+    sta.aid = 9;
+    sta.ht.mcs = 255;
+    memcpy(sta.bssid, bssid, 6);
+    idf_connected(&sta);
+    int rssi;
+    uint16_t aid;
+    wifi_phy_mode_t mode;
+    assert(call(IDF_STA_AID, .out = &aid) == ESP_OK && aid == 9);
+    assert(call(IDF_PHY_MODE, .out = &mode) == ESP_OK && mode == WIFI_PHY_MODE_HT20);
+    assert(call(IDF_RSSI, .out = &rssi) == ESP_OK && rssi == -48);
+    assert(call(IDF_RSSI_THRESHOLD, .value = -50) == ESP_OK);
+    assert(beacon(-51) && beacon(-52) && events[WIFI_EVENT_STA_BSS_RSSI_LOW] == 1);
+    assert(call(IDF_SCAN) == ESP_ERR_WIFI_STATE);
+    assert(call(IDF_DISCONNECT) == ESP_OK && leaves == 2 && reason == WIFI_REASON_ASSOC_LEAVE);
+    assert(call(IDF_DISCONNECT) == ESP_ERR_WIFI_NOT_CONNECT);
+    assert(call(IDF_STA_AID, .out = &aid) == ESP_ERR_WIFI_NOT_CONNECT);
+    assert(call(IDF_STOP) == ESP_OK && call(IDF_DEINIT) == ESP_OK);
+    assert(!memcmp(&idf, &(idf_runtime_t){0}, sizeof(idf)));
+    puts("PASS  ESP-IDF association events, one-pass join timeout, live RSSI and explicit disconnect");
+}
+
+int main(void)
+{
+    lifecycle();
+    scanning();
+    connection();
+}

@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include "idf_profile.h"
+#include "idf_scan.h"
+
+// A command and its arguments are borrowed until the radio task replies.
+// The task owns all mutable configuration, scan records and association
+// state. Blocking scans have a separate completion so stop can cancel one.
+typedef enum {
+    IDF_INIT, IDF_DEINIT, IDF_START, IDF_STOP, IDF_RESTORE,
+    IDF_SET_MODE, IDF_GET_MODE, IDF_STORAGE, IDF_SET_CONFIG, IDF_GET_CONFIG,
+    IDF_SET_MAC, IDF_GET_MAC, IDF_SET_PROTOCOL, IDF_GET_PROTOCOL,
+    IDF_SET_WIDTH, IDF_GET_WIDTH, IDF_SET_CHANNEL, IDF_GET_CHANNEL, IDF_GET_HOME,
+    IDF_SET_PS, IDF_GET_PS, IDF_CONNECT, IDF_DISCONNECT,
+    IDF_SET_TIMES, IDF_GET_TIMES, IDF_SCAN, IDF_CANCEL, IDF_COUNT, IDF_RECORDS, IDF_CLEAR,
+    IDF_AP_INFO, IDF_STA_AID, IDF_PHY_MODE, IDF_RSSI, IDF_RSSI_THRESHOLD,
+    IDF_CLIENTS, IDF_CLIENT_AID, IDF_SET_INACTIVE, IDF_GET_INACTIVE,
+    IDF_WAKE, IDF_RELEASE,
+} idf_op_t;
+
+typedef struct {
+    idf_op_t op;
+    wifi_interface_t role;
+    int value;
+    const void *input;
+    void *out, *extra;
+    esp_err_t result;
+} idf_command_t;
+
+typedef struct {
+    wifi_mode_t mode;
+    wifi_ps_type_t ps;
+    uint8_t mac[2][6], protocol[2], home, current;
+    wifi_bandwidth_t width[2];
+    wifi_scan_default_params_t times;
+    idf_profile_t profiles[2];
+    bool started, connecting, connected, scanning;
+    unsigned wake_locks, inactive[2];
+} idf_runtime_t;
+
+extern idf_runtime_t idf;
+
+static inline bool idf_station(void)
+{
+    return idf.mode == WIFI_MODE_STA || idf.mode == WIFI_MODE_APSTA;
+}
+
+static inline bool idf_ap(void)
+{
+    return idf.mode == WIFI_MODE_AP || idf.mode == WIFI_MODE_APSTA;
+}
+
+esp_err_t idf_dispatch(idf_command_t *cmd);
+void idf_event(wifi_event_t id, const void *event, size_t n);
+void idf_scan_signal(void *waiter, esp_err_t result);
+void idf_scan_tick(int64_t now);
+unsigned idf_scan_wait(int64_t now);
+bool idf_receive(const station_t *sta, const uint8_t *f, size_t n, int8_t rssi);
+void idf_connected(const station_t *sta);
+void idf_disconnected(unsigned reason);
+bool idf_join_tick(const station_t *sta, int64_t now);
+
+// Platform hooks, called on the radio task.
+esp_err_t idf_read_mac(wifi_interface_t role, uint8_t mac[6]);
+esp_err_t idf_radio_start(void);
+esp_err_t idf_radio_stop(void);
+void idf_radio_step(void);
+esp_err_t idf_radio_join(void);
+void idf_radio_leave(void);
+esp_err_t idf_radio_tune(uint8_t channel);
+bool idf_probe(const uint8_t *frame, size_t len);
+esp_err_t idf_clients(wifi_sta_list_t *list, const uint8_t *mac, uint16_t *aid);
+void idf_radio_inactive(wifi_interface_t role, unsigned seconds);
+bool idf_now_busy(void);
+bool idf_now_detach(void);

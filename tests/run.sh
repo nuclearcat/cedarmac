@@ -113,6 +113,10 @@ done
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/idf_scan_test.c main/{idf_scan,idf_profile}.c \
     "${station[@]}" "$tmp"/{scan_auth.o,cedarmac_wpa.a} -Wl,--gc-sections -o "$tmp/idf_scan"
 "$tmp/idf_scan"
+"$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_HT=1 -DCONFIG_CEDARMAC_MODEM_SLEEP=1 \
+    tests/idf_driver_test.c main/{idf_driver,idf_scan,idf_profile}.c "${station[@]}" \
+    "$tmp"/{scan_auth.o,profile_key.o,sha1-pbkdf2.o,cedarmac_wpa.a} -Wl,--gc-sections -o "$tmp/idf_driver"
+"$tmp/idf_driver"
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_APSTA=1 \
     tests/now_test.c main/{now,now_frame}.c "$hardware"/{wmac,keys}.c \
     "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o,cedarmac_wpa.a} -pthread -Wl,--gc-sections -o "$tmp/now"

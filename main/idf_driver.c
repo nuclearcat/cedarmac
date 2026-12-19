@@ -1,0 +1,608 @@
+// SPDX-License-Identifier: MIT
+// Portable control state. Only the radio task enters this file.
+#include "idf_driver.h"
+#include "dot11.h"
+#include <limits.h>
+#include <string.h>
+
+idf_runtime_t idf;
+
+static struct {
+    wifi_ap_record_t ap;
+    uint16_t aid;
+    wifi_phy_mode_t phy;
+    int threshold;
+    bool threshold_pending;
+} association;
+
+static struct {
+    idf_scan_t records;
+    station_t receiver;
+    void *waiter;
+    uint16_t remaining;
+    int64_t deadline, earliest;
+    uint8_t id;
+    bool traffic;
+} survey;
+
+enum { LEGACY = WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G, HT = LEGACY | WIFI_PROTOCOL_11N };
+
+static bool available(wifi_interface_t role)
+{
+    return role == WIFI_IF_STA ? idf_station() : role == WIFI_IF_AP && idf_ap();
+}
+
+static void clear(void)
+{
+    idf_profile_clear(&idf.profiles[0]);
+    idf_profile_clear(&idf.profiles[1]);
+    idf_scan_clear(&survey.records);
+    memset(&survey, 0, sizeof(survey));
+    memset(&association, 0, sizeof(association));
+    memset(&idf, 0, sizeof(idf));
+}
+
+static esp_err_t reset(void)
+{
+    uint8_t mac[2][6];
+    for (unsigned i = 0; i < 2; ++i) {
+        esp_err_t err = idf_read_mac(i, mac[i]);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+    clear();
+    memcpy(idf.mac, mac, sizeof(mac));
+    idf.mode = WIFI_MODE_STA;
+    idf.home = idf.current = 1;
+    idf.inactive[WIFI_IF_STA] = 6;
+    idf.inactive[WIFI_IF_AP] = 300;
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+    idf.ps = WIFI_PS_MIN_MODEM;
+#endif
+    for (unsigned i = 0; i < 2; ++i) {
+#ifdef CONFIG_CEDARMAC_HT
+        idf.protocol[i] = HT;
+#else
+        idf.protocol[i] = LEGACY;
+#endif
+        idf.width[i] = WIFI_BW20;
+    }
+    return idf_scan_defaults(NULL, &idf.times);
+}
+
+static void end_scan(esp_err_t result)
+{
+    if (!idf.scanning) {
+        return;
+    }
+    if (idf.current != idf.home) {
+        esp_err_t err = idf_radio_tune(idf.home);
+        if (err == ESP_OK) {
+            idf.current = idf.home;
+        } else {
+            result = err;
+        }
+    }
+    idf.scanning = false;
+    if (result != ESP_OK) {
+        idf_scan_clear(&survey.records);
+    }
+    if (survey.waiter) {
+        idf_scan_signal(survey.waiter, result);
+        survey.waiter = NULL;
+    } else {
+        wifi_event_sta_scan_done_t done = {
+            .status = result != ESP_OK, .number = survey.records.count, .scan_id = survey.id,
+        };
+        idf_event(WIFI_EVENT_SCAN_DONE, &done, sizeof(done));
+    }
+}
+
+static esp_err_t begin_scan(const wifi_scan_config_t *input, void *waiter)
+{
+    if (idf.connecting || idf.scanning) {
+        return ESP_ERR_WIFI_STATE;
+    }
+    idf_scan_plan_t plan;
+    esp_err_t err = idf_scan_plan(&idf.times, input, &plan);
+    if (err != ESP_OK) {
+        return err;
+    }
+    // Do not leave an active BSS to search other channels.
+    if ((idf.connected || idf_ap() || idf_now_busy()) && plan.channels != (1u << idf.home)) {
+        return ESP_ERR_WIFI_STATE;
+    }
+    err = idf_scan_begin(&survey.records, &plan);
+    if (err != ESP_OK) {
+        return err;
+    }
+    ++survey.id;
+    survey.waiter = waiter;
+    survey.remaining = plan.channels;
+    survey.deadline = survey.earliest = 0;
+    survey.traffic = false;
+    idf.scanning = true;
+    return ESP_OK;
+}
+
+static int64_t scan_deadline(void)
+{
+    return survey.traffic || !survey.earliest ? survey.deadline : survey.earliest;
+}
+
+unsigned idf_scan_wait(int64_t now)
+{
+    if (!idf.scanning) {
+        return UINT_MAX;
+    }
+    int64_t left = scan_deadline() - now;
+    return left > 0 ? (unsigned)left : 0;
+}
+
+void idf_scan_tick(int64_t now)
+{
+    if (!idf.scanning || now < scan_deadline()) {
+        return;
+    }
+    if (!survey.remaining) {
+        end_scan(ESP_OK);
+        return;
+    }
+    unsigned channel = __builtin_ctz(survey.remaining);
+    survey.remaining &= ~(1u << channel);
+    if (channel != idf.current) {
+        esp_err_t err = idf_radio_tune(channel);
+        if (err != ESP_OK) {
+            end_scan(err);
+            return;
+        }
+        idf.current = channel;
+    }
+    const idf_scan_plan_t *p = &survey.records.plan;
+    bool active = p->active && channel <= STA_SCAN_CHANNELS;
+    survey.deadline = now + (active ? p->time.active.max : p->time.passive);
+    survey.earliest = active && p->time.active.min ? now + p->time.active.min : 0;
+    survey.traffic = false;
+    station_t *s = &survey.receiver;
+    memset(s, 0, sizeof(*s));
+    memcpy(s->mac, idf.mac[WIFI_IF_STA], 6);
+    s->channel = s->next_channel = channel;
+    if (active) {
+        s->phase = STA_SCANNING;
+        s->scan_mode = p->ssid[0] ? STA_SCAN_DIRECTED : STA_SCAN_ACTIVE;
+        s->ssid_len = strlen((const char *)p->ssid);
+        memcpy(s->ssid, p->ssid, s->ssid_len);
+        s->ht_enabled = idf.protocol[WIFI_IF_STA] & WIFI_PROTOCOL_11N;
+        s->deadline_ms = survey.deadline;
+        s->submit = idf_probe;
+        if (!sta_probe(s, now)) {
+            end_scan(ESP_ERR_WIFI_STATE);
+        }
+    }
+}
+
+static void signal_strength(int8_t rssi)
+{
+    association.ap.rssi = rssi;
+    if (association.threshold_pending && rssi < association.threshold) {
+        association.threshold_pending = false;
+        wifi_event_bss_rssi_low_t report = {.rssi = rssi};
+        idf_event(WIFI_EVENT_STA_BSS_RSSI_LOW, &report, sizeof(report));
+    }
+}
+
+bool idf_receive(const station_t *sta, const uint8_t *f, size_t n, int8_t rssi)
+{
+    if (n < 2) {
+        return false;
+    }
+    bool announcement = f[0] == FC_BEACON || f[0] == FC_PROBE_RESP;
+    if (idf.scanning && announcement) {
+        wifi_ap_record_t r;
+        if (idf_scan_record(&survey.receiver, f, n, rssi, &r)) {
+            survey.traffic = true;
+            idf_scan_add(&survey.records, &r);
+        }
+    }
+    if (idf.connected) {
+        if (n >= TA + 6 && same(f + TA, sta->bssid)) {
+            signal_strength(rssi);
+        }
+        return true;
+    }
+    if (!idf.connecting) {
+        return false;
+    }
+    if (sta->phase == STA_SCANNING && announcement) {
+        const wifi_sta_config_t *c = &idf.profiles[WIFI_IF_STA].config.sta;
+        if (n < TA + 6 || (c->bssid_set && !same(f + TA, c->bssid)) ||
+            (c->threshold.rssi && rssi < c->threshold.rssi)) {
+            return false;
+        }
+        wifi_ap_record_t r;
+        if (idf_scan_record(sta, f, n, rssi, &r) &&
+            !memcmp(r.ssid, sta->ssid, sta->ssid_len) && !r.ssid[sta->ssid_len]) {
+            association.ap = r;
+        }
+    }
+    return true;
+}
+
+void idf_connected(const station_t *sta)
+{
+    idf.connecting = false;
+    idf.connected = true;
+    idf.home = idf.current = sta->channel;
+    association.aid = sta->aid;
+    association.phy = sta->ht.mcs ? (sta->ht.secondary ? WIFI_PHY_MODE_HT40 : WIFI_PHY_MODE_HT20)
+                           : (sta->supported_rates & 0xff00 ? WIFI_PHY_MODE_11G : WIFI_PHY_MODE_11B);
+    association.ap.primary = sta->channel;
+    association.ap.second = sta->ht.secondary == 3 ? WIFI_SECOND_CHAN_BELOW :
+                     sta->ht.secondary == 1 ? WIFI_SECOND_CHAN_ABOVE : WIFI_SECOND_CHAN_NONE;
+    association.ap.bandwidth = sta->ht.secondary ? WIFI_BW40 : WIFI_BW20;
+    association.ap.authmode = idf.profiles[WIFI_IF_STA].auth;
+    memcpy(association.ap.bssid, sta->bssid, 6);
+    memcpy(association.ap.ssid, sta->ssid, sta->ssid_len);
+    wifi_event_sta_connected_t event = {
+        .ssid_len = sta->ssid_len, .channel = sta->channel, .aid = sta->aid,
+        .authmode = association.ap.authmode,
+    };
+    memcpy(event.ssid, sta->ssid, sta->ssid_len);
+    memcpy(event.bssid, sta->bssid, 6);
+    idf_event(WIFI_EVENT_STA_CONNECTED, &event, sizeof(event));
+}
+
+void idf_disconnected(unsigned reason)
+{
+    if (!idf.connecting && !idf.connected) {
+        return;
+    }
+    const idf_profile_t *p = &idf.profiles[WIFI_IF_STA];
+    wifi_event_sta_disconnected_t event = {
+        .ssid_len = strlen(p->ssid), .rssi = association.ap.rssi,
+        .reason = reason <= UINT8_MAX ? reason : WIFI_REASON_UNSPECIFIED,
+    };
+    memcpy(event.ssid, p->ssid, event.ssid_len);
+    memcpy(event.bssid, association.ap.bssid, 6);
+    idf.connecting = idf.connected = false;
+    idf_radio_leave();
+    memset(&association, 0, sizeof(association));
+    idf_event(WIFI_EVENT_STA_DISCONNECTED, &event, sizeof(event));
+}
+
+bool idf_join_tick(const station_t *sta, int64_t now)
+{
+    if (idf.connecting && sta->phase == STA_SCANNING && sta->channel &&
+        sta->next_channel == sta->scan_first_channel && now >= sta->deadline_ms) {
+        idf_disconnected(WIFI_REASON_NO_AP_FOUND);
+    }
+    return idf.connecting || idf.connected;
+}
+
+static esp_err_t start(void)
+{
+    if (idf.started) {
+        return ESP_OK;
+    }
+    if (idf_ap()) {
+        const idf_profile_t *ap = &idf.profiles[WIFI_IF_AP];
+        if (!ap->ssid[0]) {
+            return ESP_ERR_WIFI_SSID;
+        }
+        idf.home = ap->config.ap.channel;
+    }
+    idf.current = idf.home;
+    esp_err_t err = idf_radio_start();
+    if (err != ESP_OK) {
+        return err;
+    }
+    idf.started = true;
+    if (idf_station()) {
+        idf_event(WIFI_EVENT_STA_START, NULL, 0);
+    }
+    if (idf_ap()) {
+        idf_event(WIFI_EVENT_AP_START, NULL, 0);
+    }
+    return ESP_OK;
+}
+
+static esp_err_t stop(void)
+{
+    if (!idf.started) {
+        return ESP_OK;
+    }
+    if (idf.wake_locks || !idf_now_detach()) {
+        return ESP_ERR_WIFI_STATE;
+    }
+    end_scan(ESP_ERR_WIFI_NOT_STARTED);
+    idf_disconnected(WIFI_REASON_ASSOC_LEAVE);
+    esp_err_t result = idf_radio_stop();
+    idf_scan_clear(&survey.records);
+    idf.started = false;
+    if (idf_ap()) {
+        idf_event(WIFI_EVENT_AP_STOP, NULL, 0);
+    }
+    if (idf_station()) {
+        idf_event(WIFI_EVENT_STA_STOP, NULL, 0);
+    }
+    return result;
+}
+
+static esp_err_t configure(idf_command_t *cmd)
+{
+    wifi_interface_t role = cmd->role;
+    if ((unsigned)role > WIFI_IF_AP) {
+        return ESP_ERR_WIFI_IF;
+    }
+    if (cmd->op == IDF_GET_MAC) {
+        memcpy(cmd->out, idf.mac[role], 6);
+        return ESP_OK;
+    }
+    if (cmd->op == IDF_SET_MAC) {
+        if (idf.started) {
+            return ESP_ERR_WIFI_NOT_STOPPED;
+        }
+        if (!idf_unicast(cmd->input) || !memcmp(cmd->input, idf.mac[1u - role], 6)) {
+            return ESP_ERR_WIFI_MAC;
+        }
+        memcpy(idf.mac[role], cmd->input, 6);
+        return ESP_OK;
+    }
+    if (!available(role)) {
+        return ESP_ERR_WIFI_MODE;
+    }
+    bool busy = idf.started && (role == WIFI_IF_AP || idf.connecting || idf.connected || idf.scanning);
+    switch (cmd->op) {
+    case IDF_GET_CONFIG:
+        *(wifi_config_t *)cmd->out = idf.profiles[role].config;
+        return ESP_OK;
+    case IDF_SET_CONFIG:
+        if (busy) {
+            return ESP_ERR_WIFI_STATE;
+        }
+        idf_profile_clear(&idf.profiles[role]);
+        idf.profiles[role] = *(const idf_profile_t *)cmd->input;
+        return ESP_OK;
+    case IDF_SET_PROTOCOL:
+        if (busy) {
+            return ESP_ERR_WIFI_STATE;
+        }
+        if (cmd->value != LEGACY
+#ifdef CONFIG_CEDARMAC_HT
+            && cmd->value != HT
+#endif
+        ) {
+            return ESP_ERR_NOT_SUPPORTED;
+        }
+        idf.protocol[role] = cmd->value;
+        if (cmd->value == LEGACY) {
+            idf.width[role] = WIFI_BW20;
+        }
+        return ESP_OK;
+    case IDF_GET_PROTOCOL:
+        *(uint8_t *)cmd->out = idf.protocol[role];
+        return ESP_OK;
+    case IDF_SET_WIDTH:
+        if (busy) {
+            return ESP_ERR_WIFI_STATE;
+        }
+        if (cmd->value != WIFI_BW20
+#ifdef CONFIG_CEDARMAC_HT40
+            && !(cmd->value == WIFI_BW40 && idf.mode == WIFI_MODE_STA && idf.protocol[role] == HT)
+#endif
+        ) {
+            return ESP_ERR_NOT_SUPPORTED;
+        }
+        idf.width[role] = cmd->value;
+        return ESP_OK;
+    case IDF_GET_WIDTH:
+        *(wifi_bandwidth_t *)cmd->out = idf.width[role];
+        return ESP_OK;
+    case IDF_GET_INACTIVE:
+    case IDF_SET_INACTIVE:
+        if (!idf.started) {
+            return ESP_ERR_WIFI_NOT_STARTED;
+        }
+        if (cmd->op == IDF_GET_INACTIVE) {
+            *(uint16_t *)cmd->out = idf.inactive[role];
+        } else {
+            if (cmd->value < (role == WIFI_IF_STA ? 3 : 10)) {
+                return ESP_ERR_INVALID_ARG;
+            }
+            idf.inactive[role] = cmd->value;
+            idf_radio_inactive(role, cmd->value);
+        }
+        return ESP_OK;
+    default: return ESP_ERR_INVALID_ARG;
+    }
+}
+
+static esp_err_t station_command(idf_command_t *cmd)
+{
+    if (!idf_station()) {
+        return ESP_ERR_WIFI_MODE;
+    }
+    switch (cmd->op) {
+    case IDF_CONNECT: {
+        if (idf.connected || idf.connecting || idf.scanning || idf_now_busy()) {
+            return ESP_ERR_WIFI_STATE;
+        }
+        if (!idf.profiles[WIFI_IF_STA].ssid[0]) {
+            return ESP_ERR_WIFI_SSID;
+        }
+        esp_err_t err = idf_radio_join();
+        idf.connecting = err == ESP_OK;
+        return err;
+    }
+    case IDF_DISCONNECT:
+        if (!idf.connected && !idf.connecting) {
+            return ESP_ERR_WIFI_NOT_CONNECT;
+        }
+        end_scan(ESP_ERR_WIFI_STATE);
+        idf_disconnected(WIFI_REASON_ASSOC_LEAVE);
+        return ESP_OK;
+    case IDF_SCAN:
+        return begin_scan(cmd->input, cmd->out);
+    case IDF_CANCEL:
+        if (!idf.scanning) {
+            return ESP_ERR_WIFI_STATE;
+        }
+        end_scan(ESP_ERR_WIFI_STATE);
+        return ESP_OK;
+    case IDF_RECORDS:
+    case IDF_COUNT:
+    case IDF_CLEAR:
+        if (idf.scanning) {
+            return ESP_ERR_WIFI_STATE;
+        }
+        if (cmd->op == IDF_RECORDS) {
+            return idf_scan_fetch(&survey.records, cmd->out, cmd->extra);
+        }
+        if (cmd->op == IDF_COUNT) {
+            *(uint16_t *)cmd->out = survey.records.count;
+        } else {
+            idf_scan_clear(&survey.records);
+        }
+        return ESP_OK;
+    default:
+        break;
+    }
+    if (!idf.connected) {
+        return ESP_ERR_WIFI_NOT_CONNECT;
+    }
+    switch (cmd->op) {
+    case IDF_AP_INFO:
+        *(wifi_ap_record_t *)cmd->out = association.ap;
+        return ESP_OK;
+    case IDF_STA_AID:
+        *(uint16_t *)cmd->out = association.aid;
+        return ESP_OK;
+    case IDF_PHY_MODE:
+        *(wifi_phy_mode_t *)cmd->out = association.phy;
+        return ESP_OK;
+    case IDF_RSSI:
+        *(int *)cmd->out = association.ap.rssi;
+        return ESP_OK;
+    case IDF_RSSI_THRESHOLD:
+        if (cmd->value < -100 || cmd->value > 0) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        association.threshold = cmd->value;
+        association.threshold_pending = true;
+        return ESP_OK;
+    default: return ESP_ERR_INVALID_ARG;
+    }
+}
+
+esp_err_t idf_dispatch(idf_command_t *cmd)
+{
+    switch (cmd->op) {
+    case IDF_INIT:
+    case IDF_DEINIT:
+    case IDF_RESTORE:
+        if (idf.started) {
+            return ESP_ERR_WIFI_NOT_STOPPED;
+        }
+        if (cmd->op == IDF_DEINIT) {
+            clear();
+            return ESP_OK;
+        }
+        return reset();
+    case IDF_START: return start();
+    case IDF_STOP: return stop();
+    case IDF_STORAGE:
+        return cmd->value == WIFI_STORAGE_RAM ? ESP_OK :
+               cmd->value == WIFI_STORAGE_FLASH ? ESP_ERR_NOT_SUPPORTED : ESP_ERR_INVALID_ARG;
+    case IDF_SET_MODE:
+        if (cmd->value < WIFI_MODE_NULL || cmd->value > WIFI_MODE_APSTA) {
+            return ESP_ERR_WIFI_MODE;
+        }
+        if (idf.started && idf.mode != (wifi_mode_t)cmd->value) {
+            return ESP_ERR_WIFI_NOT_STOPPED;
+        }
+        idf.mode = cmd->value;
+        if (idf_ap()) {
+            idf.width[WIFI_IF_STA] = WIFI_BW20;
+        }
+        return ESP_OK;
+    case IDF_GET_MODE:
+        *(wifi_mode_t *)cmd->out = idf.mode;
+        return ESP_OK;
+    case IDF_SET_CONFIG: case IDF_GET_CONFIG:
+    case IDF_SET_MAC: case IDF_GET_MAC:
+    case IDF_SET_PROTOCOL: case IDF_GET_PROTOCOL:
+    case IDF_SET_WIDTH: case IDF_GET_WIDTH:
+    case IDF_SET_INACTIVE: case IDF_GET_INACTIVE:
+        return configure(cmd);
+    case IDF_SET_TIMES:
+        if (idf.scanning || idf.connecting) {
+            return ESP_ERR_WIFI_STATE;
+        }
+        return idf_scan_defaults(cmd->input, &idf.times);
+    case IDF_GET_TIMES:
+        *(wifi_scan_default_params_t *)cmd->out = idf.times;
+        return ESP_OK;
+    case IDF_SET_PS:
+        if (cmd->value < WIFI_PS_NONE || cmd->value > WIFI_PS_MAX_MODEM) {
+            return ESP_ERR_INVALID_ARG;
+        }
+#ifndef CONFIG_CEDARMAC_MODEM_SLEEP
+        if (cmd->value != WIFI_PS_NONE) {
+            return ESP_ERR_NOT_SUPPORTED;
+        }
+#endif
+        idf.ps = cmd->value;
+        return ESP_OK;
+    case IDF_GET_PS:
+        *(wifi_ps_type_t *)cmd->out = idf.ps;
+        return ESP_OK;
+    default: break;
+    }
+    if (!idf.started) {
+        return ESP_ERR_WIFI_NOT_STARTED;
+    }
+    switch (cmd->op) {
+    case IDF_SET_CHANNEL: {
+        if (cmd->value < 1 || cmd->value > STA_SCAN_CHANNELS) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        if (*(const wifi_second_chan_t *)cmd->input != WIFI_SECOND_CHAN_NONE) {
+            return ESP_ERR_NOT_SUPPORTED;
+        }
+        if (idf.connecting || idf.connected || idf.scanning || idf_ap() || idf_now_busy()) {
+            return ESP_ERR_WIFI_STATE;
+        }
+        esp_err_t err = idf_radio_tune(cmd->value);
+        if (err == ESP_OK) {
+            idf.home = idf.current = cmd->value;
+        }
+        return err;
+    }
+    case IDF_GET_CHANNEL:
+    case IDF_GET_HOME:
+        *(uint8_t *)cmd->out = cmd->op == IDF_GET_HOME ? idf.home : idf.current;
+        *(wifi_second_chan_t *)cmd->extra = idf.connected ? association.ap.second : WIFI_SECOND_CHAN_NONE;
+        return ESP_OK;
+    case IDF_CLIENTS:
+    case IDF_CLIENT_AID:
+        if (!idf_ap()) {
+            return ESP_ERR_WIFI_MODE;
+        }
+        return cmd->op == IDF_CLIENTS ? idf_clients(cmd->out, NULL, NULL)
+                                      : idf_clients(NULL, cmd->input, cmd->out);
+    case IDF_WAKE:
+        if (idf.wake_locks == UINT_MAX) {
+            return ESP_ERR_WIFI_STATE;
+        }
+        ++idf.wake_locks;
+        return ESP_OK;
+    case IDF_RELEASE:
+        if (!idf.wake_locks) {
+            return ESP_ERR_WIFI_STATE;
+        }
+        --idf.wake_locks;
+        return ESP_OK;
+    default: return station_command(cmd);
+    }
+}
