@@ -140,9 +140,9 @@ static bool launch(void)
 
 static void complete(void)
 {
-    tx_events_t events = tx_dma_events(ESP32_WMAC);
+    tx_events_t events = tx_dma_ap_events(ESP32_WMAC);
     tx_completion_t status;
-    if (!tx_dma_finish(ESP32_WMAC, &tx, TXQ_CTRL, events, &status)) {
+    if (!tx_dma_finish(ESP32_WMAC, &tx, TXQ_AP, events, &status)) {
         return;
     }
     ++completions;
@@ -176,7 +176,7 @@ static void complete(void)
 
 static void pump(int64_t now)
 {
-    if (tx.busy[TXQ_CTRL]) {
+    if (tx.busy[TXQ_AP]) {
         return;
     }
     size_t len = softap_next_tx(ap, now, frame, &meta);
@@ -221,9 +221,7 @@ static void radio(void *arg)
 {
     ESP_ERROR_CHECK(esp32_radio_init());
     ESP_ERROR_CHECK(esp32_radio_tune(profile.channel, 0));
-    for (unsigned i = 0; i < WMAC_AP_SLOTS; ++i) {
-        wmac_remove_ap_key(ESP32_WMAC, i);
-    }
+    wmac_clear_ap_keys(ESP32_WMAC);
     // Both the receiver address and BSSID belong to this AP.
     wmac_filter(ESP32_WMAC, profile.mac, profile.mac);
     ap = softap_create(&profile);

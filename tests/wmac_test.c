@@ -104,13 +104,13 @@ static void keys(void)
     for (unsigned i = 0; i < 50; ++i) {
         assert(!REG(0x1400 + i * 4));
     }
-    assert(!wmac_set_key(&r, 5, ap, WMAC_CCMP, material));
-    assert(!wmac_set_key(&r, 4, ap, (wmac_cipher_t)0, material));
-    assert(!wmac_set_key(&r, 4, ap, WMAC_CCMP, NULL));
+    assert(!wmac_set_key(&r, 5, ap, WMAC_CCMP, material, NULL));
+    assert(!wmac_set_key(&r, 4, ap, (wmac_cipher_t)0, material, NULL));
+    assert(!wmac_set_key(&r, 4, ap, WMAC_CCMP, NULL, NULL));
     assert(REG(0x814) == 0xffffffe0 && REG(0x800) == 0x30000);
     for (unsigned slot = 0; slot < 5; ++slot) {
         unsigned start = 0x1400 + slot * 40;
-        assert(wmac_set_key(&r, slot, ap, WMAC_CCMP, material + 1));
+        assert(wmac_set_key(&r, slot, ap, WMAC_CCMP, material + 1, NULL));
         assert(REG(start) == 0xfe040302);
         uint32_t mode = slot < 4 ? 0x00cc0706u | (slot << 30) : 0x004c0706u;
         assert(REG(start + 4) == mode);
@@ -119,7 +119,7 @@ static void keys(void)
     }
     assert(REG(0x814) == UINT32_MAX && REG(0x800) == 0x30103);
     REG(0x14b8) = REG(0x14c4) = UINT32_MAX;
-    assert(wmac_set_key(&r, 4, ap, WMAC_TKIP, material));
+    assert(wmac_set_key(&r, 4, ap, WMAC_TKIP, material, NULL));
     assert(REG(0x14a4) == 0x00480706 && REG(0x14a8) == 0x03020100);
     assert(!REG(0x14b8) && !REG(0x14c4) && REG(0x1408) == 0x04030201);
     wmac_clear_keys(&r);

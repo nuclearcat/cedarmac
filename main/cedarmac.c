@@ -209,7 +209,7 @@ static void finish_tx(void)
     if (events.done) {
         power_checks += esp32_radio_tx_complete();
     }
-    for (tx_queue_t queue = TXQ_CTRL; queue < TXQ_COUNT; ++queue) {
+    for (tx_queue_t queue = TXQ_CTRL; queue <= TXQ_DATA; ++queue) {
         tx_completion_t status;
         if (!tx_dma_finish(ESP32_WMAC, &tx, queue, events, &status)) {
             continue;

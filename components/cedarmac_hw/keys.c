@@ -6,7 +6,6 @@
 enum {
     IF0_POLICY = 0x800, ACTIVE = 0x814, TABLE = 0x1400,
     STRIDE = 40, KEY_OFFSET = 8, TEMPORAL_BYTES = 16,
-    STATION_SLOTS = WMAC_PAIRWISE_SLOT + 1,
 };
 
 static uint32_t word(const uint8_t *p)
@@ -19,18 +18,24 @@ bool wmac_has_pairwise_key(const wmac_t *r)
     return WMAC_REG(r, ACTIVE) & (1u << WMAC_PAIRWISE_SLOT);
 }
 
-void wmac_clear_keys(wmac_t *r)
+static void clear_entry(wmac_t *r, unsigned index)
 {
-    // Disable all station slots before overwriting their contents. Other
-    // interfaces can use the upper bits of the enable register.
-    WMAC_REG(r, ACTIVE) &= ~((1u << STATION_SLOTS) - 1);
-    WMAC_REG(r, IF0_POLICY) = 0x30000;
-    for (unsigned offset = 0; offset < STATION_SLOTS * STRIDE; offset += 4) {
-        WMAC_REG(r, TABLE + offset) = 0;
+    WMAC_REG(r, ACTIVE) &= ~(1u << index);
+    for (unsigned i = 0; i < STRIDE; i += 4) {
+        WMAC_REG(r, TABLE + STRIDE * index + i) = 0;
     }
 }
 
-static bool program_key(wmac_t *r, unsigned index, const uint8_t peer[6],
+void wmac_clear_keys(wmac_t *r)
+{
+    WMAC_REG(r, IF0_POLICY) = 0x30000;
+    for (unsigned i = 0; i < WMAC_STA_GROUP_SLOTS; ++i) {
+        clear_entry(r, i);
+    }
+    clear_entry(r, WMAC_PAIRWISE_SLOT);
+}
+
+static bool program_key(wmac_t *r, unsigned iface, unsigned index, unsigned id, const uint8_t peer[6],
                         wmac_cipher_t cipher, const uint8_t temporal[16])
 {
     if (!peer || !temporal || (cipher != WMAC_TKIP && cipher != WMAC_CCMP)) {
@@ -39,9 +44,8 @@ static bool program_key(wmac_t *r, unsigned index, const uint8_t peer[6],
     // Key ID occupies the top two bits. The pairwise key uses ID 0.
     bool group = index < WMAC_GROUP_KEYS;
     uint32_t usage = group ? 6u : 2u;
-    uint32_t id = group ? index : 0;
     uint32_t info = peer[4] | (peer[5] << 8) | ((uint32_t)cipher << 18) |
-                    (usage << 21) | (id << 30);
+                    (usage << 21) | (iface << 24) | (id << 30);
     uint32_t mask = 1u << index;
     unsigned base = TABLE + STRIDE * index;
     WMAC_REG(r, ACTIVE) &= ~mask;
@@ -53,35 +57,83 @@ static bool program_key(wmac_t *r, unsigned index, const uint8_t peer[6],
     for (unsigned i = 0; i < STRIDE - KEY_OFFSET; i += 4) {
         WMAC_REG(r, base + KEY_OFFSET + i) = i < TEMPORAL_BYTES ? word(temporal + i) : 0;
     }
-    WMAC_REG(r, IF0_POLICY) = 0x30103;
+    WMAC_REG(r, IF0_POLICY + 4 * iface) = 0x30103;
     atomic_thread_fence(memory_order_release);
     WMAC_REG(r, ACTIVE) |= mask;
     return true;
 }
 
 bool wmac_set_key(wmac_t *r, unsigned index, const uint8_t peer[6],
-                  wmac_cipher_t cipher, const uint8_t temporal[16])
+                  wmac_cipher_t cipher, const uint8_t temporal[16], uint8_t *next_group)
 {
-    return index < STATION_SLOTS && program_key(r, index, peer, cipher, temporal);
+    if (index == WMAC_PAIRWISE_SLOT) {
+        return program_key(r, 0, index, 0, peer, cipher, temporal);
+    }
+    if (index >= WMAC_GROUP_KEYS) {
+        return false;
+    }
+    unsigned slot = index;
+    if (WMAC_AP_INTERFACE) {
+        if (!next_group || *next_group >= WMAC_STA_GROUP_SLOTS) {
+            return false;
+        }
+        // Keep both generations across a GTK change, including a peer
+        // that rotates between IDs of the same parity. Update in place
+        // when the AP reuses a key ID.
+        slot = *next_group;
+        for (unsigned i = 0; i < WMAC_STA_GROUP_SLOTS; ++i) {
+            if ((WMAC_REG(r, ACTIVE) & (1u << i)) &&
+                WMAC_REG(r, TABLE + STRIDE * i + 4) >> 30 == index) {
+                slot = i;
+                break;
+            }
+        }
+    }
+    if (!program_key(r, 0, slot, index, peer, cipher, temporal)) {
+        return false;
+    }
+    if (WMAC_AP_INTERFACE) {
+        *next_group = slot ^ 1;
+    }
+    return true;
+}
+
+unsigned wmac_ap_index(unsigned slot)
+{
+    if (slot >= WMAC_AP_SLOTS || (WMAC_AP_INTERFACE && (slot == 0 || slot == 3))) {
+        return UINT32_MAX;
+    }
+    // Shared mode gives physical slots 2/3 and 5..8 to AP identifiers
+    // 1/2 and 4..7. Station pairwise traffic continues to use slot 4.
+    return slot + WMAC_AP_INTERFACE;
 }
 
 bool wmac_set_ap_key(wmac_t *r, unsigned slot, const uint8_t peer[6], const uint8_t tk[16])
 {
-    return slot < WMAC_AP_SLOTS && program_key(r, slot, peer, WMAC_CCMP, tk);
+    unsigned index = wmac_ap_index(slot);
+    unsigned id = slot < WMAC_GROUP_KEYS ? slot : 0;
+    return index != UINT32_MAX &&
+           program_key(r, WMAC_AP_INTERFACE, index, id, peer, WMAC_CCMP, tk);
 }
 
 bool wmac_ap_key_enabled(const wmac_t *r, unsigned slot)
 {
-    return slot < WMAC_AP_SLOTS && (WMAC_REG(r, ACTIVE) & (1u << slot));
+    unsigned index = wmac_ap_index(slot);
+    return index != UINT32_MAX && (WMAC_REG(r, ACTIVE) & (1u << index));
 }
 
 void wmac_remove_ap_key(wmac_t *r, unsigned slot)
 {
-    if (slot >= WMAC_AP_SLOTS) {
-        return;
+    unsigned index = wmac_ap_index(slot);
+    if (index != UINT32_MAX) {
+        clear_entry(r, index);
     }
-    WMAC_REG(r, ACTIVE) &= ~(1u << slot);
-    for (unsigned i = 0; i < STRIDE; i += 4) {
-        WMAC_REG(r, TABLE + STRIDE * slot + i) = 0;
+}
+
+void wmac_clear_ap_keys(wmac_t *r)
+{
+    WMAC_REG(r, IF0_POLICY + 4 * WMAC_AP_INTERFACE) = 0x30000;
+    for (unsigned slot = 0; slot < WMAC_AP_SLOTS; ++slot) {
+        wmac_remove_ap_key(r, slot);
     }
 }

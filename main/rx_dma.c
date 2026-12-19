@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "rx_dma.h"
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+#endif
 
 #include <assert.h>
 #include <stdatomic.h>
@@ -111,12 +114,18 @@ static unsigned wire_length(const uint8_t *status)
 
 bool rx_unpack(const uint8_t *bytes, size_t len, rx_member_t deliver)
 {
-    // Offsets in the original ESP32 RX vector. Bit 28 of word zero
-    // selects interface 0. Metadata can start at an unaligned address.
-    if (!bytes || len < RX_PREFIX + 4 || len > RX_MAX_PPDU || !(bytes[3] & 0x10)) {
+    // Bits 28 and 29 of word zero report which filters accepted the
+    // frame. A broadcast can match both interfaces.
+#ifdef CONFIG_CEDARMAC_APSTA
+    const unsigned enabled = 3;
+#else
+    const unsigned enabled = 1;
+#endif
+    if (!bytes || len < RX_PREFIX + 4 || len > RX_MAX_PPDU || !((bytes[3] >> 4) & enabled)) {
         return false;
     }
     rx_phy_t phy = {
+        .interfaces = (bytes[3] >> 4) & enabled,
         .ht = (bytes[1] >> 6) == 1, .mcs = bytes[4] & 0x7f, .wide = bytes[4] & 0x80,
         .aggregate = bytes[7] & 8, .short_gi = bytes[7] & 0x80,
     };

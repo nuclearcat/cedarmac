@@ -5,7 +5,11 @@
 #include "tx_control.h"
 #include "wmac.h"
 
-typedef enum { TXQ_CTRL, TXQ_DATA, TXQ_COUNT } tx_queue_t;
+typedef enum {
+    TXQ_CTRL, TXQ_DATA,
+    TXQ_AP = WMAC_AP_INTERFACE ? 2 : TXQ_CTRL,
+    TXQ_COUNT = 2 + WMAC_AP_INTERFACE,
+} tx_queue_t;
 
 // Payloads are word aligned and include four bytes for hardware FCS.
 // Reserve 32 spare bytes at the end, and four bytes before each A-MPDU member.
@@ -43,6 +47,7 @@ bool tx_dma_ap(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *frame,
 bool tx_dma_pair(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_frame_t *first,
                  const tx_frame_t *last, const ht_link_t *link, uint32_t random);
 tx_events_t tx_dma_events(wmac_t *mac);
+tx_events_t tx_dma_ap_events(wmac_t *mac);
 // Consume each queue's bits once per snapshot, including stale interrupts.
 // Returns true only for a queue that actually had a transmission in flight.
 bool tx_dma_finish(wmac_t *mac, tx_dma_t *tx, tx_queue_t q, tx_events_t events,

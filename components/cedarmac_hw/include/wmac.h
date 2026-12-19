@@ -3,6 +3,9 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+#endif
 
 // Original ESP32 only. All offsets are in bytes from the Wi-Fi MAC base.
 // The caller supplies the register bank so the same C code can run on a host.
@@ -37,21 +40,32 @@ enum {
 // Run once after peripheral reset with RX stopped. Install DMA and the
 // interrupt handler before unmasking interrupts or starting reception.
 void wmac_configure(wmac_t *mac);
-// A NULL peer selects scanning. Interface 1 stays disabled.
+// A NULL peer selects scanning. This updates interface 0 only.
 void wmac_filter(wmac_t *mac, const uint8_t station[6], const uint8_t *peer);
+// Install the second BSSID/receiver pair or disable it with a NULL address.
+void wmac_ap_filter(wmac_t *mac, const uint8_t *ap);
 // A NULL peer invalidates the single receive agreement.
 bool wmac_block_ack(wmac_t *mac, const uint8_t *peer, uint8_t tid, uint16_t start);
 
-// Interface zero has four group slots and one pairwise transmit slot.
+// Logical key IDs stay the same in all builds. The first four hardware
+// entries are group slots. Simultaneous mode divides them between roles.
 enum { WMAC_GROUP_KEYS = 4, WMAC_PAIRWISE_SLOT = WMAC_GROUP_KEYS };
+#ifdef CONFIG_CEDARMAC_APSTA
+enum { WMAC_AP_INTERFACE = 1, WMAC_STA_GROUP_SLOTS = 2 };
+#else
+enum { WMAC_AP_INTERFACE = 0, WMAC_STA_GROUP_SLOTS = 4 };
+#endif
 typedef enum { WMAC_TKIP = 2, WMAC_CCMP = 3 } wmac_cipher_t;
 bool wmac_set_key(wmac_t *mac, unsigned index, const uint8_t peer[6],
-                  wmac_cipher_t cipher, const uint8_t temporal[16]);
+                  wmac_cipher_t cipher, const uint8_t temporal[16], uint8_t *next_group);
 bool wmac_has_pairwise_key(const wmac_t *mac);
 void wmac_clear_keys(wmac_t *mac);
 
-// Standalone AP mode uses group key IDs 1/2 and one slot per AID.
+// AP group key IDs 1/2 and one pairwise slot per AID. Only the TX
+// descriptor needs the physical index, all other callers use logical slots.
 enum { WMAC_AP_CLIENTS = 4, WMAC_AP_SLOTS = WMAC_GROUP_KEYS + WMAC_AP_CLIENTS };
+unsigned wmac_ap_index(unsigned slot);
 bool wmac_set_ap_key(wmac_t *mac, unsigned slot, const uint8_t peer[6], const uint8_t tk[16]);
 bool wmac_ap_key_enabled(const wmac_t *mac, unsigned slot);
 void wmac_remove_ap_key(wmac_t *mac, unsigned slot);
+void wmac_clear_ap_keys(wmac_t *mac);

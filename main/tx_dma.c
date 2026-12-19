@@ -13,9 +13,9 @@ enum {
     PMD = 24, BA_HIGH = 28, BA_LOW = 32, BA_INFO = 44,
 };
 
-// Only two physical queues are used. Each has an 8-byte command block
-// and a 60-byte PHY block. Both arrays run downwards in address order.
-static const unsigned slot[TXQ_COUNT] = {[TXQ_CTRL] = 0, [TXQ_DATA] = 2};
+// Slots 0/2 are station control/data. AP traffic uses slot 0 alone,
+// slot 1 alongside a station. Both register arrays run downwards.
+static const unsigned slot[] = {0, 2, 1};
 static const uint32_t start_bits = 0xc0000000u;
 
 static bool valid(const tx_frame_t *f)
@@ -84,7 +84,7 @@ static void launch(wmac_t *r, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *f,
 bool tx_dma_start(wmac_t *mac, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *frame,
                   const ht_link_t *link, unsigned attempt, uint32_t random)
 {
-    if ((unsigned)q >= TXQ_COUNT || tx->busy[q] || !valid(frame)) {
+    if ((unsigned)q > TXQ_DATA || tx->busy[q] || !valid(frame)) {
         return false;
     }
     tx_sequence(frame->payload, &tx->seq, attempt);
@@ -97,7 +97,7 @@ bool tx_dma_start(wmac_t *mac, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *fra
 bool tx_dma_ap(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f,
                unsigned key_slot, unsigned attempt, uint32_t random)
 {
-    if (tx->busy[TXQ_CTRL] || !valid(f)) {
+    if (tx->busy[TXQ_AP] || !valid(f)) {
         return false;
     }
     bool qos = f->payload[0] == 0x88;
@@ -120,8 +120,8 @@ bool tx_dma_ap(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f,
     }
     uint32_t access = qos ? wmm_access(f->payload[24], attempt, random)
                           : tx_access(NULL, attempt, random);
-    describe(&tx->head[TXQ_CTRL], f, NULL, 0);
-    launch(mac, tx, TXQ_CTRL, f, access, false, f->len, key_slot);
+    describe(&tx->head[TXQ_AP], f, NULL, 0);
+    launch(mac, tx, TXQ_AP, f, access, false, f->len, wmac_ap_index(key_slot));
     return true;
 }
 
@@ -148,13 +148,22 @@ bool tx_dma_pair(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_frame_t *
     return true;
 }
 
-tx_events_t tx_dma_events(wmac_t *mac)
+static tx_events_t events(wmac_t *mac, uint32_t mask)
 {
-    uint32_t mask = (1u << slot[TXQ_CTRL]) | (1u << slot[TXQ_DATA]);
     tx_events_t e;
     e.done = WMAC_REG(mac, TX_DONE) & mask;
     e.errors = WMAC_REG(mac, TX_ERROR) & (mask | (mask << 16));
     return e;
+}
+
+tx_events_t tx_dma_events(wmac_t *mac)
+{
+    return events(mac, (1u << slot[TXQ_CTRL]) | (1u << slot[TXQ_DATA]));
+}
+
+tx_events_t tx_dma_ap_events(wmac_t *mac)
+{
+    return events(mac, 1u << slot[TXQ_AP]);
 }
 
 bool tx_dma_finish(wmac_t *r, tx_dma_t *tx, tx_queue_t q, tx_events_t e, tx_completion_t *out)

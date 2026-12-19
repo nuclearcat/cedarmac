@@ -60,6 +60,10 @@ mapfile -t sources < "$base/sources.txt"
     main/wmm.c -o "$tmp/wmac_test"
 "$tmp/wmac_test"
 
+"$cc" "${flags[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_APSTA=1 tests/apsta_test.c \
+    "$hardware"/{wmac,keys}.c main/{tx_dma,tx_control,rx_dma,wmm}.c -o "$tmp/apsta_test"
+"$tmp/apsta_test"
+
 "$cc" "${flags[@]}" -Wall -Wextra tests/benchmark_host.c main/benchmark.c -o "$tmp/benchmark_host"
 python3 tests/benchmark_test.py "$tmp/benchmark_host"
 

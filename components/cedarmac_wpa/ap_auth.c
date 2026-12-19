@@ -203,7 +203,7 @@ void ap_auth_destroy(ap_auth_t *a)
         wpa_deinit(a->wpa);
     }
 #ifdef ESP_PLATFORM
-    wmac_clear_keys(ESP32_WMAC);
+    wmac_clear_ap_keys(ESP32_WMAC);
 #endif
     forced_memzero(a, sizeof(*a));
     free(a);

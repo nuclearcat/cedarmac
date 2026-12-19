@@ -15,6 +15,7 @@ struct personal {
     int64_t last_mic_failure, blocked_until;
 
     struct wpa_sm *sm;
+    uint8_t next_group;
     uint8_t ap[6];
     enum wpa_states state;
     bool failed;

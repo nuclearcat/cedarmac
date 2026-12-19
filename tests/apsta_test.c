@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: MIT
+#include "tx_dma.h"
+#include "rx_dma.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+static wmac_t r;
+#define REG(n) WMAC_REG(&r, n)
+static const uint8_t sta[] = {2, 3, 0, 0, 0, 1};
+static const uint8_t ap[] = {2, 4, 0, 0, 0, 2};
+static const uint8_t peer[] = {2, 5, 0, 0, 0, 3};
+static const uint8_t tk[16] = {1, 2, 3, 4};
+static unsigned mask;
+
+static void receive(rx_phy_t phy, const uint8_t *p, size_t len, size_t stripped)
+{
+    assert(p && len == 32 && !stripped);
+    mask = phy.interfaces;
+}
+
+static void filters(void)
+{
+    wmac_filter(&r, sta, peer);
+    wmac_ap_filter(&r, ap);
+    assert(REG(0) == 0x502 && REG(8) == 0x402);
+    assert(REG(0x40) == 0x302 && REG(0x48) == 0x402);
+    for (unsigned offset = 0; offset < 0x80; offset += 0x40) {
+        assert(REG(offset + 0x24) == 0x1ffff && REG(offset + 0x2c) == 0x1ffff);
+    }
+    wmac_filter(&r, sta, NULL);
+    assert((REG(0xd8) & 0x110) == 0x110 && !(REG(0xdc) & 0x110));
+    assert(REG(0x2c) == 0x1ffff && REG(0x6c) == 0x1ffff);
+    wmac_ap_filter(&r, NULL);
+    assert(REG(0x24) == 0x1ffff && REG(0x64) == 0x1ffff);
+    assert(REG(0x2c) == 0xffff && REG(0x6c) == 0xffff);
+    uint8_t bytes[RX_PREFIX + 32] = {[RX_PREFIX] = 32};
+    for (unsigned m = 0; m < 16; ++m) {
+        mask = 0;
+        bytes[3] = m << 4;
+        assert(rx_unpack(bytes, sizeof(bytes), receive) == !!(m & 3));
+        assert(mask == (m & 3));
+    }
+    puts("PASS  AP/STA independent address filters, RX matches and station scanning");
+}
+
+static void keys(void)
+{
+    wmac_clear_keys(&r);
+    wmac_clear_ap_keys(&r);
+    assert(!REG(0x814));
+    assert(!wmac_set_ap_key(&r, 0, ap, tk) && !wmac_set_ap_key(&r, 3, ap, tk));
+    assert(!wmac_set_ap_key(&r, 8, peer, tk));
+    for (unsigned i = 1; i < WMAC_AP_SLOTS; ++i) {
+        if (i != 3) {
+            assert(wmac_set_ap_key(&r, i, i < 4 ? ap : peer, tk));
+            assert(wmac_ap_index(i) == i + 1);
+        }
+    }
+    assert(REG(0x804) == 0x30103 && REG(0x800) == 0x30000);
+    assert(REG(0x814) == 0x1ec && (REG(0x1404 + 2 * 40) >> 16) == 0x41cc);
+    uint8_t bank = 0;
+    assert(wmac_set_key(&r, 4, peer, WMAC_CCMP, tk, &bank));
+    assert(wmac_has_pairwise_key(&r));
+    for (unsigned last = 0; last < 4; ++last) {
+        for (unsigned next = 0; next < 4; ++next) {
+            assert(wmac_set_key(&r, last, peer, WMAC_CCMP, tk, &bank));
+            unsigned old = bank ^ 1;
+            assert(wmac_set_key(&r, next, peer, WMAC_CCMP, tk, &bank));
+            assert(REG(0x1404 + old * 40) >> 30 == last);
+            assert(REG(0x1404 + (bank ^ 1) * 40) >> 30 == next);
+            assert((REG(0x814) & 0x1fc) == 0x1fc);
+        }
+    }
+    wmac_clear_keys(&r);
+    assert(REG(0x814) == 0x1ec && !REG(0x1408 + 40 * 4));
+    assert(REG(0x1408 + 40 * 5) == 0x04030201 && REG(0x804) == 0x30103);
+    assert(wmac_set_key(&r, 4, peer, WMAC_CCMP, tk, &bank));
+    wmac_clear_ap_keys(&r);
+    assert(REG(0x814) == 0x10 && REG(0x800) == 0x30103 && REG(0x804) == 0x30000);
+    assert(!REG(0x1408 + 40 * 5) && REG(0x1408 + 40 * 4) == 0x04030201);
+    puts("PASS  AP/STA key ownership across all group ID rotations and role resets");
+}
+
+static void queues(void)
+{
+    tx_dma_t a = {0}, b = {0};
+    _Alignas(4) uint8_t p[100] = {8, 0x42, [4] = 2, [27] = 0x20};
+    _Alignas(4) uint8_t q[100] = {8, 0x41, [4] = 2, [27] = 0x20};
+    tx_frame_t one = {p, 64, 9}, two = {q, 64, 11};
+    assert(wmac_set_ap_key(&r, 4, peer, tk));
+    assert(tx_dma_start(&r, &a, TXQ_DATA, &two, &(ht_link_t){0}, 0, 0));
+    assert(tx_dma_ap(&r, &b, &one, 4, 0, 0));
+    assert(REG(0x11e0) == (64 | (11u << 12) | (4u << 17)));
+    assert(REG(0x121c) == (64 | (9u << 12) | (5u << 17)));
+    assert(!REG(0xd20) && REG(0xd18) && REG(0xd10));
+    REG(0xcc8) = 6;
+    REG(0xcc0) = 2;
+    tx_events_t sta_events = tx_dma_events(&r), ap_events = tx_dma_ap_events(&r);
+    assert(sta_events.done == 4 && !sta_events.errors);
+    assert(ap_events.done == 2 && ap_events.errors == 2);
+    tx_completion_t c;
+    assert(tx_dma_finish(&r, &b, TXQ_AP, ap_events, &c) && c.collision);
+    assert(REG(0xcc4) == 2 && a.busy[TXQ_DATA]);
+    assert(tx_dma_finish(&r, &a, TXQ_DATA, sta_events, &c) && !c.collision);
+    assert(REG(0xcc4) == 4);
+    puts("PASS  AP/STA separate TX slots, hardware key selection and completion ownership");
+}
+
+int main(void)
+{
+    wmac_configure(&r);
+    filters();
+    keys();
+    queues();
+}

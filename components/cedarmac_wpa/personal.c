@@ -122,7 +122,7 @@ static int set_key(void *arg, int link, enum wpa_alg alg, const uint8_t *addr, i
 #ifdef ESP_PLATFORM
     unsigned index = slot == &p->ptk ? WMAC_PAIRWISE_SLOT : (unsigned)idx;
     wmac_cipher_t cipher_type = alg == WPA_ALG_CCMP ? WMAC_CCMP : WMAC_TKIP;
-    if (!wmac_set_key(ESP32_WMAC, index, p->ap, cipher_type, key)) {
+    if (!wmac_set_key(ESP32_WMAC, index, p->ap, cipher_type, key, &p->next_group)) {
         return -1;
     }
 #endif

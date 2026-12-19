@@ -28,17 +28,31 @@ static void set_address(wmac_t *r, unsigned bank, const uint8_t *a)
     WMAC_REG(r, bank + 0x24) |= 0xffff;
 }
 
-void wmac_filter(wmac_t *r, const uint8_t station[6], const uint8_t *peer)
+static void filter(wmac_t *r, unsigned iface, const uint8_t *local, const uint8_t *peer)
 {
     // Disable auto-ACK until both halves of both addresses are coherent.
-    WMAC_REG(r, RECEIVER + 0x24) &= ~FILTER_ENABLE;
-    WMAC_REG(r, BSSID + 0x24) &= ~FILTER_ENABLE;
-    set_address(r, RECEIVER, station);
-    set_address(r, BSSID, peer ? peer : station);
-    uint32_t policy = WMAC_REG(r, RX_POLICY) & ~SCAN_BITS;
-    WMAC_REG(r, RX_POLICY) = peer ? policy : policy | SCAN_BITS;
-    WMAC_REG(r, BSSID + 0x24) |= FILTER_ENABLE;
-    WMAC_REG(r, RECEIVER + 0x24) |= FILTER_ENABLE;
+    unsigned rx = RECEIVER + 8 * iface, bssid = BSSID + 8 * iface;
+    unsigned policy = RX_POLICY + 4 * iface;
+    WMAC_REG(r, rx + 0x24) &= ~FILTER_ENABLE;
+    WMAC_REG(r, bssid + 0x24) &= ~FILTER_ENABLE;
+    if (!local) {
+        return;
+    }
+    set_address(r, rx, local);
+    set_address(r, bssid, peer ? peer : local);
+    WMAC_REG(r, policy) = (WMAC_REG(r, policy) & ~SCAN_BITS) | (peer ? 0 : SCAN_BITS);
+    WMAC_REG(r, bssid + 0x24) |= FILTER_ENABLE;
+    WMAC_REG(r, rx + 0x24) |= FILTER_ENABLE;
+}
+
+void wmac_filter(wmac_t *r, const uint8_t station[6], const uint8_t *peer)
+{
+    filter(r, 0, station, peer);
+}
+
+void wmac_ap_filter(wmac_t *r, const uint8_t *ap)
+{
+    filter(r, 1, ap, ap);
 }
 
 bool wmac_block_ack(wmac_t *r, const uint8_t *peer, uint8_t tid, uint16_t start)
