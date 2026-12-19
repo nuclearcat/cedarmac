@@ -15,6 +15,9 @@
 #include "esp_netif.h"
 #include "esp_random.h"
 #include "esp_timer.h"
+#ifdef CONFIG_CEDARMAC_DFS_REPORT
+#include "esp_pm.h"
+#endif
 
 #include "cedarmac.h"
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
@@ -735,6 +738,11 @@ static void print_ps(void *arg, esp_event_base_t base, int32_t id, void *data)
              "listen %u, longest %" PRId64 " us",
              r->cycles, r->off_ms, r->elapsed_ms, r->buffered, r->local, r->missed, r->failures,
              r->dtim, policy_name(r->policy), r->listen_interval, r->longest_us);
+#ifdef CONFIG_CEDARMAC_DFS_REPORT
+    // The event task can print profiler snapshots without blocking RX.
+    // Reading the current clock here would only show the busy CPU.
+    ESP_ERROR_CHECK_WITHOUT_ABORT(esp_pm_dump_locks(stdout));
+#endif
 }
 
 // Return true while a power transition owns the control slot or the

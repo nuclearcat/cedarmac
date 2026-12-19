@@ -4,6 +4,7 @@
 /sdkconfig
 /sdkconfig.*
 !/sdkconfig.defaults
+!/sdkconfig.dfs.defaults
 !/sdkconfig.softap.defaults
 /managed_components/
 /dependencies.lock

@@ -68,8 +68,58 @@ def check_scan_wait(line, expected_ms):
         raise RuntimeError(f'expected a {expected_ms} ms scan wait with the PHY disabled')
 
 
+class DfsCheck:
+    """Compare complete ESP-IDF profiler snapshots from the current lease."""
+
+    def __init__(self):
+        self.first = self.latest = None
+        self.rows = {}
+        self.count = None
+
+    def feed(self, line):
+        if line.strip() == 'Lock stats:':
+            self.rows.clear()
+            self.count = None
+        lock = re.match(r'cedarmac\s+APB_FREQ_MAX\s+0\s+(\d+)\s+(\d+)\s+', line)
+        if lock:
+            if int(lock[1]) > 1 or self.count is not None:
+                raise RuntimeError('duplicate radio APB lock')
+            self.count = int(lock[2])
+        mode = re.match(r'(APB_MIN|APB_MAX|CPU_MAX)\s+(\d+)\s*M\s+(\d+)\s+', line)
+        if not mode:
+            return
+        self.rows[mode[1]] = (int(mode[2]), int(mode[3]))
+        if mode[1] != 'CPU_MAX':
+            return
+        if len(self.rows) != 3 or self.count is None:
+            raise RuntimeError('incomplete DFS profile or missing radio APB lock')
+        rows = [self.rows[key] for key in ('APB_MIN', 'APB_MAX', 'CPU_MAX')]
+        low, radio, high = (row[0] for row in rows)
+        if not 0 < low < 80 <= radio <= high:
+            raise RuntimeError('expected a lower idle CPU frequency with DFS enabled')
+        current = ([low, radio, high], [row[1] for row in rows], self.count)
+        if self.latest:
+            clocks, times, count = self.latest
+            if (clocks != current[0] or self.count < count or
+                    any(row[1] < old for row, old in zip(rows, times))):
+                raise RuntimeError('DFS clocks changed or counters reset during the test')
+        self.latest = current
+        if not self.first:
+            self.first = current
+
+    def verify(self):
+        if not self.first or self.first == self.latest:
+            raise RuntimeError('need two DFS reports, enable CONFIG_CEDARMAC_DFS_REPORT')
+        clocks, times, count = self.latest
+        delta = [new - old for new, old in zip(times, self.first[1])]
+        if count <= self.first[2] or min(delta) <= 0:
+            raise RuntimeError('no fresh idle, radio, CPU or APB lock activity during DFS check')
+        print('DFS mode times', ', '.join(f'{freq} MHz for {us / 1e6:.3f} s'
+                                          for freq, us in zip(clocks, delta)))
+
+
 def monitor(port, expect, timeout, security=None, sleep_policy=None, listen_interval=None,
-            require_probe=False, require_scan_sleep=False):
+            require_probe=False, require_scan_sleep=False, require_dfs=False):
     port.reset_input_buffer()
     port.rts = True
     time.sleep(0.12)
@@ -87,6 +137,7 @@ def monitor(port, expect, timeout, security=None, sleep_policy=None, listen_inte
     address = None
     scan_waits = 0
     checking_scans = expect == 'scan-sleep' or require_scan_sleep
+    dfs = None
     while time.monotonic() < end:
         line = port.readline().decode('utf-8', errors='replace').rstrip()
         if not line:
@@ -106,6 +157,8 @@ def monitor(port, expect, timeout, security=None, sleep_policy=None, listen_inte
             continue
         if before and ('resuming scan' in line or 'cedarmac: Found ' in line):
             raise RuntimeError('station rejoined during the sleep check')
+        if dfs and leased:
+            dfs.feed(line)
         found = 'cedarmac: Found ' in line
         if checking_scans:
             if 'cedarmac: Scan wait' in line:
@@ -181,6 +234,8 @@ def monitor(port, expect, timeout, security=None, sleep_policy=None, listen_inte
         elif 'wifi-test: DHCP address ' in line:
             if not associated:
                 raise RuntimeError('missing association before DHCP')
+            if require_dfs and not leased:
+                dfs = DfsCheck()
             leased = True
             if expect == 'dhcp':
                 return
@@ -203,6 +258,8 @@ def monitor(port, expect, timeout, security=None, sleep_policy=None, listen_inte
                 # Exclude snapshots queued while sending the spaced probes.
                 if after and cycles > after[0] and off > after[1]:
                     if full_nap:
+                        if dfs:
+                            dfs.verify()
                         return
                     last = 'waiting for a full nap at the selected interval'
                 after = (cycles, off)
@@ -234,6 +291,8 @@ def main():
                         help='require the connection to start from a probe response')
     parser.add_argument('--require-scan-sleep', action='store_true',
                         help='require at least two PHY-off waits before first discovery')
+    parser.add_argument('--require-dfs', action='store_true',
+                        help='verify CPU mode times and radio lock activity with --expect sleep')
     parser.add_argument('--sleep-policy', choices=('min', 'max'),
                         help='check the reported policy and longest nap with --expect sleep')
     parser.add_argument('--listen-interval', type=int,
@@ -242,7 +301,8 @@ def main():
     options = parser.parse_args()
     if options.timeout is None:
         options.timeout = 110 if options.expect in ('sleep', 'scan-sleep') or options.require_scan_sleep else 45
-    if (options.sleep_policy or options.listen_interval is not None) and options.expect != 'sleep':
+    if options.expect != 'sleep' and (
+            options.require_dfs or options.sleep_policy or options.listen_interval is not None):
         parser.error('sleep options require --expect sleep')
     if options.listen_interval is not None and not 1 <= options.listen_interval <= 65535:
         parser.error('listen interval must be 1 through 65535')
@@ -258,7 +318,7 @@ def main():
             port.dtr = False
             monitor(port, options.expect, options.timeout, options.security,
                     options.sleep_policy, options.listen_interval, options.require_probe,
-                    options.require_scan_sleep)
+                    options.require_scan_sleep, options.require_dfs)
     except (RuntimeError, OSError, ValueError) as error:
         sys.exit(f'FAIL  {error}')
     print(f'PASS  CedarMAC {options.expect}')

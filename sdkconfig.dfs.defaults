@@ -1,0 +1,5 @@
+# Opt-in station diagnostics. The normal project defaults leave DFS off.
+CONFIG_PM_ENABLE=y
+CONFIG_PM_DFS_INIT_AUTO=y
+CONFIG_CEDARMAC_MODEM_SLEEP=y
+CONFIG_CEDARMAC_DFS_REPORT=y

@@ -187,3 +187,32 @@ with patch("serial_test.probe_sleep") as probe:
         else:
             raise AssertionError("Sleep check accepted missing or inconsistent timing")
 print("PASS  Serial sleep checks verify policy, interval, measured nap length and long probe spacing")
+
+
+def clocks(count, low, radio, high, minimum=40, active=1):
+    # IDF pads the numeric CPU frequency to three columns before the M.
+    return ["Lock stats:", "Name Type Arg Active Total_count Time(us) Time(%)",
+            f"cedarmac        APB_FREQ_MAX    0      {active}         {count}       800000   30%",
+            "Mode stats:", "Mode      CPU_freq    Time(us)    Time(%)",
+            f"APB_MIN   {minimum:<3}M        {low}      50%",
+            f"APB_MAX   80 M        {radio}      40%",
+            f"CPU_MAX   160M        {high}      10%"]
+
+
+first_clocks = clocks(4, 2000000, 1000000, 500000)
+later_clocks = clocks(20, 15000000, 5000000, 1000000, active=0)
+with patch("serial_test.probe_sleep"):
+    assert reached(lease + initial + first_clocks + active + later_clocks + asleep,
+                   "sleep", require_dfs=True)
+    for bad in ([], first_clocks, later_clocks[3:], clocks(4, 3000000, 2000000, 900000),
+                clocks(5, 2000000, 2000000, 900000), clocks(5, 1500000, 2000000, 900000),
+                clocks(5, 3000000, 1000000, 900000), clocks(5, 3000000, 2000000, 500000),
+                clocks(5, 3000000, 2000000, 900000, minimum=160),
+                clocks(5, 3000000, 2000000, 900000, active=2)):
+        try:
+            reached(lease + initial + first_clocks + active + bad + asleep, "sleep", require_dfs=True)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("DFS check accepted stale counters or an invalid lock or clock")
+print("PASS  DFS proof needs fresh time in all three modes and repeated radio APB lock acquisitions")

@@ -167,6 +167,18 @@ menu "CedarMAC Wi-Fi test"
             cancels optional delays. Disable to scan continuously while
             still allowing modem sleep after DHCP.
 
+    config CEDARMAC_DFS_REPORT
+        bool "Print ESP-IDF clock and lock counters with sleep reports"
+        depends on CEDARMAC_MODEM_SLEEP && PM_ENABLE
+        select PM_PROFILING
+        default n
+        help
+            For testing dynamic frequency scaling. Enable DFS at startup
+            in Power Management or configure it in the application.
+            Print ESP-IDF's cumulative lock and CPU mode counters with
+            each connected sleep report. Profiling and serial output
+            add overhead. Leave this off for ordinary use.
+
     choice CEDARMAC_SLEEP_POLICY
         prompt "Modem sleep policy"
         depends on CEDARMAC_MODEM_SLEEP
