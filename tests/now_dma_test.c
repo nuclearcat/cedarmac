@@ -37,7 +37,7 @@ static void transmit(unsigned iface, unsigned slot)
         frame[1] = 0x40;
         memmove(frame + 32, frame + 24, n - 24);
         memset(frame + 24, 0, 8);
-        frame[27] = 0x20;
+        frame[27] = 0xe0;
         n += 16;
     }
     tx_frame_t packet = {.payload = frame, .len = n + 4, .rate = 0};

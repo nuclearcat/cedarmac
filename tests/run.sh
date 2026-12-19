@@ -97,6 +97,14 @@ for dual in "" -DCONFIG_CEDARMAC_APSTA=1; do
         "$hardware"/{wmac,keys}.c -o "$tmp/now_dma"
     "$tmp/now_dma"
 done
+(
+    cd "$tmp"
+    "$cc" "${flags[@]}" "${upstream[@]}" -c "$base/now_key.c" "$src"/crypto/{aes-wrap,aes-encblock}.c
+)
+"$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_APSTA=1 \
+    tests/now_test.c main/{now,now_frame}.c "$hardware"/{wmac,keys}.c \
+    "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o,cedarmac_wpa.a} -pthread -Wl,--gc-sections -o "$tmp/now"
+"$tmp/now"
 for pm in "" -DCONFIG_PM_ENABLE=1; do
     for sleep in "" -DCONFIG_CEDARMAC_MODEM_SLEEP=1; do
         "$cc" "${flags[@]}" -Wall -Wextra ${pm:+"$pm"} ${sleep:+"$sleep"} \

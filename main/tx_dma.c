@@ -191,7 +191,8 @@ bool tx_dma_now(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f, unsigned iface,
     }
     bool encrypted = f->payload[1] & 0x40;
     if (encrypted) {
-        if (!wmac_now_key_matches(mac, iface, key_slot, f->payload + 4)) {
+        if (f->len < 32 || f->payload[27] != 0xe0 ||
+            !wmac_now_key_matches(mac, iface, key_slot, f->payload + 4)) {
             return false;
         }
     } else if (key_slot != WMAC_NOW_CLEAR) {
