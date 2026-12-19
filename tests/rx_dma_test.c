@@ -141,6 +141,14 @@ static void legacy(void)
     p[7] = 0;
     p[27] = 1;
     assert(!rx_unpack(p, n, accept_bar));
+    p[27] = 0;
+    // A truncated clear frame has no MIC or ICV to account for the
+    // missing bytes. It must never reach the station or AP.
+    p[28] = 0x08;
+    p[24] = 28;
+    assert(!rx_unpack(p, n, accept_bar));
+    p[24] = 32;
+    assert(!rx_unpack(p, n, accept_bar));
     assert(received == 1);
     puts("PASS  Unaligned legacy RX vector, Block ACK request, interface and status checks");
 }

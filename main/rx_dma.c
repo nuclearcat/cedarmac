@@ -154,7 +154,7 @@ bool rx_unpack(const uint8_t *bytes, size_t len, rx_member_t deliver)
             return false;
         }
         size_t removed = aligned(wire) - extent;
-        if (removed != 0 && removed != 4 && removed != 8) {
+        if (removed && (!(records[5] & 0x40) || (removed != 4 && removed != 8))) {
             return false;
         }
         deliver(phy, records + 4, wire - removed, removed);
