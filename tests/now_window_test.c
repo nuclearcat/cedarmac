@@ -63,10 +63,37 @@ static void periods(void)
     puts("PASS  All 65535 nonzero ESP-NOW intervals retain phase across long delays");
 }
 
+static void beacons(void)
+{
+    now_window_t w = {.interval_ms = 250, .window_ms = 20};
+    int64_t t = 2000000;
+    now_window_sync(&w, t, 102400 * 61 + 500, 100);
+    // First window opens immediately. Later ones start 2.5 ms before
+    // every third target beacon, even when a beacon arrives late.
+    int64_t first = t + 307200 - 3000;
+    check(&w, t, true, t + 20000, 0);
+    check(&w, t + 20000, false, first, first - 5000);
+    check(&w, first, true, first + 20000, 0);
+    now_window_sync(&w, first + 4400, 102400 * 64 + 1800, 100);
+    check(&w, first + 4500, false, first + 20000, 0);
+    int64_t second = first + 307200 + 100;
+    check(&w, second - 1, false, second, 0);
+    check(&w, second, true, second + 20000, 0);
+    now_window_sync(&w, second, 0, 0);
+    check(&w, second + 100, true, second + 20100, 0);
+    check(&w, second + 20100, false, second + 250100, second + 245100);
+    w = (now_window_t){.interval_ms = 50, .window_ms = 5};
+    now_window_sync(&w, t, UINT64_MAX, 100);
+    check(&w, t, true, t + 5000, 0);
+    check(&w, t + 5000, false, t + 50000, t + 45000);
+    puts("PASS  ESP-NOW beacon alignment, clock correction, disconnect and sub-beacon intervals");
+}
+
 int main(void)
 {
     boundaries();
     deadlines();
     periods();
+    beacons();
     return 0;
 }
