@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include "esp_wifi.h"
+
+typedef struct {
+    wifi_config_t config;
+    char ssid[33];
+    wifi_auth_mode_t auth;
+    uint8_t pmk[32];
+} idf_profile_t;
+
+// Resolve and validate user input before replacing the active profile.
+// The caller runs the password derivation outside the radio task.
+esp_err_t idf_profile_prepare(wifi_interface_t role, const wifi_config_t *input,
+                              idf_profile_t *out);
+void idf_profile_clear(idf_profile_t *profile);
+bool idf_unicast(const uint8_t addr[6]);

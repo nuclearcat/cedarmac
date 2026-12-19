@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: MIT
+#include "idf_profile.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+static idf_profile_t profile;
+
+static void reject(wifi_interface_t role, const wifi_config_t *input, esp_err_t error)
+{
+    memset(&profile, 0xa5, sizeof(profile));
+    assert(idf_profile_prepare(role, input, &profile) == error);
+    for (size_t i = 0; i < sizeof(profile); ++i) {
+        assert(!((uint8_t *)&profile)[i]);
+    }
+}
+
+static void keys(void)
+{
+    // Synthetic public example, independently checked with Python hashlib.
+    const char hex[] = "f2f890893d116a1f5a5d1e133e843f41f7835413ac32a7629a942c2966299412";
+    wifi_config_t cfg = {.sta = {.ssid = "public-test", .password = "example-pass"}};
+    assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
+    assert(profile.auth == WIFI_AUTH_WPA2_PSK && profile.config.sta.listen_interval == 3);
+    uint8_t expected[32];
+    memcpy(expected, profile.pmk, sizeof(expected));
+    cfg.sta.listen_interval = UINT16_MAX;
+    memcpy(cfg.sta.password, hex, sizeof(cfg.sta.password));
+    cfg.sta.threshold.authmode = WIFI_AUTH_WPA_WPA2_PSK;
+    assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
+    assert(profile.auth == WIFI_AUTH_WPA2_PSK && profile.config.sta.listen_interval == UINT16_MAX);
+    assert(!memcmp(expected, profile.pmk, sizeof(expected)));
+    cfg.sta.threshold.authmode = WIFI_AUTH_WPA_PSK;
+    assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
+    assert(profile.auth == WIFI_AUTH_WPA_PSK);
+    cfg.sta.password[63] = 'g';
+    reject(WIFI_IF_STA, &cfg, ESP_ERR_WIFI_PASSWORD);
+    cfg.sta.password[7] = 0;
+    reject(WIFI_IF_STA, &cfg, ESP_ERR_WIFI_PASSWORD);
+    cfg.sta.password[0] = 0;
+    reject(WIFI_IF_STA, &cfg, ESP_ERR_WIFI_PASSWORD);
+    cfg.sta.threshold.authmode = WIFI_AUTH_WPA3_PSK;
+    reject(WIFI_IF_STA, &cfg, ESP_ERR_NOT_SUPPORTED);
+    cfg = (wifi_config_t){.ap = {.ssid = "public-test", .password = "example-pass",
+                                .authmode = WIFI_AUTH_WPA2_PSK}};
+    assert(idf_profile_prepare(WIFI_IF_AP, &cfg, &profile) == ESP_OK);
+    assert(profile.config.ap.pairwise_cipher == WIFI_CIPHER_TYPE_CCMP);
+    assert(!memcmp(expected, profile.pmk, sizeof(expected)));
+    cfg.ap.authmode = WIFI_AUTH_OPEN;
+    reject(WIFI_IF_AP, &cfg, ESP_ERR_WIFI_PASSWORD);
+    cfg.ap.authmode = WIFI_AUTH_WPA2_PSK;
+    cfg.ap.pairwise_cipher = WIFI_CIPHER_TYPE_TKIP;
+    reject(WIFI_IF_AP, &cfg, ESP_ERR_NOT_SUPPORTED);
+    puts("PASS  ESP-IDF station and AP key formats, strict security choices and error cleanup");
+}
+
+static void profiles(void)
+{
+    wifi_config_t cfg = {0};
+    reject(WIFI_IF_STA, NULL, ESP_ERR_INVALID_ARG);
+    reject(WIFI_IF_MAX, &cfg, ESP_ERR_WIFI_IF);
+    reject(WIFI_IF_STA, &cfg, ESP_ERR_WIFI_SSID);
+    reject(WIFI_IF_AP, &cfg, ESP_ERR_WIFI_SSID);
+    memset(cfg.sta.ssid, 's', 32);
+    cfg.sta.channel = 13;
+    assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
+    assert(strlen(profile.ssid) == 32 && profile.auth == WIFI_AUTH_OPEN);
+    cfg.sta.channel = 14;
+    reject(WIFI_IF_STA, &cfg, ESP_ERR_INVALID_ARG);
+    cfg.sta.channel = 0;
+    cfg.sta.bssid_set = true;
+    reject(WIFI_IF_STA, &cfg, ESP_ERR_WIFI_MAC);
+    cfg.sta.bssid[0] = 1;
+    reject(WIFI_IF_STA, &cfg, ESP_ERR_WIFI_MAC);
+    cfg.sta.bssid[0] = 2;
+    assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
+    cfg.sta.pmf_cfg.required = true;
+    reject(WIFI_IF_STA, &cfg, ESP_ERR_NOT_SUPPORTED);
+    cfg = (wifi_config_t){.ap = {.ssid = "short text", .ssid_len = 5}};
+    assert(idf_profile_prepare(WIFI_IF_AP, &cfg, &profile) == ESP_OK);
+    assert(!strcmp(profile.ssid, "short") && profile.config.ap.max_connection == 4 &&
+           profile.config.ap.beacon_interval == 100 && profile.config.ap.channel == 1);
+    cfg.ap.ssid_len = 33;
+    reject(WIFI_IF_AP, &cfg, ESP_ERR_WIFI_SSID);
+    cfg.ap.ssid_len = 32;
+    reject(WIFI_IF_AP, &cfg, ESP_ERR_WIFI_SSID);
+    cfg.ap.ssid_len = 0;
+    cfg.ap.channel = 12;
+    reject(WIFI_IF_AP, &cfg, ESP_ERR_INVALID_ARG);
+    cfg.ap.channel = 11;
+    cfg.ap.max_connection = 5;
+    reject(WIFI_IF_AP, &cfg, ESP_ERR_INVALID_ARG);
+    cfg.ap.max_connection = 4;
+    cfg.ap.dtim_period = 2;
+    reject(WIFI_IF_AP, &cfg, ESP_ERR_NOT_SUPPORTED);
+    puts("PASS  ESP-IDF configuration limits, defaults, bounded SSIDs and BSSID validation");
+}
+
+int main(void)
+{
+    keys();
+    profiles();
+}

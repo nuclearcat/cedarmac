@@ -104,7 +104,11 @@ done
 (
     cd "$tmp"
     "$cc" "${flags[@]}" "${upstream[@]}" -c "$base/now_key.c" "$src"/crypto/{aes-wrap,aes-encblock}.c
+    "$cc" "${flags[@]}" "${upstream[@]}" -c "$base/profile_key.c" "$src"/crypto/sha1-pbkdf2.c
 )
+"$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/idf_profile_test.c main/idf_profile.c \
+    "$tmp"/{profile_key.o,sha1-pbkdf2.o,cedarmac_wpa.a} -Wl,--gc-sections -o "$tmp/idf_profile"
+"$tmp/idf_profile"
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_APSTA=1 \
     tests/now_test.c main/{now,now_frame}.c "$hardware"/{wmac,keys}.c \
     "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o,cedarmac_wpa.a} -pthread -Wl,--gc-sections -o "$tmp/now"

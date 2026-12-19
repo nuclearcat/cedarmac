@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: MIT
+#include "idf_profile.h"
+#include "profile_key.h"
+#include "softap.h"
+#include <string.h>
+
+bool idf_unicast(const uint8_t addr[6])
+{
+    return addr && !(addr[0] & 1) && memcmp(addr, (uint8_t[6]){0}, 6);
+}
+
+void idf_profile_clear(idf_profile_t *profile)
+{
+    volatile uint8_t *p = (volatile uint8_t *)profile;
+    for (unsigned i = 0; i < sizeof(*profile); ++i) {
+        p[i] = 0;
+    }
+}
+
+static esp_err_t station(idf_profile_t *p, const wifi_sta_config_t *in)
+{
+    size_t n = strnlen((const char *)in->ssid, sizeof(in->ssid));
+    if (!n) {
+        return ESP_ERR_WIFI_SSID;
+    }
+    if (in->channel > 13 || in->threshold.rssi > 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (in->bssid_set && !idf_unicast(in->bssid)) {
+        return ESP_ERR_WIFI_MAC;
+    }
+    if (in->pmf_cfg.required || in->owe_enabled || in->ft_enabled || in->rm_enabled ||
+        in->btm_enabled || in->mbo_enabled || in->transition_disable ||
+        in->scan_method != WIFI_FAST_SCAN || in->failure_retry_cnt) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    wifi_auth_mode_t requested = in->threshold.authmode;
+    if (requested != WIFI_AUTH_OPEN && requested != WIFI_AUTH_WPA_PSK &&
+        requested != WIFI_AUTH_WPA2_PSK && requested != WIFI_AUTH_WPA_WPA2_PSK) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    p->config.sta = *in;
+    memcpy(p->ssid, in->ssid, n);
+    if (!in->password[0]) {
+        if (requested != WIFI_AUTH_OPEN) {
+            return ESP_ERR_WIFI_PASSWORD;
+        }
+        p->auth = WIFI_AUTH_OPEN;
+    } else {
+        // A password never falls back to an open network. Legacy WPA
+        // requires an explicit choice even on a mixed-mode network.
+        p->auth = requested == WIFI_AUTH_WPA_PSK ? WIFI_AUTH_WPA_PSK : WIFI_AUTH_WPA2_PSK;
+        if (!profile_key(p->ssid, in->password, p->pmk)) {
+            return ESP_ERR_WIFI_PASSWORD;
+        }
+    }
+    if (!in->listen_interval) {
+        p->config.sta.listen_interval = 3;
+    }
+    return ESP_OK;
+}
+
+static esp_err_t access_point(idf_profile_t *p, const wifi_ap_config_t *in)
+{
+    size_t n = in->ssid_len ? in->ssid_len : strnlen((const char *)in->ssid, sizeof(in->ssid));
+    if (!n || n > sizeof(in->ssid) || memchr(in->ssid, 0, n)) {
+        return ESP_ERR_WIFI_SSID;
+    }
+    if (in->channel > STA_SCAN_CHANNELS || in->max_connection > SOFTAP_MAX_CLIENTS ||
+        in->ssid_hidden > 1) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if ((in->beacon_interval && in->beacon_interval != SOFTAP_BEACON_TU) ||
+        in->dtim_period > 1 || in->pmf_cfg.required || in->ftm_responder ||
+        in->wpa3_compatible_mode || in->transition_disable || in->sae_ext ||
+        in->bss_max_idle_cfg.period || in->bss_max_idle_cfg.protected_keep_alive ||
+        (in->gtk_rekey_interval && in->gtk_rekey_interval != 3600)) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    p->config.ap = *in;
+    wifi_ap_config_t *out = &p->config.ap;
+    out->ssid_len = n;
+    out->channel = in->channel ? in->channel : 1;
+    out->max_connection = in->max_connection ? in->max_connection : SOFTAP_MAX_CLIENTS;
+    out->beacon_interval = SOFTAP_BEACON_TU;
+    out->dtim_period = 1;
+    memcpy(p->ssid, in->ssid, n);
+    p->auth = in->authmode;
+    if (p->auth == WIFI_AUTH_OPEN) {
+        if (in->password[0] || in->pairwise_cipher != WIFI_CIPHER_TYPE_NONE) {
+            return ESP_ERR_WIFI_PASSWORD;
+        }
+    } else if (p->auth == WIFI_AUTH_WPA2_PSK) {
+        if (in->pairwise_cipher != WIFI_CIPHER_TYPE_NONE &&
+            in->pairwise_cipher != WIFI_CIPHER_TYPE_CCMP) {
+            return ESP_ERR_NOT_SUPPORTED;
+        }
+        out->pairwise_cipher = WIFI_CIPHER_TYPE_CCMP;
+        out->gtk_rekey_interval = 3600;
+        if (!profile_key(p->ssid, in->password, p->pmk)) {
+            return ESP_ERR_WIFI_PASSWORD;
+        }
+    } else {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    return ESP_OK;
+}
+
+esp_err_t idf_profile_prepare(wifi_interface_t role, const wifi_config_t *input,
+                              idf_profile_t *out)
+{
+    if (!out) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    idf_profile_clear(out);
+    if (!input) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    esp_err_t code = role == WIFI_IF_STA ? station(out, &input->sta) :
+                     role == WIFI_IF_AP ? access_point(out, &input->ap) : ESP_ERR_WIFI_IF;
+    if (code != ESP_OK) {
+        idf_profile_clear(out);
+    }
+    return code;
+}
