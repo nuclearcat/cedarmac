@@ -460,6 +460,23 @@ void softap_radio_service(void)
     drain_net();
     int64_t now = esp_timer_get_time();
     softap_tick(ap, now);
+#ifdef CONFIG_CEDARMAC_IDF_API
+    if (idf.ap_target && softap_switch_due(ap, idf.ap_target,
+                                          idf.profiles[WIFI_IF_AP].config.ap.csa_count, now)) {
+        if (tx.busy[TXQ_AP] || !now_radio_idle()) {
+            return;
+        }
+        bool tuned = idf_radio_tune(idf.ap_target) == ESP_OK;
+        if (tuned) {
+            profile.channel = idf.ap_target;
+        } else {
+            ESP_LOGE(TAG, "AP channel switch failed");
+        }
+        softap_switched(ap, tuned);
+        idf_ap_switched(tuned);
+        now = esp_timer_get_time();
+    }
+#endif
     pump(now);
     if (now >= next_report) {
         ESP_LOGI(TAG, "Beacons %u, probe replies %u, RX %u, TX %u, failed %u, dropped %u",

@@ -1144,7 +1144,7 @@ static void radio_step(void)
     ap_seq = softap_radio_sequences();
 #endif
 #ifdef CONFIG_CEDARMAC_IDF_API
-    bool home = !paused && !idf.connecting && tuned_channel == idf.home;
+    bool home = !paused && !idf.ap_target && !idf.connecting && tuned_channel == idf.home;
     now_home(home ? tuned_channel : 0, home && idf_station(), home && idf_ap());
 #else
     now_home(!paused && (link_up || ap_seq) ? tuned_channel : 0, !paused && link_up, ap_seq != NULL);

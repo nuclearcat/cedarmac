@@ -809,6 +809,53 @@ static void disconnect_members(void)
     puts("PASS  SoftAP releases one local member by AID or all members and preserves other links");
 }
 
+static void switch_channel(void)
+{
+    const uint8_t key[32] = {4, 6, 8};
+    softap_config_t cfg = lab;
+    cfg.pmk = key;
+    cfg.wmm = cfg.ht20 = true;
+    softap_t *ap = softap_create(&cfg);
+    station_t s;
+    join_as(ap, &s, phone, 1000, key, HT_PEER);
+    handshake(ap, &s, true);
+    s.scan_fallback = true;
+    uint16_t aid = s.aid;
+    unsigned epoch = softap_epoch(ap);
+    size_t old = exchange(ap, &s, 8000);
+    uint8_t replay[STA_MAX_TX];
+    memcpy(replay, downlink, old);
+    assert(!softap_switch_due(ap, 12, 0, 9000));
+    assert(!softap_switch_due(ap, 6, 0, 9000));
+    assert(!softap_switch_due(ap, 1, 0, 9000));
+    for (unsigned i = 1; i <= 3; ++i) {
+        int64_t now = i * SOFTAP_BEACON_US;
+        assert(!softap_switch_due(ap, 1, 0, now));
+        size_t n = next(ap, now);
+        assert(n && downlink[0] == FC_BEACON);
+        assert(sta_receive(&s, downlink, n, now / 1000) == STA_IDLE);
+        assert(s.csa.target == 1 && !s.csa.quiet && s.csa.due_ms >= 409 && s.csa.due_ms <= 410);
+        assert(sta_tick(&s, now / 1000) == STA_IDLE);
+    }
+    assert(softap_switch_due(ap, 1, 0, 409600) && !next(ap, 409600));
+    assert(sta_tick(&s, 410) == STA_SWITCH_CHANNEL);
+    assert(sta_switched(&s, true, 410) == STA_IDLE);
+    softap_switched(ap, true);
+    size_t n = next(ap, 410000);
+    assert(n && downlink[0] == FC_BEACON && sta_receive(&s, downlink, n, 410) == STA_IDLE);
+    assert(s.phase == STA_ASSOCIATED && s.channel == 1 && s.aid == aid && !s.csa.verify_ms);
+    assert(softap_epoch(ap) == epoch && personal_ready(s.security));
+    assert(sta_receive(&s, replay, old, 410) == STA_IDLE && !delivered.bytes);
+    exchange(ap, &s, 411000);
+    assert(!softap_switch_due(ap, 6, 1, 412000));
+    softap_switched(ap, false);
+    n = next(ap, 512000);
+    assert(sta_receive(&s, downlink, n, 512) == STA_IDLE && !s.csa.target);
+    sta_deinit(&s);
+    softap_destroy(ap);
+    puts("PASS  SoftAP CSA countdown retains AID and WPA2 bidirectional unicast and group traffic");
+}
+
 int main(void)
 {
     discovery();
@@ -822,4 +869,5 @@ int main(void)
     secure();
     shared_station();
     disconnect_members();
+    switch_channel();
 }

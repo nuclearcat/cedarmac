@@ -44,6 +44,10 @@ bool softap_client(const softap_t *ap, unsigned aid, softap_client_t *out);
 bool softap_disconnect(softap_t *ap, unsigned aid);
 void softap_set_inactive(softap_t *ap, uint16_t seconds);
 void softap_tick(softap_t *ap, int64_t now);
+// Schedule once, then poll until the requested TBTT. Retune while
+// the transmit slot is idle and confirm the result before pumping TX.
+bool softap_switch_due(softap_t *ap, uint8_t channel, uint8_t count, int64_t now);
+void softap_switched(softap_t *ap, bool tuned);
 // Returns the client AID for a delivered data frame, zero otherwise.
 unsigned softap_receive(softap_t *ap, const uint8_t *frame, size_t len, size_t stripped, int64_t now);
 bool softap_ethernet(softap_t *ap, const uint8_t *ethernet, size_t len);

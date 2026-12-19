@@ -146,6 +146,15 @@ The [application API](api.md#radio-and-events) reports
 on the next accepted beacon. Management frames are unauthenticated.
 Address and consistency checks cannot establish the sender's identity.
 
+In the [two-board tests](api.md#two-board-wi-fi-test) the CedarMAC
+SoftAP announced five beacon intervals before each move from channel
+6 to 1 and back. The ESP-IDF and CedarMAC stations each followed
+both moves on one WPA2 association. Each observed one channel event
+per move, kept the same AID and passed all 20 post-switch pings.
+Changing the configuration of the running ESP-IDF reference AP
+disconnected its client in a separate trial. The CedarMAC extension
+provides an explicit way to test a switch with clients still associated.
+
 ## Verification
 
 `./tests/run.sh` checks the request bytes, channel order, passive-only

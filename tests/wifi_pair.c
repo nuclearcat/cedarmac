@@ -20,6 +20,7 @@
 #endif
 
 #ifdef CONFIG_CEDARMAC_IDF_API
+#include "../main/cedarmac.h"
 #define BOARD "cedar"
 enum { LOCAL = 4, OTHER = 5 };
 #else
@@ -31,6 +32,8 @@ enum { CHANNEL = 6, PINGS = 5, GOT_IP = 1, LOST = 2, LEASE = 4, DONE = 8, STOPPE
 static esp_netif_t *station, *ap;
 static EventGroupHandle_t events;
 static atomic_uint reason, joined, left, probes, replies, client_ip;
+static atomic_uint switches, old_channel, new_channel;
+static uint16_t joined_aid;
 static atomic_uint vendor_seen;
 static atomic_uint rates_b, rates_g, sent_b, sent_g, unexpected;
 static int disable_b = -1;
@@ -57,6 +60,11 @@ static void on_event(void *ctx, esp_event_base_t base, int32_t id, void *data)
                 xEventGroupSetBits(events, LEASE);
             }
         }
+    } else if (id == WIFI_EVENT_HOME_CHANNEL_CHANGE) {
+        wifi_event_home_channel_change_t *e = data;
+        old_channel = e->old_chan;
+        new_channel = e->new_chan;
+        ++switches;
     } else if (id == WIFI_EVENT_STA_DISCONNECTED) {
         reason = ((wifi_event_sta_disconnected_t *)data)->reason;
         xEventGroupSetBits(events, LOST);
@@ -135,7 +143,7 @@ static esp_err_t set_profiles(const char *line)
     if (strlen(line) != 57 || strspn(line + 1, "0123456789abcdef") != 56) {
         return ESP_ERR_INVALID_ARG;
     }
-    mode = (line[0] == 'S' || line[0] == 'O') ? WIFI_MODE_STA :
+    mode = (line[0] == 'S' || line[0] == 'O' || line[0] == '8') ? WIFI_MODE_STA :
            line[0] == 'B' ? WIFI_MODE_APSTA : WIFI_MODE_AP;
     esp_err_t err = esp_wifi_set_mode(mode);
     wifi_config_t cfg = {0};
@@ -145,14 +153,17 @@ static esp_err_t set_profiles(const char *line)
         cfg.ap.authmode = WIFI_AUTH_WPA2_PSK;
         cfg.ap.pairwise_cipher = WIFI_CIPHER_TYPE_CCMP;
         cfg.ap.channel = CHANNEL;
+        cfg.ap.csa_count = 5;
         cfg.ap.ssid_hidden = line[0] == 'H';
         cfg.ap.max_connection = 1;
         err = esp_wifi_set_config(WIFI_IF_AP, &cfg);
         wipe(&cfg, sizeof(cfg));
     }
     if (err == ESP_OK && mode != WIFI_MODE_AP) {
-        snprintf((char *)cfg.sta.ssid, sizeof(cfg.sta.ssid), "link-%u-%.8s", OTHER, line + 1);
-        memcpy(cfg.sta.password, line + (LOCAL == 4 ? 33 : 9), 24);
+        // Two copies of this exact CedarMAC image can also be paired.
+        unsigned peer = line[0] == '8' ? LOCAL : OTHER;
+        snprintf((char *)cfg.sta.ssid, sizeof(cfg.sta.ssid), "link-%u-%.8s", peer, line + 1);
+        memcpy(cfg.sta.password, line + (peer == 4 ? 9 : 33), 24);
         cfg.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
         cfg.sta.scan_method = line[0] == 'O' ? WIFI_ALL_CHANNEL_SCAN : WIFI_FAST_SCAN;
         cfg.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
@@ -268,6 +279,35 @@ static esp_err_t connect_station(void)
         esp_wifi_get_bandwidths(WIFI_IF_STA, &widths) != ESP_OK) {
         return ESP_FAIL;
     }
+    joined_aid = aid;
+    switches = 0;
+    return ESP_OK;
+}
+
+static esp_err_t move_channel(uint8_t target)
+{
+    if (mode == WIFI_MODE_AP) {
+#ifdef CONFIG_CEDARMAC_IDF_API
+        return cedarmac_ap_switch_channel(target);
+#else
+        return ESP_ERR_NOT_SUPPORTED;
+#endif
+    }
+    for (unsigned i = 0; i < 100 && !switches && !reason; ++i) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    wifi_ap_record_t info;
+    uint8_t ch, home;
+    uint16_t aid;
+    wifi_second_chan_t second;
+    if (switches != 1 || reason || old_channel != (target == CHANNEL ? 1 : CHANNEL) ||
+        new_channel != target || esp_wifi_get_channel(&ch, &second) != ESP_OK || ch != target ||
+        second != WIFI_SECOND_CHAN_NONE || esp_wifi_get_home_channel(&home, &second) != ESP_OK ||
+        home != target || esp_wifi_sta_get_ap_info(&info) != ESP_OK || info.primary != target ||
+        esp_wifi_sta_get_aid(&aid) != ESP_OK || aid != joined_aid) {
+        return ESP_FAIL;
+    }
+    switches = 0;
     return ESP_OK;
 }
 
@@ -392,7 +432,7 @@ static esp_err_t command(const char *line)
         disable_b = line[1] - '0';
         return ESP_OK;
     }
-    if (line[0] && strchr("SHABO", line[0])) {
+    if (line[0] && strchr("SHABO8", line[0])) {
         return start(line);
     }
     if (!strcmp(line, "Z")) {
@@ -409,6 +449,7 @@ static esp_err_t command(const char *line)
         return ESP_ERR_INVALID_STATE;
     }
     switch (line[0]) {
+    case '1': case '6': return move_channel(line[0] - '0');
     case 'N': return rate_check(true);
     case 'I': return rate_check(false);
     case 'V': case 'J': case 'Y': return vendor_test(line[0]);

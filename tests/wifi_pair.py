@@ -176,6 +176,28 @@ def single(ap, station, hidden=False, strongest=False):
     ap.command("Q")
 
 
+def channel_switch(ap, station):
+    auth = profiles()
+    ap.command("A", auth)
+    station.command("8" if ap.name == station.name else "S", auth)
+    station.command("C")
+    ap.command("L")
+    station.command("U")
+    for target in ("1", "6"):
+        ap.command(target)
+        station.command(target)
+        station.command("U")
+        joined, left, _, _ = ap.command("P")
+        if (joined, left) != (1, 0):
+            raise RuntimeError("channel switch broke the association")
+        print(f"PASS  {station.name} followed AP to channel {target}, same AID, "
+              "one channel event and ten pings", flush=True)
+    station.command("D")
+    ap.command("E")
+    station.command("Q")
+    ap.command("Q")
+
+
 def combined(cedar, reference):
     auth = profiles()
     cedar.command("B", auth)
@@ -299,6 +321,10 @@ def run(cedar, reference, case):
         if case == "strongest":
             single(reference, cedar, hidden=True, strongest=True)
             single(cedar, reference, strongest=True)
+        if case == "csa":
+            channel_switch(cedar, reference)
+        if case == "csa-cedar":
+            channel_switch(reference, cedar)
         if case in ("all", "combined"):
             combined(cedar, reference)
         if case == "vendor":
@@ -327,7 +353,7 @@ def main():
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
-                                           "stats", "ofdm", "strongest", "all"),
+                                           "stats", "ofdm", "strongest", "csa", "csa-cedar", "all"),
                         default="all")
     args = parser.parse_args()
     if Path(args.cedar).resolve() == Path(args.reference).resolve():
@@ -336,7 +362,8 @@ def main():
         def board(port, name):
             return Board(stack.enter_context(serial.Serial(port, 115200, timeout=0.25,
                                                             exclusive=True)), name)
-        run(board(args.cedar, "cedar"), board(args.reference, "idf"), args.case)
+        peer = "cedar" if args.case == "csa-cedar" else "idf"
+        run(board(args.cedar, "cedar"), board(args.reference, peer), args.case)
 
 
 if __name__ == "__main__":

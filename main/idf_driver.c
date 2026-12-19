@@ -298,6 +298,20 @@ void idf_switched(const station_t *sta)
     idf_event(WIFI_EVENT_HOME_CHANNEL_CHANGE, &event, sizeof(event));
 }
 
+void idf_ap_switched(bool tuned)
+{
+    uint8_t channel = idf.ap_target;
+    idf.ap_target = 0;
+    if (tuned && channel) {
+        wifi_event_home_channel_change_t event = {
+            .old_chan = idf.home, .old_snd = WIFI_SECOND_CHAN_NONE,
+            .new_chan = channel, .new_snd = WIFI_SECOND_CHAN_NONE,
+        };
+        idf.current = idf.home = idf.profiles[WIFI_IF_AP].config.ap.channel = channel;
+        idf_event(WIFI_EVENT_HOME_CHANNEL_CHANGE, &event, sizeof(event));
+    }
+}
+
 void idf_sync_clock(uint64_t timestamp)
 {
     if (idf.connected && timestamp <= INT64_MAX) {
@@ -387,6 +401,7 @@ static esp_err_t stop(void)
     end_scan(ESP_ERR_WIFI_NOT_STARTED);
     idf_disconnected(WIFI_REASON_ASSOC_LEAVE);
     esp_err_t result = idf_radio_stop();
+    idf.ap_target = 0;
     idf_scan_clear(&survey.records);
     idf.started = false;
     if (idf_ap()) {
@@ -673,6 +688,18 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         return ESP_OK;
     case IDF_GET_TSF:
         *(int64_t *)cmd->out = tsf_time(cmd->role);
+        return ESP_OK;
+    case IDF_AP_SWITCH:
+        if (idf.mode != WIFI_MODE_AP) {
+            return ESP_ERR_WIFI_MODE;
+        }
+        if (cmd->value < 1 || cmd->value > STA_SCAN_CHANNELS || cmd->value == idf.home) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        if (idf.ap_target || idf_now_busy()) {
+            return ESP_ERR_WIFI_STATE;
+        }
+        idf.ap_target = cmd->value;
         return ESP_OK;
     case IDF_SET_CHANNEL: {
         if (cmd->value < 1 || cmd->value > STA_SCAN_CHANNELS) {

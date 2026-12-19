@@ -146,6 +146,14 @@ idf.py -B build-life -D SDKCONFIG="$PWD/sdkconfig.life" \
   updates the home channel and AP record, then posts
   `WIFI_EVENT_HOME_CHANNEL_CHANGE`. It cancels an ongoing home-channel
   scan. A successful switch keeps the network interface up.
+- In AP-only mode, include [cedarmac.h](../main/cedarmac.h) and call
+  `cedarmac_ap_switch_channel(primary)` to move an active SoftAP to a
+  different channel in 1–11. This CedarMAC extension schedules an
+  announcement for `wifi_ap_config_t.csa_count` beacon intervals
+  (default 3). Wait for `WIFI_EVENT_HOME_CHANNEL_CHANGE` and check the
+  current channel on timeout. Stopping the AP cancels a pending move.
+  While ESP-NOW is active or a move is pending the call returns
+  `ESP_ERR_WIFI_STATE`. APSTA keeps a fixed home channel.
 - The original ESP32 uses 2.4 GHz. Set an idle radio to channel 1–11 at
   20 MHz. Supported protocol sets are b/g and, with HT enabled, b/g/n.
   The plural API also accepts the highest generation. HT40 requires
@@ -315,7 +323,15 @@ python tests/wifi_pair.py --case vendor
 python tests/wifi_pair.py --case stats
 python tests/wifi_pair.py --case ofdm
 python tests/wifi_pair.py --case strongest
+python tests/wifi_pair.py --case csa
 ```
+
+For the `csa` case, CedarMAC runs the AP and ESP-IDF runs the station.
+To test the CedarMAC station too, install the CedarMAC pair build on
+both boards, then run `python tests/wifi_pair.py --case csa-cedar`.
+Restore the separate reference build on the second board for the other
+cases. Each channel change test moves from channel 6 to 1 and back and
+checks the association ID, channel event and pings in both directions.
 
 On an original M5StickC with DIO flash and no accessories, optionally
 enable `CONFIG_CEDARMAC_STICKC_QUIET` and

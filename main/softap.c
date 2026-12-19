@@ -23,8 +23,8 @@ static const uint8_t broadcast[6] = {255, 255, 255, 255, 255, 255};
 static const uint8_t rates[] = {0x82, 0x84, 0x8b, 0x96, 12, 18, 24, 36};
 static const uint8_t extended[] = {48, 72, 96, 108};
 static const uint8_t snap[] = {0xaa, 0xaa, 3, 0, 0, 0};
-// Fixed fields, SSID, rates, DS, TIM, ERP, RSN, extended rates and WMM.
-_Static_assert(HEADER + 12 + 2 + STA_MAX_SSID + 2 + sizeof(rates) + 3 + 6 + 3 +
+// Fixed fields, SSID, rates, DS, TIM, CSA, ERP, RSN, extended rates and WMM.
+_Static_assert(HEADER + 12 + 2 + STA_MAX_SSID + 2 + sizeof(rates) + 3 + 6 + 5 + 3 +
                MAX_RSN + 2 + sizeof(extended) + HT_BSS_LEN + WMM_PARAM_LEN <= MGMT_LEN,
                "AP management frame too large");
 
@@ -61,6 +61,8 @@ struct softap {
     void (*event)(softap_event_t, unsigned);
     void (*on_probe)(const uint8_t mac[6]);
     int64_t next_beacon;
+    int64_t switch_at;
+    uint8_t target;
     int64_t inactive_us;
     uint32_t epoch;
     packet_t *queue;
@@ -322,6 +324,38 @@ static bool mixed_bss(const softap_t *ap)
     return false;
 }
 
+bool softap_switch_due(softap_t *ap, uint8_t channel, uint8_t count, int64_t now)
+{
+    if (!channel || channel > STA_SCAN_CHANNELS || channel == ap->channel) {
+        return false;
+    }
+    if (!ap->target) {
+        // Include the very next beacon. A late transmit slot must not
+        // shift the switch time once a countdown has gone on the air.
+        int64_t first = ap->next_beacon > now ? ap->next_beacon : now - now % SOFTAP_BEACON_US;
+        ap->switch_at = first + (count ? count : 3) * SOFTAP_BEACON_US;
+        ap->target = channel;
+    }
+    return ap->target == channel && now >= ap->switch_at;
+}
+
+void softap_switched(softap_t *ap, bool tuned)
+{
+    if (tuned && ap->target) {
+        ap->channel = ap->target;
+        // Queued discovery frames can still contain the old DS and HT IEs.
+        for (packet_t **at = &ap->queue; *at;) {
+            if ((*at)->bytes[0] == FC_PROBE_RESP || (*at)->bytes[0] == FC_ASSOC_RESP) {
+                discard(ap, at);
+            } else {
+                at = &(*at)->next;
+            }
+        }
+    }
+    ap->target = 0;
+    ap->switch_at = 0;
+}
+
 static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t now)
 {
     bool beacon = !dest;
@@ -344,6 +378,10 @@ static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t n
         }
         p = tag(p, 5, tim, sizeof(tim));
         ap->group_ready = ap->pending[0];
+        if (ap->target && ap->switch_at > now) {
+            uint8_t count = (ap->switch_at - now + SOFTAP_BEACON_US - 1) / SOFTAP_BEACON_US;
+            p = tag(p, 37, (uint8_t[]){0, ap->target, count}, 3);
+        }
     }
     p = tag(p, 42, (const uint8_t[]){0}, 1); // ERP, no protection required
     if (ap->auth) {
@@ -762,6 +800,9 @@ static packet_t **select_packet(softap_t *ap, bool sleepers)
 size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap_tx_t *meta)
 {
     *meta = (softap_tx_t){.epoch = ap->epoch};
+    if (ap->target && now >= ap->switch_at) {
+        return 0;
+    }
     if (ap->disable_11b) {
         memset(meta->rates.rate, TX_OFDM_6, sizeof(meta->rates.rate));
     }

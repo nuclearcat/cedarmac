@@ -2,6 +2,7 @@
 // The ESP-IDF entry points submit synchronous commands. Exactly one
 // radio task owns the driver state, PHY, key table and network roles.
 #include "idf_driver.h"
+#include "cedarmac.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_mac.h"
@@ -333,6 +334,14 @@ esp_err_t esp_wifi_statis_dump(uint32_t modules)
     idf_stats_t snapshot;
     esp_err_t err = get(IDF_GET_STATS, &snapshot);
     return err == ESP_OK ? idf_stats_write(stdout, modules, &snapshot) : err;
+}
+
+esp_err_t cedarmac_ap_switch_channel(unsigned channel)
+{
+    if (!channel || channel > STA_SCAN_CHANNELS) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return submit((idf_command_t){.op = IDF_AP_SWITCH, .value = channel});
 }
 
 esp_err_t esp_wifi_set_config(wifi_interface_t role, wifi_config_t *config)

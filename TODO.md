@@ -41,7 +41,7 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 - [x] Runtime SSID and credential changes in RAM
 - [x] Runtime connect and disconnect
 - [x] [Clean driver shutdown and restart](docs/api.md#hardware-results)
-- [ ] Channel Switch Announcements (CSA)
+- [x] [Channel Switch Announcements (CSA)](docs/scan.md#channel-switches)
 - [ ] Roaming between APs
 - [ ] 802.11k neighbor reports
 - [ ] 802.11v BSS transition management
@@ -283,7 +283,9 @@ and recheck the winner before authentication. The standalone build
 supports [four saved networks](docs/scan.md#saved-networks).
 The application build keeps one profile per role in RAM.
 
-- Handle Channel Switch Announcements (CSA) from the connected AP.
+Both CedarMAC and ESP-IDF stations followed a [CedarMAC SoftAP channel
+switch](docs/scan.md#channel-switches) without reconnecting.
+
 - Support roaming between APs and measure interruption to traffic.
   Add 802.11k neighbor reports, 802.11v BSS transition management and
   802.11r fast transitions.
