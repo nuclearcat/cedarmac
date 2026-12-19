@@ -202,7 +202,9 @@ static bool parse_suites(const personal_t *p, const personal_ies_t *ies, struct 
 bool personal_compatible(const personal_t *p, const personal_ies_t *ies)
 {
     struct wpa_ie_data parsed;
-    return p && ies && parse_suites(p, ies, &parsed);
+    return p && ies && parse_suites(p, ies, &parsed) &&
+           (p->pairwise != WPA_CIPHER_CCMP || (parsed.pairwise_cipher & WPA_CIPHER_CCMP)) &&
+           (p->group != WPA_CIPHER_CCMP || parsed.group_cipher == WPA_CIPHER_CCMP);
 }
 
 bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t mac[6],

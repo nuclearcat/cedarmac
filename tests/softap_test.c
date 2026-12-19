@@ -482,24 +482,30 @@ static void ofdm(void)
     puts("PASS  SoftAP 6 Mbps management and group traffic, 11g and HT20 fallback without 11b");
 }
 
-static void handshake(softap_t *ap, station_t *s, bool correct)
+static void handshake_at(softap_t *ap, station_t *s, bool correct, int64_t us)
 {
     unsigned before = online;
     for (unsigned turn = 0; turn < (correct ? 2u : 1u); ++turn) {
-        softap_tick(ap, 5000);
-        size_t n = next(ap, 5000);
+        softap_tick(ap, us);
+        size_t n = next(ap, us);
         assert(n > 36 && downlink[0] == FC_DATA && downlink[1] == FROM_DS);
         assert(!meta.aid && !meta.rates.rate[0]);
         assert(downlink[30] == 0x88 && downlink[31] == 0x8e);
-        assert(sta_receive(s, downlink, n, 5) == (turn ? STA_CONNECTED : STA_IDLE));
+        assert(sta_receive(s, downlink, n, us / 1000) == (turn ? STA_CONNECTED : STA_IDLE));
         assert(up > 36 && uplink[0] == FC_DATA && uplink[1] == TO_DS);
         assert(online == before);
-        softap_receive(ap, uplink, up, 0, 5100);
+        softap_receive(ap, uplink, up, 0, us + 100);
         up = 0;
+        us += 200;
     }
-    softap_tick(ap, 6000);
+    softap_tick(ap, us);
     assert(online == before + correct);
     assert((s->phase == STA_ASSOCIATED) == correct);
+}
+
+static void handshake(softap_t *ap, station_t *s, bool correct)
+{
+    handshake_at(ap, s, correct, 5000);
 }
 
 static void queue_ip(softap_t *ap, station_t *s, uint8_t tid)
@@ -809,6 +815,65 @@ static void disconnect_members(void)
     puts("PASS  SoftAP releases one local member by AID or all members and preserves other links");
 }
 
+static void reassociate(void)
+{
+    const uint8_t key[32] = {7, 11, 17};
+    softap_config_t cfg = lab;
+    cfg.pmk = key;
+    cfg.wmm = cfg.ht20 = true;
+    softap_t *first = softap_create(&cfg);
+    station_t s;
+    join_as(first, &s, phone, 1000, key, HT_PEER);
+    handshake(first, &s, true);
+    s.scan_fallback = true;
+    uint32_t epoch = s.tx_epoch;
+    size_t old = exchange(first, &s, 7100);
+    uint8_t previous[STA_MAX_TX];
+    memcpy(previous, downlink, old);
+
+    cfg.channel = 11;
+    cfg.mac[5]++;
+    cfg.pmk = NULL;
+    softap_t *target = softap_create(&cfg);
+    size_t n = next(target, 1000);
+    assert(n && downlink[0] == FC_BEACON);
+    assert(sta_reassociate(&s, downlink, n - STA_FCS, 11, 8) == STA_IDLE);
+    assert(s.tx_epoch == epoch && personal_ready(s.security) && same(s.bssid, lab.mac));
+    softap_destroy(target);
+
+    cfg.pmk = key;
+    target = softap_create(&cfg);
+    n = next(target, 1000);
+    assert(sta_reassociate(&s, downlink, n - STA_FCS, 1, 9) == STA_IDLE);
+    assert(sta_reassociate(&s, downlink, n - STA_FCS, 11, 10) == STA_FOUND);
+    assert(s.channel == 11 && same(s.bssid, cfg.mac) && s.tx_epoch != epoch);
+    assert(!s.aid && !personal_has_ptk(s.security) && s.reassociating);
+    assert(sta_tick(&s, 10) == STA_SEND_REQUEST);
+    size_t len = sta_request(&s, uplink);
+    assert(len && uplink[0] == FC_AUTH && same(uplink + RA, cfg.mac));
+    softap_receive(target, uplink, len, 0, 11000);
+    n = next(target, 11000);
+    assert(n && sta_receive(&s, downlink, n, 11) == STA_IDLE);
+    assert(sta_tick(&s, 11) == STA_SEND_REQUEST);
+    len = sta_request(&s, uplink);
+    assert(len && uplink[0] == FC_REASSOC_REQ && same(uplink + HEADER + 4, lab.mac));
+    softap_receive(target, uplink, len, 0, 12000);
+    n = next(target, 12000);
+    assert(n && downlink[0] == FC_REASSOC_RESP);
+    downlink[0] = FC_ASSOC_RESP;
+    assert(sta_receive(&s, downlink, n, 12) == STA_IDLE && s.phase == STA_ASSOCIATING);
+    downlink[0] = FC_REASSOC_RESP;
+    assert(sta_receive(&s, downlink, n, 12) == STA_HANDSHAKE);
+    handshake_at(target, &s, true, 13000);
+    assert(!s.reassociating && s.channel == 11 && s.ht.mcs);
+    assert(sta_receive(&s, previous, old, 13) == STA_IDLE && !delivered.bytes);
+    exchange(target, &s, 14000);
+    sta_deinit(&s);
+    softap_destroy(first);
+    softap_destroy(target);
+    puts("PASS  WPA2 reassociation across BSSIDs rejects downgrade and exchanges traffic under new keys");
+}
+
 static void switch_channel(void)
 {
     const uint8_t key[32] = {4, 6, 8};
@@ -870,4 +935,5 @@ int main(void)
     shared_station();
     disconnect_members();
     switch_channel();
+    reassociate();
 }

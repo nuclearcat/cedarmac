@@ -308,6 +308,8 @@ static sta_event_t leave(station_t *s, sta_event_t cause, uint16_t reason, int64
     s->supported_rates = 0;
     s->rate = s->disable_11b ? TX_OFDM_6 : TX_CCK_1;
     memset(s->bssid, 0, sizeof(s->bssid));
+    s->reassociating = false;
+    memset(s->previous_ap, 0, sizeof(s->previous_ap));
     s->phase = STA_SCANNING;
     s->reason = reason;
     s->attempts = 0;
@@ -333,6 +335,7 @@ static sta_event_t connected(station_t *s, int64_t now)
 {
     memset(s->last_seq, 0xff, sizeof(s->last_seq));
     s->phase = STA_ASSOCIATED;
+    s->reassociating = false;
     s->networks.tried = 0;
     s->scan_backoff_ms = 0;
     s->deadline_ms = now + s->inactive_ms;
@@ -530,6 +533,28 @@ static sta_event_t accept_offer(station_t *s, const join_offer_t *ap, int64_t no
     return STA_FOUND;
 }
 
+sta_event_t sta_reassociate(station_t *s, const uint8_t *f, size_t len, uint8_t channel, int64_t now)
+{
+    join_offer_t ap;
+    if (!join_alternative(s, f, len, channel, &ap)) {
+        return STA_IDLE;
+    }
+    uint8_t old[6];
+    memcpy(old, s->bssid, 6);
+    // Retire the old peer's Block ACK agreements, keys and queued TX
+    // retries. A planned move is not a failed HT40 association.
+    s->ht.secondary = 0;
+    leave(s, STA_DISCONNECTED, 0, now);
+    s->channel = s->next_channel = channel;
+    if (accept_offer(s, &ap, now) != STA_FOUND) {
+        return leave(s, STA_KEY_FAILED, 0, now);
+    }
+    memcpy(s->previous_ap, old, 6);
+    s->reassociating = true;
+    s->joined_by_probe = f[0] == FC_PROBE_RESP;
+    return STA_FOUND;
+}
+
 static sta_event_t refresh_link(station_t *s, const join_offer_t *ap, int64_t now)
 {
     const ht_link_t *ht = &ap->ht;
@@ -595,9 +620,7 @@ static sta_event_t handle_offer(station_t *s, const uint8_t *f, size_t len, int6
             return STA_IDLE;
         }
         if (!s->candidates.confirming) {
-            bool compatible = s->security ? ap.privacy && personal_compatible(s->security, &ap.security)
-                                         : !ap.privacy && !ap.security.rsn && !ap.security.wpa;
-            if (compatible) {
+            if (join_compatible(s, &ap)) {
                 sta_rank(&s->candidates, ap.peer, s->channel, rssi);
             }
             return STA_IDLE;
@@ -788,6 +811,7 @@ static sta_event_t management(station_t *s, const uint8_t *f, size_t len, int64_
         return handle_offer(s, f, len, now, rssi);
     case FC_AUTH:
     case FC_ASSOC_RESP:
+    case FC_REASSOC_RESP:
         return handle_reply(s, f, len, now);
     case FC_DISASSOC:
     case FC_DEAUTH:

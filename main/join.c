@@ -123,12 +123,12 @@ static sta_tim_t traffic(const elements_t *ap, uint16_t id, uint16_t interval)
     return tim;
 }
 
-static ht_link_t capabilities(const station_t *s, const uint8_t *tags, size_t len)
+static ht_link_t capabilities(const station_t *s, const uint8_t *tags, size_t len, uint8_t channel)
 {
-    ht_link_t ht = ht_parse(tags, len, s->channel);
+    ht_link_t ht = ht_parse(tags, len, channel);
     // A scan fallback must not expand the allowed channel range.
-    bool unscanned = s->channel != s->configured_channel && ht.secondary == 1 &&
-                     s->channel + 4 > STA_SCAN_CHANNELS;
+    bool unscanned = channel != s->configured_channel && ht.secondary == 1 &&
+                     channel + 4 > STA_SCAN_CHANNELS;
     if (!s->allow_ht40 || unscanned) {
         ht.secondary = 0;
     }
@@ -148,10 +148,11 @@ static bool matches_name(const station_t *s, const uint8_t *name)
            name[1] <= STA_MAX_SSID && !memcmp(name + 2, (const uint8_t[STA_MAX_SSID]){0}, name[1]);
 }
 
-static bool offer(const station_t *s, const uint8_t *f, size_t len, join_offer_t *out, bool match)
+static bool offer(const station_t *s, const uint8_t *f, size_t len, uint8_t channel,
+                  join_offer_t *out, bool match)
 {
     size_t fixed = HEADER + OFFER_FIELDS;
-    if (!s->channel || len < fixed ||
+    if (!channel || len < fixed ||
         (f[TA] & 1) || !same(f + TA, f + ADDR3) || same(f + TA, s->mac) ||
         same(f + TA, (const uint8_t[6]){0})) {
         return false;
@@ -166,7 +167,7 @@ static bool offer(const station_t *s, const uint8_t *f, size_t len, join_offer_t
         return false;
     }
     elements_t ap = {0};
-    if (!collect(&ap, f + fixed, len - fixed, s->channel) || !ap.name ||
+    if (!collect(&ap, f + fixed, len - fixed, channel) || !ap.name ||
         ap.name[1] > STA_MAX_SSID || (match && !matches_name(s, ap.name))) {
         return false;
     }
@@ -182,19 +183,39 @@ static bool offer(const station_t *s, const uint8_t *f, size_t len, join_offer_t
         .tim = traffic(&ap, s->aid, interval),
     };
     if (match && (s->ht_enabled || s->ht.mcs)) {
-        out->ht = capabilities(s, f + fixed, len - fixed);
+        out->ht = capabilities(s, f + fixed, len - fixed, channel);
     }
     return true;
 }
 
 bool join_offer(const station_t *s, const uint8_t *f, size_t len, join_offer_t *out)
 {
-    return offer(s, f, len, out, true);
+    return offer(s, f, len, s->channel, out, true);
 }
 
 bool join_announcement(const station_t *s, const uint8_t *f, size_t len, join_offer_t *out)
 {
-    return offer(s, f, len, out, false);
+    return offer(s, f, len, s->channel, out, false);
+}
+
+bool join_compatible(const station_t *s, const join_offer_t *ap)
+{
+    if (!ap->interval || !ap->rates || (s->disable_11b && !(ap->rates & TX_OFDM_MASK))) {
+        return false;
+    }
+    return s->security ? ap->privacy && personal_compatible(s->security, &ap->security)
+                       : !ap->privacy && !ap->security.rsn && !ap->security.wpa;
+}
+
+bool join_alternative(const station_t *s, const uint8_t *f, size_t len,
+                      uint8_t channel, join_offer_t *out)
+{
+    return s->phase == STA_ASSOCIATED && !s->shared_channel && !s->csa.target && !s->csa.verify_ms &&
+           sta_channel_allowed(s, channel) && f && len >= HEADER && !(f[SEQUENCE] & 15) &&
+           !(f[1] & (PROTECTED | TO_DS | FROM_DS | MORE_FRAG | ORDER)) &&
+           !same(f + TA, s->bssid) && offer(s, f, len, channel, out, true) &&
+           out->primary_known && out->name[1] == s->ssid_len &&
+           !memcmp(out->name + 2, s->ssid, s->ssid_len) && join_compatible(s, out);
 }
 
 bool join_reply(const station_t *s, const uint8_t *f, size_t len, join_reply_t *out)
@@ -220,7 +241,8 @@ bool join_reply(const station_t *s, const uint8_t *f, size_t len, join_reply_t *
         *out = (join_reply_t){.status = le16(body + 4)};
         return true;
     }
-    if (s->phase != STA_ASSOCIATING || f[0] != FC_ASSOC_RESP) {
+    if (s->phase != STA_ASSOCIATING ||
+        f[0] != (s->reassociating ? FC_REASSOC_RESP : FC_ASSOC_RESP)) {
         return false;
     }
     elements_t tags = {0};
@@ -232,7 +254,7 @@ bool join_reply(const station_t *s, const uint8_t *f, size_t len, join_reply_t *
     *out = (join_reply_t){.status = le16(body + 2), .aid = id <= STA_MAX_AID ? id : 0};
     if (!out->status && s->ht.mcs) {
         // Intersect the confirmation with the offer we actually accepted.
-        ht_link_t ht = capabilities(s, f + fixed, len - fixed);
+        ht_link_t ht = capabilities(s, f + fixed, len - fixed, s->channel);
         ht.mcs &= s->ht.mcs;
         if (ht.secondary != s->ht.secondary) {
             ht.secondary = 0;
@@ -311,10 +333,16 @@ size_t sta_request(const station_t *s, uint8_t out[STA_MAX_TX])
         !s->ssid_len || s->ssid_len > STA_MAX_SSID) {
         return 0;
     }
-    uint8_t *body = dot11_start(s, out, FC_ASSOC_REQ, 0, s->bssid);
+    uint8_t type = s->reassociating ? FC_REASSOC_REQ : FC_ASSOC_REQ;
+    uint8_t *body = dot11_start(s, out, type, 0, s->bssid);
     put16(body, ESS | (s->security ? PRIVACY : 0));
     put16(body + 2, s->listen_interval);
-    uint8_t *end = station_ies(s, body + 4, false);
+    body += 4;
+    if (s->reassociating) {
+        memcpy(body, s->previous_ap, 6);
+        body += 6;
+    }
+    uint8_t *end = station_ies(s, body, false);
     if (s->security) {
         size_t room = STA_MAX_TX - (end - out) - HT_REQUEST_LEN - STA_FCS;
         size_t used = personal_assoc_ie(s->security, end, room);

@@ -110,6 +110,8 @@ typedef struct {
 
 typedef struct {
     uint8_t mac[6], bssid[6];
+    bool reassociating;
+    uint8_t previous_ap[6];
     uint8_t ssid[STA_MAX_SSID];
     uint8_t ssid_len, configured_channel, channel, next_channel, rate;
     uint8_t attempts;
@@ -160,6 +162,10 @@ void sta_set_scan_sleep(station_t *sta, bool enabled);
 // Includes the final confirmation dwell for signal-ranked joins.
 bool sta_pass_complete(const station_t *sta, int64_t now_ms);
 bool sta_channel_allowed(const station_t *sta, uint8_t channel);
+// Only after a fresh matching offer on the target channel, with TX idle.
+// As in join_offer, the frame excludes the FCS.
+sta_event_t sta_reassociate(station_t *sta, const uint8_t *frame, size_t len,
+                            uint8_t channel, int64_t now_ms);
 // Retune outside RX processing, with all DMA transmit slots idle.
 sta_event_t sta_switched(station_t *sta, bool tuned, int64_t now_ms);
 bool sta_tx_paused(const station_t *sta, int64_t now_ms);

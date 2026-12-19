@@ -11,7 +11,7 @@
 #include <stdlib.h>
 
 enum {
-    REASSOC_REQ = 0x20, REASSOC_RESP = 0x30, QOS_NULL = 0xc8, PS_POLL = 0xa4,
+    QOS_NULL = 0xc8, PS_POLL = 0xa4,
     MORE_DATA = 0x20, ESS = 1, PRIVACY = 0x10, EAPOL = 0x888e,
     AUTH_US = 5000000, IDLE_US = 300000000,
     REASON_PREVIOUS_AUTH = 2, REASON_LEAVING = 3, REASON_INACTIVE = 4, REASON_KEY_TIMEOUT = 15,
@@ -522,7 +522,7 @@ static void authenticate(softap_t *ap, const uint8_t *f, size_t len, int64_t now
 
 static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, int64_t now)
 {
-    bool reassoc = f[0] == REASSOC_REQ;
+    bool reassoc = f[0] == FC_REASSOC_REQ;
     size_t fixed = HEADER + (reassoc ? 10 : 4);
     request_t r = {0};
     if (!c || len < fixed || !parse(&r, f + fixed, len - fixed) || !matches(ap, r.name)) {
@@ -559,7 +559,7 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
         }
     }
     uint8_t reply[MGMT_LEN];
-    uint8_t *p = header(ap, reply, reassoc ? REASSOC_RESP : FC_ASSOC_RESP, c->mac);
+    uint8_t *p = header(ap, reply, reassoc ? FC_REASSOC_RESP : FC_ASSOC_RESP, c->mac);
     put16(p, ESS | (ap->auth ? PRIVACY : 0));
     put16(p + 2, status);
     put16(p + 4, status ? 0 : 0xc000 | c->aid);
@@ -715,7 +715,7 @@ unsigned softap_receive(softap_t *ap, const uint8_t *f, size_t len, size_t strip
         } else if (same(f + ADDR3, ap->mac) && !(f[1] & (TO_DS | FROM_DS))) {
             if (f[0] == FC_AUTH) {
                 authenticate(ap, f, len, now);
-            } else if (f[0] == FC_ASSOC_REQ || f[0] == REASSOC_REQ) {
+            } else if (f[0] == FC_ASSOC_REQ || f[0] == FC_REASSOC_REQ) {
                 associate(ap, c, f, len, now);
             } else if (f[0] == FC_ACTION) {
                 decline_addba(ap, c, f, len);

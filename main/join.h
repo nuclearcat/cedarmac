@@ -24,4 +24,8 @@ bool join_offer(const station_t *s, const uint8_t *f, size_t len, join_offer_t *
 // Read a beacon or directed response without applying a join profile.
 // The name includes the element ID and length like the security elements.
 bool join_announcement(const station_t *s, const uint8_t *f, size_t len, join_offer_t *out);
+// An alternative AP must reveal the full SSID, including on a hidden network.
+bool join_alternative(const station_t *s, const uint8_t *f, size_t len,
+                      uint8_t channel, join_offer_t *out);
+bool join_compatible(const station_t *s, const join_offer_t *ap);
 bool join_reply(const station_t *s, const uint8_t *f, size_t len, join_reply_t *out);

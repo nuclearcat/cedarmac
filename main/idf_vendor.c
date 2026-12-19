@@ -7,8 +7,6 @@
 enum {
     KINDS = WIFI_VND_IE_TYPE_ASSOC_RESP + 1,
     SLOTS = WIFI_VND_IE_ID_1 + 1,
-    REASSOC_REQ = 0x20,
-    REASSOC_RESP = 0x30,
 };
 _Static_assert(sizeof(vendor_ie_data_t) == 6 && _Alignof(vendor_ie_data_t) == 1,
                "Vendor elements start at arbitrary byte offsets");
@@ -65,9 +63,9 @@ static unsigned layout(uint8_t subtype, wifi_vendor_ie_type_t *type)
     case FC_PROBE_REQ:  *type = WIFI_VND_IE_TYPE_PROBE_REQ;  return HEADER;
     case FC_PROBE_RESP: *type = WIFI_VND_IE_TYPE_PROBE_RESP; return HEADER + 12;
     case FC_ASSOC_REQ:  *type = WIFI_VND_IE_TYPE_ASSOC_REQ;  return HEADER + 4;
-    case REASSOC_REQ:   *type = WIFI_VND_IE_TYPE_ASSOC_REQ;  return HEADER + 10;
+    case FC_REASSOC_REQ: *type = WIFI_VND_IE_TYPE_ASSOC_REQ; return HEADER + 10;
     case FC_ASSOC_RESP:
-    case REASSOC_RESP:  *type = WIFI_VND_IE_TYPE_ASSOC_RESP; return HEADER + 6;
+    case FC_REASSOC_RESP: *type = WIFI_VND_IE_TYPE_ASSOC_RESP; return HEADER + 6;
     default: return 0;
     }
 }
