@@ -286,6 +286,7 @@ class Link:
         self.lines = [b"PAIR READY " + role.encode() + b" 2 6 " + self.mac]
         self.packets = 0
         self.rate = 0
+        self.csi = None
         self.keys = []
         self.rx_ok = True
 
@@ -305,13 +306,21 @@ class Link:
             self.keys.append(line[13:-1])
         elif line.startswith(b"R"):
             self.rate = int(line[1:-1])
+        elif line.startswith(b"I"):
+            self.csi = int(line[1:-1])
         elif line.startswith(b"T"):
             ident = int(line[1:3], 16)
             n = int(line[3:-1], 16)
             self.packets += 1
             self.lines.append(b"PAIR TX 1")
             if self.keys[-1] == self.other.keys[-1]:
-                self.other.lines.append(f"PAIR RX {int(self.rx_ok)} {ident} {n} {self.rate}".encode())
+                result = f"PAIR RX {int(self.rx_ok)} {ident} {n} {self.rate}"
+                mode = self.other.csi
+                if mode is not None:
+                    lltf = mode in (1, 2, 4) and self.rate > 0
+                    ht = mode in (1, 3, 4) and self.rate >= 2
+                    result += f" {128 * (lltf + ht)}"
+                self.other.lines.append(result.encode())
         else:
             assert line == b"D\n"
 
@@ -325,8 +334,9 @@ with patch("espnow_pair.time.sleep"), patch("espnow_pair.time.monotonic",
     first.lines[0] = first.lines[0].replace(b" 6 ", b" 11 ")
     first.other, second.other = second, first
     left, right = Board(first, "cedar"), Board(second, "idf")
-    pair(left, right, 4, rates=True)
-    assert first.packets == second.packets == 15 * len(SIZES) + 1
+    pair(left, right, 4, rates=True, csi=True)
+    assert first.packets == 15 * len(SIZES) + 1
+    assert second.packets == first.packets + 80
     assert not first.keys[0] and not second.keys[0]
     assert len(first.keys) == len(second.keys) == 4
     assert first.keys[1][32:] != first.keys[3][32:]

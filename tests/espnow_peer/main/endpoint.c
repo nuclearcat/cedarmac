@@ -3,6 +3,10 @@
 // Bind exactly one unicast test peer from USB. No credentials in flash.
 #include "endpoint.h"
 #include "esp_now.h"
+#ifdef CONFIG_CEDARMAC_CSI
+#include "../../csi_check.h"
+static bool checking_csi;
+#endif
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
@@ -14,6 +18,9 @@ typedef struct {
     uint8_t addr[6];
     bool sent, valid;
     unsigned len, id, rate;
+#ifdef CONFIG_CEDARMAC_CSI
+    unsigned csi;
+#endif
 } event_t;
 
 static QueueHandle_t reports;
@@ -49,6 +56,9 @@ static void received(const esp_now_recv_info_t *info, const uint8_t *data, int l
         return;
     }
     event_t event = {.len = len, .id = data[0], .valid = true, .rate = rate_index(info->rx_ctrl)};
+#ifdef CONFIG_CEDARMAC_CSI
+    event.csi = test_csi_result(info);
+#endif
     memcpy(event.addr, info->src_addr, 6);
     for (unsigned i = 0; i < event.len; ++i) {
         if (data[i] != pattern(event.id, i)) {
@@ -141,10 +151,22 @@ static esp_err_t command(const char *s, test_tune_t tune)
     if (!paired) {
         return ESP_ERR_INVALID_STATE;
     }
+#ifdef CONFIG_CEDARMAC_CSI
+    if (*s == 'I' && strlen(s) == 2 && s[1] >= '0' && s[1] <= '4') {
+        checking_csi = true;
+        return test_csi_mode(s[1] - '0');
+    }
+#endif
     if (*s == 'R' && strlen(s) == 2 && s[1] >= '0' && s[1] <= '3') {
         return esp_now_set_peer_rate_config(peer, &rates[s[1] - '0']);
     }
     if (!strcmp(s, "D")) {
+#ifdef CONFIG_CEDARMAC_CSI
+        if (checking_csi) {
+            test_csi_mode(0);
+            checking_csi = false;
+        }
+#endif
         esp_err_t err = esp_now_del_peer(peer);
         if (err == ESP_OK) {
             paired = false;
@@ -196,7 +218,13 @@ void now_test_endpoint(const char *name, const uint8_t local[6], unsigned channe
                 pending = false;
                 printf("PAIR TX %u\n", ev.valid);
             } else if (!ev.sent && paired && !memcmp(ev.addr, peer, 6)) {
-                printf("PAIR RX %u %u %u %u\n", ev.valid, ev.id, ev.len, ev.rate);
+                printf("PAIR RX %u %u %u %u", ev.valid, ev.id, ev.len, ev.rate);
+#ifdef CONFIG_CEDARMAC_CSI
+                if (checking_csi) {
+                    printf(" %u", ev.csi);
+                }
+#endif
+                puts("");
             }
         }
         char c;

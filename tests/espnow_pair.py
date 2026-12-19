@@ -67,13 +67,16 @@ class Board:
         if self.wait(b"TX") != [b"1"]:
             raise RuntimeError(f"{self.role} send lacked an ACK for {size} bytes")
 
-    def exchange(self, other, token, size, rate=0):
+    def exchange(self, other, token, size, rate=0, csi_bytes=None):
         self.send(token, size)
         report = other.wait(b"RX")
-        if len(report) != 4 or report[:3] != [b"1", str(token).encode(), str(size).encode()]:
+        if len(report) != 4 + (csi_bytes is not None) or report[:3] != [
+                b"1", str(token).encode(), str(size).encode()]:
             raise RuntimeError(f"{other.role} received an unexpected message for {size} bytes")
         if report[3] != str(rate).encode():
             raise RuntimeError(f"{other.role} received an unexpected PHY rate for setting {rate}")
+        if csi_bytes is not None and report[4] != str(csi_bytes).encode():
+            raise RuntimeError(f"{other.role} expected {csi_bytes} CSI bytes at rate setting {rate}")
 
 
 def reject_mismatch(cedar, reference):
@@ -87,7 +90,29 @@ def reject_mismatch(cedar, reference):
     print("PASS  Different local keys, ACK without application delivery in both directions", flush=True)
 
 
-def pair(cedar, reference, rounds, rates=False):
+def check_csi(cedar, reference):
+    # The reference transmits. Both MACs remain paired and encrypted.
+    token = 0
+    for mode, name, lengths in (
+            (1, "all fields", (0, 128, 256, 256)),
+            (2, "legacy only", (0, 128, 128, 128)),
+            (3, "HT only", (0, 0, 128, 128)),
+            (4, "manual scale", (0, 128, 256, 256)),
+            (0, "disabled", (0, 0, 0, 0))):
+        cedar.command(f"I{mode}".encode())
+        time.sleep(0.15)
+        for rate, size in enumerate(lengths):
+            reference.command(f"R{rate}".encode())
+            for payload in (1, 250, 251, 1470):
+                token += 1
+                try:
+                    reference.exchange(cedar, token, payload, rate, size)
+                except RuntimeError as error:
+                    raise RuntimeError(f"CSI {name}, {error}") from error
+        print(f"PASS  CSI {name}, 16 encrypted deliveries and expected measurements", flush=True)
+
+
+def pair(cedar, reference, rounds, rates=False, csi=False):
     cedar.boot()
     reference.boot()
     if cedar.mac == reference.mac:
@@ -120,6 +145,8 @@ def pair(cedar, reference, rounds, rates=False):
                     token = (token + 1) % 256
                     tx.exchange(rx, token, size, index)
             print(f"PASS  {name}, {len(SIZES)} checked CCMP payloads in each direction", flush=True)
+    if csi:
+        check_csi(cedar, reference)
     cedar.command(b"D")
     reference.command(b"D")
     print("PASS  Both test peers removed")
@@ -132,6 +159,7 @@ def main():
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument("--rates", action="store_true", help="also verify 6 Mbit/s and HT20 rates")
+    parser.add_argument("--csi", action="store_true", help="verify the CedarMAC CSI build")
     args = parser.parse_args()
     if args.rounds < 1 or args.cedar == args.reference:
         parser.error("select distinct ports and a positive number of rounds")
@@ -142,7 +170,7 @@ def main():
             return Board(port, role)
         a, b = board(args.cedar, "cedar"), board(args.reference, "idf")
         try:
-            pair(a, b, args.rounds, args.rates)
+            pair(a, b, args.rounds, args.rates, args.csi)
         finally:
             # Drop any volatile test keys even if an exchange failed.
             for endpoint in (a, b):

@@ -9,6 +9,7 @@
 !/sdkconfig.apsta.defaults
 !/sdkconfig.monitor.defaults
 !/sdkconfig.espnow.defaults
+!/sdkconfig.csi.defaults
 /managed_components/
 /dependencies.lock
 /.deps/
