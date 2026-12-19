@@ -6,6 +6,7 @@
 enum {
     IF0_POLICY = 0x800, ACTIVE = 0x814, TABLE = 0x1400,
     STRIDE = 40, KEY_OFFSET = 8, TEMPORAL_BYTES = 16,
+    NOW_LAST = 24, NOW_FIRST = NOW_LAST + 1 - WMAC_NOW_KEYS,
 };
 
 static uint32_t word(const uint8_t *p)
@@ -35,22 +36,25 @@ void wmac_clear_keys(wmac_t *r)
     clear_entry(r, WMAC_PAIRWISE_SLOT);
 }
 
+static uint32_t key_info(unsigned iface, unsigned index, unsigned id,
+                         const uint8_t peer[6], wmac_cipher_t cipher)
+{
+    unsigned usage = index >= NOW_FIRST ? 3u : (index < WMAC_GROUP_KEYS ? 6u : 2u);
+    return peer[4] | (peer[5] << 8) | ((uint32_t)cipher << 18) |
+           (usage << 21) | (iface << 24) | (id << 30);
+}
+
 static bool program_key(wmac_t *r, unsigned iface, unsigned index, unsigned id, const uint8_t peer[6],
                         wmac_cipher_t cipher, const uint8_t temporal[16])
 {
     if (!peer || !temporal || (cipher != WMAC_TKIP && cipher != WMAC_CCMP)) {
         return false;
     }
-    // Key ID occupies the top two bits. The pairwise key uses ID 0.
-    bool group = index < WMAC_GROUP_KEYS;
-    uint32_t usage = group ? 6u : 2u;
-    uint32_t info = peer[4] | (peer[5] << 8) | ((uint32_t)cipher << 18) |
-                    (usage << 21) | (iface << 24) | (id << 30);
     uint32_t mask = 1u << index;
     unsigned base = TABLE + STRIDE * index;
     WMAC_REG(r, ACTIVE) &= ~mask;
     WMAC_REG(r, base) = word(peer);
-    WMAC_REG(r, base + 4) = info;
+    WMAC_REG(r, base + 4) = key_info(iface, index, id, peer, cipher);
 
     // Only the 128-bit temporal key goes to hardware, even with TKIP.
     // The Michael keys stay in software. Clear spare words on every rekey.
@@ -135,5 +139,37 @@ void wmac_clear_ap_keys(wmac_t *r)
     WMAC_REG(r, IF0_POLICY + 4 * WMAC_AP_INTERFACE) = 0x30000;
     for (unsigned slot = 0; slot < WMAC_AP_SLOTS; ++slot) {
         wmac_remove_ap_key(r, slot);
+    }
+}
+
+unsigned wmac_now_index(unsigned slot)
+{
+    return slot < WMAC_NOW_KEYS ? NOW_LAST - slot : UINT32_MAX;
+}
+
+bool wmac_set_now_key(wmac_t *r, unsigned iface, unsigned slot,
+                      const uint8_t peer[6], const uint8_t lmk[16])
+{
+    // ESP32 ESP-NOW key entries use key type 3 and selector 3 even
+    // though there is only one LMK per unicast peer.
+    return iface <= WMAC_AP_INTERFACE && slot < WMAC_NOW_KEYS && peer && !(peer[0] & 1) &&
+           program_key(r, iface, wmac_now_index(slot), 3, peer, WMAC_CCMP, lmk);
+}
+
+bool wmac_now_key_matches(const wmac_t *r, unsigned iface, unsigned slot, const uint8_t peer[6])
+{
+    if (iface > WMAC_AP_INTERFACE || slot >= WMAC_NOW_KEYS || !peer) {
+        return false;
+    }
+    unsigned index = wmac_now_index(slot);
+    unsigned base = TABLE + STRIDE * index;
+    return (WMAC_REG(r, ACTIVE) & (1u << index)) && WMAC_REG(r, base) == word(peer) &&
+           WMAC_REG(r, base + 4) == key_info(iface, index, 3, peer, WMAC_CCMP);
+}
+
+void wmac_remove_now_key(wmac_t *r, unsigned slot)
+{
+    if (slot < WMAC_NOW_KEYS) {
+        clear_entry(r, wmac_now_index(slot));
     }
 }

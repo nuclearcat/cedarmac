@@ -71,3 +71,11 @@ bool wmac_set_ap_key(wmac_t *mac, unsigned slot, const uint8_t peer[6], const ui
 bool wmac_ap_key_enabled(const wmac_t *mac, unsigned slot);
 void wmac_remove_ap_key(wmac_t *mac, unsigned slot);
 void wmac_clear_ap_keys(wmac_t *mac);
+
+// ESP-NOW uses six separate pairwise entries at the high end of the table.
+enum { WMAC_NOW_KEYS = 6, WMAC_NOW_CLEAR = WMAC_NOW_KEYS };
+unsigned wmac_now_index(unsigned slot);
+bool wmac_set_now_key(wmac_t *mac, unsigned iface, unsigned slot,
+                      const uint8_t peer[6], const uint8_t lmk[16]);
+bool wmac_now_key_matches(const wmac_t *mac, unsigned iface, unsigned slot, const uint8_t peer[6]);
+void wmac_remove_now_key(wmac_t *mac, unsigned slot);

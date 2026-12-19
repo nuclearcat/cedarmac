@@ -14,8 +14,17 @@ enum {
 };
 
 // Slots 0/2 are station control/data. AP traffic uses slot 0 alone,
-// slot 1 alongside a station. Both register arrays run downwards.
-static const unsigned slot[] = {0, 2, 1};
+// slot 1 alongside a station. ESP-NOW has slot 3 to itself. Both
+// register arrays run downwards.
+static const unsigned slot[] = {
+    [TXQ_CTRL] = 0, [TXQ_DATA] = 2,
+#ifdef CONFIG_CEDARMAC_APSTA
+    [TXQ_AP] = 1,
+#endif
+#ifdef CONFIG_CEDARMAC_ESPNOW
+    [TXQ_NOW] = 3,
+#endif
+};
 static const uint32_t start_bits = 0xc0000000u;
 
 static bool valid(const tx_frame_t *f)
@@ -42,7 +51,7 @@ static void describe(mac_desc_t *desc, const tx_frame_t *frame, mac_desc_t *next
 }
 
 static void launch(wmac_t *r, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *f,
-                   uint32_t access, bool wide, uint32_t length, unsigned slot_id)
+                   uint32_t access, bool wide, uint32_t length, unsigned slot_id, unsigned iface)
 {
     const mac_desc_t *desc = &tx->head[q];
     bool aggregate = desc->next != NULL;
@@ -62,9 +71,7 @@ static void launch(wmac_t *r, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *f,
     // PMD 0x40c0 before the ACK wait.
     if (f->payload[1] & 0x40) {
         settings |= slot_id << 17;
-        if (q == TXQ_AP) {
-            settings |= (uint32_t)WMAC_AP_INTERFACE << 23;
-        }
+        settings |= iface << 23;
     }
     if (ht) {
         settings |= 1u << 25;
@@ -98,7 +105,7 @@ bool tx_dma_start(wmac_t *mac, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *fra
     tx_sequence(frame->payload, &tx->seq, attempt);
     describe(&tx->head[q], frame, NULL, 0);
     uint32_t access = tx_access(q == TXQ_DATA ? link : NULL, attempt, random);
-    launch(mac, tx, q, frame, access, link->secondary != 0, frame->len, WMAC_PAIRWISE_SLOT);
+    launch(mac, tx, q, frame, access, link->secondary != 0, frame->len, WMAC_PAIRWISE_SLOT, 0);
     return true;
 }
 
@@ -129,7 +136,7 @@ bool tx_dma_ap(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f,
     uint32_t access = qos ? wmm_access(f->payload[24], attempt, random)
                           : tx_access(NULL, attempt, random);
     describe(&tx->head[TXQ_AP], f, NULL, 0);
-    launch(mac, tx, TXQ_AP, f, access, false, f->len, wmac_ap_index(key_slot));
+    launch(mac, tx, TXQ_AP, f, access, false, f->len, wmac_ap_index(key_slot), WMAC_AP_INTERFACE);
     return true;
 }
 
@@ -152,7 +159,7 @@ bool tx_dma_pair(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_frame_t *
     describe(tail, last, NULL, layout.prefix[1]);
     describe(&tx->head[TXQ_DATA], first, tail, layout.prefix[0]);
     launch(mac, tx, TXQ_DATA, first, tx_access(link, 0, random), link->secondary != 0,
-           layout.length, WMAC_PAIRWISE_SLOT);
+           layout.length, WMAC_PAIRWISE_SLOT, 0);
     return true;
 }
 
@@ -173,6 +180,40 @@ tx_events_t tx_dma_ap_events(wmac_t *mac)
 {
     return events(mac, 1u << slot[TXQ_AP]);
 }
+
+#ifdef CONFIG_CEDARMAC_ESPNOW
+bool tx_dma_now(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f, unsigned iface,
+                unsigned key_slot, unsigned attempt, uint32_t random)
+{
+    if (tx->busy[TXQ_NOW] || !valid(f) || iface > WMAC_AP_INTERFACE ||
+        f->payload[0] != 0xd0 || (f->payload[1] & ~0x48)) {
+        return false;
+    }
+    bool encrypted = f->payload[1] & 0x40;
+    if (encrypted) {
+        if (!wmac_now_key_matches(mac, iface, key_slot, f->payload + 4)) {
+            return false;
+        }
+    } else if (key_slot != WMAC_NOW_CLEAR) {
+        return false;
+    }
+    unsigned body = encrypted ? 32 : 24;
+    if (f->len < body + 16 + 4 + (encrypted ? 8 : 0) ||
+        memcmp(f->payload + body, "\x7f\x18\xfe\x34", 4)) {
+        return false;
+    }
+    tx_sequence(f->payload, &tx->seq, attempt);
+    describe(&tx->head[TXQ_NOW], f, NULL, 0);
+    launch(mac, tx, TXQ_NOW, f, tx_access(NULL, attempt, random), false, f->len,
+           encrypted ? wmac_now_index(key_slot) : 0, iface);
+    return true;
+}
+
+tx_events_t tx_dma_now_events(wmac_t *mac)
+{
+    return events(mac, 1u << slot[TXQ_NOW]);
+}
+#endif
 
 bool tx_dma_finish(wmac_t *r, tx_dma_t *tx, tx_queue_t q, tx_events_t e, tx_completion_t *out)
 {

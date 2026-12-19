@@ -8,7 +8,11 @@
 typedef enum {
     TXQ_CTRL, TXQ_DATA,
     TXQ_AP = WMAC_AP_INTERFACE ? 2 : TXQ_CTRL,
+#ifdef CONFIG_CEDARMAC_ESPNOW
+    TXQ_NOW = 2 + WMAC_AP_INTERFACE, TXQ_COUNT,
+#else
     TXQ_COUNT = 2 + WMAC_AP_INTERFACE,
+#endif
 } tx_queue_t;
 
 // Payloads are word aligned and include four bytes for hardware FCS.
@@ -48,6 +52,11 @@ bool tx_dma_pair(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_frame_t *
                  const tx_frame_t *last, const ht_link_t *link, uint32_t random);
 tx_events_t tx_dma_events(wmac_t *mac);
 tx_events_t tx_dma_ap_events(wmac_t *mac);
+#ifdef CONFIG_CEDARMAC_ESPNOW
+bool tx_dma_now(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *frame, unsigned iface,
+                unsigned key_slot, unsigned attempt, uint32_t random);
+tx_events_t tx_dma_now_events(wmac_t *mac);
+#endif
 // Consume each queue's bits once per snapshot, including stale interrupts.
 // Returns true only for a queue that actually had a transmission in flight.
 bool tx_dma_finish(wmac_t *mac, tx_dma_t *tx, tx_queue_t q, tx_events_t events,

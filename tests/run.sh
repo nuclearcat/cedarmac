@@ -91,6 +91,12 @@ wifi=(-DCONFIG_IDF_TARGET_ESP32=1 -DCONFIG_SOC_WIFI_ENABLED=1
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/now_frame_test.c main/now_frame.c \
     -o "$tmp/now_frame"
 "$tmp/now_frame"
+for dual in "" -DCONFIG_CEDARMAC_APSTA=1; do
+    "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_ESPNOW=1 \
+        ${dual:+"$dual"} tests/now_dma_test.c main/{now_frame,tx_dma,tx_control,wmm}.c \
+        "$hardware"/{wmac,keys}.c -o "$tmp/now_dma"
+    "$tmp/now_dma"
+done
 for pm in "" -DCONFIG_PM_ENABLE=1; do
     for sleep in "" -DCONFIG_CEDARMAC_MODEM_SLEEP=1; do
         "$cc" "${flags[@]}" -Wall -Wextra ${pm:+"$pm"} ${sleep:+"$sleep"} \
