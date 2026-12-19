@@ -323,10 +323,53 @@ static void connection(void)
     puts("PASS  ESP-IDF association events, one-pass join timeout, live RSSI and explicit disconnect");
 }
 
+static unsigned markers;
+
+static void on_vendor(void *ctx, wifi_vendor_ie_type_t type, const uint8_t *sender,
+                      const vendor_ie_data_t *ie, int rssi)
+{
+    assert(ctx == &markers && type == WIFI_VND_IE_TYPE_BEACON && same(sender, bssid));
+    assert(ie->length == 4 && ie->vendor_oui_type == 42 && rssi == -33);
+    ++markers;
+}
+
+static void vendor_lifetime(void)
+{
+    assert(call(IDF_INIT) == ESP_OK);
+    uint8_t tag[] = {221, 4, 2, 0, 1, 42};
+    idf_vendor_request_t slot = {.type = WIFI_VND_IE_TYPE_BEACON, .data = tag, .enable = true};
+    idf_vendor_hook_t hook = {.callback = on_vendor, .context = &markers};
+    uint8_t f[64] = {FC_BEACON};
+    memset(f + RA, 255, 6);
+    memcpy(f + TA, bssid, 6);
+    memcpy(f + ADDR3, bssid, 6);
+    for (unsigned i = 0; i < 2; ++i) {
+        assert(call(IDF_SET_VENDOR_IE, .input = &slot) == ESP_OK);
+        assert(call(IDF_SET_VENDOR_CALLBACK, .input = &hook) == ESP_OK);
+        assert(call(IDF_START) == ESP_OK && call(IDF_STOP) == ESP_OK);
+        assert(call(IDF_START) == ESP_OK);
+        assert(idf_vendor_append(f, 40, sizeof(f)) == 46);
+        idf_vendor_receive(f, 42, 1, -33);
+        assert(markers == i + 1);
+        assert(call(IDF_STOP) == ESP_OK);
+        assert(call(i ? IDF_DEINIT : IDF_RESTORE) == ESP_OK);
+        if (i) {
+            assert(call(IDF_INIT) == ESP_OK);
+        }
+        assert(call(IDF_START) == ESP_OK);
+        idf_vendor_receive(f, 42, 1, -33);
+        assert(markers == i + 1 && idf_vendor_append(f, 40, sizeof(f)) == 40);
+        assert(call(IDF_STOP) == ESP_OK);
+    }
+    assert(call(IDF_DEINIT) == ESP_OK);
+    puts("PASS  Vendor slots and callbacks survive stop and clear on restore and deinit");
+}
+
 int main(void)
 {
     lifecycle();
     reset_during_config();
     scanning();
     connection();
+    vendor_lifetime();
 }

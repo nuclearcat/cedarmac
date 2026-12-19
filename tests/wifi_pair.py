@@ -74,6 +74,16 @@ class Board:
                                f"joins {joined}, leaves {left}, probes {probes}, ping replies {replies}")
         return joined, left, probes, replies
 
+    def vendor_report(self, expected):
+        self.port.write(b"W\n")
+        self.port.flush()
+        result = re.fullmatch(rb"VENDOR (\d+)", self.wait())
+        if not result:
+            raise RuntimeError(f"invalid {self.name} vendor element report")
+        seen = int(result[1])
+        if seen != expected:
+            raise RuntimeError(f"{self.name} saw vendor slots {seen:#05x}, expected {expected:#05x}")
+
 
 def profiles():
     # Separate, throwaway WPA2 keys and names, never printed or saved.
@@ -134,6 +144,35 @@ def combined(cedar, reference):
           flush=True)
 
 
+def vendor(ap, station):
+    auth = profiles()
+    ap.command("A", auth)
+    station.command("S", auth)
+    for op, slots in (("V", 0x3ff), ("J", 0x155)):
+        ap.command(op)
+        station.command(op)
+        if op == "J":
+            # Let any beacon already queued with slot 1 leave the radio.
+            time.sleep(0.3)
+            ap.command("R")
+            station.command("R")
+        station.command("F")
+        station.command("C")
+        ap.command("L")
+        station.command("U")
+        # Two bits per frame type, in the order of wifi_vendor_ie_type_t.
+        ap.vendor_report(0x0cc & slots)       # Probe and association requests.
+        station.vendor_report(0x333 & slots)  # Beacon, probe and association responses.
+        station.command("D")
+        ap.command("E")
+    for board in (ap, station):
+        board.command("Y")
+    station.command("Q")
+    ap.command("Q")
+    print(f"PASS  {ap.name} AP and {station.name} station, ten vendor slots, removal and WPA2 reconnect",
+          flush=True)
+
+
 def run(cedar, reference, case):
     try:
         cedar.boot()
@@ -147,6 +186,9 @@ def run(cedar, reference, case):
             single(reference, cedar, True)
         if case in ("all", "combined"):
             combined(cedar, reference)
+        if case == "vendor":
+            vendor(cedar, reference)
+            vendor(reference, cedar)
     finally:
         # A reset drops RAM-only settings and leaves each test app idle.
         for board in (cedar, reference):
@@ -164,7 +206,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
-    parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "all"), default="all")
+    parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor", "all"),
+                        default="all")
     args = parser.parse_args()
     if Path(args.cedar).resolve() == Path(args.reference).resolve():
         parser.error("choose two distinct ports")

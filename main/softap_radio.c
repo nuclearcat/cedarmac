@@ -241,6 +241,9 @@ static void pump(int64_t now)
         return;
     }
     size_t len = softap_next_tx(ap, now, frame, &meta);
+#ifdef CONFIG_CEDARMAC_IDF_API
+    len = idf_vendor_append(frame, len, STA_MAX_TX);
+#endif
     if (!len) {
         return;
     }

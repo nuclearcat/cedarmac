@@ -49,6 +49,7 @@ static void clear(void)
     atomic_fetch_add(&profile_generation, 1);
     idf_profile_clear(&idf.profiles[0]);
     idf_profile_clear(&idf.profiles[1]);
+    idf_vendor_clear();
     idf_scan_clear(&survey.records);
     memset(&survey, 0, sizeof(survey));
     memset(&association, 0, sizeof(association));
@@ -583,6 +584,11 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         return ESP_OK;
     case IDF_GET_EVENT_MASK:
         *(uint32_t *)cmd->out = idf.event_mask;
+        return ESP_OK;
+    case IDF_SET_VENDOR_IE:
+        return idf_vendor_set(cmd->input);
+    case IDF_SET_VENDOR_CALLBACK:
+        idf_vendor_watch(cmd->input);
         return ESP_OK;
     case IDF_SET_CONFIG: case IDF_GET_CONFIG:
     case IDF_SET_MAC: case IDF_GET_MAC:

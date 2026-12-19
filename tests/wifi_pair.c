@@ -30,6 +30,7 @@ enum { CHANNEL = 6, PINGS = 5, GOT_IP = 1, LOST = 2, LEASE = 4, DONE = 8, STOPPE
 static esp_netif_t *station, *ap;
 static EventGroupHandle_t events;
 static atomic_uint reason, joined, left, probes, replies, client_ip;
+static atomic_uint vendor_seen;
 static bool running;
 static _Atomic(wifi_mode_t) mode;
 
@@ -289,6 +290,53 @@ static esp_err_t stop(void)
     return ESP_OK;
 }
 
+// The paired test uses two distinct slots for each of the five frame
+// types. Count only our fixed test markers. Never log received IE data.
+static void vendor_rx(void *ctx, wifi_vendor_ie_type_t type, const uint8_t source[6],
+                      const vendor_ie_data_t *ie, int rssi)
+{
+    if (ctx != &vendor_seen || (unsigned)type > WIFI_VND_IE_TYPE_ASSOC_RESP ||
+        !source || (source[0] & 1) || !ie || ie->length != 8 || rssi < -128 || rssi > 10) {
+        return;
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+        const uint8_t marker[] = {221, 8, 2, 0, 1, 0x40 + i, 0xce, OTHER, type, i};
+        if (!memcmp(ie, marker, sizeof(marker))) {
+            atomic_fetch_or(&vendor_seen, 1u << (2 * type + i));
+        }
+    }
+}
+
+static esp_err_t vendor_test(char op)
+{
+    if (mode == WIFI_MODE_APSTA) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    // Install both slots, remove only slot 1, then remove slot 0 and
+    // unregister after the second connection.
+    bool enable = op == 'V';
+    esp_err_t err = ESP_OK;
+    if (enable) {
+        vendor_seen = 0;
+        err = esp_wifi_set_vendor_ie_cb(vendor_rx, &vendor_seen);
+    } else if (op == 'Y') {
+        err = esp_wifi_set_vendor_ie_cb(NULL, NULL);
+    }
+    for (unsigned type = 0; err == ESP_OK && type <= WIFI_VND_IE_TYPE_ASSOC_RESP; ++type) {
+        bool request = type == WIFI_VND_IE_TYPE_PROBE_REQ || type == WIFI_VND_IE_TYPE_ASSOC_REQ;
+        if (request != (mode == WIFI_MODE_STA)) {
+            continue;
+        }
+        unsigned first = op == 'J' ? 1 : 0, last = op == 'Y' ? 0 : 1;
+        for (unsigned i = first; i <= last && err == ESP_OK; ++i) {
+            uint8_t marker[] = {221, 8, 2, 0, 1, 0x40 + i, 0xce, LOCAL, type, i};
+            err = esp_wifi_set_vendor_ie(enable, type, i, enable ? marker : NULL);
+            wipe(marker, sizeof(marker));
+        }
+    }
+    return err;
+}
+
 static esp_err_t command(const char *line)
 {
     if (line[0] && strchr("SHAB", line[0])) {
@@ -298,6 +346,9 @@ static esp_err_t command(const char *line)
         return ESP_ERR_INVALID_STATE;
     }
     switch (line[0]) {
+    case 'V': case 'J': case 'Y': return vendor_test(line[0]);
+    case 'R': vendor_seen = 0; return ESP_OK;
+    case 'W': return ESP_OK;
     case 'F': return scan();
     case 'C': return connect_station();
     case 'L': return client();
@@ -385,9 +436,14 @@ void app_main(void)
                     line[used] = 0;
                     err = command(line);
                 }
+                bool report = used == 1 && line[0] == 'W' && err == ESP_OK;
                 wipe(line, sizeof(line));
                 used = 0;
-                printf("WIRE RESULT %u %u %u %u %u %u\n", (unsigned)err, reason, joined, left, probes, replies);
+                if (report) {
+                    printf("WIRE VENDOR %u\n", vendor_seen);
+                } else {
+                    printf("WIRE RESULT %u %u %u %u %u %u\n", (unsigned)err, reason, joined, left, probes, replies);
+                }
                 last = esp_timer_get_time();
             }
         }

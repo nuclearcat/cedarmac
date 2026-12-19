@@ -1,6 +1,6 @@
 # Using ESP-IDF applications with CedarMAC
 
-The optional compatibility layer provides **65 of 89 functions** declared in
+The optional compatibility layer provides **67 of 89 functions** declared in
 [ESP-IDF v6.1.1's Wi-Fi header](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html)
 for the original ESP32 with the configuration below. It supports switching
 between station, SoftAP, APSTA and null mode at runtime. Applications use
@@ -163,6 +163,30 @@ idf.py -B build-life -D SDKCONFIG="$PWD/sdkconfig.life" \
   application task. Wi-Fi event delivery is nonblocking and a full
   default event queue can drop notifications.
 
+### Vendor information elements
+
+Applications can add two [vendor elements](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html#_CPPv422esp_wifi_set_vendor_ieb21wifi_vendor_ie_type_t19wifi_vendor_ie_id_tPKv)
+per frame type with `esp_wifi_set_vendor_ie()`. The station can send
+them in probe and association requests. The AP can include them in
+beacons, probe responses and association responses. Reassociation uses
+the corresponding association slots. Each buffer starts with element
+ID 221 and a length of 4–255, followed by a three-byte OUI, one type
+byte and up to 251 bytes of application data.
+
+The driver copies the full element before returning. Clear an occupied
+slot with `enable=false` before replacing it. A frame already queued
+for transmission can still carry the previous value. **Elements are
+public even with WPA2.** Keep credentials and private identifiers out
+of them.
+
+Use `esp_wifi_set_vendor_ie_cb()` to receive individual elements,
+including standard vendor extensions such as WMM. Check the OUI,
+type and length before interpreting application data. The callback
+runs on the radio task and borrows the source address and element
+until it returns. Copy any needed bytes and queue longer work.
+Pass a null callback to unregister. Stop preserves slots and the
+callback. Restore and deinit release both.
+
 ### IPv4 startup traffic
 
 The API example increases `CONFIG_CEDARMAC_ARP_QUEUE_LEN` from 3 to
@@ -188,6 +212,7 @@ code or event. The default ESP-NETIF helpers, `WIFI_EVENT` and
 | Band and channel | `esp_wifi_set_band`, `esp_wifi_get_band`, `esp_wifi_set_band_mode`, `esp_wifi_get_band_mode`, `esp_wifi_set_channel`, `esp_wifi_get_channel`, `esp_wifi_get_home_channel`, `esp_wifi_get_tsf_time` |
 | Protocols and width | `esp_wifi_set_protocol`, `esp_wifi_get_protocol`, `esp_wifi_set_protocols`, `esp_wifi_get_protocols`, `esp_wifi_set_bandwidth`, `esp_wifi_get_bandwidth`, `esp_wifi_set_bandwidths`, `esp_wifi_get_bandwidths` |
 | Event filters | `esp_wifi_set_event_mask`, `esp_wifi_get_event_mask` |
+| [Vendor elements](#vendor-information-elements) | `esp_wifi_set_vendor_ie`, `esp_wifi_set_vendor_ie_cb` |
 | Station queries | `esp_wifi_sta_get_ap_info`, `esp_wifi_sta_get_aid`, `esp_wifi_sta_get_rssi`, `esp_wifi_set_rssi_threshold`, `esp_wifi_sta_get_negotiated_phymode` |
 | SoftAP clients | `esp_wifi_ap_get_sta_list`, `esp_wifi_ap_get_sta_aid`, `esp_wifi_deauth_sta` |
 | Scanning | `esp_wifi_scan_start`, `esp_wifi_scan_stop`, `esp_wifi_set_scan_parameters`, `esp_wifi_get_scan_parameters`, `esp_wifi_scan_get_ap_num`, `esp_wifi_clear_ap_list`, `esp_wifi_scan_get_ap_records`, `esp_wifi_scan_get_ap_record` |
@@ -196,9 +221,9 @@ code or event. The default ESP-NETIF helpers, `WIFI_EVENT` and
 
 ## Remaining gaps
 
-The 24 uncovered declarations include country and transmit power controls,
-fixed-rate options, raw and action frame transmission, vendor information
-elements, off-channel operation, connectionless wake intervals, FTM ranging,
+The 22 uncovered declarations include country and transmit power controls,
+fixed-rate options, raw and action frame transmission, off-channel
+operation, connectionless wake intervals, FTM ranging,
 dynamic carrier sense, fast-connect cleanup, the PMF override and statistics
 dump. Calling an unavailable function causes a link error. Unsupported
 settings on available functions can return `ESP_ERR_NOT_SUPPORTED`.
@@ -231,6 +256,7 @@ cedarmac_pair_build -p /dev/ttyUSB0 -b 115200 flash
 cedarmac_reference_build -p /dev/ttyUSB1 -b 115200 flash
 python tests/wifi_pair.py --cedar /dev/ttyUSB0 --reference /dev/ttyUSB1
 python tests/wifi_pair.py --case hidden-ap
+python tests/wifi_pair.py --case vendor
 ```
 
 On an original M5StickC with DIO flash and no accessories, optionally
@@ -291,7 +317,13 @@ the paired test with the checks from `12e2269`. The main suite received
 | Both boards in APSTA | Two independent WPA2 links on separate subnets, traffic in both directions, one station reconnect while the other link kept working, then a local client disconnect by AID and the expected leave reason. |
 | Additional `hidden-ap` case | The ESP-IDF station joined the hidden CedarMAC AP twice and received 20 of 20 ping replies across the two connections. |
 
-The extra case had intermittent discovery misses. An explicit scan
+The separate `vendor` case passed with both choices of AP. Each initial
+connection exposed two markers in each of the five management frame
+types. After removing slot 1, a new scan and WPA2 association showed
+only slot 0 in each type. All four connections obtained a DHCP lease
+and returned five ping replies each.
+
+The `hidden-ap` case had intermittent discovery misses. An explicit scan
 occasionally returned no record. A connection attempt also reported
 `WIFI_REASON_NO_AP_FOUND` after a successful scan. A 600 ms delay did
 not eliminate the issue. A subsequent series of 20 joins succeeded

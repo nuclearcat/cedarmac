@@ -332,6 +332,10 @@ static void finish_tx(void)
 // Management, EAPOL and power management use a separate slot at a basic rate.
 static bool submit_control(size_t len)
 {
+#ifdef CONFIG_CEDARMAC_IDF_API
+    // Only the first submission appends elements. A retry reuses the buffer.
+    len = idf_vendor_append(control_buf, len, STA_MAX_TX);
+#endif
     initial_key_reply = sta.phase == STA_SECURING && tx_clear_key_reply(control_buf, len);
     control_epoch = sta.tx_epoch;
     control_attempt = 0;
@@ -757,6 +761,12 @@ static void observe_data(const uint8_t *payload, rx_phy_t phy)
 static void receive_mpdu(rx_phy_t phy, const uint8_t *payload,
                          size_t len, size_t stripped)
 {
+#ifdef CONFIG_CEDARMAC_IDF_API
+    // A wildcard probe can be received on both interfaces. Report it once.
+    if (!stripped && len >= HEADER + STA_FCS && !(payload[0] & 0x0c)) {
+        idf_vendor_receive(payload, len - STA_FCS, phy.interfaces, phy.rssi);
+    }
+#endif
 #ifdef WITH_SOFTAP
     // Wildcard probes can match only the first receiver even when both
     // BSSIDs are active. The AP validates the addresses and SSID itself.

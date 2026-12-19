@@ -435,3 +435,27 @@ for bad in (summary.replace("808553", "330000"), summary.replace("listen 8", "li
         else:
             raise AssertionError("invalid paired sleep report accepted")
 print("PASS  Wi-Fi pair test waits for buffered delivery and a full nap on each association")
+
+
+class VendorReport(Log):
+    def write(self, data):
+        assert data == b"W\n"
+
+    def flush(self):
+        pass
+
+
+for expected in (0x0cc, 0x333, 0x044, 0x111):
+    ok = f"WIRE VENDOR {expected}"
+    WifiBoard(VendorReport([ok]), "cedar").vendor_report(expected)
+    for invalid in ("WIRE VENDOR 0", "WIRE VENDOR bad", "WIRE READY idf",
+                    f"WIRE VENDOR {expected | 2}", f"WIRE VENDOR {expected ^ 1}"):
+        if invalid == ok:
+            continue
+        try:
+            WifiBoard(VendorReport([invalid]), "cedar").vendor_report(expected)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("unexpected or stale vendor slot accepted")
+print("PASS  Wi-Fi pair test checks both vendor slots and removal in each direction")

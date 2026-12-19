@@ -3,6 +3,7 @@
 
 #include "idf_profile.h"
 #include "idf_scan.h"
+#include "idf_vendor.h"
 #include "esp_bit_defs.h"
 
 // A command and its arguments are borrowed until the radio task replies.
@@ -18,6 +19,7 @@ typedef enum {
     IDF_AP_INFO, IDF_STA_AID, IDF_PHY_MODE, IDF_RSSI, IDF_RSSI_THRESHOLD,
     IDF_CLIENTS, IDF_CLIENT_AID, IDF_DISCONNECT_CLIENT, IDF_SET_INACTIVE, IDF_GET_INACTIVE,
     IDF_WAKE, IDF_RELEASE, IDF_SET_EVENT_MASK, IDF_GET_EVENT_MASK,
+    IDF_SET_VENDOR_IE, IDF_SET_VENDOR_CALLBACK,
     IDF_SET_BAND, IDF_GET_BAND, IDF_SET_BAND_MODE, IDF_GET_BAND_MODE, IDF_GET_TSF,
 } idf_op_t;
 

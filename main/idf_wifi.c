@@ -304,6 +304,19 @@ esp_err_t esp_wifi_set_event_mask(uint32_t mask)
     return submit((idf_command_t){.op = IDF_SET_EVENT_MASK, .input = &mask});
 }
 
+esp_err_t esp_wifi_set_vendor_ie(bool enable, wifi_vendor_ie_type_t type,
+                                 wifi_vendor_ie_id_t idx, const void *ie)
+{
+    idf_vendor_request_t slot = {.enable = enable, .type = type, .index = idx, .data = ie};
+    return submit((idf_command_t){.op = IDF_SET_VENDOR_IE, .input = &slot});
+}
+
+esp_err_t esp_wifi_set_vendor_ie_cb(esp_vendor_ie_cb_t cb, void *ctx)
+{
+    idf_vendor_hook_t hook = {.callback = cb, .context = ctx};
+    return submit((idf_command_t){.op = IDF_SET_VENDOR_CALLBACK, .input = &hook});
+}
+
 esp_err_t esp_wifi_set_config(wifi_interface_t role, wifi_config_t *config)
 {
     unsigned generation = idf_profile_generation();
