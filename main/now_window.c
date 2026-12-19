@@ -71,6 +71,11 @@ now_plan_t now_window_poll(now_window_t *w, int64_t now)
         plan.start = !width || late < width;
     }
     plan.edge = w->next;
+    if (!width) {
+        // Post the interval event without reserving an early RX guard.
+        plan.until = w->next;
+        return plan;
+    }
     if (now_window_full(w)) {
         return plan;
     }

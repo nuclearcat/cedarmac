@@ -18,8 +18,8 @@ static void boundaries(void)
     w.window_ms = 0;
     check(&w, 0, false, 0, INT64_MAX);
     w.interval_ms = 100;
-    check(&w, 0, true, 100000, 95000);
-    check(&w, 100000, true, 200000, 195000);
+    check(&w, 0, true, 100000, 100000);
+    check(&w, 100000, true, 200000, 200000);
     w.window_ms = 100;
     check(&w, 200000, true, 300000, 0);
     w.window_ms = UINT16_MAX;
@@ -55,7 +55,11 @@ static void periods(void)
         assert(p.edge == t + (width ? width : period));
         p = now_window_poll(&w, t + width);
         assert(!p.start && p.edge == t + period);
-        assert(p.until == (period - width > 5000 ? t + period - 5000 : 0));
+        if (width) {
+            assert(p.until == (period - width > 5000 ? t + period - 5000 : 0));
+        } else {
+            assert(p.until == t + period);
+        }
         t += 100003 * period;
         p = now_window_poll(&w, t + 10);
         assert(p.start && w.next == t + period);
