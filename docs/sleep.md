@@ -161,6 +161,99 @@ reported. Both searches slept for 1 and 2 seconds, installed fresh
 WPA2 keys, obtained DHCP leases and received all three gateway replies.
 The station resumed connected sleep after the second lease.
 
+## Dynamic frequency scaling
+
+Enable `CONFIG_PM_ENABLE` and `CONFIG_PM_DFS_INIT_AUTO` under **Component
+config → Power Management**. Keep modem sleep enabled to allow the
+lowest clock during scan delays and between beacons. ESP-IDF sets the
+maximum CPU frequency to the configured default and the minimum to the
+crystal frequency. Automatic light sleep remains disabled. Applications
+that configure their own limits with `esp_pm_configure()` can leave
+startup DFS off. See [ESP-IDF power management](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/system/power_management.html).
+
+The [PHY controls](../main/radio_phy.c) acquire an `ESP_PM_APB_FREQ_MAX`
+lock before enabling the radio and release it after disabling the PHY.
+Continuous reception and SoftAP keep the lock. On a 160 MHz ESP32 with
+a 40 MHz crystal, idle CPU cores can drop to 80 MHz with the PHY on and
+40 MHz with it off. Other drivers can keep the clock higher. With a
+240 MHz maximum, ESP-IDF uses 240 MHz for the APB lock on this chip.
+
+### Verify clock changes
+
+Enable **Print ESP-IDF clock and lock counters with sleep reports**
+(`CONFIG_CEDARMAC_DFS_REPORT`) for the test. It enables PM profiling,
+which adds overhead. Leave it off for ordinary use. To try this in
+a separate build with [a configured WPA2 profile](../README.md#wpa2-personal)
+and ESP-IDF active, run the following from the project root.
+
+```sh
+umask 077
+cedarmac_dfs_build() {
+    idf.py -B build-dfs -D SDKCONFIG="$PWD/sdkconfig.dfs" \
+        -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.dfs.defaults" "$@"
+}
+cedarmac_dfs_build menuconfig
+cedarmac_dfs_build build
+cedarmac_dfs_build -p /dev/ttyUSB0 -b 115200 flash
+python tests/serial_test.py --security wpa2 --expect sleep --sleep-policy min --listen-interval 10 --require-dfs
+```
+
+The [test defaults](../sdkconfig.dfs.defaults) use minimum sleep and
+ten beacons in a fresh configuration. Check the board and channel
+options in menuconfig. Use `--sleep-policy max` for a maximum-mode
+build. The test performs the [buffered ping check](#checking-a-connection)
+and compares complete ESP-IDF profiles after DHCP. It requires new time
+in the idle, APB and busy CPU modes, an idle frequency below 80 MHz and
+repeated acquisitions of the CedarMAC lock on the same connection.
+
+### DFS on the M5StickC
+
+The ESP32-PICO-D4 ran CedarMAC `1151005` with ESP-IDF v6.1.1, a
+160 MHz maximum, 40 MHz crystal, 100 Hz FreeRTOS tick, WPA2-CCMP,
+HT20, both aggregation directions enabled and listen interval 10.
+Minimum and maximum sleep each passed the clock check, three gateway
+pings and ten spaced laptop pings. Minimum mode recovered from two
+unconfirmed power transitions. In the maximum-mode test a temporary
+receiver filter hid the first two scan passes. The station slept for
+1 and 2 seconds before finding the AP. Neither test lost the link
+after DHCP.
+
+Another test switched the policy twice on one connection. ESP-IDF
+profiler deltas give the time in each mode. The last column uses the
+CPU cycle counter and `esp_timer` independently.
+
+| CedarMAC policy and traffic | Time | 40 MHz | 80 MHz | 160 MHz | Mean CPU clock |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Continuous reception | 10.01 s | 0% | 97.40% | 2.60% | 81.7 MHz |
+| Maximum sleep, ten laptop pings | 14.93 s | 88.05% | 9.64% | 2.31% | 46.1 MHz |
+| Maximum sleep, idle | 11.95 s | 88.91% | 9.11% | 1.98% | 45.4 MHz |
+| Continuous reception restored | 5.53 s | 0% | 97.35% | 2.65% | 81.4 MHz |
+
+All ten replies arrived. A temporary test hook read the clock after
+12,414 frequency switches. All matched the requested rate. No switch
+below 80 MHz occurred with the PHY active. The APB clock was 80 MHz
+at PHY enable and disable. The table describes a single run and
+measures clock time only. Current and battery tests remain pending.
+
+The stock ESP-IDF build returned `WIFI_REASON_AUTH_FAIL` (202) on
+this network before key negotiation, including with a 160 MHz CPU
+lock during startup. A connected DFS comparison is still pending.
+
+For the disconnected comparison, both drivers used passive scans with
+350 ms dwell on channel 1 and minimum sleep. The ESP-IDF test application
+inserted gaps of 1, 2, 4, 8 and 8 seconds. CedarMAC scheduled its own
+retries. Dividing CPU cycles by elapsed microseconds on the same core
+during each PHY-off interval gave **41.0–41.2 MHz** for ESP-IDF and
+**41.9–42.1 MHz** for CedarMAC. These averages include short CPU
+wakeups. Rechecking the high-resolution deadline after a FreeRTOS
+timeout kept each CedarMAC wait to a single PHY-off interval. Both
+eight-second waits lasted over 7.999 seconds.
+
+In a separate on-board test an in-memory WPA2 peer renewed the group
+and pairwise keys six times each. Each exchange followed a measured
+low-clock interval with the PHY off. Protected traffic passed after
+renewal. The live router's rekey schedule was unchanged.
+
 ## Packet delivery
 
 1. The [station](../main/join.c) takes its association ID from the

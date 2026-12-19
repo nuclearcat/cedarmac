@@ -44,8 +44,13 @@ network name and password so neither goes into shell history. You can still
 pass a public test SSID as a positional argument. The SSID is 1–32 UTF-8
 bytes. Channel `0` (the default) scans channels 1–11. Set a fixed channel for
 faster association or to use channel 12 or 13 where permitted. Flashing writes
-the bootloader, partition table and application. Use 115200 baud with the M5
-Serial Converter. Exit the monitor with **Ctrl+]**.
+the bootloader, partition table and application. Exit the monitor with
+**Ctrl+]**.
+
+Use **115200 baud** with the tested M5 Serial Converter. At 1,000,000
+and 921,600 baud the bootloader transfer stalled and a separate UART
+test found corrupted bytes in both directions. At 115200 baud the
+partition read and both UART tests passed.
 
 If the AP changes channel automatically, enable **Scan channels 1 through 11
 if the configured channel is quiet** in **CedarMAC Wi-Fi test**. The station
@@ -285,6 +290,19 @@ Use `--sleep-policy min` for minimum sleep or omit both optional flags
 for a general sleep check. See the [modem sleep notes](docs/sleep.md)
 for the API, counters and comparison with Espressif's driver.
 
+### Dynamic frequency scaling
+
+To lower the CPU clock between radio wakeups, enable **Support for
+power management** and **Enable dynamic frequency scaling (DFS) at
+startup** in **Component config → Power Management**. Keep modem sleep
+enabled. CedarMAC holds the APB bus at 80 MHz while the PHY is active.
+With the PHY off and no other locks, the CPU can drop to the crystal
+frequency (40 MHz on the M5StickC). Automatic light sleep stays off.
+
+The [DFS test guide](docs/sleep.md#dynamic-frequency-scaling) includes
+an opt-in build and a `--require-dfs` check for clock changes during
+buffered pings. Regular builds leave profiling off.
+
 ## Benchmark laptop-to-ESP32 throughput
 
 Use [iPerf 2](https://iperf2.sourceforge.io/iperf-manpage.html) on a laptop
@@ -421,6 +439,7 @@ any subframes to lwIP. SoftAP currently uses legacy rates.
   and the [WPA2 authenticator](components/cedarmac_wpa/ap_auth.c).
 - The [ESP32 radio driver](main/esp32_radio.c) starts the PHY, tunes channels,
   handles interrupts and runs PHY maintenance for both roles.
+  The [PHY controls](main/radio_phy.c) hold the APB lock across radio use.
   The [hardware component](components/cedarmac_hw)
   owns the register layout, filters, Block ACK responder and key slots.
 - [Receive DMA](main/rx_dma.c) decodes packet metadata from bytes and
