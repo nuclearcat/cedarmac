@@ -5,6 +5,8 @@
 #include "endpoint.h"
 #include "esp_event.h"
 #include "esp_now.h"
+#include "esp_timer.h"
+#include "esp_wifi.h"
 #ifdef CONFIG_CEDARMAC_CSI
 #include "../../csi_check.h"
 static bool checking_csi;
@@ -32,9 +34,9 @@ typedef struct {
     unsigned status;
 } visit_t;
 
-static QueueHandle_t reports, visits;
+static QueueHandle_t reports, visits, intervals;
 static visit_t operation;
-static bool visiting;
+static bool visiting, await_interval;
 static const uint8_t broadcast[6] = {255, 255, 255, 255, 255, 255};
 static uint8_t peer[6];
 static bool paired, pending, encrypted, group;
@@ -184,9 +186,14 @@ static esp_err_t set_test_oui(char setting)
     return err;
 }
 
-static void visit_event(void *arg, esp_event_base_t base, int32_t id, void *data)
+static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
-    if (id == WIFI_EVENT_ROC_DONE) {
+    if (id == WIFI_EVENT_CONNECTIONLESS_MODULE_WAKE_INTERVAL_START) {
+        // Report only fresh starts requested by the host. A full serial
+        // queue must never stall the event loop or the next interval.
+        uint32_t now = esp_timer_get_time();
+        xQueueOverwrite(intervals, &now);
+    } else if (id == WIFI_EVENT_ROC_DONE) {
         const wifi_event_roc_done_t *e = data;
         visit_t result = {false, e->op_id, e->channel, e->status};
         xQueueSend(visits, &result, 0);
@@ -270,6 +277,21 @@ static esp_err_t command(const char *s, test_tune_t tune)
     if (!paired) {
         return ESP_ERR_INVALID_STATE;
     }
+    if (*s == 'W' && strlen(s) == 9) {
+        uint8_t f[4];
+        if (!decode(s + 1, f, sizeof(f))) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        await_interval = false;
+        esp_err_t err = esp_now_set_wake_window((f[2] << 8) | f[3]);
+        return err == ESP_OK ? esp_wifi_connectionless_module_set_wake_interval(
+                                   (f[0] << 8) | f[1]) : err;
+    }
+    if (!strcmp(s, "A")) {
+        xQueueReset(intervals);
+        await_interval = true;
+        return ESP_OK;
+    }
     if (!strcmp(s, "G1") || !strcmp(s, "G0")) {
         return set_broadcast(s[1] == '1');
     }
@@ -344,8 +366,9 @@ void now_test_endpoint(const char *name, const uint8_t local[6], unsigned channe
     role = iface;
     reports = xQueueCreate(12, sizeof(event_t));
     visits = xQueueCreate(4, sizeof(visit_t));
-    ESP_ERROR_CHECK(reports && visits ? ESP_OK : ESP_ERR_NO_MEM);
-    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, visit_event, NULL));
+    intervals = xQueueCreate(1, sizeof(uint32_t));
+    ESP_ERROR_CHECK(reports && visits && intervals ? ESP_OK : ESP_ERR_NO_MEM);
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_event, NULL));
     ESP_ERROR_CHECK(esp_now_init());
     ESP_ERROR_CHECK(esp_now_register_recv_cb(received));
     ESP_ERROR_CHECK(esp_now_register_send_cb(sent));
@@ -359,6 +382,11 @@ void now_test_endpoint(const char *name, const uint8_t local[6], unsigned channe
     char line[88];
     size_t used = 0;
     for (;;) {
+        uint32_t stamp;
+        if (await_interval && xQueueReceive(intervals, &stamp, 0)) {
+            await_interval = false;
+            printf("PAIR AWAKE %u\n", (unsigned)stamp);
+        }
         event_t ev;
         while (xQueueReceive(reports, &ev, 0) == pdTRUE) {
             if (ev.sent && pending) {

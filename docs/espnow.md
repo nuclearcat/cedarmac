@@ -24,7 +24,7 @@ cedarmac_now_build() {
 cedarmac_now_build build
 cedarmac_now_build -p /dev/ttyUSB0 -b 115200 flash
 idf.py -C tests/espnow_peer -p /dev/ttyUSB1 -b 115200 flash
-python tests/espnow_pair.py --cedar /dev/ttyUSB0 --reference /dev/ttyUSB1 --offchannel
+python tests/espnow_pair.py --cedar /dev/ttyUSB0 --reference /dev/ttyUSB1 --wake --offchannel
 ```
 
 The standalone firmware uses the station address on channel 6 by default.
@@ -32,10 +32,20 @@ Set `CONFIG_CEDARMAC_NOW_CHANNEL` in `cedarmac_now_build menuconfig` to
 select a different channel from 1–11. The reference peer can follow the
 test channel before pairing. Neither board joins an access point.
 
+Use `--wake` with both endpoints built from this revision. Each board
+listens for 160 ms every 600 ms. The other peer checks for delivery
+inside the window and a missing radio ACK during the gap. The sleeping
+peer must still transmit before its next window. The checker repeats
+with CCMP, tests zero and continuous reception and interrupts a
+65,535 ms schedule by changing it over USB. Use `--wake-long` in
+place of `--wake` to wait for one full maximum interval on both
+boards and check an encrypted delivery at each wake.
+
 With `--offchannel`, the boards start on different channels. Each takes
 a turn visiting the other for clear and encrypted traffic, including
 a 1,470-byte switch-channel send. The test checks expiry, cancellation,
-event IDs and home-channel traffic, then runs the usual checks.
+event IDs and home-channel traffic. With both flags, CedarMAC also
+has to wake from a gap to complete each visit.
 
 On an original M5StickC with no attachments, the optional
 `CONFIG_CEDARMAC_STICKC_QUIET` setting is available in the CedarMAC build.

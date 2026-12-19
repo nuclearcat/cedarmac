@@ -786,12 +786,14 @@ cedarmac_api_peer_build() {
 cedarmac_api_peer_build build
 cedarmac_api_peer_build -p /dev/ttyUSB0 -b 115200 flash
 idf.py -C tests/espnow_peer -D CEDARMAC_PEER_WIFI_TEST=OFF -p /dev/ttyUSB1 -b 115200 flash
-python tests/espnow_pair.py --offchannel --rates --csi
+python tests/espnow_pair.py --wake --offchannel --rates --csi
 ```
 
 The second board uses the [standard ESP-IDF peer](espnow.md#two-board-test)
 with `CEDARMAC_PEER_WIFI_TEST` off.
 The runner checks both roles before transferring any temporary keys.
+With `--wake --csi`, it enables CSI between windows, checks a received
+frame and its channel estimate, then verifies that the PHY sleeps again.
 Use `--rounds 6` to extend the home-channel test.
 
 ## Hardware results

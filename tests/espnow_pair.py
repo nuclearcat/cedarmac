@@ -64,6 +64,26 @@ class Board:
     def bind(self, other, keys):
         self.command(b"B" + other.mac + keys)
 
+    def schedule(self, interval, window):
+        self.command(f"W{interval:04x}{window:04x}".encode())
+
+    def interval_start(self):
+        self.command(b"A")
+        return self.interval_timestamp()
+
+    def interval_timestamp(self, timeout=2):
+        report = self.wait(b"AWAKE", timeout)
+        if len(report) != 1 or not report[0].isdigit() or int(report[0]) > 0xffffffff:
+            raise RuntimeError(f"invalid interval timestamp on {self.role}")
+        return int(report[0])
+
+    def expect_asleep(self, other):
+        # A filtered application callback alone cannot pass this
+        # check. A sleeping MAC must also withhold its unicast ACK.
+        self.command(b"T210040")
+        if self.wait(b"TX") != [b"0"]:
+            raise RuntimeError(f"{other.role} acknowledged outside its receive window")
+
     def set_broadcast(self, enable):
         self.command(b"G1" if enable else b"G0")
         self.broadcast = enable
@@ -90,7 +110,7 @@ class Board:
             raise RuntimeError(f"{other.role} expected {csi_bytes} CSI bytes at rate setting {rate}")
 
 
-def offchannel(cedar, reference):
+def offchannel(cedar, reference, scheduled=False):
     cedar.boot()
     reference.boot()
     if cedar.mac == reference.mac:
@@ -101,6 +121,10 @@ def offchannel(cedar, reference):
         cedar.bind(reference, key)
         reference.bind(cedar, key)
         for visitor, peer, ch in ((cedar, reference, away), (reference, cedar, cedar.channel)):
+            if scheduled and visitor is cedar:
+                # Leave the home channel during an otherwise idle gap.
+                # A visit must own the PHY through its completion or cancel.
+                visitor.schedule(65535, 30)
             for cancel in (0, 1):
                 time.sleep(0.18)
                 visitor.command(f"V{ch:02x}".encode())
@@ -123,6 +147,9 @@ def offchannel(cedar, reference):
                 visitor.command(f"E{cancel}".encode())
             print(f"PASS  {visitor.role} {name} ESP-NOW switch, TX completion, duration and cancel",
                   flush=True)
+            if scheduled and visitor is cedar:
+                visitor.schedule(0, 65535)
+                print(f"PASS  {visitor.role} {name} channel visits during a scheduled gap", flush=True)
     cedar.command(b"D")
     reference.command(b"D")
     reference.command(f"C{cedar.channel:02x}".encode())
@@ -143,6 +170,101 @@ def reject_mismatch(cedar, reference):
         tx.send(0, 32)
         rx.wait(None, timeout=0.4)
     print("PASS  Different local keys, ACK without application delivery in both directions", flush=True)
+
+
+def longest_interval(cedar, reference):
+    # Stagger the two boundaries so the sender has to wake for local
+    # TX while the other peer wakes on its 16-bit maximum interval.
+    starts = []
+    for rx, tx in ((cedar, reference), (reference, cedar)):
+        starts.append((rx, tx, time.monotonic()))
+        rx.schedule(65535, 160)
+        time.sleep(0.45)
+        tx.expect_asleep(rx)
+        rx.command(b"A")
+        time.sleep(0.5)
+    for rx, tx, start in starts:
+        rx.interval_timestamp(timeout=max(0, start + 67 - time.monotonic()))
+        elapsed = time.monotonic() - start
+        if abs(elapsed - 65.535) > 0.25:
+            raise RuntimeError(f"unexpected {rx.role} maximum interval after {elapsed:.3f} s")
+        tx.exchange(rx, 50, 251)
+        print(f"PASS  {rx.role} 65535 ms interval, event at {elapsed:.3f} s and encrypted RX", flush=True)
+    for board in (cedar, reference):
+        board.schedule(0, 65535)
+
+
+def wake_windows(cedar, reference, csi=False, longest=False):
+    cedar.boot()
+    reference.boot()
+    if cedar.mac == reference.mac:
+        raise RuntimeError("expected two different boards")
+    if cedar.channel != reference.channel:
+        reference.command(f"C{cedar.channel:02x}".encode())
+    for name, key in (("clear", b""), ("CCMP", secrets.token_hex(32).encode())):
+        cedar.bind(reference, key)
+        reference.bind(cedar, key)
+        for rx, tx in ((reference, cedar), (cedar, reference)):
+            rx.schedule(600, 160)
+            previous = rx.interval_start()
+            # Verify delivery in two separate windows. Use the receiver's
+            # event timestamps for cadence, independent of USB latency.
+            for token in (31, 32):
+                current = rx.interval_start()
+                start = time.monotonic()
+                elapsed = (current - previous) & 0xffffffff
+                if not 570_000 <= elapsed <= 630_000:
+                    raise RuntimeError(f"{rx.role} interval lasted {elapsed} us")
+                previous = current
+                tx.exchange(rx, token, 251)
+                time.sleep(max(0, start + 0.255 - time.monotonic()))
+                tx.expect_asleep(rx)
+                # A queued local send must wake the PHY before the next
+                # interval. Any unintended RX also fails the next command.
+                rx.exchange(tx, token + 10, 128)
+                if time.monotonic() - start >= 0.55:
+                    raise RuntimeError(f"{rx.role} delayed TX until the next interval")
+            print(f"PASS  {rx.role} {name} scheduled RX, no ACK in gaps and local TX", flush=True)
+            for interval in (400, 0):
+                rx.schedule(interval, 0)
+                if interval:
+                    rx.interval_start()
+                time.sleep(0.16)
+                tx.expect_asleep(rx)
+                rx.exchange(tx, 46, 64)
+            print(f"PASS  {rx.role} {name} zero window, event and local TX", flush=True)
+            rx.schedule(65535, 40)
+            time.sleep(0.16)
+            tx.expect_asleep(rx)
+            # Restoring continuous reception must interrupt a long nap.
+            rx.schedule(200, 200)
+            time.sleep(0.26)
+            tx.exchange(rx, 47, 128)
+            rx.schedule(0, 20)
+            time.sleep(0.26)
+            tx.exchange(rx, 48, 128)
+            rx.schedule(0, 65535)
+            print(f"PASS  {rx.role} {name} long nap, reconfiguration, full and default interval", flush=True)
+    if longest:
+        longest_interval(cedar, reference)
+    if csi:
+        # CSI temporarily needs continuous reception. Verify it takes
+        # priority over the schedule and releases the radio afterwards.
+        cedar.schedule(65535, 20)
+        time.sleep(0.16)
+        reference.expect_asleep(cedar)
+        cedar.command(b"I1")
+        reference.command(b"R1")
+        time.sleep(0.16)
+        reference.exchange(cedar, 49, 128, 1, 128)
+        cedar.command(b"I0")
+        reference.command(b"R0")
+        time.sleep(0.16)
+        reference.expect_asleep(cedar)
+        cedar.schedule(0, 65535)
+        print("PASS  CSI acquisition holds the radio awake and releases it back to the schedule", flush=True)
+    cedar.command(b"D")
+    reference.command(b"D")
 
 
 def check_csi(cedar, reference):
@@ -234,6 +356,9 @@ def main():
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument("--rates", action="store_true", help="also verify 6 Mbit/s and HT20 rates")
     parser.add_argument("--offchannel", action="store_true", help="also verify temporary channel visits")
+    parser.add_argument("--wake", action="store_true", help="also verify scheduled receive windows and TX in gaps")
+    parser.add_argument("--wake-long", action="store_true",
+                        help="include --wake and wait for a full 65535 ms interval on both boards")
     parser.add_argument("--csi", action="store_true", help="verify the CedarMAC CSI build")
     parser.add_argument("--broadcast", action="store_true", help="send clear test broadcasts in both directions")
     parser.add_argument("--oui", action="store_true", help="verify custom and restored vendor identifiers")
@@ -247,8 +372,11 @@ def main():
             return Board(port, role)
         a, b = board(args.cedar, "cedar"), board(args.reference, "idf")
         try:
+            scheduled = args.wake or args.wake_long
+            if scheduled:
+                wake_windows(a, b, args.csi, args.wake_long)
             if args.offchannel:
-                offchannel(a, b)
+                offchannel(a, b, scheduled)
             pair(a, b, args.rounds, args.rates, args.csi, args.broadcast, args.oui)
         finally:
             # Drop any volatile test keys even if an exchange failed.
