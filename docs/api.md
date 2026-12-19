@@ -92,7 +92,8 @@ idf.py -B build-life -D SDKCONFIG="$PWD/sdkconfig.life" \
   an associated client's ID. An ID of zero in `esp_wifi_deauth_sta()`
   disconnects all clients of this local AP.
 - **Protect profile buffers.** `esp_wifi_get_config()` can return the
-  password. Stop preserves the profiles in RAM. Restore, replacement
+  current password. Unused bytes in the stored name and password fields
+  are zeroed. Stop preserves the profiles in RAM. Restore, replacement
   and deinit erase the old driver profiles. A reset or reinitialization
   while another task prepares a profile invalidates that request. A
   stale submission returns `ESP_ERR_WIFI_STATE`. Clear application copies

@@ -17,6 +17,19 @@ void idf_profile_clear(idf_profile_t *profile)
     }
 }
 
+// A caller can reuse a config struct without clearing the old tails.
+// Keep esp_wifi_get_config from exposing bytes outside the new values.
+static void clear_padding(uint8_t ssid[STA_MAX_SSID], size_t len, uint8_t password[64])
+{
+    if (len < STA_MAX_SSID) {
+        memset(ssid + len, 0, STA_MAX_SSID - len);
+    }
+    size_t used = strnlen((const char *)password, 64);
+    if (used < 64) {
+        memset(password + used, 0, 64 - used);
+    }
+}
+
 static esp_err_t station(idf_profile_t *p, const wifi_sta_config_t *in)
 {
     size_t n = strnlen((const char *)in->ssid, sizeof(in->ssid));
@@ -40,6 +53,7 @@ static esp_err_t station(idf_profile_t *p, const wifi_sta_config_t *in)
         return ESP_ERR_NOT_SUPPORTED;
     }
     p->config.sta = *in;
+    clear_padding(p->config.sta.ssid, n, p->config.sta.password);
     memcpy(p->ssid, in->ssid, n);
     if (!in->password[0]) {
         if (requested != WIFI_AUTH_OPEN) {
@@ -79,6 +93,7 @@ static esp_err_t access_point(idf_profile_t *p, const wifi_ap_config_t *in)
     }
     p->config.ap = *in;
     wifi_ap_config_t *out = &p->config.ap;
+    clear_padding(out->ssid, n, out->password);
     out->ssid_len = n;
     out->channel = in->channel ? in->channel : 1;
     out->max_connection = in->max_connection ? in->max_connection : SOFTAP_MAX_CLIENTS;

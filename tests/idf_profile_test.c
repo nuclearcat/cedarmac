@@ -29,6 +29,7 @@ static void keys(void)
     cfg.sta.threshold.authmode = WIFI_AUTH_WPA_WPA2_PSK;
     assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
     assert(profile.auth == WIFI_AUTH_WPA2_PSK && profile.config.sta.listen_interval == UINT16_MAX);
+    assert(!memcmp(profile.config.sta.password, hex, sizeof(cfg.sta.password)));
     assert(!memcmp(expected, profile.pmk, sizeof(expected)));
     cfg.sta.threshold.authmode = WIFI_AUTH_WPA_PSK;
     assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
@@ -65,6 +66,7 @@ static void profiles(void)
     cfg.sta.channel = 13;
     assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
     assert(strlen(profile.ssid) == 32 && profile.auth == WIFI_AUTH_OPEN);
+    assert(!memcmp(profile.config.sta.ssid, cfg.sta.ssid, sizeof(cfg.sta.ssid)));
     cfg.sta.channel = 14;
     reject(WIFI_IF_STA, &cfg, ESP_ERR_INVALID_ARG);
     cfg.sta.channel = 0;
@@ -96,8 +98,29 @@ static void profiles(void)
     puts("PASS  ESP-IDF configuration limits, defaults, bounded SSIDs and BSSID validation");
 }
 
+static void reused_buffers(void)
+{
+    // Reusing a longer configuration can leave old bytes after a
+    // terminator or an explicit SSID length.
+    wifi_config_t cfg = {.sta = {.ssid = "old-name", .password = "old-passphrase"}};
+    memcpy(cfg.sta.ssid, "new", 4);
+    cfg.sta.password[0] = 0;
+    assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
+    assert(!memcmp(profile.config.sta.ssid, (uint8_t[32]){"new"}, 32));
+    assert(!memcmp(profile.config.sta.password, (uint8_t[64]){0}, 64));
+    cfg = (wifi_config_t){.ap = {.ssid = "name-extra", .ssid_len = 4,
+                                .password = "example-longer", .authmode = WIFI_AUTH_WPA2_PSK}};
+    cfg.ap.password[8] = 0;
+    assert(idf_profile_prepare(WIFI_IF_AP, &cfg, &profile) == ESP_OK);
+    assert(!memcmp(profile.config.ap.ssid, (uint8_t[32]){"name"}, 32));
+    assert(!memcmp(profile.config.ap.password, (uint8_t[64]){"example-"}, 64));
+    idf_profile_clear(&profile);
+    puts("PASS  Reused ESP-IDF profile buffers discard stale name and password bytes");
+}
+
 int main(void)
 {
     keys();
     profiles();
+    reused_buffers();
 }
