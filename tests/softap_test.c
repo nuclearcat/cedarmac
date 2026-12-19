@@ -135,11 +135,13 @@ static bool parameters(size_t len, size_t start)
 }
 
 typedef enum { LEGACY_PEER, WMM_PEER, HT_PEER, HT_LONG_GI } peer_mode_t;
+enum { USE_RRM = 1 };
 
 static void join_at(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now,
-                    const uint8_t *pmk, peer_mode_t mode, uint8_t basic)
+                    const uint8_t *pmk, peer_mode_t mode, uint8_t basic, unsigned options)
 {
     assert(sta_init(s, addr, lab.ssid, lab.channel));
+    s->rrm.enabled = options & USE_RRM;
     s->disable_11b = basic == TX_OFDM_6;
     s->ht_enabled = mode == HT_PEER || mode == HT_LONG_GI;
     s->allow_sgi = mode == HT_PEER;
@@ -169,6 +171,9 @@ static void join_at(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now
         assert(sta_tick(s, now / 1000) == STA_SEND_REQUEST);
         size_t len = sta_request(s, uplink);
         assert(len);
+        if (i) {
+            assert(!!(le16(uplink + HEADER) & RM_CAPABLE) == s->rrm.supported);
+        }
         if (i && mode == WMM_PEER) {
             static const uint8_t info[] = {221, 7, 0, 0x50, 0xf2, 2, 0, 1, 0x0f};
             uint8_t *end = uplink + len - STA_FCS;
@@ -204,7 +209,7 @@ static void join_at(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now
 static void join_as(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now,
                     const uint8_t *pmk, peer_mode_t mode)
 {
-    join_at(ap, s, addr, now, pmk, mode, TX_CCK_1);
+    join_at(ap, s, addr, now, pmk, mode, TX_CCK_1, 0);
 }
 
 static void join(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now, const uint8_t *pmk)
@@ -449,7 +454,7 @@ static void ofdm(void)
         cfg.wmm = cfg.ht20 = ht;
         softap_t *ap = softap_create(&cfg);
         station_t s;
-        join_at(ap, &s, phone, 1000, NULL, ht ? HT_PEER : LEGACY_PEER, TX_OFDM_6);
+        join_at(ap, &s, phone, 1000, NULL, ht ? HT_PEER : LEGACY_PEER, TX_OFDM_6, 0);
         assert(s.supported_rates == TX_OFDM_MASK);
         softap_client_t client;
         assert(softap_client(ap, s.aid, &client) && client.rates == (TX_OFDM_MASK | 15));
@@ -921,6 +926,88 @@ static void switch_channel(void)
     puts("PASS  SoftAP CSA countdown retains AID and WPA2 bidirectional unicast and group traffic");
 }
 
+static unsigned reports, timeouts;
+
+static void report(const uint8_t *data, size_t len)
+{
+    if (!data) {
+        assert(!len);
+        ++timeouts;
+        return;
+    }
+    assert(len == 1 + 18 + 15 && data[0] == 1 && data[1] == 52 && data[2] == 16);
+    assert(data[9] == 0x78 && data[12] == 0x89 && data[13] == 81 && data[14] == 11);
+    assert(data[16] == 3 && data[17] == 1 && data[18] == 100);
+    ++reports;
+}
+
+static void neighbor_reports(void)
+{
+    const uint8_t key[32] = {10, 18, 42};
+    softap_config_t cfg = lab;
+    cfg.pmk = key;
+    cfg.wmm = cfg.ht20 = true;
+    softap_t *ap = softap_create(&cfg);
+    cedarmac_neighbor_t list[] = {
+        {.bssid = {2, 1, 2, 3, 4, 11}, .bssid_info = 0x89345678, .channel = 11,
+         .operating_class = 81, .phy_type = 7, .has_preference = true, .preference = 100},
+        {.bssid = {2, 1, 2, 3, 4, 13}, .channel = 13, .operating_class = 81, .phy_type = 7},
+    };
+    assert(softap_set_neighbors(ap, list, 2));
+    list[1] = list[0];
+    assert(!softap_set_neighbors(ap, list, 2));
+    memcpy(list[0].bssid, cfg.mac, 6);
+    assert(!softap_set_neighbors(ap, list, 1));
+    assert(!softap_set_neighbors(ap, NULL, 1));
+    station_t s;
+    join_at(ap, &s, phone, 1000, key, HT_PEER, TX_CCK_1, USE_RRM);
+    s.rrm.report = report;
+    assert(s.rrm.supported && !sta_rrm_request(&s, 2, false));
+    handshake(ap, &s, true);
+    s.scan_fallback = true;
+    s.rrm.token = 255;
+    assert(sta_rrm_request(&s, 10, false) && !sta_rrm_request(&s, 11, false));
+    sta_rrm_step(&s, 12, false);
+    assert(!up && s.rrm.queued);
+    sta_rrm_step(&s, 13, true);
+    assert(up == HEADER + 5 + s.ssid_len + STA_FCS && uplink[0] == FC_ACTION);
+    assert(!memcmp(uplink + HEADER, (uint8_t[]){5, 4, 1, 0, s.ssid_len}, 5));
+    assert(!memcmp(uplink + HEADER + 5, lab.ssid, s.ssid_len));
+    uplink[HEADER + 5] ^= 1;
+    softap_receive(ap, uplink, up, 0, 14000);
+    uplink[HEADER + 5] ^= 1;
+    softap_receive(ap, uplink, up - 1, 0, 14000);
+    assert(!next(ap, 14000));
+    softap_receive(ap, uplink, up, 0, 15000);
+    up = 0;
+    size_t n = next(ap, 15000);
+    assert(n == HEADER + 3 + 18 + 15 + STA_FCS && downlink[0] == FC_ACTION);
+    for (unsigned i = 0; i < 4; ++i) {
+        unsigned at = (unsigned[]){RA, TA, ADDR3, HEADER + 2}[i];
+        downlink[at] ^= 2;
+        assert(sta_receive(&s, downlink, n, 16) == STA_IDLE);
+        downlink[at] ^= 2;
+    }
+    assert(sta_receive(&s, downlink, n - 1, 16) == STA_IDLE && s.rrm.pending && !reports);
+    assert(sta_receive(&s, downlink, n, 17) == STA_IDLE && reports == 1);
+    assert(sta_receive(&s, downlink, n, 18) == STA_IDLE && reports == 1);
+    assert(!s.rrm.pending && s.rrm.channels == (1u << 11));
+    assert(!sta_rrm_request(&s, 20, true));
+    assert(sta_rrm_request(&s, 21, false));
+    sta_rrm_step(&s, 22, true);
+    assert(softap_set_neighbors(ap, NULL, 0));
+    softap_receive(ap, uplink, up, 0, 23000);
+    up = 0;
+    assert(!next(ap, 23000));
+    sta_rrm_step(&s, 1022, true);
+    assert(timeouts == 1 && !s.rrm.pending && s.phase == STA_ASSOCIATED);
+    assert(sta_rrm_request(&s, 1024, false));
+    sta_deinit(&s);
+    assert(timeouts == 2);
+    softap_destroy(ap);
+    puts("PASS  802.11k WPA2 reports match peer, SSID and token, filter channels and expire once");
+}
+
 int main(void)
 {
     discovery();
@@ -936,4 +1023,5 @@ int main(void)
     disconnect_members();
     switch_channel();
     reassociate();
+    neighbor_reports();
 }

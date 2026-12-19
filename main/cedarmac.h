@@ -40,6 +40,10 @@ esp_err_t cedarmac_set_power_save(cedarmac_ps_t policy);
 // Convenience switch. True selects the policy configured in menuconfig.
 esp_err_t cedarmac_set_modem_sleep(bool enabled);
 #else
+#include "neighbor.h"
+// Set the current SoftAP's neighbor reports. A count of zero disables
+// reporting. A stopped AP discards its list.
+esp_err_t cedarmac_ap_set_neighbors(const cedarmac_neighbor_t *entries, size_t count);
 // AP-only, channels 1..11. Announce the change over csa_count beacons
 // (default 3). Wait for WIFI_EVENT_HOME_CHANNEL_CHANGE before using it.
 esp_err_t cedarmac_ap_switch_channel(unsigned channel);

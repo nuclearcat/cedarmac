@@ -16,20 +16,23 @@ def declared(build, sdk):
         raise SystemExit("Build with CONFIG_CEDARMAC_IDF_API=y first.")
     args = entry.get("arguments") or shlex.split(entry["command"])
     flags = [a for a in args if a.startswith(("-D", "-I"))]
-    # Retain line markers to ignore other headers included by esp_wifi.h.
+    # Retain line markers to count each SDK header independently.
+    headers = {"esp_wifi.h": sdk / "components/esp_wifi/include/esp_wifi.h"}
+    for name in ("esp_rrm.h",):
+        headers[name] = sdk / "components/wpa_supplicant/esp_supplicant/include" / name
     source = subprocess.check_output(
         ["xtensa-esp32-elf-gcc", *flags, "-E", "-x", "c", "-"],
-        input='#include "esp_wifi.h"\n', cwd=entry["directory"], text=True)
-    header = (sdk / "components/esp_wifi/include/esp_wifi.h").resolve()
-    active = False
-    lines = []
+        input="".join(f'#include "{h}"\n' for h in headers), cwd=entry["directory"], text=True)
+    active = None
+    lines = {name: [] for name in headers}
     for line in source.splitlines():
         if m := re.match(r'^# \d+ "([^"]+)"', line):
-            active = Path(m[1]).name == "esp_wifi.h" and Path(m[1]).resolve() == header
+            f = Path(m[1])
+            active = f.name if f.name in headers and f.resolve() == headers[f.name].resolve() else None
         elif active:
-            lines.append(line)
-    names = set(re.findall(r"\b(esp_wifi_\w+)\s*\(", "\n".join(lines)))
-    if "esp_wifi_init" not in names:
+            lines[active].append(line)
+    names = {h: set(re.findall(r"\b(esp_\w+)\s*\(", "\n".join(body))) for h, body in lines.items()}
+    if "esp_wifi_init" not in names["esp_wifi.h"] or not all(names.values()):
         raise SystemExit("Check that IDF_PATH matches the SDK used for this build.")
     return names
 
@@ -38,7 +41,7 @@ def provided(build):
     # A final ELF retains only the functions the application calls.
     archive = build / "esp-idf/main/libmain.a"
     symbols = subprocess.check_output(["xtensa-esp32-elf-nm", "--defined-only", str(archive)], text=True)
-    return set(re.findall(r"\bT (esp_wifi_\w+)$", symbols, re.M))
+    return set(re.findall(r"\bT (esp_(?:wifi|rrm)_\w+)$", symbols, re.M))
 
 
 def main():
@@ -48,8 +51,14 @@ def main():
     args = parser.parse_args()
     if "IDF_PATH" not in os.environ:
         parser.error("activate ESP-IDF first")
-    sdk = declared(args.build, Path(os.environ["IDF_PATH"]))
+    headers = declared(args.build, Path(os.environ["IDF_PATH"]))
     actual = provided(args.build)
+    sdk = headers.pop("esp_wifi.h")
+    for h, names in headers.items():
+        if names - actual:
+            raise SystemExit(f"Missing {h} functions " + ", ".join(sorted(names - actual)))
+        print(f"CedarMAC defines all {len(names)} functions in {h}.")
+        actual -= names
     if actual - sdk:
         raise SystemExit("Unexpected API symbols " + ", ".join(sorted(actual - sdk)))
     print(f"CedarMAC defines {len(actual)} of {len(sdk)} esp_wifi.h functions for this configuration.")

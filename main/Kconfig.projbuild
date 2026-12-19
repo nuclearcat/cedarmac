@@ -237,6 +237,14 @@ menu "CedarMAC Wi-Fi test"
             look for another AP within the allowed channels. A station
             pinned to a BSSID or sharing an AP channel stays in place.
 
+    config CEDARMAC_NEIGHBOR_REPORTS
+        bool "Request 802.11k neighbor reports before automatic roaming"
+        depends on CEDARMAC_ROAMING && !CEDARMAC_IDF_API
+        default y
+        help
+            Ask a capable AP for nearby channels before a weak signal
+            survey. A missing or empty report allows the full survey.
+
     config CEDARMAC_ROAM_THRESHOLD
         int "Roaming threshold (dBm)"
         depends on CEDARMAC_ROAMING

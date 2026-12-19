@@ -200,6 +200,27 @@ Each row records one run. The gap includes AP restart and time between
 probes. The [host test](../tests/softap_test.c) uses two simultaneous
 AP instances. The boards used one physical AP with successive BSSIDs.
 
+## 802.11k neighbor reports
+
+When automatic roaming is enabled, the standalone station can ask the
+current AP for neighbors in the same network before a survey. This
+option is `CONFIG_CEDARMAC_NEIGHBOR_REPORTS`. An [ESP-IDF application](api.md#neighbor-reports)
+can opt in per connection and request reports itself.
+
+The request goes to the current BSSID and names the current SSID.
+An answer must come from that AP, match the dialog token and contain
+complete information elements. The [parser](../main/reports.c) checks
+the entire report and retains up to eight distinct 2.4 GHz neighbors.
+The station visits its home channel, then suggested channels, then the
+rest of the permitted channels. A report cannot enable a new channel
+or authorize a move. Every candidate still has to pass the profile and
+security checks using a freshly received frame.
+
+Hints expire after 30 seconds or on a change of association. If an AP
+does not advertise neighbor reporting, the station starts the usual
+survey straight away. A missing answer costs up to one second once
+the request has gone out. Another automatic query waits 30 seconds.
+
 ## Verification
 
 `./tests/run.sh` checks the request bytes, channel order, passive-only

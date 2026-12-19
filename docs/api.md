@@ -159,6 +159,30 @@ no disconnect event. During a move the station posts a disconnect with
 driver finish this transition before issuing another connect request.
 The network interface stays up across a successful move.
 
+### Neighbor reports
+
+For [802.11k neighbor reports](scan.md#80211k-neighbor-reports), set
+`config.sta.rm_enabled = true` before joining and include `esp_rrm.h`.
+Check `esp_rrm_is_rrm_supported_connection()` and call
+`esp_rrm_send_neighbor_report_request()`. A return value of 0 means
+the request was queued. A busy or unsupported request returns −1 and
+an unconnected station returns −2. Only one request can be outstanding.
+
+Register for `WIFI_EVENT_STA_NEIGHBOR_REP` before making the call.
+The event contains a `wifi_event_neighbor_report_t`. Byte zero of
+`n_report` is the dialog token. The remaining `report_len - 1` bytes
+are the AP's information elements. Handle a null event pointer on
+timeout or cancellation. The event loop owns the data. Internal
+automatic queries are silent. Link and beacon measurements are outside
+the current implementation.
+
+An active SoftAP can advertise its own list with
+`cedarmac_ap_set_neighbors(entries, count)`. The driver copies up to
+eight [entries](../main/neighbor.h). Specify global operating class
+81 for 20 MHz, or 83 or 84 for a 40 MHz neighbor. The AP only answers
+associated, authorized clients. Pass `NULL, 0` to stop reporting. An AP
+restart clears the list.
+
 ### Radio and events
 
 - A station following its AP's [channel switch](scan.md#channel-switches)
@@ -276,7 +300,9 @@ SDK header with the build's flags and checks the definitions in CedarMAC's
 component archive before unused functions are removed. The count covers
 function names. It does not measure support for every parameter, return
 code or event. The default ESP-NETIF helpers, `WIFI_EVENT` and
-[ESP-NOW](espnow.md) are separate from this count.
+[ESP-NOW](espnow.md) are separate from this count. The check also
+verifies both [neighbor report](#neighbor-reports) functions in the
+installed `esp_rrm.h` independently.
 
 | Area | Implemented functions |
 | --- | --- |
@@ -329,7 +355,7 @@ cedarmac_pair_build() {
 cedarmac_reference_build() {
     idf.py -C tests/espnow_peer -B "$PWD/build-pair-stock" \
         -D SDKCONFIG="$PWD/sdkconfig.pair-stock" \
-        -D SDKCONFIG_DEFAULTS="$PWD/tests/espnow_peer/sdkconfig.defaults" \
+        -D SDKCONFIG_DEFAULTS="$PWD/tests/espnow_peer/sdkconfig.defaults;$PWD/tests/espnow_peer/sdkconfig.roaming.defaults" \
         -D CEDARMAC_PEER_WIFI_TEST=ON "$@"
 }
 cedarmac_pair_build build
@@ -343,6 +369,7 @@ python tests/wifi_pair.py --case stats
 python tests/wifi_pair.py --case ofdm
 python tests/wifi_pair.py --case strongest
 python tests/wifi_pair.py --case csa
+python tests/wifi_pair.py --case rrm-idf
 ```
 
 For the `csa` case, CedarMAC runs the AP and ESP-IDF runs the station.
@@ -355,7 +382,14 @@ boards and run these cases.
 cedarmac_pair_build -p /dev/ttyUSB1 -b 115200 flash
 python tests/wifi_pair.py --case csa-cedar
 python tests/wifi_pair.py --case roam
+python tests/wifi_pair.py --case rrm
 ```
+
+The `rrm-idf` case needs `CONFIG_ESP_WIFI_11KV_SUPPORT=y` on the
+reference build. If a saved configuration predates this setting,
+enable it in menuconfig. Both report cases require two different
+tokens, the supplied neighbor details, a timeout event when the AP
+stops responding and bidirectional traffic.
 
 The [roaming test](scan.md#roaming) changes the AP's address while
 the station is surveying for a new BSSID. It times the last reply
@@ -428,6 +462,11 @@ connection exposed two markers in each of the five management frame
 types. After removing slot 1, a new scan and WPA2 association showed
 only slot 0 in each type. All four connections obtained a DHCP lease
 and returned five ping replies each.
+
+Both the CedarMAC station and the ESP-IDF station received two 802.11k
+neighbor reports from the CedarMAC AP. Both received a timeout event
+after the AP stopped answering. Each link then passed five pings in
+each direction.
 
 The `stats` case checked the five individual masks, all groups,
 zero and an unknown bit before start, in each role and after stop.

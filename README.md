@@ -215,7 +215,9 @@ a name, enable **Select the strongest compatible AP after one scan pass**
 [compare signal strengths](docs/scan.md#signal-selection) before joining.
 For a connected station, [roaming](docs/scan.md#roaming) can search for
 a stronger AP when the signal stays weak. The [application API](docs/api.md#request-a-roam)
-also accepts one-time requests for a particular BSSID.
+also accepts one-time requests for a particular BSSID. An
+[802.11k neighbor report](docs/scan.md#80211k-neighbor-reports) can
+prioritize nearby channels during a survey.
 
 ### Source dependency
 

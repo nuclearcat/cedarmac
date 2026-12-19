@@ -192,9 +192,72 @@ static void single_channel(void)
     puts("PASS  Directed roaming respects RSSI floor, current channel, cooldown, CSA and shutdown");
 }
 
+static void reports(void)
+{
+    uint8_t ie[] = {52, 16, 2, 9, 2, 4, 6, 1, 0, 1, 2, 0x80, 81, 11, 7, 3, 1, 190,
+                    3, 1, 200};
+    neighbor_list_t list;
+    assert(neighbors_read(&list, NULL, 0) && !list.count);
+    for (size_t n = 1; n < 18; ++n) {
+        assert(!neighbors_read(&list, ie, n));
+    }
+    assert(neighbors_read(&list, ie, 18) && list.count == 1);
+    uint8_t encoded[NEIGHBOR_MAX_LEN];
+    assert(neighbors_write(&list, encoded) == 18 && !memcmp(encoded, ie, 18));
+    assert(list.entries[0].bssid_info == 0x80020100u && list.entries[0].preference == 190);
+    ie[1] = 12;
+    assert(!neighbors_read(&list, ie, 14));
+    ie[1] = 19;
+    assert(!neighbors_read(&list, ie, sizeof(ie))); // Duplicate preference
+    ie[18] = 4;
+    assert(neighbors_read(&list, ie, sizeof(ie)));
+    ie[19] = 2;
+    assert(!neighbors_read(&list, ie, sizeof(ie)));
+    ie[1] = 16;
+    ie[12] = 115;
+    assert(neighbors_read(&list, ie, 18) && !list.count);
+    ie[12] = 83;
+    assert(neighbors_read(&list, ie, 18) && !list.count);
+    ie[12] = 81;
+    ie[2] = 1;
+    assert(neighbors_read(&list, ie, 18) && !list.count);
+    ie[2] = 2;
+    uint8_t many[18 * (CEDARMAC_MAX_NEIGHBORS + 2) + 1];
+    for (size_t i = 0; i < sizeof(many) / 18; ++i) {
+        ie[7] = i ? i : 1; // Duplicate first BSSID.
+        memcpy(many + 18 * i, ie, 18);
+    }
+    many[sizeof(many) - 1] = 52;
+    assert(neighbors_read(&list, many, sizeof(many) - 1));
+    assert(list.count == CEDARMAC_MAX_NEIGHBORS && list.entries[1].bssid[5] == 2);
+    assert(!neighbors_read(&list, many, sizeof(many)));
+    puts("PASS  Neighbor IE lengths, subelements, operating classes, duplicates and bounded lists");
+}
+
+static void hints(void)
+{
+    station_t s;
+    init(&s);
+    s.rrm.channels = (1u << 11) | (1u << 13);
+    s.rrm.refresh_ms = 500;
+    sta_roam_signal(&s, -80);
+    uint16_t mask = (1u << 1) | (1u << 11);
+    assert(sta_roam_start(&s, NULL, mask, 1));
+    begin_visit(&s, 11, 1);
+    end_visit(&s);
+    begin_visit(&s, 1, 200);
+    end_visit(&s);
+    assert(!s.roam.phase && sta_roam_start(&s, NULL, mask, 500));
+    begin_visit(&s, 1, 500);
+    sta_deinit(&s);
+    puts("PASS  Fresh neighbor hints reorder permitted visits with full fallback and expiry");
+}
+
 int main(void)
 {
     ranking();
     failure();
     single_channel();
+    reports();
+    hints();
 }

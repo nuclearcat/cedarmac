@@ -314,6 +314,11 @@ esp_err_t idf_disconnect_client(uint16_t aid)
     return softap_disconnect(ap, aid) ? ESP_OK : ESP_ERR_INVALID_ARG;
 }
 
+esp_err_t idf_ap_neighbors(const cedarmac_neighbor_t *entries, size_t count)
+{
+    return softap_set_neighbors(ap, entries, count) ? ESP_OK : ESP_ERR_INVALID_ARG;
+}
+
 void idf_ap_stats(idf_stats_t *s)
 {
     s->ap_queue = uxQueueMessagesWaiting(port.queue);

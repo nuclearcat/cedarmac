@@ -176,6 +176,26 @@ def single(ap, station, hidden=False, strongest=False):
     ap.command("Q")
 
 
+def reports(ap, station):
+    auth = profiles()
+    ap.command("0", auth)
+    ap.command("k")
+    station.command("8" if ap.name == station.name else "K", auth)
+    station.command("C")
+    ap.command("L")
+    station.command("k")
+    print(f"PASS  {station.name} received two 802.11k reports, distinct tokens, matching BSSID, channel and preference",
+          flush=True)
+    ap.command("z")
+    station.command("z")
+    station.command("U")
+    ap.command("P")
+    print("PASS  Empty timeout event after AP reporting stopped, ten WPA2 pings", flush=True)
+    station.command("D")
+    station.command("Q")
+    ap.command("Q")
+
+
 def roam(ap, station, cross_channel):
     auth = profiles()
     ap.command("0", auth)
@@ -362,6 +382,10 @@ def run(cedar, reference, case):
         if case == "roam":
             roam(reference, cedar, False)
             roam(reference, cedar, True)
+        if case == "rrm":
+            reports(reference, cedar)
+        if case == "rrm-idf":
+            reports(cedar, reference)
         if case in ("all", "combined"):
             combined(cedar, reference)
         if case == "vendor":
@@ -391,7 +415,7 @@ def main():
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
                                            "stats", "ofdm", "strongest", "csa", "csa-cedar",
-                                           "roam", "all"),
+                                           "roam", "rrm", "rrm-idf", "all"),
                         default="all")
     args = parser.parse_args()
     if Path(args.cedar).resolve() == Path(args.reference).resolve():
@@ -400,7 +424,7 @@ def main():
         def board(port, name):
             return Board(stack.enter_context(serial.Serial(port, 115200, timeout=0.25,
                                                             exclusive=True)), name)
-        peer = "cedar" if args.case in ("csa-cedar", "roam") else "idf"
+        peer = "cedar" if args.case in ("csa-cedar", "roam", "rrm") else "idf"
         run(board(args.cedar, "cedar"), board(args.reference, peer), args.case)
 
 

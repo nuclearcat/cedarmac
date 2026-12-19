@@ -981,7 +981,8 @@ static bool power_management(void)
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
     pending |= pair.retry_mask != 0;
 #endif
-    if (pending || sta.csa.target || sta.roam.phase || policy == CEDARMAC_PS_NONE || !atomic_load(&has_ip) ||
+    if (pending || sta.csa.target || sta.roam.phase || sta.rrm.queued || sta.rrm.pending ||
+        policy == CEDARMAC_PS_NONE || !atomic_load(&has_ip) ||
         (tx.busy[TXQ_CTRL] && !null_pending)) {
         ps_activity(&ps, now);
     }
@@ -1105,7 +1106,7 @@ static uint32_t wait_for_work(void)
             wait = left > 0 ? pdMS_TO_TICKS(left - 1) + 1 : sta.csa.target ? 1 : 0;
         }
     }
-    if (sta.roam.phase) {
+    if (sta.roam.phase || sta.rrm.queued || sta.rrm.pending) {
         wait = 1;
     }
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
@@ -1145,8 +1146,16 @@ static void roam_service(int64_t now)
 #ifdef CONFIG_CEDARMAC_ESPNOW
     available &= !now_active();
 #endif
-    if (available && sta_roam_automatic(&sta, now)) {
+    if (available && sta_roam_automatic(&sta, now) && !sta_rrm_request(&sta, now, true)) {
         sta_roam_start(&sta, NULL, 0, now);
+    }
+    if (sta.rrm.queued || sta.rrm.pending) {
+        bool awake = !tx.busy[TXQ_CTRL];
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+        ps_activity(&ps, esp_timer_get_time());
+        awake &= ps.mode == PS_ACTIVE;
+#endif
+        sta_rrm_step(&sta, now, awake);
     }
     if (sta.roam.phase) {
         bool ready = !tx.busy[TXQ_CTRL] && !tx.busy[TXQ_DATA];
@@ -1266,6 +1275,9 @@ static void bind_station(void)
     sta.submit = submit_protocol;
     sta.mobility.tune = roam_tune;
     sta.mobility.selected = roam_selected;
+#ifdef CONFIG_CEDARMAC_NEIGHBOR_REPORTS
+    sta.rrm.enabled = true;
+#endif
 #ifdef CONFIG_CEDARMAC_ROAMING
     sta.mobility.enabled = true;
     sta.mobility.threshold = CONFIG_CEDARMAC_ROAM_THRESHOLD;
@@ -1616,6 +1628,11 @@ bool idf_radio_roam(const uint8_t *target, uint8_t channel)
     return sta_roam_start(&sta, target, channel ? 1u << channel : 0, now_ms());
 }
 
+bool idf_radio_rrm(bool request)
+{
+    return sta.rrm.supported && (!request || sta_rrm_request(&sta, now_ms(), false));
+}
+
 esp_err_t idf_radio_join(void)
 {
     const idf_profile_t *p = &idf.profiles[WIFI_IF_STA];
@@ -1640,6 +1657,8 @@ esp_err_t idf_radio_join(void)
     sta.shared_channel = idf_ap();
     sta.mobility.pinned = c->bssid_set;
     sta.mobility.floor = c->threshold.rssi;
+    sta.rrm.enabled = c->rm_enabled;
+    sta.rrm.report = idf_neighbor_report;
     sta.strongest = c->scan_method == WIFI_ALL_CHANNEL_SCAN;
 #ifdef CONFIG_CEDARMAC_DIRECTED_SCAN
     sta.scan_mode = STA_SCAN_DIRECTED;

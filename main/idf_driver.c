@@ -4,6 +4,7 @@
 #include "dot11.h"
 #include <limits.h>
 #include <stdatomic.h>
+#include <stdlib.h>
 #include <string.h>
 
 idf_runtime_t idf;
@@ -254,6 +255,21 @@ bool idf_receive(station_t *sta, const uint8_t *f, size_t n, int8_t rssi)
         }
     }
     return true;
+}
+
+void idf_neighbor_report(const uint8_t *report, size_t len)
+{
+    if (!idf_event_enabled(WIFI_EVENT_STA_NEIGHBOR_REP)) {
+        return;
+    }
+    wifi_event_neighbor_report_t *event = report && len && len <= STA_MAX_TX ?
+        malloc(sizeof(*event) + len) : NULL;
+    if (event) {
+        event->report_len = len;
+        memcpy(event->n_report, report, len);
+    }
+    idf_event(WIFI_EVENT_STA_NEIGHBOR_REP, event, event ? sizeof(*event) + len : 0);
+    free(event);
 }
 
 void idf_connected(const station_t *sta)
@@ -553,6 +569,15 @@ static esp_err_t station_command(idf_command_t *cmd)
         return ESP_OK;
     case IDF_SCAN:
         return begin_scan(cmd->input, cmd->out);
+    case IDF_RRM:
+        if (!idf.connected) {
+            return ESP_ERR_WIFI_NOT_CONNECT;
+        }
+        if (!idf.profiles[WIFI_IF_STA].config.sta.rm_enabled || !idf_radio_rrm(false)) {
+            return ESP_ERR_NOT_SUPPORTED;
+        }
+        return !cmd->value || (!idf.scanning && !idf.roaming && idf_radio_rrm(true)) ?
+               ESP_OK : ESP_ERR_WIFI_STATE;
     case IDF_ROAMING:
         *(bool *)cmd->out = idf.roaming;
         return ESP_OK;
@@ -727,6 +752,8 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
     case IDF_GET_TSF:
         *(int64_t *)cmd->out = tsf_time(cmd->role);
         return ESP_OK;
+    case IDF_AP_NEIGHBORS:
+        return idf_ap() ? idf_ap_neighbors(cmd->input, cmd->value) : ESP_ERR_WIFI_MODE;
     case IDF_AP_SWITCH:
         if (idf.mode != WIFI_MODE_AP) {
             return ESP_ERR_WIFI_MODE;

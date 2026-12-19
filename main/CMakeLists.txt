@@ -4,10 +4,10 @@ elseif(CONFIG_CEDARMAC_NOW_ONLY)
     set(role "standalone_radio.c" "wmm.c" "tx_control.c" "tx_dma.c"
              "../tests/espnow_peer/main/endpoint.c")
 else()
-    set(role "net_port.c" "dot11.c" "wmm.c" "tx_control.c" "tx_dma.c")
+    set(role "net_port.c" "dot11.c" "wmm.c" "tx_control.c" "tx_dma.c" "reports.c")
     if(NOT CONFIG_CEDARMAC_SOFTAP)
         list(APPEND role "cedarmac.c" "join.c" "station.c" "candidates.c" "channel_switch.c"
-                         "roam.c" "rx_window.c")
+                         "roam.c" "rrm.c" "rx_window.c")
     endif()
 endif()
 if(CONFIG_CEDARMAC_SOFTAP OR CONFIG_CEDARMAC_APSTA OR CONFIG_CEDARMAC_IDF_API)
@@ -46,6 +46,13 @@ endif()
 idf_component_register(SRCS ${role} "esp32_radio.c" "radio_phy.c" "ht.c" "rx_dma.c"
                        PRIV_REQUIRES cedarmac_hw cedarmac_wpa esp_event esp_netif esp_phy esp_pm
                                      esp_timer esp_wifi lwip nvs_flash esp_driver_i2c esp_driver_gpio)
+
+if(CONFIG_CEDARMAC_IDF_API)
+    # Use the SDK's public roaming declarations. The MAC owns the
+    # implementation and keeps the IDF supplicant out of the image.
+    target_include_directories(${COMPONENT_LIB} PRIVATE
+        "$ENV{IDF_PATH}/components/wpa_supplicant/esp_supplicant/include")
+endif()
 
 if(CONFIG_CEDARMAC_STICKC_QUIET)
     target_sources(${COMPONENT_LIB} PRIVATE "m5stickc.c")

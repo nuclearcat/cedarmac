@@ -43,7 +43,7 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 - [x] [Clean driver shutdown and restart](docs/api.md#hardware-results)
 - [x] [Channel Switch Announcements (CSA)](docs/scan.md#channel-switches)
 - [x] [Roaming between APs](docs/scan.md#roaming)
-- [ ] 802.11k neighbor reports
+- [x] [802.11k neighbor reports](docs/scan.md#80211k-neighbor-reports)
 - [ ] 802.11v BSS transition management
 - [ ] 802.11r fast BSS transitions
 
@@ -290,8 +290,10 @@ The station can [roam to another AP](docs/scan.md#roaming) on the
 same network by signal strength or BSSID. The paired test measures
 the gap between replies across a move and checks the original lease.
 
-- Add 802.11k neighbor reports, 802.11v BSS transition management and
-  802.11r fast transitions.
+[802.11k neighbor reports](docs/scan.md#80211k-neighbor-reports) give
+the station channel hints. A SoftAP can publish a list for its clients.
+
+- Add 802.11v BSS transition management and 802.11r fast transitions.
 
 ### MAC and 802.11n
 

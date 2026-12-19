@@ -42,6 +42,14 @@ static int disable_b = -1;
 static bool running;
 static _Atomic(wifi_mode_t) mode;
 
+#if defined(CONFIG_CEDARMAC_IDF_API) || defined(CONFIG_ESP_WIFI_RRM_SUPPORT)
+#define PAIR_RRM
+#include "esp_rrm.h"
+enum { REPORT = 128 };
+static atomic_uint report_token;
+static uint8_t neighbor_bssid[6];
+#endif
+
 static void wipe(void *ptr, size_t len)
 {
     volatile unsigned char *p = ptr;
@@ -63,6 +71,18 @@ static void on_event(void *ctx, esp_event_base_t base, int32_t id, void *data)
                 xEventGroupSetBits(events, LEASE);
             }
         }
+#ifdef PAIR_RRM
+    } else if (id == WIFI_EVENT_STA_NEIGHBOR_REP) {
+        const wifi_event_neighbor_report_t *e = data;
+        const uint8_t *p = e ? e->n_report : NULL;
+        report_token = e ? UINT32_MAX : 0;
+        if (e && e->report_len == 19 && p[0] && p[1] == 52 && p[2] == 16 &&
+            !memcmp(p + 3, neighbor_bssid, 6) && p[13] == 81 && p[14] == 11 &&
+            p[15] == 7 && p[16] == 3 && p[17] == 1 && p[18] == 200) {
+            report_token = p[0];
+        }
+        xEventGroupSetBits(events, REPORT);
+#endif
     } else if (id == WIFI_EVENT_STA_CONNECTED) {
         ++associations;
     } else if (id == WIFI_EVENT_HOME_CHANNEL_CHANGE) {
@@ -148,7 +168,7 @@ static esp_err_t set_profiles(const char *line)
     if (strlen(line) != 57 || strspn(line + 1, "0123456789abcdef") != 56) {
         return ESP_ERR_INVALID_ARG;
     }
-    mode = (line[0] == 'S' || line[0] == 'O' || line[0] == '8') ? WIFI_MODE_STA :
+    mode = strchr("SOK8", line[0]) ? WIFI_MODE_STA :
            line[0] == 'B' ? WIFI_MODE_APSTA : WIFI_MODE_AP;
     esp_err_t err = esp_wifi_set_mode(mode);
     wifi_config_t cfg = {0};
@@ -192,6 +212,7 @@ static esp_err_t set_profiles(const char *line)
         cfg.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
         cfg.sta.channel = CHANNEL;
         cfg.sta.listen_interval = 8;
+        cfg.sta.rm_enabled = line[0] == '8' || line[0] == 'K';
         err = esp_wifi_set_config(WIFI_IF_STA, &cfg);
         wipe(&cfg, sizeof(cfg));
     }
@@ -364,7 +385,7 @@ static esp_err_t stop(void)
     return ESP_OK;
 }
 
-#ifdef CONFIG_CEDARMAC_IDF_API
+#ifdef PAIR_RRM
 // Both endpoints derive a second local address from the disposable
 // test AP. The network name, PMK and subnet stay the same.
 static void alternate(uint8_t mac[6])
@@ -373,8 +394,45 @@ static void alternate(uint8_t mac[6])
     mac[5] ^= 0x40;
 }
 
-static uint8_t target[6];
-static uint8_t target_channel;
+static esp_err_t report_test(bool enabled)
+{
+#ifdef CONFIG_CEDARMAC_IDF_API
+    if (mode == WIFI_MODE_AP) {
+        cedarmac_neighbor_t entry = {
+            .operating_class = 81, .channel = 11, .phy_type = 7,
+            .has_preference = true, .preference = 200,
+        };
+        if (esp_wifi_get_mac(WIFI_IF_AP, entry.bssid) != ESP_OK) {
+            return ESP_FAIL;
+        }
+        alternate(entry.bssid);
+        return cedarmac_ap_set_neighbors(enabled ? &entry : NULL, enabled);
+    }
+#endif
+    wifi_ap_record_t r;
+    if (!esp_rrm_is_rrm_supported_connection() || esp_wifi_sta_get_ap_info(&r) != ESP_OK) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    memcpy(neighbor_bssid, r.bssid, 6);
+    alternate(neighbor_bssid);
+    unsigned previous = 0;
+    for (unsigned i = 0; i < (enabled ? 2 : 1); ++i) {
+        xEventGroupClearBits(events, REPORT);
+        if (esp_rrm_send_neighbor_report_request() || !wait_for(REPORT, 1800)) {
+            return ESP_ERR_TIMEOUT;
+        }
+        unsigned token = report_token;
+        if (enabled ? (!token || token > 255 || token == previous) : token != 0) {
+            return ESP_FAIL;
+        }
+        previous = token;
+    }
+    return ESP_OK;
+}
+#endif
+
+#ifdef CONFIG_CEDARMAC_IDF_API
+static uint8_t target[6], target_channel;
 static uint32_t lease;
 
 enum { STREAM_READY = 32, STREAM_DONE = 64, STREAM_COUNT = 40 };
@@ -613,7 +671,7 @@ static esp_err_t command(const char *line)
         disable_b = line[1] - '0';
         return ESP_OK;
     }
-    if (line[0] && strchr("SHABO80", line[0])) {
+    if (line[0] && strchr("SHABOK80", line[0])) {
         return start(line);
     }
     if (!strcmp(line, "Z")) {
@@ -630,6 +688,9 @@ static esp_err_t command(const char *line)
         return ESP_ERR_INVALID_STATE;
     }
     switch (line[0]) {
+#ifdef PAIR_RRM
+    case 'k': case 'z': return report_test(line[0] == 'k');
+#endif
 #ifdef CONFIG_CEDARMAC_IDF_API
     case '2': case '3': case '4': case '5': case '7': case '9': return roam_test(line[0]);
     case '+': return stream_start();

@@ -17,7 +17,7 @@ typedef struct {
     roam_phase_t phase;
     uint8_t visiting, target[6];
     bool directed, buffered, probe, cancel;
-    uint16_t remaining;
+    uint16_t remaining, preferred;
     int16_t minimum;
     int64_t deadline_ms, expires_ms;
     uint8_t *offer;

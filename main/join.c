@@ -11,7 +11,7 @@ enum {
 };
 
 typedef struct {
-    const uint8_t *name, *channel, *operation, *tim;
+    const uint8_t *name, *channel, *operation, *tim, *rm;
     bool ambiguous_tim, have_rates, have_extended;
     uint16_t rates, basic;
     personal_ies_t security;
@@ -77,6 +77,11 @@ static bool collect(elements_t *ap, const uint8_t *tags, size_t len, uint8_t cha
         case TIM:
             if (!remember(&ap->tim, ie)) {
                 ap->ambiguous_tim = true;
+            }
+            break;
+        case RM_CAPABILITIES:
+            if (ie[1] != 5 || !remember(&ap->rm, ie)) {
+                return false;
             }
             break;
         case RSN:
@@ -180,6 +185,7 @@ static bool offer(const station_t *s, const uint8_t *f, size_t len, uint8_t chan
         .peer = f + TA, .name = ap.name, .security = ap.security, .rates = ap.rates, .basic = ap.basic,
         .interval = interval, .privacy = caps & PRIVACY,
         .primary_known = ap.channel || ap.operation,
+        .neighbors = (caps & RM_CAPABLE) && ap.rm && (ap.rm[2] & RM_NEIGHBORS),
         .tim = traffic(&ap, s->aid, interval),
     };
     if (match && (s->ht_enabled || s->ht.mcs)) {
@@ -341,7 +347,7 @@ size_t sta_request(const station_t *s, uint8_t out[STA_MAX_TX])
     }
     uint8_t type = s->reassociating ? FC_REASSOC_REQ : FC_ASSOC_REQ;
     uint8_t *body = dot11_start(s, out, type, 0, s->bssid);
-    put16(body, ESS | (s->security ? PRIVACY : 0));
+    put16(body, ESS | (s->security ? PRIVACY : 0) | (s->rrm.supported ? RM_CAPABLE : 0));
     put16(body + 2, s->listen_interval);
     body += 4;
     if (s->reassociating) {
@@ -349,6 +355,10 @@ size_t sta_request(const station_t *s, uint8_t out[STA_MAX_TX])
         body += 6;
     }
     uint8_t *end = station_ies(s, body, 0);
+    if (s->rrm.supported) {
+        // We originate neighbor requests. We offer no measurement services.
+        end = append(end, RM_CAPABILITIES, (uint8_t[5]){0}, 5);
+    }
     if (s->security) {
         size_t room = STA_MAX_TX - (end - out) - HT_REQUEST_LEN - STA_FCS;
         size_t used = personal_assoc_ie(s->security, end, room);

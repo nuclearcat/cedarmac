@@ -6,6 +6,7 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_mac.h"
+#include "esp_rrm.h"
 #include "esp_timer.h"
 #include "net_port.h"
 #include "freertos/FreeRTOS.h"
@@ -334,6 +335,28 @@ esp_err_t esp_wifi_statis_dump(uint32_t modules)
     idf_stats_t snapshot;
     esp_err_t err = get(IDF_GET_STATS, &snapshot);
     return err == ESP_OK ? idf_stats_write(stdout, modules, &snapshot) : err;
+}
+
+esp_err_t cedarmac_ap_set_neighbors(const cedarmac_neighbor_t *entries, size_t count)
+{
+    if (count > CEDARMAC_MAX_NEIGHBORS || (count && !entries)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return submit((idf_command_t){.op = IDF_AP_NEIGHBORS, .input = entries, .value = count});
+}
+
+bool esp_rrm_is_rrm_supported_connection(void)
+{
+    return submit((idf_command_t){.op = IDF_RRM}) == ESP_OK;
+}
+
+int esp_rrm_send_neighbor_report_request(void)
+{
+    esp_err_t err = submit((idf_command_t){.op = IDF_RRM, .value = 1});
+    if (err == ESP_OK) {
+        return 0;
+    }
+    return err == ESP_ERR_NOT_SUPPORTED || err == ESP_ERR_WIFI_STATE ? -1 : -2;
 }
 
 esp_err_t cedarmac_roam(const uint8_t *bssid, unsigned channel)

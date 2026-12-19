@@ -40,6 +40,7 @@ bool sta_roam_start(station_t *s, const uint8_t *target, uint16_t channels, int6
     roam_policy_t *p = &s->mobility;
     if (s->phase != STA_ASSOCIATED || s->roam.phase != ROAM_IDLE || !s->submit || !p->tune ||
         p->pinned || s->shared_channel || s->csa.target || s->csa.verify_ms ||
+        s->rrm.pending || s->rrm.queued ||
         now < s->retry_after_ms || now >= s->deadline_ms || (!target && !p->measured) ||
         (target && ((target[0] & 1) || same(target, s->bssid) || same(target, s->mac) ||
                     same(target, (uint8_t[6]){0})))) {
@@ -57,6 +58,7 @@ bool sta_roam_start(station_t *s, const uint8_t *target, uint16_t channels, int6
     sta_roam_reset(s);
     s->roam = (roam_scan_t){
         .phase = ROAM_HOME, .remaining = channels ? channels : allowed,
+        .preferred = now < s->rrm.refresh_ms ? s->rrm.channels : 0,
         .minimum = p->average / 4 + p->gain, .directed = target != NULL,
         .deadline_ms = now, .expires_ms = now + ROAM_LIMIT_MS,
     };
@@ -103,8 +105,12 @@ static uint8_t visit(station_t *s)
     if (!r->remaining) {
         return sta_next_candidate(&s->candidates);
     }
-    unsigned ch = (r->remaining & (1u << s->channel)) ? s->channel : 1;
-    while (!(r->remaining & (1u << ch))) {
+    uint16_t choices = r->remaining & (r->preferred | (1u << s->channel));
+    if (!choices) {
+        choices = r->remaining;
+    }
+    unsigned ch = (choices & (1u << s->channel)) ? s->channel : 1;
+    while (!(choices & (1u << ch))) {
         ++ch;
     }
     r->remaining &= ~(1u << ch);

@@ -29,6 +29,14 @@ void idf_event(wifi_event_t event, const void *p, size_t n)
 {
     assert((unsigned)event < WIFI_EVENT_MAX);
     ++events[event];
+    if (event == WIFI_EVENT_STA_NEIGHBOR_REP) {
+        const wifi_event_neighbor_report_t *e = p;
+        if (e) {
+            assert(n == sizeof(*e) + 1 && e->report_len == 1 && e->n_report[0] == 7);
+        } else {
+            assert(!n);
+        }
+    }
     if (event == WIFI_EVENT_HOME_CHANNEL_CHANGE) {
         const wifi_event_home_channel_change_t *e = p;
         assert(n == sizeof(*e) && e->old_chan == 6 && e->new_chan == 1);
@@ -93,10 +101,22 @@ bool idf_radio_roam(const uint8_t *target, uint8_t primary)
     return sta_roam_start(&sta, target, primary ? 1u << primary : 0, clock_us / 1000);
 }
 
+bool idf_radio_rrm(bool request)
+{
+    return sta.rrm.supported && (!request || sta_rrm_request(&sta, clock_us / 1000, false));
+}
+
+esp_err_t idf_ap_neighbors(const cedarmac_neighbor_t *entries, size_t count)
+{
+    return !count && !entries ? ESP_OK : ESP_ERR_INVALID_ARG;
+}
+
 esp_err_t idf_radio_join(void)
 {
     assert(sta_init(&sta, idf.mac[0], idf.profiles[0].ssid, 6));
     sta.mobility.tune = visit;
+    sta.rrm.enabled = idf.profiles[0].config.sta.rm_enabled;
+    sta.rrm.report = idf_neighbor_report;
     sta.submit = idf_probe;
     sta.strongest = idf.profiles[0].config.sta.scan_method == WIFI_ALL_CHANNEL_SCAN;
     return join_error;
@@ -193,6 +213,7 @@ static void lifecycle(void)
     assert(call(IDF_DEINIT) == ESP_ERR_WIFI_NOT_STOPPED);
     assert(call(IDF_CONNECT) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_DISCONNECT_CLIENT) == ESP_ERR_WIFI_MODE);
+    assert(call(IDF_AP_NEIGHBORS) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_WAKE) == ESP_OK && call(IDF_WAKE) == ESP_OK);
     assert(call(IDF_RELEASE) == ESP_OK && call(IDF_STOP) == ESP_ERR_WIFI_STATE);
     assert(call(IDF_RELEASE) == ESP_OK && call(IDF_RELEASE) == ESP_ERR_WIFI_STATE);
@@ -210,6 +231,7 @@ static void lifecycle(void)
     idf_profile_clear(&p);
     assert(call(IDF_START) == ESP_OK && idf.home == 6);
     assert(call(IDF_AP_SWITCH, .value = 1) == ESP_ERR_WIFI_MODE);
+    assert(call(IDF_AP_NEIGHBORS) == ESP_OK);
     assert(idf.disable_11b[WIFI_IF_STA] && !idf.disable_11b[WIFI_IF_AP]);
     assert(idf.protocol[WIFI_IF_STA] & WIFI_PROTOCOL_11B);
     int64_t timestamp;
@@ -229,6 +251,7 @@ static void lifecycle(void)
     assert(events[WIFI_EVENT_STA_STOP] == 1 && events[WIFI_EVENT_AP_STOP] == 1);
     assert(call(IDF_SET_MODE, .value = WIFI_MODE_AP) == ESP_OK && call(IDF_START) == ESP_OK);
     assert(call(IDF_AP_SWITCH, .value = 6) == ESP_ERR_INVALID_ARG);
+    assert(call(IDF_AP_NEIGHBORS) == ESP_OK);
     assert(call(IDF_AP_SWITCH, .value = 12) == ESP_ERR_INVALID_ARG);
     busy = true;
     assert(call(IDF_AP_SWITCH, .value = 1) == ESP_ERR_WIFI_STATE);
@@ -399,6 +422,8 @@ static void connection(void)
     assert(call(IDF_DISCONNECT) == ESP_ERR_WIFI_NOT_CONNECT);
     assert(call(IDF_STA_AID, .out = &aid) == ESP_ERR_WIFI_NOT_CONNECT);
     assert(call(IDF_ROAM) == ESP_ERR_WIFI_NOT_CONNECT);
+    assert(call(IDF_RRM) == ESP_ERR_WIFI_NOT_CONNECT);
+    config.sta.rm_enabled = true;
     config.sta.bssid_set = false;
     assert(idf_profile_prepare(WIFI_IF_STA, &config, &p) == ESP_OK);
     assert(call(IDF_SET_CONFIG, .input = &p, .profile_generation = idf_profile_generation()) == ESP_OK);
@@ -410,6 +435,17 @@ static void connection(void)
     memcpy(sta.bssid, bssid, 6);
     sta_roam_signal(&sta, -66);
     idf_connected(&sta);
+    assert(sta.rrm.enabled && call(IDF_RRM) == ESP_ERR_NOT_SUPPORTED);
+    sta.rrm.supported = true;
+    assert(call(IDF_RRM) == ESP_OK && !sta.rrm.queued);
+    assert(call(IDF_RRM, .value = 1) == ESP_OK && sta.rrm.queued);
+    assert(call(IDF_RRM, .value = 1) == ESP_ERR_WIFI_STATE);
+    assert(call(IDF_ROAM) == ESP_ERR_WIFI_STATE);
+    sta_rrm_step(&sta, clock_us / 1000 + 1000, false);
+    assert(events[WIFI_EVENT_STA_NEIGHBOR_REP] == 1);
+    idf_neighbor_report((uint8_t[]){7}, 1);
+    assert(events[WIFI_EVENT_STA_NEIGHBOR_REP] == 2);
+    puts("PASS  ESP-IDF neighbor query, busy result, timeout and variable length event");
     assert(call(IDF_ROAM, .input = bssid) == ESP_ERR_INVALID_ARG);
     assert(call(IDF_ROAM, .value = 14) == ESP_ERR_INVALID_ARG);
     busy = true;

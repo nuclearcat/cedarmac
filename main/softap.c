@@ -25,8 +25,10 @@ static const uint8_t extended[] = {48, 72, 96, 108};
 static const uint8_t snap[] = {0xaa, 0xaa, 3, 0, 0, 0};
 // Fixed fields, SSID, rates, DS, TIM, CSA, ERP, RSN, extended rates and WMM.
 _Static_assert(HEADER + 12 + 2 + STA_MAX_SSID + 2 + sizeof(rates) + 3 + 6 + 5 + 3 +
-               MAX_RSN + 2 + sizeof(extended) + HT_BSS_LEN + WMM_PARAM_LEN <= MGMT_LEN,
+               MAX_RSN + 2 + sizeof(extended) + HT_BSS_LEN + RM_IE_LEN + WMM_PARAM_LEN <= MGMT_LEN,
                "AP management frame too large");
+_Static_assert(HEADER + 3 + CEDARMAC_MAX_NEIGHBORS * NEIGHBOR_MAX_LEN <= MGMT_LEN,
+               "AP neighbor report too large");
 
 typedef struct {
     uint8_t mac[6], aid;
@@ -57,6 +59,7 @@ struct softap {
     const uint8_t *rsn;
     size_t rsn_len;
     client_t clients[SOFTAP_MAX_CLIENTS];
+    neighbor_list_t neighbors;
     sta_deliver_t deliver;
     void (*event)(softap_event_t, unsigned);
     void (*on_probe)(const uint8_t mac[6]);
@@ -356,6 +359,21 @@ void softap_switched(softap_t *ap, bool tuned)
     ap->switch_at = 0;
 }
 
+bool softap_set_neighbors(softap_t *ap, const cedarmac_neighbor_t *entries, size_t count)
+{
+    return ap && neighbors_set(&ap->neighbors, entries, count, ap->mac);
+}
+
+static uint16_t capabilities(const softap_t *ap)
+{
+    return ESS | (ap->auth ? PRIVACY : 0) | (ap->neighbors.count ? RM_CAPABLE : 0);
+}
+
+static uint8_t *measurement_ie(const softap_t *ap, uint8_t *p)
+{
+    return ap->neighbors.count ? tag(p, RM_CAPABILITIES, (uint8_t[5]){RM_NEIGHBORS}, 5) : p;
+}
+
 static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t now)
 {
     bool beacon = !dest;
@@ -364,7 +382,7 @@ static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t n
         *p++ = (uint64_t)now >> (8 * i);
     }
     put16(p, SOFTAP_BEACON_TU);
-    put16(p + 2, ESS | (ap->auth ? PRIVACY : 0));
+    put16(p + 2, capabilities(ap));
     p = tag(p + 4, 0, ap->ssid, beacon && ap->hidden ? 0 : ap->ssid_len);
     p = tag(p, 1, rates, sizeof(rates));
     p = tag(p, 3, &ap->channel, 1);
@@ -392,6 +410,7 @@ static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t n
     if (ap->ht20) {
         p += ht_bss20(p, ap->channel, mixed_bss(ap));
     }
+    p = measurement_ie(ap, p);
     if (ap->wmm) {
         p += wmm_parameters(p);
     }
@@ -560,7 +579,7 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
     }
     uint8_t reply[MGMT_LEN];
     uint8_t *p = header(ap, reply, reassoc ? FC_REASSOC_RESP : FC_ASSOC_RESP, c->mac);
-    put16(p, ESS | (ap->auth ? PRIVACY : 0));
+    put16(p, capabilities(ap));
     put16(p + 2, status);
     put16(p + 4, status ? 0 : 0xc000 | c->aid);
     p = tag(p + 6, 1, rates, sizeof(rates));
@@ -576,6 +595,7 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
     if (!status && ht.mcs) {
         p += ht_bss20(p, ap->channel, mixed_bss(ap));
     }
+    p = measurement_ie(ap, p);
     if (!status && wmm) {
         p += wmm_parameters(p);
     }
@@ -686,6 +706,34 @@ static void decline_addba(softap_t *ap, client_t *c, const uint8_t *f, size_t le
     enqueue(ap, c->aid, AP_CONTROL, reply, sizeof(reply));
 }
 
+static void neighbor_request(softap_t *ap, client_t *c, const uint8_t *body, size_t len)
+{
+    if (!ap->neighbors.count || len < 3 || body[1] != RM_REQUEST || !body[2]) {
+        return;
+    }
+    bool named = false;
+    ie_reader_t r = {body + 3, len - 3};
+    const uint8_t *ie;
+    while ((ie = ie_next(&r))) {
+        if (ie[0] == 0) {
+            if (named || (ie[1] && !matches(ap, ie))) {
+                return;
+            }
+            named = true;
+        }
+    }
+    if (r.left) {
+        return;
+    }
+    uint8_t reply[MGMT_LEN];
+    uint8_t *p = header(ap, reply, FC_ACTION, c->mac);
+    *p++ = RM_ACTION;
+    *p++ = RM_RESPONSE;
+    *p++ = body[2];
+    p += neighbors_write(&ap->neighbors, p);
+    enqueue(ap, c->aid, AP_CONTROL, reply, p - reply);
+}
+
 unsigned softap_receive(softap_t *ap, const uint8_t *f, size_t len, size_t stripped, int64_t now)
 {
     if (!f || len < 16 + STA_FCS || (f[1] & (MORE_FRAG | ORDER)) ||
@@ -718,7 +766,11 @@ unsigned softap_receive(softap_t *ap, const uint8_t *f, size_t len, size_t strip
             } else if (f[0] == FC_ASSOC_REQ || f[0] == FC_REASSOC_REQ) {
                 associate(ap, c, f, len, now);
             } else if (f[0] == FC_ACTION) {
-                decline_addba(ap, c, f, len);
+                if (c && c->online && len > HEADER && f[HEADER] == RM_ACTION) {
+                    neighbor_request(ap, c, f + HEADER, len - HEADER);
+                } else {
+                    decline_addba(ap, c, f, len);
+                }
             } else if (c && (f[0] == FC_DISASSOC || f[0] == FC_DEAUTH) && len >= HEADER + 2) {
                 forget(ap, c, le16(f + HEADER));
             }
