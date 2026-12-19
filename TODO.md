@@ -18,6 +18,7 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 - [ ] Manual light sleep with station restart on wake
 - [ ] Deep sleep with fast reconnection
 - [ ] WMM unscheduled automatic power save delivery (U-APSD)
+- [ ] [Scheduled ESP-NOW wake windows](docs/espnow.md#using-the-api)
 
 ### 🔐 [Security](#station-security)
 
