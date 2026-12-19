@@ -454,6 +454,7 @@ boards and run these cases.
 cedarmac_pair_build -p /dev/ttyUSB1 -b 115200 flash
 python tests/wifi_pair.py --case csa-cedar
 python tests/wifi_pair.py --case roam
+python tests/wifi_pair.py --case roam-repeat
 python tests/wifi_pair.py --case rrm
 python tests/wifi_pair.py --case btm
 python tests/wifi_pair.py --case ft
@@ -478,6 +479,13 @@ the station is surveying for a new BSSID. It times the last reply
 before the move and the first reply afterwards using the station's
 clock. Restore the separate reference build on the second board
 before running the stock-driver cases again.
+
+The `roam-repeat` case starts one WPA2 session and moves six times
+between channels 6 and 11. It then repeats the six moves with FT-PSK.
+Each round trip must return to the original BSSID. Every move requires
+a new roaming event, the original IP address, a single DHCP lease
+for the session, replies on both sides of the move and five pings
+in each direction afterwards.
 
 The `ft` case repeats the same moves using [FT-PSK](#fast-transitions).
 Both boards check for an initial FT association before the survey and
@@ -639,6 +647,19 @@ The unsolicited move returned 39 of 40 with a 230.3 ms gap. Both
 measurements include the AP restart. In a repeat both moves returned
 33 of 40, with gaps of 743.0 and 755.4 ms. All four moves kept the
 lease and passed all ten post-move pings.
+
+The two M5StickCs completed `roam-repeat` with one lease for all six
+ordinary moves and one for all six FT moves. The station returned to
+its original BSSID three times in each session. It received 450 of
+480 probes during the moves, including time spent restarting the AP.
+After the moves, **120 of 120** pings succeeded across both directions.
+
+During development of `roam-repeat` one initial FT scan missed the AP
+after a profile change (reason 201). In a separate check all 16 joins
+alternating ordinary WPA2 and FT-PSK profiles found the AP on the first
+scan. Another run stopped on one missing uplink ping after a successful
+return to the original BSSID. The causes of those two misses remain
+unconfirmed. The runner still requires all ten pings after each move.
 
 The `ft-idf` case passed all 30 pings with the ESP-IDF station.
 The CedarMAC AP reported the initial FT-PSK association and both

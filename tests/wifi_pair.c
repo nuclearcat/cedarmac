@@ -528,21 +528,23 @@ static esp_err_t transition_result(bool query)
 }
 
 static uint8_t target[6], target_channel;
+static uint8_t original[6];
 static uint32_t lease;
 
 enum { STREAM_READY = 32, STREAM_DONE = 64, STREAM_COUNT = 40 };
 static uint32_t last_old, first_new, received;
+static unsigned before_move;
 static atomic_bool streaming;
 
 static void stream_reply(esp_ping_handle_t h, void *ctx)
 {
     uint32_t now = esp_timer_get_time();
-    if (associations == 1 && !reason) {
+    if (associations == before_move && !reason) {
         last_old = now;
         if (++received == 3) {
             xEventGroupSetBits(events, STREAM_READY);
         }
-    } else if (associations == 2 && !first_new) {
+    } else if (associations == before_move + 1 && !first_new) {
         first_new = now;
     }
 }
@@ -558,10 +560,11 @@ static void stream_end(esp_ping_handle_t h, void *ctx)
 static esp_err_t stream_start(void)
 {
     esp_netif_ip_info_t ip;
-    if (mode != WIFI_MODE_STA || streaming || associations != 1 ||
+    if (mode != WIFI_MODE_STA || streaming || !associations || reason || leases != 1 ||
         esp_netif_get_ip_info(station, &ip) != ESP_OK || !ip.gw.addr) {
         return ESP_ERR_INVALID_STATE;
     }
+    before_move = associations;
     esp_ping_config_t cfg = ESP_PING_DEFAULT_CONFIG();
     cfg.count = STREAM_COUNT;
     cfg.interval_ms = 50;
@@ -599,7 +602,7 @@ static esp_err_t roam_test(char op)
             wifi_config_t cfg = {0};
             esp_err_t err = esp_wifi_get_config(WIFI_IF_AP, &cfg);
             if (err == ESP_OK) {
-                cfg.ap.channel = 11;
+                cfg.ap.channel = cfg.ap.channel == CHANNEL ? 11 : CHANNEL;
                 err = esp_wifi_set_config(WIFI_IF_AP, &cfg);
                 if (err == ESP_OK && domain_ap) {
                     err = cedarmac_ap_set_mobility_domain(domain);
@@ -624,8 +627,13 @@ static esp_err_t roam_test(char op)
             return ESP_FAIL;
         }
         memcpy(target, info.bssid, sizeof(target));
-        target_channel = op == '7' ? 11 : CHANNEL;
-        lease = ip.ip.addr;
+        target_channel = op == '7' ? (info.primary == CHANNEL ? 11 : CHANNEL) : info.primary;
+        if (op == '2' || op == 'j') {
+            memcpy(original, info.bssid, sizeof(original));
+            lease = ip.ip.addr;
+        } else if (ip.ip.addr != lease) {
+            return ESP_FAIL;
+        }
     }
     if (op == 'j') {
         // Record the expected destination. Only the BTM request may
@@ -666,7 +674,7 @@ static esp_err_t roam_test(char op)
             return ESP_FAIL;
         }
         away |= current != home;
-        if (!active && (op == '2' || associations == 2)) {
+        if (!active && (op == '2' || associations == before_move + 1)) {
             if (esp_wifi_sta_get_ap_info(&info) != ESP_OK || memcmp(info.bssid, target, 6) ||
                 esp_netif_get_ip_info(station, &ip) != ESP_OK || ip.ip.addr != lease || leases != 1 ||
                 current != home || home != target_channel || info.primary != home ||
@@ -676,7 +684,15 @@ static esp_err_t roam_test(char op)
             if (op == '2') {
                 return away && !reason && associations == 1 ? ESP_OK : ESP_FAIL;
             }
-            return reason == WIFI_REASON_ROAMING ? ESP_OK : ESP_FAIL;
+            if (reason != WIFI_REASON_ROAMING ||
+                (associations % 2 && memcmp(info.bssid, original, sizeof(original)))) {
+                return ESP_FAIL;
+            }
+            // Require a fresh disconnect event for each move and the
+            // explicit disconnect that ends the test.
+            xEventGroupClearBits(events, LOST);
+            reason = 0;
+            return ESP_OK;
         }
         vTaskDelay(1);
     }

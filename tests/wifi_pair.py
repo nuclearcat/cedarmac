@@ -258,9 +258,13 @@ def reference_ft(ap, station, stress=False):
     ap.command("Q")
 
 
-def roam(ap, station, cross_channel, ft=False, busy=False):
+def roam(ap, station, cross_channel, ft=False, busy=False, moves=1):
     auth = profiles()
     ap.command("f" if ft else "0", auth)
+    if moves > 1:
+        # Start with a local address so alternating twice returns to
+        # exactly the first BSSID, including its local bit.
+        ap.command("4")
     assisted = ft and cross_channel
     if assisted:
         ap.command("k")
@@ -285,15 +289,22 @@ def roam(ap, station, cross_channel, ft=False, busy=False):
     station.command("2")
     station.command("U")
     print("PASS  Off-channel search returned to the same AP, lease and working connection", flush=True)
-    before = station.deferred
-    station.command("+")
-    start = time.monotonic()
-    station.command("7" if cross_channel else "3")
-    finish_move(ap, station, start, cross_channel, ft)
-    if busy:
-        if station.deferred - before < 2:
-            raise RuntimeError("reassociation did not defer both key replies")
-        print("PASS  Delayed both WPA2 key replies on the initial join and reassociation", flush=True)
+    channel = 6
+    for _ in range(moves):
+        before = station.deferred
+        station.command("+")
+        start = time.monotonic()
+        station.command("7" if cross_channel else "3")
+        if cross_channel:
+            channel = 11 if channel == 6 else 6
+        finish_move(ap, station, start, cross_channel, ft, channel)
+        if busy:
+            if station.deferred - before < 2:
+                raise RuntimeError("reassociation did not defer both key replies")
+            print("PASS  Delayed both WPA2 key replies on the initial join and reassociation", flush=True)
+    end_roam(ap, station)
+    if moves > 1:
+        print(f"PASS  {moves} moves with one DHCP lease and a fresh roaming event each time", flush=True)
 
 
 def assisted_transition(ap, station, query):
@@ -318,10 +329,11 @@ def assisted_transition(ap, station, query):
     ap.command("r" if query else "a")
     print(f"PASS  802.11k reports and 802.11v acceptance of the advertised target "
           f"({'station query' if query else 'unsolicited request'})", flush=True)
-    finish_move(ap, station, start, False, True)
+    finish_move(ap, station, start, False, True, 6)
+    end_roam(ap, station)
 
 
-def finish_move(ap, station, start, cross_channel, ft):
+def finish_move(ap, station, start, cross_channel, ft, channel):
     ap.command("9" if cross_channel else "4")
     station.command("5")
     elapsed = time.monotonic() - start
@@ -338,9 +350,12 @@ def finish_move(ap, station, start, cross_channel, ft):
     print(f"PASS  {received}/{sent} probes at 50 ms intervals, "
           f"{gap / 1000:.1f} ms between replies across the move", flush=True)
     station.command("U")
-    print(f"PASS  Second BSSID on channel {11 if cross_channel else 6}, "
+    print(f"PASS  Changed BSSID on channel {channel}, "
           f"{'FT-PSK handoff' if ft else 'WPA2'}, one lease and ten pings "
           f"({elapsed:.3f} s including serial commands and AP restart)", flush=True)
+
+
+def end_roam(ap, station):
     station.command("D")
     station.command("Q")
     ap.command("Q")
@@ -498,6 +513,9 @@ def run(cedar, reference, case):
         if case in ("roam", "roam-busy", "ft"):
             for cross_channel in (False, True):
                 roam(reference, cedar, cross_channel, ft=case == "ft", busy=case == "roam-busy")
+        if case == "roam-repeat":
+            for ft in (False, True):
+                roam(reference, cedar, True, ft=ft, moves=6)
         if case in ("ft-idf", "ft-stress"):
             reference_ft(cedar, reference, stress=case == "ft-stress")
         if case == "ft-btm":
@@ -540,7 +558,7 @@ def main():
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
                                            "stats", "ofdm", "strongest", "csa", "csa-cedar",
-                                           "roam", "roam-busy", "rrm", "rrm-idf", "btm", "btm-idf",
+                                           "roam", "roam-busy", "roam-repeat", "rrm", "rrm-idf", "btm", "btm-idf",
                                            "ft", "ft-idf", "ft-stress", "ft-btm", "all"),
                         default="all")
     args = parser.parse_args()
@@ -550,7 +568,7 @@ def main():
         def board(port, name):
             return Board(stack.enter_context(serial.Serial(port, 115200, timeout=0.25,
                                                             exclusive=True)), name)
-        paired = ("csa-cedar", "roam", "roam-busy", "rrm", "btm", "ft", "ft-btm")
+        paired = ("csa-cedar", "roam", "roam-busy", "roam-repeat", "rrm", "btm", "ft", "ft-btm")
         peer = "cedar" if args.case in paired else "idf"
         run(board(args.cedar, "cedar"), board(args.reference, peer), args.case)
 

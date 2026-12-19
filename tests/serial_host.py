@@ -9,7 +9,7 @@ from softap_serial import Check
 from serial_lines import read_port
 from monitor_serial import verify as verify_counts
 from espnow_pair import Board, SIZES, pair
-from wifi_pair import Board as WifiBoard
+from wifi_pair import Board as WifiBoard, roam
 
 
 class Log:
@@ -509,3 +509,41 @@ for bad in ([], [ps, ps], [ps.replace("locks 0", "locks 1")], [ps.replace("effec
     else:
         raise AssertionError("inconsistent statistics accepted")
 print("PASS  Power-save statistics agree with this connection's sleep and buffered delivery report")
+
+
+class RoamPort(Log):
+    def __init__(self, initial=0, moved=0, gap="210000 38 40"):
+        self.ops = []
+        self.holds = {"C": initial, "5": moved}
+        self.gap = gap
+
+    def write(self, data):
+        op = data[:1].decode()
+        self.ops.append(op)
+        final = f"WIRE GAP {self.gap}" if op == "-" else result
+        delayed = ["cedarmac: Submitted deferred initial key reply"] * self.holds.get(op, 0)
+        self.lines = iter([*delayed, final])
+
+    def flush(self):
+        pass
+
+
+def radio_move(port, moves=1, busy=False):
+    peer = RoamPort()
+    with redirect_stdout(StringIO()):
+        roam(WifiBoard(peer, "cedar"), WifiBoard(port, "cedar"), True, busy=busy, moves=moves)
+    assert peer.ops.count("9") == port.ops.count("5") == port.ops.count("-") == moves
+    assert port.ops.count("C") == port.ops.count("D") == port.ops.count("Q") == 1
+
+
+radio_move(RoamPort(), moves=6)
+radio_move(RoamPort(2, 2), busy=True)
+for simulated in (RoamPort(1, 3), RoamPort(3, 1), RoamPort(2, 2, "0 39 40"),
+                  RoamPort(2, 2, "210000 3 40"), RoamPort(2, 2, "210000 38 39")):
+    try:
+        radio_move(simulated, busy=True)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("incomplete reply deferrals or invalid probe counts accepted")
+print("PASS  Repeated roaming uses one connection and verifies deferred replies separately on each join")
