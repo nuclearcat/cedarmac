@@ -600,6 +600,8 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         *(uint8_t *)cmd->out = cmd->op == IDF_GET_HOME ? idf.home : idf.current;
         *(wifi_second_chan_t *)cmd->extra = idf.connected ? association.ap.second : WIFI_SECOND_CHAN_NONE;
         return ESP_OK;
+    case IDF_DISCONNECT_CLIENT:
+        return idf_ap() ? idf_disconnect_client(cmd->value) : ESP_ERR_WIFI_MODE;
     case IDF_CLIENTS:
     case IDF_CLIENT_AID:
         if (!idf_ap()) {

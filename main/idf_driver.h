@@ -16,7 +16,7 @@ typedef enum {
     IDF_SET_PS, IDF_GET_PS, IDF_CONNECT, IDF_DISCONNECT,
     IDF_SET_TIMES, IDF_GET_TIMES, IDF_SCAN, IDF_CANCEL, IDF_COUNT, IDF_RECORDS, IDF_CLEAR,
     IDF_AP_INFO, IDF_STA_AID, IDF_PHY_MODE, IDF_RSSI, IDF_RSSI_THRESHOLD,
-    IDF_CLIENTS, IDF_CLIENT_AID, IDF_SET_INACTIVE, IDF_GET_INACTIVE,
+    IDF_CLIENTS, IDF_CLIENT_AID, IDF_DISCONNECT_CLIENT, IDF_SET_INACTIVE, IDF_GET_INACTIVE,
     IDF_WAKE, IDF_RELEASE, IDF_SET_EVENT_MASK, IDF_GET_EVENT_MASK,
     IDF_SET_BAND, IDF_GET_BAND, IDF_SET_BAND_MODE, IDF_GET_BAND_MODE,
 } idf_op_t;
@@ -80,6 +80,7 @@ void idf_radio_leave(void);
 esp_err_t idf_radio_tune(uint8_t channel);
 bool idf_probe(const uint8_t *frame, size_t len);
 esp_err_t idf_clients(wifi_sta_list_t *list, const uint8_t *mac, uint16_t *aid);
+esp_err_t idf_disconnect_client(uint16_t aid);
 void idf_radio_inactive(wifi_interface_t role, unsigned seconds);
 bool idf_now_busy(void);
 bool idf_now_detach(void);

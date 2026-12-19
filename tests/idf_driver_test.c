@@ -96,6 +96,12 @@ esp_err_t idf_clients(wifi_sta_list_t *list, const uint8_t *mac, uint16_t *aid)
     return list ? ESP_OK : ESP_ERR_NOT_FOUND;
 }
 
+esp_err_t idf_disconnect_client(uint16_t aid)
+{
+    assert(idf_ap());
+    return aid ? ESP_ERR_INVALID_ARG : ESP_OK;
+}
+
 void idf_radio_inactive(wifi_interface_t role, unsigned seconds)
 {
     assert(seconds == idf.inactive[role]);
@@ -144,6 +150,7 @@ static void lifecycle(void)
     assert(call(IDF_SET_MODE, .value = WIFI_MODE_AP) == ESP_ERR_WIFI_NOT_STOPPED);
     assert(call(IDF_DEINIT) == ESP_ERR_WIFI_NOT_STOPPED);
     assert(call(IDF_CONNECT) == ESP_ERR_WIFI_MODE);
+    assert(call(IDF_DISCONNECT_CLIENT) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_WAKE) == ESP_OK && call(IDF_WAKE) == ESP_OK);
     assert(call(IDF_RELEASE) == ESP_OK && call(IDF_STOP) == ESP_ERR_WIFI_STATE);
     assert(call(IDF_RELEASE) == ESP_OK && call(IDF_RELEASE) == ESP_ERR_WIFI_STATE);
@@ -164,6 +171,8 @@ static void lifecycle(void)
     assert(call(IDF_SCAN) == ESP_ERR_WIFI_STATE);
     uint16_t unknown;
     assert(call(IDF_CLIENT_AID, .input = bssid, .out = &unknown) == ESP_ERR_NOT_FOUND);
+    assert(call(IDF_DISCONNECT_CLIENT, .value = 42) == ESP_ERR_INVALID_ARG);
+    assert(call(IDF_DISCONNECT_CLIENT) == ESP_OK);
     assert(call(IDF_SET_INACTIVE, .role = WIFI_IF_AP, .value = 9) == ESP_ERR_INVALID_ARG);
     assert(call(IDF_SET_INACTIVE, .role = WIFI_IF_AP, .value = 10) == ESP_OK);
     assert(call(IDF_STOP) == ESP_OK);

@@ -731,6 +731,31 @@ static void shared_station(void)
     puts("PASS  AP/STA WPA2 client keeps protected unicast and group traffic through four uplink resets");
 }
 
+static void disconnect_members(void)
+{
+    softap_t *ap = softap_create(&lab);
+    station_t a, b;
+    const uint8_t second[] = {2, 7, 8, 9, 10, 11};
+    join(ap, &a, phone, 1000, NULL);
+    join(ap, &b, second, 2000, NULL);
+    assert(!softap_disconnect(ap, 3) && !softap_disconnect(ap, 5));
+    assert(softap_disconnect(ap, a.aid) && !softap_disconnect(ap, a.aid));
+    softap_client_t c;
+    assert(!softap_client(ap, a.aid, &c) && softap_client(ap, b.aid, &c) && c.online);
+    size_t n = next(ap, 3000);
+    assert(n == HEADER + 2 + STA_FCS && downlink[0] == FC_DEAUTH);
+    assert(same(downlink + RA, phone) && same(downlink + TA, lab.mac));
+    assert(sta_receive(&b, downlink, n, 3) == STA_IDLE);
+    assert(sta_receive(&a, downlink, n, 3) == STA_DISCONNECTED && a.reason == 3);
+    exchange(ap, &b, 4000);
+    assert(softap_disconnect(ap, 0) && !softap_client(ap, b.aid, &c));
+    n = next(ap, 5000);
+    assert(n && sta_receive(&b, downlink, n, 5) == STA_DISCONNECTED && !next(ap, 5000));
+    assert(softap_disconnect(ap, 0) && !next(ap, 6000));
+    softap_destroy(ap);
+    puts("PASS  SoftAP releases one local member by AID or all members and preserves other links");
+}
+
 int main(void)
 {
     discovery();
@@ -742,4 +767,5 @@ int main(void)
     ht_aggregate();
     secure();
     shared_station();
+    disconnect_members();
 }

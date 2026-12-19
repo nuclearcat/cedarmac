@@ -424,6 +424,7 @@ esp_err_t esp_wifi_sta_get_negotiated_phymode(wifi_phy_mode_t *mode)
 }
 
 esp_err_t esp_wifi_ap_get_sta_list(wifi_sta_list_t *list) { return get(IDF_CLIENTS, list); }
+esp_err_t esp_wifi_deauth_sta(uint16_t aid) { return set(IDF_DISCONNECT_CLIENT, aid); }
 
 esp_err_t esp_wifi_ap_get_sta_aid(const uint8_t addr[6], uint16_t *aid)
 {

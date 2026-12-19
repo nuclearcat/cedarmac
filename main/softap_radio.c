@@ -94,7 +94,7 @@ static void client_event(softap_event_t event, unsigned aid)
             memcpy(joined.mac, c.mac, 6);
             idf_event(WIFI_EVENT_AP_STACONNECTED, &joined, sizeof(joined));
         } else if (event == AP_LEFT) {
-            wifi_event_ap_stadisconnected_t left = {.aid = aid, .reason = WIFI_REASON_UNSPECIFIED};
+            wifi_event_ap_stadisconnected_t left = {.aid = aid, .reason = c.leave_reason};
             memcpy(left.mac, c.mac, 6);
             idf_event(WIFI_EVENT_AP_STADISCONNECTED, &left, sizeof(left));
         }
@@ -304,6 +304,11 @@ esp_err_t idf_clients(wifi_sta_list_t *list, const uint8_t *mac, uint16_t *aid)
 void softap_radio_inactive(uint16_t seconds)
 {
     softap_set_inactive(ap, seconds);
+}
+
+esp_err_t idf_disconnect_client(uint16_t aid)
+{
+    return softap_disconnect(ap, aid) ? ESP_OK : ESP_ERR_INVALID_ARG;
 }
 
 void softap_radio_stop(void)

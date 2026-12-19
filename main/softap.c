@@ -14,6 +14,7 @@ enum {
     REASSOC_REQ = 0x20, REASSOC_RESP = 0x30, QOS_NULL = 0xc8, PS_POLL = 0xa4,
     MORE_DATA = 0x20, ESS = 1, PRIVACY = 0x10, EAPOL = 0x888e,
     AUTH_US = 5000000, IDLE_US = 300000000,
+    REASON_PREVIOUS_AUTH = 2, REASON_LEAVING = 3, REASON_INACTIVE = 4, REASON_KEY_TIMEOUT = 15,
     CONTROL_LIMIT = 12, DATA_LIMIT = 4, MAX_RSN = 80, MGMT_LEN = 272, KEY_US = 12000000,
 };
 _Static_assert((int)SOFTAP_MAX_CLIENTS <= (int)WMAC_AP_CLIENTS, "Missing AP pairwise key slots");
@@ -32,7 +33,7 @@ typedef struct {
     bool associated, online, asleep, polled, wmm;
     tx_sequences_t sequences;
     uint16_t assoc_seq, rx_seq[17];
-    uint16_t supported;
+    uint16_t supported, leave_reason;
     ht_link_t ht;
     tx_rates_t rates;
     tx_feedback_t feedback;
@@ -169,7 +170,7 @@ static void discard(softap_t *ap, packet_t **at)
     free(p);
 }
 
-static void forget(softap_t *ap, client_t *c)
+static void forget(softap_t *ap, client_t *c, uint16_t reason)
 {
     ++ap->epoch;
     if (ap->auth) {
@@ -184,6 +185,7 @@ static void forget(softap_t *ap, client_t *c)
             at = &p->next;
         }
     }
+    c->leave_reason = reason;
     notify(ap, c, AP_LEFT);
     *c = (client_t){0};
 }
@@ -214,7 +216,7 @@ bool softap_client(const softap_t *ap, unsigned aid, softap_client_t *out)
     const client_t *c = &ap->clients[aid - 1];
     *out = (softap_client_t){
         .associated = c->associated, .online = c->online, .ht = c->ht.mcs != 0,
-        .rates = c->supported,
+        .rates = c->supported, .leave_reason = c->leave_reason,
     };
     memcpy(out->mac, c->mac, 6);
     return true;
@@ -245,7 +247,7 @@ void softap_tick(softap_t *ap, int64_t now)
         }
         int64_t timeout = c->online ? ap->inactive_us : c->associated ? KEY_US : AUTH_US;
         if (now - c->last_rx >= timeout || (ap->auth && ap_auth_failed(ap->auth, c->aid))) {
-            forget(ap, c);
+            forget(ap, c, c->online ? REASON_INACTIVE : REASON_KEY_TIMEOUT);
         } else {
             open_port(ap, c);
         }
@@ -260,6 +262,26 @@ static uint8_t *header(const softap_t *ap, uint8_t *f, uint8_t type, const uint8
     memcpy(f + TA, ap->mac, 6);
     memcpy(f + ADDR3, ap->mac, 6);
     return f + HEADER;
+}
+
+bool softap_disconnect(softap_t *ap, unsigned aid)
+{
+    if (!ap || aid > ap->limit || (aid && !ap->clients[aid - 1].associated)) {
+        return false;
+    }
+    for (unsigned i = 0; i < ap->limit; ++i) {
+        client_t *c = &ap->clients[i];
+        if (!c->associated || (aid && c->aid != aid)) {
+            continue;
+        }
+        // Always revoke local access, even if the management queue is
+        // full. The notification goes to this member's unicast address.
+        uint8_t f[HEADER + 2];
+        put16(header(ap, f, FC_DEAUTH, c->mac), REASON_LEAVING);
+        forget(ap, c, REASON_LEAVING);
+        enqueue(ap, 0, AP_CONTROL, f, sizeof(f));
+    }
+    return true;
 }
 
 static bool send_key(void *ctx, unsigned aid, const uint8_t *data, size_t len, bool encrypt)
@@ -426,7 +448,7 @@ static void authenticate(softap_t *ap, const uint8_t *f, size_t len, int64_t now
     client_t *c = find(ap, f + TA);
     if (!status) {
         if (c && c->associated && !(f[1] & RETRY)) {
-            forget(ap, c);
+            forget(ap, c, REASON_PREVIOUS_AUTH);
             c = NULL;
         }
         for (unsigned i = 0; !c && i < ap->limit; ++i) {
@@ -475,7 +497,7 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
     if (!status && !retry) {
         if (c->associated) {
             uint8_t aid = c->aid;
-            forget(ap, c);
+            forget(ap, c, REASON_PREVIOUS_AUTH);
             c->aid = aid;
             memcpy(c->mac, f + TA, 6);
             memset(c->rx_seq, 0xff, sizeof(c->rx_seq));
@@ -521,7 +543,7 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
     c->rates = tx_link_rates(&c->ht, 3, tx_select_rates(c->supported, 0));
     notify(ap, c, AP_ASSOCIATED);
     if (ap->auth && !ap_auth_start(ap->auth, c->aid)) {
-        forget(ap, c);
+        forget(ap, c, REASON_KEY_TIMEOUT);
         return;
     }
     open_port(ap, c);
@@ -647,7 +669,7 @@ unsigned softap_receive(softap_t *ap, const uint8_t *f, size_t len, size_t strip
             } else if (f[0] == FC_ACTION) {
                 decline_addba(ap, c, f, len);
             } else if (c && (f[0] == FC_DISASSOC || f[0] == FC_DEAUTH) && len >= HEADER + 2) {
-                forget(ap, c);
+                forget(ap, c, le16(f + HEADER));
             }
         }
     }

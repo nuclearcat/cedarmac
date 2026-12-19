@@ -36,10 +36,12 @@ void softap_destroy(softap_t *ap);
 typedef struct {
     uint8_t mac[6];
     bool associated, online, ht;
-    uint16_t rates;
+    uint16_t rates, leave_reason;
 } softap_client_t;
 
 bool softap_client(const softap_t *ap, unsigned aid, softap_client_t *out);
+// Operates only on current members of this BSS. Zero selects all members.
+bool softap_disconnect(softap_t *ap, unsigned aid);
 void softap_set_inactive(softap_t *ap, uint16_t seconds);
 void softap_tick(softap_t *ap, int64_t now);
 // Returns the client AID for a delivered data frame, zero otherwise.
