@@ -18,7 +18,7 @@ typedef enum {
     IDF_AP_INFO, IDF_STA_AID, IDF_PHY_MODE, IDF_RSSI, IDF_RSSI_THRESHOLD,
     IDF_CLIENTS, IDF_CLIENT_AID, IDF_DISCONNECT_CLIENT, IDF_SET_INACTIVE, IDF_GET_INACTIVE,
     IDF_WAKE, IDF_RELEASE, IDF_SET_EVENT_MASK, IDF_GET_EVENT_MASK,
-    IDF_SET_BAND, IDF_GET_BAND, IDF_SET_BAND_MODE, IDF_GET_BAND_MODE,
+    IDF_SET_BAND, IDF_GET_BAND, IDF_SET_BAND_MODE, IDF_GET_BAND_MODE, IDF_GET_TSF,
 } idf_op_t;
 
 typedef struct {
@@ -67,10 +67,12 @@ void idf_scan_tick(int64_t now);
 unsigned idf_scan_wait(int64_t now);
 bool idf_receive(const station_t *sta, const uint8_t *f, size_t n, int8_t rssi);
 void idf_connected(const station_t *sta);
+void idf_sync_clock(uint64_t timestamp);
 void idf_disconnected(unsigned reason);
 bool idf_join_tick(const station_t *sta, int64_t now);
 
 // Platform hooks, called on the radio task.
+int64_t idf_clock_us(void);
 esp_err_t idf_read_mac(wifi_interface_t role, uint8_t mac[6]);
 esp_err_t idf_radio_start(void);
 esp_err_t idf_radio_stop(void);

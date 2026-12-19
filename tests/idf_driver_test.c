@@ -13,6 +13,8 @@ static unsigned reason;
 static esp_err_t start_error, join_error, signal_result;
 static bool busy;
 static station_t sta;
+static int64_t clock_us;
+int64_t idf_clock_us(void) { return clock_us; }
 static const uint8_t bssid[6] = {2, 1, 2, 3, 4, 5};
 
 #define call(operation, ...) idf_dispatch(&(idf_command_t){.op = (operation), __VA_ARGS__})
@@ -166,6 +168,9 @@ static void lifecycle(void)
     assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &p) == ESP_OK);
     idf_profile_clear(&p);
     assert(call(IDF_START) == ESP_OK && idf.home == 6);
+    int64_t timestamp;
+    clock_us = 12345678;
+    assert(call(IDF_GET_TSF, .role = WIFI_IF_AP, .out = &timestamp) == ESP_OK && timestamp == clock_us);
     assert(events[WIFI_EVENT_STA_START] == 1 && events[WIFI_EVENT_AP_START] == 1);
     assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &p) == ESP_ERR_WIFI_STATE);
     assert(call(IDF_SCAN) == ESP_ERR_WIFI_STATE);
@@ -241,6 +246,16 @@ static void connection(void)
     sta.ht.mcs = 255;
     memcpy(sta.bssid, bssid, 6);
     idf_connected(&sta);
+    int64_t timestamp;
+    assert(call(IDF_GET_TSF, .out = &timestamp) == ESP_OK && !timestamp);
+    idf_sync_clock(UINT64_MAX);
+    assert(call(IDF_GET_TSF, .out = &timestamp) == ESP_OK && !timestamp);
+    idf_sync_clock(INT64_MAX);
+    ++clock_us;
+    assert(call(IDF_GET_TSF, .out = &timestamp) == ESP_OK && !timestamp);
+    idf_sync_clock(1ULL << 34);
+    clock_us += 123;
+    assert(call(IDF_GET_TSF, .out = &timestamp) == ESP_OK && timestamp == (1LL << 34) + 123);
     int rssi;
     uint16_t aid;
     wifi_phy_mode_t mode;
@@ -251,6 +266,8 @@ static void connection(void)
     assert(beacon(-51) && beacon(-52) && events[WIFI_EVENT_STA_BSS_RSSI_LOW] == 1);
     assert(call(IDF_SCAN) == ESP_ERR_WIFI_STATE);
     assert(call(IDF_DISCONNECT) == ESP_OK && leaves == 2 && reason == WIFI_REASON_ASSOC_LEAVE);
+    assert(call(IDF_GET_TSF, .out = &timestamp) == ESP_OK && !timestamp);
+    puts("PASS  ESP-IDF TSF uses accepted beacons, checks overflow and resets after disconnect");
     assert(call(IDF_DISCONNECT) == ESP_ERR_WIFI_NOT_CONNECT);
     assert(call(IDF_STA_AID, .out = &aid) == ESP_ERR_WIFI_NOT_CONNECT);
     assert(call(IDF_STOP) == ESP_OK && call(IDF_DEINIT) == ESP_OK);

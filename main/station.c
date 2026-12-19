@@ -390,7 +390,16 @@ static sta_event_t handle_offer(station_t *s, const uint8_t *f, size_t len, int6
         return STA_IDLE;
     }
     if (!scanning) {
-        return refresh_link(s, &ap, now);
+        sta_event_t result = refresh_link(s, &ap, now);
+        if (result == STA_IDLE && s->sync_clock) {
+            // Only a validated beacon of the associated BSS sets TSF.
+            uint64_t timestamp = 0;
+            for (unsigned i = 0; i < 8; ++i) {
+                timestamp |= (uint64_t)f[HEADER + i] << (i * 8);
+            }
+            s->sync_clock(timestamp);
+        }
+        return result;
     }
     sta_event_t event = accept_offer(s, &ap, now);
     if (event == STA_FOUND) {

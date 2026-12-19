@@ -110,7 +110,18 @@ static esp_err_t ping(bool down)
         esp_ping_delete_session(session);
         return err;
     }
-    return wait_for(DONE, 15000) && replies == PINGS ? ESP_OK : ESP_ERR_TIMEOUT;
+    if (!wait_for(DONE, 15000) || replies != PINGS) {
+        return ESP_ERR_TIMEOUT;
+    }
+#ifdef CONFIG_CEDARMAC_IDF_API
+    wifi_interface_t role = down ? WIFI_IF_AP : WIFI_IF_STA;
+    int64_t first = esp_wifi_get_tsf_time(role);
+    vTaskDelay(pdMS_TO_TICKS(50));
+    if (first <= 0 || esp_wifi_get_tsf_time(role) <= first) {
+        return ESP_FAIL;
+    }
+#endif
+    return ESP_OK;
 }
 
 static esp_err_t set_profiles(const char *line)
@@ -287,6 +298,11 @@ static esp_err_t command(const char *line)
         if (err != ESP_OK) {
             return err;
         }
+#ifdef CONFIG_CEDARMAC_IDF_API
+        if (esp_wifi_get_tsf_time(WIFI_IF_STA) != 0) {
+            return ESP_FAIL;
+        }
+#endif
         return wait_for(LOST, 3000) ? ESP_OK : ESP_ERR_TIMEOUT;
     }
     case 'K': {

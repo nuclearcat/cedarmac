@@ -11,6 +11,8 @@ static struct {
     wifi_ap_record_t ap;
     uint16_t aid;
     wifi_phy_mode_t phy;
+    int64_t timestamp, received_us;
+    bool synchronized;
     int threshold;
     bool threshold_pending;
 } association;
@@ -252,6 +254,31 @@ void idf_connected(const station_t *sta)
     memcpy(event.ssid, sta->ssid, sta->ssid_len);
     memcpy(event.bssid, sta->bssid, 6);
     idf_event(WIFI_EVENT_STA_CONNECTED, &event, sizeof(event));
+}
+
+void idf_sync_clock(uint64_t timestamp)
+{
+    if (idf.connected && timestamp <= INT64_MAX) {
+        association.timestamp = (int64_t)timestamp;
+        association.received_us = idf_clock_us();
+        association.synchronized = true;
+    }
+}
+
+static int64_t tsf_time(wifi_interface_t role)
+{
+    // The SoftAP timestamps its beacons with the local timer. For a
+    // station estimate the AP clock between successfully received beacons.
+    int64_t now = idf_clock_us();
+    if (role == WIFI_IF_AP) {
+        return idf_ap() ? now : 0;
+    }
+    if (role != WIFI_IF_STA || !idf.connected || !association.synchronized ||
+        now < association.received_us) {
+        return 0;
+    }
+    int64_t elapsed = now - association.received_us;
+    return association.timestamp <= INT64_MAX - elapsed ? association.timestamp + elapsed : 0;
 }
 
 void idf_disconnected(unsigned reason)
@@ -578,6 +605,9 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         return ESP_OK;
     case IDF_GET_BAND_MODE:
         *(wifi_band_mode_t *)cmd->out = WIFI_BAND_MODE_2G_ONLY;
+        return ESP_OK;
+    case IDF_GET_TSF:
+        *(int64_t *)cmd->out = tsf_time(cmd->role);
         return ESP_OK;
     case IDF_SET_CHANNEL: {
         if (cmd->value < 1 || cmd->value > STA_SCAN_CHANNELS) {

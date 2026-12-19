@@ -116,6 +116,7 @@ typedef struct {
     sta_deliver_t deliver;
     sta_observe_t observe;
     void (*on_beacon)(sta_tim_t tim);
+    void (*sync_clock)(uint64_t timestamp);
     sta_ba_config_t configure_ba;
     sta_ba_t ba;
     sta_tx_ba_t tx_ba;

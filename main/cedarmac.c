@@ -1442,6 +1442,7 @@ esp_err_t idf_radio_join(void)
     }
     bind_station();
     sta.listen_interval = c->listen_interval;
+    sta.sync_clock = idf_sync_clock;
     sta.ht_enabled = idf.protocol[WIFI_IF_STA] & WIFI_PROTOCOL_11N;
     sta.allow_ht40 = !idf_ap() && idf.width[WIFI_IF_STA] == WIFI_BW40;
     sta.scan_fallback = !idf_ap() && channel;

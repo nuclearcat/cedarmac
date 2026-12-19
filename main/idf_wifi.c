@@ -5,6 +5,7 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_mac.h"
+#include "esp_timer.h"
 #include "net_port.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -43,6 +44,11 @@ void idf_scan_signal(void *waiter, esp_err_t result)
     scan_waiter_t *w = waiter;
     w->result = result;
     xSemaphoreGive(w->signal);
+}
+
+int64_t idf_clock_us(void)
+{
+    return esp_timer_get_time();
 }
 
 esp_err_t idf_read_mac(wifi_interface_t role, uint8_t mac[6])
@@ -274,6 +280,12 @@ esp_err_t esp_wifi_get_band(wifi_band_t *band) { return get(IDF_GET_BAND, band);
 esp_err_t esp_wifi_set_band_mode(wifi_band_mode_t mode) { return set(IDF_SET_BAND_MODE, mode); }
 esp_err_t esp_wifi_get_band_mode(wifi_band_mode_t *mode) { return get(IDF_GET_BAND_MODE, mode); }
 esp_err_t esp_wifi_get_event_mask(uint32_t *mask) { return get(IDF_GET_EVENT_MASK, mask); }
+
+int64_t esp_wifi_get_tsf_time(wifi_interface_t role)
+{
+    int64_t timestamp;
+    return read_option(IDF_GET_TSF, role, &timestamp) == ESP_OK ? timestamp : 0;
+}
 
 esp_err_t esp_wifi_set_event_mask(uint32_t mask)
 {

@@ -304,6 +304,12 @@ static void probe_offers(void)
 }
 
 static unsigned reports;
+static uint64_t synchronized;
+
+static void timestamp(uint64_t value)
+{
+    synchronized = value;
+}
 
 static void tim_report(sta_tim_t tim)
 {
@@ -319,6 +325,7 @@ static void hidden(void)
     s.scan_mode = STA_SCAN_DIRECTED;
     s.submit = capture_probe;
     s.on_beacon = tim_report;
+    s.sync_clock = timestamp;
     assert(sta_tick(&s, 0) == STA_TUNE && sta_probe(&s, 0));
     probe_len = 0;
     beacon(p);
@@ -345,6 +352,7 @@ static void hidden(void)
     ignored(&s, p, 44);
     memset(p + 38, 0, 3);
     memcpy(p + 44, "\5\4\0\2\0\2", 6);
+    memcpy(p + 24, "\1\2\3\4\5\6\7\10", 8);
     p[11] ^= 1;
     p[17] ^= 1;
     ignored(&s, p, 50);
@@ -354,7 +362,9 @@ static void hidden(void)
     wildcard.scan_mode = STA_SCAN_ACTIVE;
     ignored(&wildcard, p, 50);
     assert(!reports && !sta_probe(&s, 20));
+    assert(!synchronized);
     assert(sta_receive(&s, p, 50 + STA_FCS, 5000) == STA_IDLE && reports == 1);
+    assert(synchronized == UINT64_C(0x0807060504030201));
     p[37] = 0;
     memmove(p + 38, p + 41, 9);
     assert(sta_receive(&s, p, 47 + STA_FCS, 12000) == STA_IDLE && reports == 2);
