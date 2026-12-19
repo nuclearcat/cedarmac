@@ -836,9 +836,22 @@ static void assisted_move(softap_t *ap, softap_t *target, station_t *s)
 {
     s->mobility.tune = transition_tune;
     s->scan_mode = STA_SCAN_PASSIVE;
-    assert(s->btm.supported && !s->rrm.supported);
+    assert(s->btm.supported && s->rrm.supported == s->rrm.enabled);
     assert(!sta_btm_query(s, 10, NULL, 8));
     neighbor_list_t candidates = {.entries = {destination}, .count = 1};
+    if (s->rrm.supported) {
+        assert(sta_rrm_request(s, 7, false));
+        sta_rrm_step(s, 7, true);
+        assert(up && !sta_btm_query(s, 5, NULL, 7));
+        softap_receive(ap, uplink, up, 0, 7500);
+        up = 0;
+        size_t n = next(ap, 7500);
+        assert(n == HEADER + 3 + 18 + STA_FCS && downlink[0] == FC_ACTION);
+        assert(sta_receive(s, downlink, n, 7) == STA_IDLE && !s->rrm.pending);
+        assert(s->rrm.channels == (1u << destination.channel));
+        assert(neighbors_read(&candidates, downlink + HEADER + 3, n - HEADER - 3 - STA_FCS));
+        assert(candidates.count == 1 && same(candidates.entries[0].bssid, destination.bssid));
+    }
     assert(sta_btm_query(s, 5, &candidates, 8));
     assert(!sta_btm_query(s, 5, NULL, 8));
     assert(sta_btm_step(s, 8, true, false) == STA_IDLE && !up);
@@ -1110,24 +1123,18 @@ static void mobility_domain(void)
     puts("PASS  FT-PSK initial mobility domain association, ordinary PSK clients and networks");
 }
 
-typedef enum { FT_VALID, FT_NO_AUTH_IES, FT_NO_ASSOC_IES, FT_LATE } ft_test_t;
+typedef enum { FT_VALID, FT_ASSISTED, FT_NO_AUTH_IES, FT_NO_ASSOC_IES, FT_LATE } ft_test_t;
 
-static void visit(station_t *s, softap_t *target, uint8_t channel, int64_t ms, ft_test_t test)
+static void complete_ft(station_t *s, softap_t *target, int64_t ms, ft_test_t test)
 {
-    uint8_t from[6];
-    memcpy(from, s->bssid, 6);
-    uint32_t epoch = s->tx_epoch;
-    size_t n = next(target, ms * 1000);
-    assert(n && downlink[0] == FC_BEACON);
-    assert(sta_reassociate(s, downlink, n - STA_FCS, channel, ms) == STA_FOUND);
-    assert(s->fast_transition && !personal_has_ptk(s->security) && s->tx_epoch != epoch);
+    assert(s->fast_transition && !personal_has_ptk(s->security));
     assert(sta_tick(s, ms) == STA_SEND_REQUEST);
     size_t len = sta_request(s, uplink);
     assert(len > HEADER + 6 + STA_FCS && uplink[0] == FC_AUTH && le16(uplink + HEADER) == 2);
     unsigned before = online;
     ++ms;
     softap_receive(target, uplink, len, 0, ms * 1000);
-    n = next(target, ms * 1000);
+    size_t n = next(target, ms * 1000);
     assert(n > HEADER + 6 + STA_FCS && downlink[0] == FC_AUTH && !le16(downlink + HEADER + 4));
     assert(online == before);
     downlink[HEADER] = 0;
@@ -1141,7 +1148,7 @@ static void visit(station_t *s, softap_t *target, uint8_t channel, int64_t ms, f
     assert(!personal_ready(s->security));
     assert(sta_tick(s, ms) == STA_SEND_REQUEST);
     len = sta_request(s, uplink);
-    assert(len && uplink[0] == FC_REASSOC_REQ && same(uplink + HEADER + 4, from));
+    assert(len && uplink[0] == FC_REASSOC_REQ && same(uplink + HEADER + 4, s->previous_ap));
     ++ms;
     if (test == FT_LATE) {
         ms += 1100;
@@ -1176,6 +1183,18 @@ static void visit(station_t *s, softap_t *target, uint8_t channel, int64_t ms, f
     exchange(target, s, (ms + 1) * 1000);
 }
 
+static void visit(station_t *s, softap_t *target, uint8_t channel, int64_t ms, ft_test_t test)
+{
+    uint8_t from[6];
+    memcpy(from, s->bssid, 6);
+    uint32_t epoch = s->tx_epoch;
+    size_t n = next(target, ms * 1000);
+    assert(n && downlink[0] == FC_BEACON);
+    assert(sta_reassociate(s, downlink, n - STA_FCS, channel, ms) == STA_FOUND);
+    assert(same(s->previous_ap, from) && s->tx_epoch != epoch);
+    complete_ft(s, target, ms, test);
+}
+
 static void fast_transition(ft_test_t test)
 {
     const uint8_t key[32] = {91, 4, 31};
@@ -1186,7 +1205,13 @@ static void fast_transition(ft_test_t test)
     cfg.wmm = cfg.ht20 = true;
     softap_t *first = softap_create(&cfg);
     station_t s;
-    join_at(first, &s, phone, 1000, key, HT_PEER, TX_CCK_1, USE_FT);
+    unsigned options = USE_FT;
+    if (test == FT_ASSISTED) {
+        options |= USE_RRM | USE_BTM;
+        assert(softap_set_neighbors(first, &destination, 1));
+        assert(softap_set_btm(first, true));
+    }
+    join_at(first, &s, phone, 1000, key, HT_PEER, TX_CCK_1, options);
     assert(personal_uses_ft(s.security));
     handshake(first, &s, true);
     s.scan_fallback = true;
@@ -1204,13 +1229,23 @@ static void fast_transition(ft_test_t test)
     exchange(first, &s, 7000);
     cfg.mobility_domain = domain;
     softap_t *target = softap_create(&cfg);
-    visit(&s, target, 11, 8, test);
+    if (test == FT_ASSISTED) {
+        assisted_move(first, target, &s);
+        assert(same(s.previous_ap, lab.mac) && s.tx_epoch != epoch);
+        complete_ft(&s, target, 10, test);
+    } else {
+        visit(&s, target, 11, 8, test);
+    }
     if (test == FT_VALID) {
         assert(same(s.bssid, cfg.mac));
         visit(&s, first, lab.channel, 110, test);
         assert(same(s.bssid, lab.mac));
         visit(&s, target, 11, 220, test);
         puts("PASS  802.11r FT-PSK repeated handoffs, lost replies and traffic without another EAPOL exchange");
+    } else if (test == FT_ASSISTED) {
+        assert(!s.rrm.channels && !s.rrm.supported && !s.btm.supported);
+        assert(same(s.bssid, destination.bssid) && s.channel == destination.channel);
+        puts("PASS  802.11k neighbor feeds an 802.11v query and acknowledged move using 802.11r FT-PSK");
     } else {
         assert(s.phase == STA_SCANNING && !s.fast_transition && !personal_has_ptk(s.security));
         assert(!personal_uses_ft(s.security) && !personal_ready(s.security) && !up);
@@ -1239,6 +1274,7 @@ int main(void)
     neighbor_reports();
     mobility_domain();
     fast_transition(FT_VALID);
+    fast_transition(FT_ASSISTED);
     fast_transition(FT_NO_AUTH_IES);
     fast_transition(FT_NO_ASSOC_IES);
     fast_transition(FT_LATE);
