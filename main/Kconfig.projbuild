@@ -336,8 +336,19 @@ menu "CedarMAC Wi-Fi test"
             After DHCP, let the AP buffer traffic while the Wi-Fi PHY
             sleeps. Wake early for local transmissions. While disconnected,
             the PHY can also sleep between unsuccessful scans.
-            The CPU keeps running. Incoming packets may be delayed by a
-            listen interval. Leave disabled for latency-sensitive tests.
+            Incoming packets may be delayed by a listen interval. Leave
+            disabled for latency-sensitive tests.
+
+    config CEDARMAC_LIGHT_SLEEP
+        bool "Allow automatic light sleep while associated"
+        depends on CEDARMAC_MODEM_SLEEP && PM_ENABLE && FREERTOS_USE_TICKLESS_IDLE
+        default n
+        help
+            Let ESP-IDF suspend the CPU during minimum or maximum modem
+            sleep after DHCP. The station keeps its association. The
+            radio wake timer, other timers and runnable tasks limit each
+            sleep. Use an ESP_PM_NO_LIGHT_SLEEP lock for peripherals
+            that require continuous service, including serial input.
 
     config CEDARMAC_DISCONNECTED_SLEEP
         bool "Sleep between unsuccessful scans"

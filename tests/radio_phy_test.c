@@ -51,9 +51,51 @@ static struct esp_pm_lock {
 static bool fail_create, fail_acquire;
 static unsigned acquisitions, releases;
 
+#ifdef CONFIG_CEDARMAC_LIGHT_SLEEP
+static struct esp_pm_lock sleep_lock;
+static esp_pm_config_t config = {.min_freq_mhz = 40, .max_freq_mhz = 160};
+static unsigned changes;
+static bool fail_get, fail_lock_create, fail_lock_acquire, fail_configure;
+
+esp_err_t esp_pm_get_configuration(void *out)
+{
+    assert(clock_lock.held);
+    if (fail_get) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    *(esp_pm_config_t *)out = config;
+    return ESP_OK;
+}
+
+esp_err_t esp_pm_configure(const void *in)
+{
+    const esp_pm_config_t *next = in;
+    assert(clock_lock.held && sleep_lock.held);
+    assert(next->min_freq_mhz == config.min_freq_mhz && next->max_freq_mhz == config.max_freq_mhz);
+    assert(next->light_sleep_enable != config.light_sleep_enable);
+    if (fail_configure) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    config = *next;
+    ++changes;
+    return ESP_OK;
+}
+#endif
+
 esp_err_t esp_pm_lock_create(esp_pm_lock_type_t type, int arg, const char *name,
                              esp_pm_lock_handle_t *out)
 {
+#ifdef CONFIG_CEDARMAC_LIGHT_SLEEP
+    if (type == ESP_PM_NO_LIGHT_SLEEP) {
+        assert(!sleep_lock.allocated && clock_lock.held && !arg && !strcmp(name, "cedar-awake"));
+        if (fail_lock_create) {
+            return ESP_ERR_NO_MEM;
+        }
+        sleep_lock.allocated = true;
+        *out = &sleep_lock;
+        return ESP_OK;
+    }
+#endif
     assert(type == ESP_PM_APB_FREQ_MAX && arg == 0 && !strcmp(name, "cedarmac"));
     assert(!clock_lock.allocated && !powered);
     if (fail_create) {
@@ -66,6 +108,17 @@ esp_err_t esp_pm_lock_create(esp_pm_lock_type_t type, int arg, const char *name,
 
 esp_err_t esp_pm_lock_acquire(esp_pm_lock_handle_t lock)
 {
+#ifdef CONFIG_CEDARMAC_LIGHT_SLEEP
+    if (lock == &sleep_lock) {
+        assert(lock->allocated && !lock->held && powered == clock_lock.held);
+        if (fail_lock_acquire) {
+            return ESP_ERR_INVALID_STATE;
+        }
+        lock->held = true;
+        return ESP_OK;
+    }
+    assert(!sleep_lock.allocated || sleep_lock.held);
+#endif
     assert(lock == &clock_lock && lock->allocated && !lock->held && !powered);
     if (fail_acquire) {
         return ESP_ERR_INVALID_STATE;
@@ -77,6 +130,13 @@ esp_err_t esp_pm_lock_acquire(esp_pm_lock_handle_t lock)
 
 esp_err_t esp_pm_lock_release(esp_pm_lock_handle_t lock)
 {
+#ifdef CONFIG_CEDARMAC_LIGHT_SLEEP
+    if (lock == &sleep_lock) {
+        assert(lock->allocated && lock->held && powered == clock_lock.held);
+        lock->held = false;
+        return ESP_OK;
+    }
+#endif
     assert(lock == &clock_lock && lock->allocated && lock->held && !powered);
     lock->held = false;
     ++releases;
@@ -85,6 +145,14 @@ esp_err_t esp_pm_lock_release(esp_pm_lock_handle_t lock)
 
 esp_err_t esp_pm_lock_delete(esp_pm_lock_handle_t lock)
 {
+#ifdef CONFIG_CEDARMAC_LIGHT_SLEEP
+    if (lock == &sleep_lock) {
+        assert(lock->allocated && !lock->held && clock_lock.held);
+        lock->allocated = false;
+        return ESP_OK;
+    }
+    assert(!sleep_lock.allocated);
+#endif
     assert(lock == &clock_lock && lock->allocated && !lock->held && !powered);
     lock->allocated = false;
     return ESP_OK;
@@ -119,6 +187,42 @@ void esp_phy_disable(esp_phy_modem_t modem)
     ++stops;
 }
 
+#ifdef CONFIG_CEDARMAC_LIGHT_SLEEP
+static void light_sleep_failures(void)
+{
+    bool *faults[] = {&fail_get, &fail_lock_create, &fail_lock_acquire, &fail_configure};
+    esp_err_t errors[] = {ESP_ERR_INVALID_STATE, ESP_ERR_NO_MEM, ESP_ERR_INVALID_STATE, ESP_ERR_NOT_SUPPORTED};
+    for (unsigned i = 0; i < sizeof(faults) / sizeof(*faults); ++i) {
+        *faults[i] = true;
+        assert(radio_phy_open() == errors[i]);
+        *faults[i] = false;
+        assert(!config.light_sleep_enable && !changes && !powered && !receiving);
+        assert(!sleep_lock.allocated && !clock_lock.allocated && starts == stops);
+    }
+}
+
+static void application_policy(void)
+{
+    unsigned before = changes;
+    assert(!config.light_sleep_enable);
+    config.light_sleep_enable = true;
+    assert(radio_phy_open() == ESP_OK && sleep_lock.held);
+    radio_phy_close();
+    assert(config.light_sleep_enable && changes == before);
+    config.light_sleep_enable = false;
+    assert(radio_phy_open() == ESP_OK && config.light_sleep_enable);
+    config.max_freq_mhz = 240;
+    radio_phy_close();
+    assert(config.light_sleep_enable && config.max_freq_mhz == 240 && changes == before + 1);
+    config.light_sleep_enable = false;
+    assert(radio_phy_open() == ESP_OK && config.light_sleep_enable);
+    config.light_sleep_enable = false;
+    radio_phy_close();
+    assert(!config.light_sleep_enable && changes == before + 2 && !sleep_lock.allocated);
+    puts("PASS  Automatic light sleep windows, failed startup and application PM policy");
+}
+#endif
+
 int main(void)
 {
 #ifdef CONFIG_PM_ENABLE
@@ -130,9 +234,16 @@ int main(void)
     assert(!clock_lock.allocated && !starts);
     fail_acquire = false;
 #endif
+#ifdef CONFIG_CEDARMAC_LIGHT_SLEEP
+    light_sleep_failures();
+#endif
+    unsigned initial = starts;
     assert(radio_phy_open() == ESP_OK && powered);
     limits();
     radio_phy_close(); // Startup timeout before enabling the MAC interrupt.
+#ifdef CONFIG_CEDARMAC_LIGHT_SLEEP
+    assert(!config.light_sleep_enable && !sleep_lock.allocated && changes == 2);
+#endif
     assert(radio_phy_open() == ESP_OK && powered);
 #ifdef CONFIG_PM_ENABLE
     assert(radio_phy_open() == ESP_ERR_INVALID_STATE && clock_lock.held);
@@ -142,6 +253,17 @@ int main(void)
         assert(receiving);
         radio_phy_sleep();
         assert(!powered && !receiving);
+#ifdef CONFIG_CEDARMAC_LIGHT_SLEEP
+        // Disconnected waits keep the CPU awake. Only associated waits
+        // open a window in which neither driver lock is held.
+        assert(config.light_sleep_enable && sleep_lock.held);
+        if (i & 1) {
+            radio_phy_allow_light_sleep(true);
+            assert(!clock_lock.held && !sleep_lock.held);
+            radio_phy_allow_light_sleep(false);
+            assert(sleep_lock.held);
+        }
+#endif
 #ifdef CONFIG_PM_ENABLE
         assert(!clock_lock.held && acquisitions == releases);
         if (i == 0) {
@@ -153,11 +275,14 @@ int main(void)
 #endif
         assert(radio_phy_wake() == ESP_OK && powered);
     }
-    assert(starts == 10002);
+    assert(starts == initial + 10002);
 #else
-    assert(starts == 2);
+    assert(starts == initial + 2);
 #endif
     radio_phy_close();
+#ifdef CONFIG_CEDARMAC_LIGHT_SLEEP
+    application_policy();
+#endif
     assert(!powered && stops == starts);
 #ifdef CONFIG_PM_ENABLE
     assert(!clock_lock.allocated && !clock_lock.held);

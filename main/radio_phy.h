@@ -2,6 +2,7 @@
 #pragma once
 
 #include "esp_err.h"
+#include <stdbool.h>
 #include <stdint.h>
 
 // Owned by the one radio task. Open with the Wi-Fi module powered.
@@ -12,6 +13,9 @@ void radio_phy_close(void);
 // The MAC must be quiescent with its IRQ masked across this pair.
 void radio_phy_sleep(void);
 esp_err_t radio_phy_wake(void);
+
+// Only open this window with the PHY off and the wake timer armed.
+void radio_phy_allow_light_sleep(bool allow);
 
 // Quarter-dBm API request (zero selects the startup default), dBm
 // country ceiling and quarter-dBm readback from the calibrated PHY.

@@ -5,6 +5,7 @@
 /sdkconfig.*
 !/sdkconfig.defaults
 !/sdkconfig.dfs.defaults
+!/sdkconfig.light-sleep.defaults
 !/sdkconfig.softap.defaults
 !/sdkconfig.apsta.defaults
 !/sdkconfig.monitor.defaults

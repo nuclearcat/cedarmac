@@ -1061,6 +1061,14 @@ static int64_t phy_wait(int64_t until, cedarmac_ps_t scheduled, uint32_t *cause)
         // Drop the APB lock only for the actual PHY-off interval.
         radio_phy_sleep();
         int64_t off = esp_timer_get_time();
+#ifdef CONFIG_CEDARMAC_LIGHT_SLEEP
+        // Only an acknowledged PM=1 permits buffering. The non-skippable
+        // one-shot above bounds tickless idle even if no task runs.
+        bool light = link_up && sta.phase == STA_ASSOCIATED && ps.mode == PS_BUFFERED;
+        if (light) {
+            radio_phy_allow_light_sleep(true);
+        }
+#endif
         // FreeRTOS ticks can run ahead of esp_timer during DFS. A tick
         // timeout is a fallback for a late alarm, not a reason to cycle
         // the PHY early. Even a zero-valued notification must wake us.
@@ -1073,6 +1081,11 @@ static int64_t phy_wait(int64_t until, cedarmac_ps_t scheduled, uint32_t *cause)
                 break;
             }
         }
+#ifdef CONFIG_CEDARMAC_LIGHT_SLEEP
+        if (light) {
+            radio_phy_allow_light_sleep(false);
+        }
+#endif
         ESP_ERROR_CHECK(radio_phy_wake());
         (void)esp_timer_stop(wake_timer);
         elapsed = on - off;

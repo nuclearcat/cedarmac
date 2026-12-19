@@ -47,6 +47,61 @@ void radio_phy_limit(uint8_t requested, int8_t country_dbm)
 static esp_pm_lock_handle_t apb;
 #endif
 
+#ifdef CONFIG_CEDARMAC_LIGHT_SLEEP
+// The APB lock can also drop during disconnected scan backoff. Keep
+// those waits eligible for DFS while restricting CPU sleep to the
+// associated station's scheduled modem naps.
+static esp_pm_lock_handle_t awake;
+static esp_pm_config_t previous;
+
+static esp_err_t light_sleep_open(void)
+{
+    esp_err_t err = esp_pm_get_configuration(&previous);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "cedar-awake", &awake);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = esp_pm_lock_acquire(awake);
+    if (err == ESP_OK && !previous.light_sleep_enable) {
+        esp_pm_config_t config = previous;
+        config.light_sleep_enable = true;
+        err = esp_pm_configure(&config);
+        if (err != ESP_OK) {
+            ESP_ERROR_CHECK(esp_pm_lock_release(awake));
+        }
+    }
+    if (err != ESP_OK) {
+        ESP_ERROR_CHECK(esp_pm_lock_delete(awake));
+        awake = NULL;
+    }
+    return err;
+}
+
+static void light_sleep_close(void)
+{
+    // PM configuration is global. Preserve any new application policy.
+    if (!previous.light_sleep_enable) {
+        esp_pm_config_t current;
+        ESP_ERROR_CHECK(esp_pm_get_configuration(&current));
+        if (current.light_sleep_enable && current.min_freq_mhz == previous.min_freq_mhz &&
+            current.max_freq_mhz == previous.max_freq_mhz) {
+            ESP_ERROR_CHECK(esp_pm_configure(&previous));
+        }
+    }
+    ESP_ERROR_CHECK(esp_pm_lock_release(awake));
+    ESP_ERROR_CHECK(esp_pm_lock_delete(awake));
+    awake = NULL;
+}
+
+void radio_phy_allow_light_sleep(bool allow)
+{
+    ESP_ERROR_CHECK(allow ? esp_pm_lock_release(awake) : esp_pm_lock_acquire(awake));
+}
+#endif
+
 esp_err_t radio_phy_wake(void)
 {
 #ifdef CONFIG_PM_ENABLE
@@ -84,6 +139,14 @@ esp_err_t radio_phy_open(void)
         return err;
     }
     err = radio_phy_wake();
+#ifdef CONFIG_CEDARMAC_LIGHT_SLEEP
+    if (err == ESP_OK) {
+        err = light_sleep_open();
+        if (err != ESP_OK) {
+            radio_phy_sleep();
+        }
+    }
+#endif
     if (err != ESP_OK) {
         ESP_ERROR_CHECK(esp_pm_lock_delete(apb));
         apb = NULL;
@@ -96,6 +159,9 @@ esp_err_t radio_phy_open(void)
 
 void radio_phy_close(void)
 {
+#ifdef CONFIG_CEDARMAC_LIGHT_SLEEP
+    light_sleep_close();
+#endif
     radio_phy_sleep();
 #ifdef CONFIG_PM_ENABLE
     ESP_ERROR_CHECK(esp_pm_lock_delete(apb));
