@@ -461,7 +461,19 @@ typedef struct {
     uint16_t rates;
 } request_t;
 
-static bool parse(request_t *r, const uint8_t *p, size_t len)
+// ESP-IDF 6.1.1 sends a base RSNE before the authenticated FT RSNE.
+// The former can advertise optional SPP A-MSDU support. Require the
+// same version, ciphers and AKM, no required capabilities, and one
+// PMKID in the FT element. Hostap verifies the complete FT exchange.
+static bool ft_rsn_pair(const uint8_t *base, const uint8_t *ft)
+{
+    enum { SPP_CAPABLE = 1 << 10 };
+    return base[1] == 20 && ft[1] == 38 && !memcmp(base + 2, ft + 2, 18) &&
+           le16(ft + 8) == 1 && le16(ft + 14) == 1 && !(le16(base + 20) & ~SPP_CAPABLE) &&
+           !le16(ft + 20) && le16(ft + 22) == 1;
+}
+
+static bool parse(request_t *r, const uint8_t *p, size_t len, bool ft_reassoc)
 {
     ie_reader_t reader = {p, len};
     const uint8_t *ie;
@@ -510,7 +522,7 @@ static bool parse(request_t *r, const uint8_t *p, size_t len)
             r->ht = ie + 2;
             break;
         case 48:
-            if (r->rsn) {
+            if (r->rsn && (!ft_reassoc || !ft_rsn_pair(r->rsn, ie))) {
                 return false;
             }
             r->rsn = ie;
@@ -547,7 +559,7 @@ static void probe(softap_t *ap, const uint8_t *f, size_t len, int64_t now)
     request_t r = {0};
     if ((!same(f + RA, ap->mac) && !is_broadcast(f + RA)) ||
         (!same(f + ADDR3, ap->mac) && !is_broadcast(f + ADDR3)) ||
-        !parse(&r, f + HEADER, len - HEADER) ||
+        !parse(&r, f + HEADER, len - HEADER, false) ||
         (ap->disable_11b && !(r.rates & (1u << TX_OFDM_6))) ||
         (r.name[1] ? !matches(ap, r.name) : ap->hidden)) {
         return;
@@ -618,7 +630,12 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
     bool reassoc = f[0] == FC_REASSOC_REQ;
     size_t fixed = HEADER + (reassoc ? 10 : 4);
     request_t r = {0};
-    if (!c || len < fixed || !parse(&r, f + fixed, len - fixed) || !matches(ap, r.name)) {
+    if (!c || len < fixed) {
+        return;
+    }
+    bool retry = c->associated && (f[1] & RETRY) && c->assoc_seq == le16(f + SEQUENCE);
+    bool fast = retry ? c->fast : c->ft_until > now;
+    if (!parse(&r, f + fixed, len - fixed, fast && reassoc) || !matches(ap, r.name)) {
         return;
     }
     uint16_t caps = le16(f + HEADER);
@@ -637,8 +654,6 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
     if (r.wpa || (ap->auth ? !r.rsn : (caps & PRIVACY) || r.rsn)) {
         status = 40;
     }
-    bool retry = c->associated && (f[1] & RETRY) && c->assoc_seq == le16(f + SEQUENCE);
-    bool fast = retry ? c->fast : c->ft_until > now;
     if (fast ? (!reassoc || !r.mdie || !r.ftie) : (r.ftie || (!c->associated && c->fast))) {
         status = 40;
     }
