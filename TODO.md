@@ -106,9 +106,27 @@ recovery. See [sleep timing, counters and hardware tests](docs/sleep.md).
 
 ### Power measurements to collect
 
+The M5StickC comparison is paused. The initial USB readings are preliminary.
+Keep the display, backlight, LEDs, microphone, external boost and IMU off
+for both CedarMAC and the ESP-IDF reference.
+
+- [ ] **USB input.** On the same board and cable, sample AXP192 VBUS
+  voltage and current at 200 Hz for 120 s per mode. Compare a no-radio
+  baseline, continuous reception, minimum and maximum modem sleep (listen
+  interval 10), active scanning, idle SoftAP and matched TCP/UDP reception.
+  Repeat station modes in reverse order. Report mean current, power and
+  energy. Verify both battery counter deltas are zero and record any
+  battery current indications separately.
+- [ ] **Battery only, later.** After disconnecting USB, use longer idle
+  windows for finer average-current resolution. At a fixed ADC rate,
+  record elapsed time, battery voltage and both AXP192 coulomb counters
+  at each boundary without clearing them. Save results before reconnecting
+  USB. Compare cumulative discharge in mAh and average current per policy.
+
 [Espressif's ESP32 laboratory measurements](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/low-power-mode/low-power-mode-wifi.html)
 used a shielded box. DTIM 3 applies to the three connected modes only.
-**CedarMAC current consumption remains unmeasured.**
+The M5StickC USB input includes board loads and conversion losses.
+Comparable ESP32 module supply measurements are still pending.
 
 | Mode | Espressif average current | CedarMAC average current |
 | --- | ---: | ---: |
