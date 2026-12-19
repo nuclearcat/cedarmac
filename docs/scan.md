@@ -1,9 +1,10 @@
 # Finding the configured access point
 
-CedarMAC scans before joining and after a link loss. It selects the first
+The default station scans before joining and after a link loss. It selects the first
 compatible access point (AP) for the configured SSID and security mode.
-It does not collect a list of networks, rank candidates by signal strength
-or interrupt an existing connection to scan. See the
+For scan records, RSSI ordering, completion events and explicit connection
+control, see the [ESP-IDF application API](api.md#scans-and-joining).
+For the default station, see the
 [setup instructions](../README.md#active-and-passive-scanning).
 
 ## Channel selection
@@ -73,7 +74,10 @@ the link timer and provide Traffic Indication Map (TIM) information for
 channels, queue pressure, retries and invalid responses. The hidden AP
 fixtures exercise directed discovery, association, both forms of blank
 beacon, TIM delivery and reconnect. The hostapd tests exercise protected
-joins and key renewal. A physical hidden AP remains untested.
+joins and key renewal. In the [two-board test](api.md#hardware-results),
+the CedarMAC station found a hidden WPA2 AP running Espressif's driver,
+joined twice, acquired leases and received buffered traffic in maximum
+modem sleep with an eight-beacon listen interval.
 
 Use `python tests/serial_test.py --security wpa2 --expect ping --require-probe`
 to require discovery by Probe Response on the association that reaches

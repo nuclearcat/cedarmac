@@ -11,7 +11,9 @@ network. Applications can also enable receive callbacks in either role.
 [ESP-NOW](docs/espnow.md) supports direct peer messages, including
 encrypted unicast and version 2 payloads up to 1,470 bytes.
 [Channel State Information](docs/csi.md) reports per-subcarrier
-measurements from the ESP32 PHY.
+measurements from the ESP32 PHY. The optional [ESP-IDF compatibility
+layer](docs/api.md) provides 65 of 89 `esp_wifi.h` functions in the
+tested ESP32 configuration.
 
 The station supports 802.11b/g/n, open networks, WPA2-Personal and legacy
 WPA-Personal. See [802.11n](#80211n) for the HT20 and HT40 options.
@@ -33,6 +35,15 @@ options in `sdkconfig` to use the `CONFIG_CEDARMAC_` prefix before running
 `idf.py reconfigure`. Check **CedarMAC Wi-Fi test** in `idf.py menuconfig`
 to confirm your settings. The application filename remains
 `build/esp32-wifi-test.bin`.
+
+### ESP-IDF application
+
+The [passive scan example](docs/api.md#try-a-passive-scan) runs without
+credentials and stops Wi-Fi after printing the network count. Use the
+[API build](docs/api.md#build-your-own-application) for runtime profiles,
+scan records, Wi-Fi events, explicit connect and disconnect, and changing
+roles between stop and start. The [inventory](docs/api.md#api-inventory)
+lists the supported calls and links to the two-board tests.
 
 ### WPA2-Personal
 
@@ -500,7 +511,9 @@ any subframes to lwIP. SoftAP supports legacy and HT20 clients together.
   The client exchanges EAPOL frames, installs the negotiated keys and
   checks integrity and replay counters before delivering data.
 - [components/esp_wifi](components/esp_wifi/CMakeLists.txt) exposes the
-  ESP-IDF declarations needed by the PHY. The [link check](cmake/verify_wifi.cmake)
+  ESP-IDF declarations and a CedarMAC initializer for API applications.
+  [Wi-Fi API calls](main/idf_wifi.c) submit commands to the
+  [radio task](main/idf_driver.c). The [link check](cmake/verify_wifi.cmake)
   verifies local driver functions and rejects stock Wi-Fi libraries including
   `libnet80211.a`, `libpp.a`, `libesp_wifi.a` and `libwpa_supplicant.a`.
   Run it separately with

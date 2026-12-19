@@ -35,12 +35,12 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 - [x] Passive scanning, channel selection and fallback
 - [x] Active scanning and directed probes for hidden SSIDs
 - [x] Automatic reconnect, DHCP and gateway ping
-- [ ] Application scan API with results and completion events
+- [x] [Application scan API with results and completion events](docs/api.md#scans-and-joining)
 - [ ] Strongest compatible AP selection by RSSI
 - [ ] Multiple saved networks
-- [ ] Runtime SSID and credential changes
-- [ ] Runtime connect and disconnect
-- [ ] Clean driver shutdown and restart
+- [x] Runtime SSID and credential changes in RAM
+- [x] Runtime connect and disconnect
+- [x] [Clean driver shutdown and restart](docs/api.md#hardware-results)
 - [ ] Channel Switch Announcements (CSA)
 - [ ] Roaming between APs
 - [ ] 802.11k neighbor reports
@@ -73,12 +73,13 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 - [x] Monitor mode and a promiscuous receive API
 - [x] [ESP-NOW peers, on-channel messaging and CCMP](docs/espnow.md)
 - [x] [Channel State Information (CSI) reporting](docs/csi.md)
-- [ ] ESP-IDF `esp_wifi_*` API compatibility
+- [x] [ESP-IDF `esp_wifi_*` compatibility layer](docs/api.md) for station, SoftAP, APSTA and null mode
+- [ ] [Remaining ESP-IDF functions and behavior differences](docs/api.md#remaining-gaps)
 
 ### 🧪 Hardware validation
 
 - [ ] Validate TKIP on the ESP32
-- [ ] Test discovery, reconnect and modem sleep with a physical hidden AP
+- [x] Test discovery, reconnect and modem sleep with a physical hidden AP
 - [ ] Test SoftAP with multiple clients, sleeping clients, group rekey and all slots occupied
 - [ ] Measure broadcast and multicast loss when maximum modem sleep skips DTIMs
 
@@ -112,9 +113,9 @@ driver on the same board before tuning it.
 | 2 | [Disconnected-state sleep and reconnect backoff](docs/sleep.md#disconnected-hardware-comparison) (done) | Low | Verified the PHY-off intervals, then simulated AP loss at the receiver and confirmed WPA2, DHCP and gateway replies on recovery. |
 | 3 | [Dynamic frequency scaling (DFS)](docs/sleep.md#dynamic-frequency-scaling) (done) | Medium | Checked CPU clocks, radio lock activity and buffered traffic on the board. Tested key renewal with an in-memory peer. |
 | 4 | Automatic light sleep while associated | High | Confirm actual CPU sleep, buffered traffic delivery and continued operation on one association. |
-| 5 | Clean driver shutdown and restart | Medium | Repeat start, connect, stop and restart. Check heap, tasks, interrupts, timers, keys and ADC2 ownership. |
+| 5 | [Clean driver shutdown and restart](docs/api.md#hardware-results) (done) | Medium | Repeated connect, stop and restart on hardware. A separate 12-cycle test checked scan cancellation, ADC2 ownership, task counts and heap integrity. |
 | 6 | Deep sleep and fast reconnection | Medium | Wake by timer, rejoin securely and obtain an IP address. Repeat after the AP changes channel. |
-| 7 | Hidden AP hardware validation and AP selection | Medium | Verify [directed discovery](docs/scan.md) on a hidden AP and select the strongest compatible AP among several with the same SSID. |
+| 7 | AP selection | Medium | [Directed discovery](docs/scan.md) passed on a hidden AP. Next, select the strongest compatible AP among several with the same SSID. |
 | 8 | Protected management frames (PMF, 802.11w) | High | Join PMF-optional and PMF-required APs. Test management frame integrity and replay handling in memory. |
 | 9 | WPA3-Personal with SAE | High | Test WPA3-only and transition networks, invalid credentials, PMF negotiation and reconnects. |
 | 10 | [Standalone SoftAP](docs/softap.md) (done) | High | A phone joined with WPA2, acquired a DHCP lease and fetched the local page before and after reconnecting. |
@@ -128,15 +129,16 @@ driver on the same board before tuning it.
 between continuous reception, minimum sleep and maximum sleep through
 `cedarmac_set_power_save()`. The boolean `cedarmac_set_modem_sleep()`
 switches between continuous reception and the configured sleep policy.
-The ESP-IDF mode names below describe equivalent behavior. CedarMAC
-controls its own MAC and PHY transitions.
+The [ESP-IDF application build](docs/api.md#radio-and-events) accepts
+these policies through `esp_wifi_set_ps()`. CedarMAC controls the MAC
+and PHY transitions in both builds.
 
 | Mode or feature | CedarMAC status | Wi-Fi association |
 | --- | --- | --- |
 | Continuous reception (`WIFI_PS_NONE`) | Implemented | Kept |
 | Minimum modem sleep (`WIFI_PS_MIN_MODEM`) | Implemented after DHCP | Kept |
 | Maximum modem sleep (`WIFI_PS_MAX_MODEM`) | Implemented after DHCP | Kept |
-| Configurable listen interval | 1–65535 beacons, default 10 | Advertised at association |
+| Configurable listen interval | 1–65535 beacons, default 10 in the station example and 3 in the ESP-IDF API | Advertised at association |
 | Disconnected-state modem sleep | Implemented with 1–8 s scan backoff | No active association |
 | Modem sleep with DFS | Implemented with ESP-IDF power management | Kept |
 | Automatic light sleep | Missing | Kept by design |
@@ -267,18 +269,18 @@ and the [in-memory authenticator tests](tests/personal_test.c).
 The station supports passive and [active scanning](docs/scan.md) on
 channels 1–11, explicit channel selection through 13 where permitted,
 and optional channel fallback. Active scans accept matching beacons and
-can send directed probes for hidden SSIDs. The station reconnects
+can send directed probes for hidden SSIDs. The default station reconnects
 automatically, obtains a DHCP lease and can ping the gateway.
 
-- Confirm the ESP32 station's directed discovery, reconnect and modem
-  sleep against a physical hidden AP. The station's hidden-network tests
-  currently run on the host.
-- Expose an application scan API with results and completion events.
-  The current scan runs before joining the configured profile.
+The [ESP-IDF application build](docs/api.md) accepts runtime profiles,
+explicit connect, disconnect, stop and restart, blocking and asynchronous
+scans and RSSI-ordered results. A second ESP32 running Espressif's
+hidden AP verified directed discovery, reconnect and buffered delivery
+during maximum modem sleep.
+
 - Compare compatible APs by signal strength (RSSI) before joining.
-- Support multiple saved networks and runtime SSID and credential
-  changes. Today the build selects a single profile.
-- Expose runtime connect, disconnect, stop and restart operations.
+- Support multiple saved networks. The application build keeps one
+  profile per role in RAM.
 - Handle Channel Switch Announcements (CSA) from the connected AP.
 - Support roaming between APs and measure interruption to traffic.
   Add 802.11k neighbor reports, 802.11v BSS transition management and
@@ -321,10 +323,14 @@ and combined mode. Two ESP32 boards verified clear and protected unicast,
 key changes and 802.11b/g/n rates against ESP-IDF.
 [CSI reporting](docs/csi.md) supports the ESP-IDF configuration,
 enable and callback functions and the ESP32 first-word indicator.
+The [ESP-IDF application layer](docs/api.md) implements 65 of 89 public
+`esp_wifi.h` functions in the tested configuration. The same test
+application on two M5StickC boards verified both APSTA links and a
+station reconnect while its AP stayed up.
 
 - Test multiple physical clients together, including a sleeping client,
   group rekey after departure and recovery when all slots are occupied.
-  The first board test used one phone.
+  Hardware tests so far used one phone or one ESP-IDF station at a time.
 - Verify legacy and HT20 clients together on the radio and measure
   beacon timing with mixed traffic.
 - Test attached monitoring with multiple AP clients on hardware. Verify
@@ -334,7 +340,8 @@ enable and callback functions and the ESP32 first-word indicator.
 - Verify HT40 and STBC CSI on hardware. Compare subcarrier order and
   scaling against an independent receiver. Current live checks cover
   legacy OFDM and HT20.
-- Add an `esp_wifi_*` compatibility layer for applications. Keep the
+- Extend [API coverage](docs/api.md#remaining-gaps) and compare event
+  order, parameters and error handling with ESP-IDF. Keep the
   [link check](cmake/verify_wifi.cmake) that excludes stock Wi-Fi MAC
   and supplicant archives.
 
@@ -363,6 +370,8 @@ enable and callback functions and the ESP32 first-word indicator.
    `python tests/softap_serial.py --reconnect` with the test page enabled.
    Add `--require-station` to check both roles on one channel and
    `--require-ht` to check HT20 in both directions.
-5. Record the board, firmware revision, build settings, reference result
+5. For API changes, run the [coverage check](docs/api.md#try-a-passive-scan)
+   and [two-board tests](docs/api.md#two-board-wi-fi-test).
+6. Record the board, firmware revision, build settings, reference result
    and observed limitations in the relevant document under [docs](docs/).
    Keep credentials and private build artifacts out of Git.

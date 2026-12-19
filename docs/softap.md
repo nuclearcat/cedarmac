@@ -226,6 +226,7 @@ and a four-client limit. Standalone WPA2-CCMP tests used channel 6.
 | WMM and HT20 on the M5StickC | A laptop observed WMM, HT capabilities, a single primary channel and CCMP. A phone joined three times. The ESP32 issued three leases, acknowledged traffic in both directions and served the page on two separate connections. The phone displayed it before and after reconnecting. |
 | Open AP | Built with a one-client limit and the page disabled. Tested in memory. |
 | Simultaneous WPA2 station and WPA2 AP | Both interfaces used channel 11. The station received all three gateway replies and answered 120 of 120 laptop pings. The phone associated twice, received two leases and displayed the local page. |
+| [Paired ESP-IDF application](api.md#hardware-results) | An ESP-IDF station joined the hidden CedarMAC AP, received a lease and exchanged pings before and after reconnecting. In APSTA mode one link carried traffic while the other reconnected. |
 
 The first combined build authorized the phone but failed to deliver
 DHCP offers. Five requests reached lwIP and the hardware rejected all
@@ -256,4 +257,5 @@ Run `./tests/run.sh` for [station-to-AP tests in memory](../tests/softap_test.c)
 They cover four open clients, simultaneous protected clients, wrong keys,
 replay and integrity checks, group key changes after departure, power-save
 delivery, mixed 11b/g/n rates, slot reuse and reconnects. Multi-client
-radio operation and a full hidden AP connection still need on-board tests.
+radio operation still needs on-board testing. The [hidden AP case](api.md#hardware-results)
+occasionally missed discovery on the first try.

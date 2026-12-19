@@ -1,0 +1,268 @@
+# Using ESP-IDF applications with CedarMAC
+
+The optional compatibility layer provides **65 of 89 functions** declared in
+[ESP-IDF v6.1.1's Wi-Fi header](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html)
+for the original ESP32 with the configuration below. It supports switching
+between station, SoftAP, APSTA and null mode at runtime. Applications use
+the SDK's types, function signatures and events. See the
+[behavior and limits](#behavior-and-limits) before porting an application.
+Some options and events differ from Espressif's driver.
+
+## Try a passive scan
+
+Start in the project root with ESP-IDF activated. Check the serial port
+before flashing. This replaces the firmware on the selected board.
+
+```sh
+cedarmac_api_build() {
+    idf.py -B build-api -D SDKCONFIG="$PWD/sdkconfig.api" \
+        -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.api.defaults" "$@"
+}
+cedarmac_api_build build
+python tests/idf_api_check.py build-api --missing
+cedarmac_api_build -p /dev/ttyUSB0 -b 115200 flash monitor
+```
+
+The [example](../main/idf_example.c) scans passively, clears its results,
+stops Wi-Fi and prints a count. It never joins a network. This build
+excludes both local profile headers and the AP test page. The
+[link check](../cmake/verify_wifi.cmake) excludes the stock Wi-Fi MAC,
+ESP-NOW and supplicant libraries. The ESP32 still needs Espressif's PHY
+and RTC libraries.
+
+## Build your own application
+
+Select `CONFIG_CEDARMAC_IDF_API` or use the
+[API defaults](../sdkconfig.api.defaults). Pass an absolute path to
+a C or C++ file defining `app_main`. Use C linkage for `app_main` in C++.
+Choose a separate build directory for each application because CMake
+caches `CEDARMAC_IDF_APP`. For example, this builds the
+[shutdown test](../tests/idf_lifecycle.c).
+
+```sh
+idf.py -B build-life -D SDKCONFIG="$PWD/sdkconfig.life" \
+    -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.api.defaults" \
+    -D CEDARMAC_IDF_APP="$PWD/tests/idf_lifecycle.c" build
+```
+
+1. Call `esp_netif_init()` and `esp_event_loop_create_default()`. Create
+   the default interfaces with `esp_netif_create_default_wifi_sta()` and/or
+   `esp_netif_create_default_wifi_ap()`. Register your Wi-Fi and IP event
+   handlers before starting.
+2. Include `esp_wifi.h` and use `wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT()`.
+   The [CedarMAC header](../components/esp_wifi/include/esp_wifi.h) supplies
+   defaults for C and C++. It sets `nvs_enable` to false and the radio task
+   stack to 20,480 bytes. You can increase the stack to 65,536 bytes.
+   Leave the remaining fields at their defaults.
+3. Call `esp_wifi_init(&cfg)`, select `WIFI_STORAGE_RAM` and use
+   `esp_wifi_set_mode()` while stopped. Choose `WIFI_MODE_STA` (default),
+   `WIFI_MODE_AP`, `WIFI_MODE_APSTA` or `WIFI_MODE_NULL`. Set the desired
+   configuration for each active role. The AP requires a profile before
+   start. An idle station can scan without one.
+4. Call `esp_wifi_start()`. To join, call `esp_wifi_connect()` explicitly,
+   for example from a `WIFI_EVENT_STA_START` handler. A successful return
+   starts the attempt. Wait for `WIFI_EVENT_STA_CONNECTED` and then
+   `IP_EVENT_STA_GOT_IP` for IPv4 traffic. The application decides when
+   to retry after `WIFI_EVENT_STA_DISCONNECTED`.
+5. Disconnect before replacing a station profile. Stop Wi-Fi before
+   changing the AP profile, interface addresses or mode. Release all
+   wake locks and deinitialize ESP-NOW before `esp_wifi_stop()`. A stop
+   cancels outstanding scans and ends active connections. You can start
+   again with the same profiles or call `esp_wifi_restore()` while stopped
+   to reset driver settings.
+6. For final cleanup, call `esp_wifi_deinit()` and
+   `esp_netif_destroy_default_wifi()` for each application-owned interface.
+   Interfaces created implicitly on start are released on stop. Unregister
+   application event handlers before freeing their context.
+
+## Behavior and limits
+
+### Network profiles
+
+- Zero-initialize `wifi_config_t`. Use one SSID of 1–32 bytes per role.
+  The station name ends at the first zero or the end of the field.
+  The AP also accepts an explicit `ssid_len`. Embedded zeros are unsupported.
+- Provide an 8–63 byte passphrase or exactly 64 hexadecimal PSK digits.
+  The station selects WPA2-Personal for password-protected networks.
+  Set `sta.threshold.authmode = WIFI_AUTH_WPA_PSK` explicitly for legacy
+  WPA. An open network uses `WIFI_AUTH_OPEN` and an empty password.
+- The AP supports open and WPA2-Personal with CCMP, hidden names, 1–4
+  clients, a 100 TU beacon interval and DTIM period 1. WPA2 uses a
+  one-hour group rekey interval. Use `esp_wifi_ap_get_sta_aid()` to find
+  an associated client's ID. An ID of zero in `esp_wifi_deauth_sta()`
+  disconnects all clients of this local AP.
+- **Protect profile buffers.** `esp_wifi_get_config()` can return the
+  password. Stop preserves the profiles in RAM. Restore, replacement
+  and deinit erase the old driver profiles. Clear application copies as
+  well. `WIFI_STORAGE_FLASH` is unsupported. A credential compiled into
+  an application remains readable from the firmware.
+
+### Scans and joining
+
+- Station scans accept active or passive mode, SSID and BSSID filters,
+  a channel or 2.4 GHz channel bitmap, dwell times and `show_hidden`.
+  The default covers channels 1–11. Channels 12 and 13 require an
+  explicit selection and use passive reception only. Use channels
+  permitted in your location.
+- An active scan with an SSID sends that name over the air. For
+  `esp_wifi_connect()` the default probe is a wildcard. Enable
+  `CONFIG_CEDARMAC_DIRECTED_SCAN` to include the configured name when
+  joining a hidden AP. A preferred channel is tried first, then the
+  remaining channels in 1–11. A failed attempt ends after one pass.
+  Fast scan joins the first compatible AP. An optional BSSID and RSSI
+  threshold further restrict eligibility.
+- A blocking scan returns on completion. A nonblocking scan posts
+  `WIFI_EVENT_SCAN_DONE` on the default loop. Check its status before
+  fetching results. Cancellation wakes a blocked caller or sends a
+  failed completion event. Opening a new scan during a join or another
+  scan returns `ESP_ERR_WIFI_STATE`.
+- Results retain up to 32 distinct BSSIDs in descending RSSI order.
+  A zero `max_scan_ap_num` selects that limit. Reading one record removes
+  it. A bulk read releases the entire list even when the output is
+  smaller. Clear unused results explicitly. A new scan or stop also
+  releases them. Recognizing a network's security in scan results does
+  not imply the station can join it.
+- While connected, running an AP in combined mode or using ESP-NOW,
+  select only the home channel for scans. Background off-channel
+  scanning and roaming are unsupported.
+
+### Radio and events
+
+- The original ESP32 uses 2.4 GHz. Set an idle radio to channel 1–11 at
+  20 MHz. Supported protocol sets are b/g and, with HT enabled, b/g/n.
+  The plural API also accepts the highest generation. HT40 requires
+  a station-only build with `CONFIG_CEDARMAC_HT40`. In APSTA mode
+  both roles stay on the configured AP channel at 20 MHz. The two
+  interfaces are isolated and have no forwarding or NAT.
+- With modem sleep compiled in, the station starts with minimum power
+  saving and a default listen interval of three beacons. Set the interval
+  in `sta.listen_interval` before joining. The policy takes effect after
+  DHCP. Scanning, AP operation, ESP-NOW, monitor callbacks, CSI or an
+  active wake lock keep the radio awake. Balance each
+  `esp_wifi_force_wakeup_acquire()` with a release.
+- The inactivity defaults are 6 seconds for the station and 300 seconds
+  for the AP. Set them while running, with minimums of 3 and 10 seconds
+  respectively. The low-RSSI event fires once per threshold setting.
+  AP probe request events are masked by default.
+- The AP's TSF uses the local microsecond beacon clock. The station
+  estimates its AP's TSF from the most recently accepted beacon and
+  elapsed local time. It returns zero until synchronized or after
+  disconnect. Reception and software scheduling can introduce error.
+- Keep receive callbacks short. Synchronous driver commands from the
+  radio task return `ESP_ERR_WIFI_WOULD_BLOCK`. Queue work to an
+  application task. Wi-Fi event delivery is nonblocking and a full
+  default event queue can drop notifications.
+
+### IPv4 startup traffic
+
+The API example increases `CONFIG_CEDARMAC_ARP_QUEUE_LEN` from 3 to
+16 packets per unresolved neighbor on all lwIP interfaces. This lets
+a burst of replies wait for ARP just after DHCP. It can hold more
+packet memory until resolution or timeout. Other build profiles keep
+the SDK queue length.
+
+## API inventory
+
+The [coverage check](../tests/idf_api_check.py) preprocesses the installed
+SDK header with the build's flags and checks the definitions in CedarMAC's
+component archive before unused functions are removed. The count covers
+function names. It does not measure support for every parameter, return
+code or event. The default ESP-NETIF helpers, `WIFI_EVENT` and
+[ESP-NOW](espnow.md) are separate from this count.
+
+| Area | Implemented functions |
+| --- | --- |
+| Driver and storage | `esp_wifi_init`, `esp_wifi_deinit`, `esp_wifi_start`, `esp_wifi_stop`, `esp_wifi_restore`, `esp_wifi_set_mode`, `esp_wifi_get_mode`, `esp_wifi_set_storage` |
+| Profiles and connections | `esp_wifi_connect`, `esp_wifi_disconnect`, `esp_wifi_set_config`, `esp_wifi_get_config`, `esp_wifi_set_mac`, `esp_wifi_get_mac` |
+| Power and inactivity | `esp_wifi_set_ps`, `esp_wifi_get_ps`, `esp_wifi_force_wakeup_acquire`, `esp_wifi_force_wakeup_release`, `esp_wifi_set_inactive_time`, `esp_wifi_get_inactive_time` |
+| Band and channel | `esp_wifi_set_band`, `esp_wifi_get_band`, `esp_wifi_set_band_mode`, `esp_wifi_get_band_mode`, `esp_wifi_set_channel`, `esp_wifi_get_channel`, `esp_wifi_get_home_channel`, `esp_wifi_get_tsf_time` |
+| Protocols and width | `esp_wifi_set_protocol`, `esp_wifi_get_protocol`, `esp_wifi_set_protocols`, `esp_wifi_get_protocols`, `esp_wifi_set_bandwidth`, `esp_wifi_get_bandwidth`, `esp_wifi_set_bandwidths`, `esp_wifi_get_bandwidths` |
+| Event filters | `esp_wifi_set_event_mask`, `esp_wifi_get_event_mask` |
+| Station queries | `esp_wifi_sta_get_ap_info`, `esp_wifi_sta_get_aid`, `esp_wifi_sta_get_rssi`, `esp_wifi_set_rssi_threshold`, `esp_wifi_sta_get_negotiated_phymode` |
+| SoftAP clients | `esp_wifi_ap_get_sta_list`, `esp_wifi_ap_get_sta_aid`, `esp_wifi_deauth_sta` |
+| Scanning | `esp_wifi_scan_start`, `esp_wifi_scan_stop`, `esp_wifi_set_scan_parameters`, `esp_wifi_get_scan_parameters`, `esp_wifi_scan_get_ap_num`, `esp_wifi_clear_ap_list`, `esp_wifi_scan_get_ap_records`, `esp_wifi_scan_get_ap_record` |
+| [Monitor](monitor.md) | `esp_wifi_set_promiscuous_rx_cb`, `esp_wifi_set_promiscuous`, `esp_wifi_get_promiscuous`, `esp_wifi_set_promiscuous_filter`, `esp_wifi_get_promiscuous_filter`, `esp_wifi_set_promiscuous_ctrl_filter`, `esp_wifi_get_promiscuous_ctrl_filter` |
+| [CSI](csi.md) | `esp_wifi_set_csi_rx_cb`, `esp_wifi_set_csi_config`, `esp_wifi_get_csi_config`, `esp_wifi_set_csi` |
+
+## Remaining gaps
+
+The 24 uncovered declarations include country and transmit power controls,
+fixed-rate options, raw and action frame transmission, vendor information
+elements, off-channel operation, connectionless wake intervals, FTM ranging,
+dynamic carrier sense, fast-connect cleanup, the PMF override and statistics
+dump. Calling an unavailable function causes a link error. Unsupported
+settings on available functions can return `ESP_ERR_NOT_SUPPORTED`.
+Flash-backed profiles, required protected management frames, WPA3 and
+enterprise authentication remain outside the supported subset.
+
+## Two-board Wi-Fi test
+
+Use two original ESP32 boards with 4 MB flash and distinct USB ports.
+Verify both targets with `python -m serial.tools.list_ports -v` before
+flashing. The following commands replace the firmware on both boards.
+The [same application](../tests/wifi_pair.c) runs on CedarMAC and the
+separate ESP-IDF reference project. The test uses channel 6.
+
+```sh
+cedarmac_pair_build() {
+    idf.py -B build-pair -D SDKCONFIG="$PWD/sdkconfig.pair" \
+        -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.api.defaults;sdkconfig.pair.defaults" \
+        -D CEDARMAC_IDF_APP="$PWD/tests/wifi_pair.c" "$@"
+}
+cedarmac_reference_build() {
+    idf.py -C tests/espnow_peer -B "$PWD/build-pair-stock" \
+        -D SDKCONFIG="$PWD/sdkconfig.pair-stock" \
+        -D SDKCONFIG_DEFAULTS="$PWD/tests/espnow_peer/sdkconfig.defaults" \
+        -D CEDARMAC_PEER_WIFI_TEST=ON "$@"
+}
+cedarmac_pair_build build
+cedarmac_reference_build build
+cedarmac_pair_build -p /dev/ttyUSB0 -b 115200 flash
+cedarmac_reference_build -p /dev/ttyUSB1 -b 115200 flash
+python tests/wifi_pair.py --cedar /dev/ttyUSB0 --reference /dev/ttyUSB1
+python tests/wifi_pair.py --case hidden-ap
+```
+
+On an original M5StickC with DIO flash and no accessories, optionally
+enable `CONFIG_CEDARMAC_STICKC_QUIET` and
+`CONFIG_CEDARMAC_PEER_STICKC_QUIET` in the respective menuconfig screens
+before building. Keep the reference build separate from the standard
+[ESP-NOW peer](espnow.md#two-board-test).
+
+The [runner](../tests/wifi_pair.py) creates fresh temporary WPA2 profiles
+for each case and transfers them over USB. It prints test results without
+identifiers. Keep any raw serial captures private. The runner resets both
+boards on exit. The firmware also stops Wi-Fi after 90 seconds of inactivity.
+There is no need to join a test AP from the laptop.
+
+## Hardware results
+
+Two M5StickC boards with ESP32-PICO-D4 chips and ESP-IDF v6.1.1 ran
+the paired test with the checks from `12e2269`. The main suite received
+**75 of 75** ping replies. All pings carried 960 data bytes.
+
+| Case | Checks |
+| --- | --- |
+| ESP-IDF station on CedarMAC AP | Initial join and reconnect, probe events, HT20, client AID, DHCP and pings in both directions, including downlink after selecting maximum modem sleep. |
+| CedarMAC station on hidden ESP-IDF AP | Directed discovery, two joins, leases, buffered downlink and maximum modem sleep with an eight-beacon listen interval. |
+| Both boards in APSTA | Two independent WPA2 links on separate subnets, traffic in both directions, one station reconnect while the other link kept working, then a local client disconnect by AID and the expected leave reason. |
+| Additional `hidden-ap` case | The ESP-IDF station joined the hidden CedarMAC AP twice and received 20 of 20 ping replies across the two connections. |
+
+The extra case had intermittent discovery misses. An explicit scan
+occasionally returned no record. A connection attempt also reported
+`WIFI_REASON_NO_AP_FOUND` after a successful scan. A 600 ms delay did
+not eliminate the issue. A subsequent series of 20 joins succeeded
+without that delay. The runner reports a miss immediately.
+
+On the CedarMAC board the shutdown test at `8e2c3ab` completed 12 cycles.
+Each cycle cancelled a blocking scan from a separate task, stopped Wi-Fi
+from a scan-completion event, released ADC2 and deinitialized the driver.
+Each final snapshot showed eight tasks and 213,868 bytes free.
+The test uses an internal IDF lock API to check ADC2 ownership without
+taking any measurements.
+
+A separate station test called `esp_wifi_connect()` from the start event,
+obtained three leases across reconnects and switched to maximum sleep.
+With the enlarged ARP queue two runs received 369 and 370 replies out
+of 370 each, including ten spaced downlink packets. The example also
+built as C++ and with HT and modem sleep disabled.
