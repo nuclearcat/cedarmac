@@ -20,6 +20,7 @@ typedef struct {
     bool hidden, wmm, ht20;
     sta_deliver_t deliver;
     void (*event)(softap_event_t event, unsigned aid);
+    void (*on_probe)(const uint8_t mac[6]);
 } softap_config_t;
 
 typedef struct {

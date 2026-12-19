@@ -264,6 +264,13 @@ static void pump(int64_t now)
 #ifdef CONFIG_CEDARMAC_IDF_API
 static softap_config_t profile;
 
+static void probe_event(const uint8_t mac[6])
+{
+    wifi_event_ap_probe_req_rx_t event = {.rssi = rx_rssi};
+    memcpy(event.mac, mac, 6);
+    idf_event(WIFI_EVENT_AP_PROBEREQRECVED, &event, sizeof(event));
+}
+
 net_port_t *idf_ap_port(void)
 {
     return &port;
@@ -363,7 +370,7 @@ esp_err_t softap_radio_prepare(void)
         .channel = p->config.ap.channel, .max_clients = p->config.ap.max_connection,
         .hidden = p->config.ap.ssid_hidden, .wmm = true,
         .ht20 = idf.protocol[WIFI_IF_AP] & WIFI_PROTOCOL_11N,
-        .deliver = deliver, .event = client_event,
+        .deliver = deliver, .event = client_event, .on_probe = probe_event,
     };
     memcpy(profile.mac, idf.mac[WIFI_IF_AP], 6);
     ESP_RETURN_ON_ERROR(idf_open_port(NET_PORT_AP), TAG, "Create AP interface");

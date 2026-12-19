@@ -27,6 +27,9 @@ typedef struct {
 
 void idf_event(wifi_event_t id, const void *event, size_t n)
 {
+    if (!idf_event_enabled(id)) {
+        return;
+    }
     // A handler on the default loop can itself be waiting for a Wi-Fi
     // command. Never wait for the queue to drain from the radio task.
     esp_err_t err = esp_event_post(WIFI_EVENT, id, event, n, 0);
@@ -266,6 +269,16 @@ esp_err_t esp_wifi_set_ps(wifi_ps_type_t ps) { return set(IDF_SET_PS, ps); }
 esp_err_t esp_wifi_get_ps(wifi_ps_type_t *ps) { return get(IDF_GET_PS, ps); }
 esp_err_t esp_wifi_force_wakeup_acquire(void) { return run(IDF_WAKE); }
 esp_err_t esp_wifi_force_wakeup_release(void) { return run(IDF_RELEASE); }
+esp_err_t esp_wifi_set_band(wifi_band_t band) { return set(IDF_SET_BAND, band); }
+esp_err_t esp_wifi_get_band(wifi_band_t *band) { return get(IDF_GET_BAND, band); }
+esp_err_t esp_wifi_set_band_mode(wifi_band_mode_t mode) { return set(IDF_SET_BAND_MODE, mode); }
+esp_err_t esp_wifi_get_band_mode(wifi_band_mode_t *mode) { return get(IDF_GET_BAND_MODE, mode); }
+esp_err_t esp_wifi_get_event_mask(uint32_t *mask) { return get(IDF_GET_EVENT_MASK, mask); }
+
+esp_err_t esp_wifi_set_event_mask(uint32_t mask)
+{
+    return submit((idf_command_t){.op = IDF_SET_EVENT_MASK, .input = &mask});
+}
 
 esp_err_t esp_wifi_set_config(wifi_interface_t role, wifi_config_t *config)
 {
@@ -310,6 +323,35 @@ esp_err_t esp_wifi_get_protocol(wifi_interface_t role, uint8_t *mask)
     return read_option(IDF_GET_PROTOCOL, role, mask);
 }
 
+esp_err_t esp_wifi_set_protocols(wifi_interface_t role, wifi_protocols_t *protocols)
+{
+    if (!protocols) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    unsigned mask = protocols->ghz_2g;
+    // The plural API also accepts the highest supported generation.
+    if (mask & WIFI_PROTOCOL_11N) {
+        mask |= WIFI_PROTOCOL_11G;
+    }
+    if (mask & WIFI_PROTOCOL_11G) {
+        mask |= WIFI_PROTOCOL_11B;
+    }
+    return write_option(IDF_SET_PROTOCOL, role, mask);
+}
+
+esp_err_t esp_wifi_get_protocols(wifi_interface_t role, wifi_protocols_t *protocols)
+{
+    if (!protocols) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    uint8_t mask;
+    esp_err_t err = esp_wifi_get_protocol(role, &mask);
+    if (err == ESP_OK) {
+        *protocols = (wifi_protocols_t){.ghz_2g = mask};
+    }
+    return err;
+}
+
 esp_err_t esp_wifi_set_bandwidth(wifi_interface_t role, wifi_bandwidth_t bw)
 {
     return write_option(IDF_SET_WIDTH, role, bw);
@@ -318,6 +360,24 @@ esp_err_t esp_wifi_set_bandwidth(wifi_interface_t role, wifi_bandwidth_t bw)
 esp_err_t esp_wifi_get_bandwidth(wifi_interface_t role, wifi_bandwidth_t *bw)
 {
     return read_option(IDF_GET_WIDTH, role, bw);
+}
+
+esp_err_t esp_wifi_set_bandwidths(wifi_interface_t role, wifi_bandwidths_t *bw)
+{
+    return bw ? esp_wifi_set_bandwidth(role, bw->ghz_2g) : ESP_ERR_INVALID_ARG;
+}
+
+esp_err_t esp_wifi_get_bandwidths(wifi_interface_t role, wifi_bandwidths_t *bw)
+{
+    if (!bw) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    wifi_bandwidth_t width;
+    esp_err_t err = esp_wifi_get_bandwidth(role, &width);
+    if (err == ESP_OK) {
+        *bw = (wifi_bandwidths_t){.ghz_2g = width};
+    }
+    return err;
 }
 
 esp_err_t esp_wifi_set_channel(uint8_t primary, wifi_second_chan_t second)

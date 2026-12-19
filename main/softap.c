@@ -58,6 +58,7 @@ struct softap {
     client_t clients[SOFTAP_MAX_CLIENTS];
     sta_deliver_t deliver;
     void (*event)(softap_event_t, unsigned);
+    void (*on_probe)(const uint8_t mac[6]);
     int64_t next_beacon;
     int64_t inactive_us;
     uint32_t epoch;
@@ -96,6 +97,7 @@ softap_t *softap_create(const softap_config_t *cfg)
         ap->ht20 = cfg->ht20 && cfg->wmm;
         ap->deliver = cfg->deliver;
         ap->event = cfg->event;
+        ap->on_probe = cfg->on_probe;
         if (cfg->pmk) {
             ap->auth = ap_auth_create(ap->mac, cfg->pmk, send_key, ap);
             if (ap->auth) {
@@ -406,6 +408,9 @@ static void probe(softap_t *ap, const uint8_t *f, size_t len, int64_t now)
         !parse(&r, f + HEADER, len - HEADER) ||
         (r.name[1] ? !matches(ap, r.name) : ap->hidden)) {
         return;
+    }
+    if (ap->on_probe) {
+        ap->on_probe(f + TA);
     }
     uint8_t response[MGMT_LEN];
     size_t n = advertise(ap, response, f + TA, now);

@@ -62,6 +62,14 @@ static size_t next(softap_t *ap, int64_t now)
     return softap_next_tx(ap, now, downlink, &meta);
 }
 
+static unsigned matched;
+
+static void probe_event(const uint8_t mac[6])
+{
+    assert(same(mac, phone));
+    ++matched;
+}
+
 static void discovery(void)
 {
     softap_config_t cfg = lab;
@@ -73,6 +81,7 @@ static void discovery(void)
     assert(!softap_create(&cfg));
     cfg = lab;
     cfg.hidden = true;
+    cfg.on_probe = probe_event;
     softap_t *ap = softap_create(&cfg);
     station_t s;
     assert(ap && sta_init(&s, phone, lab.ssid, 6));
@@ -96,6 +105,7 @@ static void discovery(void)
     assert(!next(ap, 350000));
     uplink[26] ^= 1;
     softap_receive(ap, uplink, up, 0, 351000);
+    assert(matched == 1);
     up = 0;
     n = next(ap, 352000);
     assert(n && downlink[0] == FC_PROBE_RESP && same(downlink + RA, phone));

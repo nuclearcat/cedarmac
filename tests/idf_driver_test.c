@@ -118,6 +118,14 @@ static void lifecycle(void)
 {
     assert(call(IDF_INIT) == ESP_OK);
     assert(idf_station() && !idf_ap() && idf.ps == WIFI_PS_MIN_MODEM);
+    uint32_t mask;
+    assert(call(IDF_GET_EVENT_MASK, .out = &mask) == ESP_OK && mask == WIFI_EVENT_MASK_AP_PROBEREQRECVED);
+    assert(!idf_event_enabled(WIFI_EVENT_AP_PROBEREQRECVED) && idf_event_enabled(WIFI_EVENT_STA_START));
+    mask = WIFI_EVENT_MASK_ALL;
+    assert(call(IDF_SET_EVENT_MASK, .input = &mask) == ESP_OK && !idf_event_enabled(WIFI_EVENT_STA_START));
+    mask = WIFI_EVENT_MASK_NONE;
+    assert(call(IDF_SET_EVENT_MASK, .input = &mask) == ESP_OK && idf_event_enabled(WIFI_EVENT_AP_PROBEREQRECVED));
+    assert(call(IDF_SET_BAND, .value = WIFI_BAND_2G) == ESP_ERR_WIFI_NOT_STARTED);
     assert(call(IDF_CONNECT) == ESP_ERR_WIFI_NOT_STARTED);
     assert(call(IDF_STORAGE, .value = WIFI_STORAGE_FLASH) == ESP_ERR_NOT_SUPPORTED);
     assert(call(IDF_SET_MAC, .input = idf.mac[1]) == ESP_ERR_WIFI_MAC);
@@ -127,6 +135,12 @@ static void lifecycle(void)
     start_error = ESP_OK;
     assert(call(IDF_START) == ESP_OK && call(IDF_START) == ESP_OK && starts == 2);
     assert(!events[WIFI_EVENT_STA_START] && !events[WIFI_EVENT_AP_START]);
+    wifi_band_t band;
+    wifi_band_mode_t mode;
+    assert(call(IDF_SET_BAND, .value = WIFI_BAND_2G) == ESP_OK);
+    assert(call(IDF_SET_BAND_MODE, .value = WIFI_BAND_MODE_AUTO) == ESP_ERR_INVALID_ARG);
+    assert(call(IDF_GET_BAND, .out = &band) == ESP_OK && band == WIFI_BAND_2G);
+    assert(call(IDF_GET_BAND_MODE, .out = &mode) == ESP_OK && mode == WIFI_BAND_MODE_2G_ONLY);
     assert(call(IDF_SET_MODE, .value = WIFI_MODE_AP) == ESP_ERR_WIFI_NOT_STOPPED);
     assert(call(IDF_DEINIT) == ESP_ERR_WIFI_NOT_STOPPED);
     assert(call(IDF_CONNECT) == ESP_ERR_WIFI_MODE);

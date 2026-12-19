@@ -54,6 +54,7 @@ static esp_err_t reset(void)
     clear();
     memcpy(idf.mac, mac, sizeof(mac));
     idf.mode = WIFI_MODE_STA;
+    idf.event_mask = WIFI_EVENT_MASK_AP_PROBEREQRECVED;
     idf.home = idf.current = 1;
     idf.inactive[WIFI_IF_STA] = 6;
     idf.inactive[WIFI_IF_AP] = 300;
@@ -529,6 +530,12 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
     case IDF_GET_MODE:
         *(wifi_mode_t *)cmd->out = idf.mode;
         return ESP_OK;
+    case IDF_SET_EVENT_MASK:
+        idf.event_mask = *(const uint32_t *)cmd->input;
+        return ESP_OK;
+    case IDF_GET_EVENT_MASK:
+        *(uint32_t *)cmd->out = idf.event_mask;
+        return ESP_OK;
     case IDF_SET_CONFIG: case IDF_GET_CONFIG:
     case IDF_SET_MAC: case IDF_GET_MAC:
     case IDF_SET_PROTOCOL: case IDF_GET_PROTOCOL:
@@ -563,6 +570,15 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         return ESP_ERR_WIFI_NOT_STARTED;
     }
     switch (cmd->op) {
+    // The original ESP32 has one 2.4 GHz PHY.
+    case IDF_SET_BAND: return cmd->value == WIFI_BAND_2G ? ESP_OK : ESP_ERR_INVALID_ARG;
+    case IDF_SET_BAND_MODE: return cmd->value == WIFI_BAND_MODE_2G_ONLY ? ESP_OK : ESP_ERR_INVALID_ARG;
+    case IDF_GET_BAND:
+        *(wifi_band_t *)cmd->out = WIFI_BAND_2G;
+        return ESP_OK;
+    case IDF_GET_BAND_MODE:
+        *(wifi_band_mode_t *)cmd->out = WIFI_BAND_MODE_2G_ONLY;
+        return ESP_OK;
     case IDF_SET_CHANNEL: {
         if (cmd->value < 1 || cmd->value > STA_SCAN_CHANNELS) {
             return ESP_ERR_INVALID_ARG;

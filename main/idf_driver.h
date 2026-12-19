@@ -3,6 +3,7 @@
 
 #include "idf_profile.h"
 #include "idf_scan.h"
+#include "esp_bit_defs.h"
 
 // A command and its arguments are borrowed until the radio task replies.
 // The task owns all mutable configuration, scan records and association
@@ -16,7 +17,8 @@ typedef enum {
     IDF_SET_TIMES, IDF_GET_TIMES, IDF_SCAN, IDF_CANCEL, IDF_COUNT, IDF_RECORDS, IDF_CLEAR,
     IDF_AP_INFO, IDF_STA_AID, IDF_PHY_MODE, IDF_RSSI, IDF_RSSI_THRESHOLD,
     IDF_CLIENTS, IDF_CLIENT_AID, IDF_SET_INACTIVE, IDF_GET_INACTIVE,
-    IDF_WAKE, IDF_RELEASE,
+    IDF_WAKE, IDF_RELEASE, IDF_SET_EVENT_MASK, IDF_GET_EVENT_MASK,
+    IDF_SET_BAND, IDF_GET_BAND, IDF_SET_BAND_MODE, IDF_GET_BAND_MODE,
 } idf_op_t;
 
 typedef struct {
@@ -31,6 +33,7 @@ typedef struct {
 typedef struct {
     wifi_mode_t mode;
     wifi_ps_type_t ps;
+    uint32_t event_mask;
     uint8_t mac[2][6], protocol[2], home, current;
     wifi_bandwidth_t width[2];
     wifi_scan_default_params_t times;
@@ -40,6 +43,12 @@ typedef struct {
 } idf_runtime_t;
 
 extern idf_runtime_t idf;
+
+static inline bool idf_event_enabled(wifi_event_t id)
+{
+    return idf.event_mask != WIFI_EVENT_MASK_ALL &&
+           (id != WIFI_EVENT_AP_PROBEREQRECVED || !(idf.event_mask & WIFI_EVENT_MASK_AP_PROBEREQRECVED));
+}
 
 static inline bool idf_station(void)
 {
