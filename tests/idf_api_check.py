@@ -9,9 +9,11 @@ import shlex
 import subprocess
 
 
-def declared(build, sdk):
+def declared(build, sdk, wifi):
     db = json.loads((build / "compile_commands.json").read_text())
-    entry = next((e for e in db if Path(e["file"]).name == "idf_wifi.c"), None)
+    # In a prebuilt project only consumers of the public API are compiled.
+    includes = "-I" + str(wifi / "include")
+    entry = next((e for e in db if includes in (e.get("arguments") or shlex.split(e["command"]))), None)
     if not entry:
         raise SystemExit("Build with CONFIG_CEDARMAC_IDF_API=y first.")
     args = entry.get("arguments") or shlex.split(entry["command"])
@@ -37,9 +39,11 @@ def declared(build, sdk):
     return names
 
 
-def provided(build):
+def provided(build, driver):
     # A final ELF retains only the functions the application calls.
-    archive = build / "esp-idf/cedarmac/libcedarmac.a"
+    archive = driver / "libcedarmac.a"
+    if not archive.is_file():
+        archive = build / "esp-idf/cedarmac/libcedarmac.a"
     symbols = subprocess.check_output(["xtensa-esp32-elf-nm", "--defined-only", str(archive)], text=True)
     return set(re.findall(r"\bT (esp_(?:wifi|now|rrm|wnm)_\w+)$", symbols, re.M))
 
@@ -51,8 +55,11 @@ def main():
     args = parser.parse_args()
     if "IDF_PATH" not in os.environ:
         parser.error("activate ESP-IDF first")
-    headers = declared(args.build, Path(os.environ["IDF_PATH"]))
-    actual = provided(args.build)
+    info = json.loads((args.build / "project_description.json").read_text())["build_component_info"]
+    if "cedarmac" not in info:
+        parser.error("the build does not use CedarMAC")
+    headers = declared(args.build, Path(os.environ["IDF_PATH"]), Path(info["esp_wifi"]["dir"]))
+    actual = provided(args.build, Path(info["cedarmac"]["dir"]))
     sdk = headers.pop("esp_wifi.h")
     for h, names in headers.items():
         if names - actual:

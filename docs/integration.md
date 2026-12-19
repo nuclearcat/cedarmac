@@ -11,7 +11,7 @@ Activate ESP-IDF, then run this in the application directory. Set
 `CEDAR` to the absolute path of your CedarMAC checkout.
 
 ```sh
-CEDAR="$HOME/Documents/ESP32/esp32-wifi-test"
+CEDAR="$HOME/Documents/ESP32/cedarmac"
 idf.py -B build-cedar -D SDKCONFIG="$PWD/sdkconfig.cedar" \
     -D EXTRA_COMPONENT_DIRS="$CEDAR/components" build
 ```
@@ -30,11 +30,36 @@ Use separate build directories and sdkconfig files when switching drivers.
 The first source build downloads and verifies the pinned hostap sources.
 The build prints `CedarMAC link check passed` after checking the linker map.
 
+## Use a prebuilt library
+
+Extract `cedarmac-package.zip` and set `CEDAR` to the extracted directory.
+Use the same `EXTRA_COMPONENT_DIRS` command above or install from that
+directory with the script below. Keep the headers, CMake files and
+`components/cedarmac/libcedarmac.a` together. This build needs ESP-IDF
+but skips the hostap download and driver compilation.
+
+To create the ZIP, run this **in the source checkout** with ESP-IDF active.
+
+```sh
+idf.py -B build-cedarmac -D SDKCONFIG="$PWD/sdkconfig.library" \
+    -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.api.defaults" cedarmac_package
+```
+
+Share only `build-cedarmac/cedarmac-package.zip`. It contains the driver,
+headers, build support and notices. The application, profiles and SDK
+libraries stay out of the package.
+
+Use the [same target and compatible configuration](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/build-system.html#using-prebuilt-libraries-with-components).
+The package checks the SDK and compiler versions, driver features and selected
+FreeRTOS, PHY, lwIP and crypto settings. For different settings, build your
+application from source and run `idf.py -B build-cedar cedarmac_package`
+in that same build directory.
+
 ## Install in a dedicated SDK checkout
 
 Use this option to run plain `idf.py build` for **all original ESP32 projects**
 using one ESP-IDF v6.1.1 checkout. Activate that checkout first. Keep the
-CedarMAC directory in place while installed.
+CedarMAC source or extracted package directory in place while installed.
 
 ```sh
 python3 "$CEDAR/tools/patch_idf.py" install
