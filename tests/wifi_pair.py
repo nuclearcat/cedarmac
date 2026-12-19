@@ -196,6 +196,30 @@ def reports(ap, station):
     ap.command("Q")
 
 
+def transitions(ap, station):
+    auth = profiles()
+    ap.command("0", auth)
+    ap.command("k")
+    ap.command("b")
+    station.command("8" if ap.name == station.name else "K", auth)
+    station.command("C")
+    ap.command("L")
+    station.command("v")
+    ap.command("r")
+    print(f"PASS  {station.name} sent 802.11v query with RSSI reason and one candidate, "
+          "declined missing target", flush=True)
+    ap.command("a")
+    station.command("U")
+    joined, left, _, _ = ap.command("P")
+    if (joined, left) != (1, 0):
+        raise RuntimeError("transition changed the association")
+    print("PASS  Unsolicited transition request declined, original association and ten pings",
+          flush=True)
+    station.command("D")
+    station.command("Q")
+    ap.command("Q")
+
+
 def roam(ap, station, cross_channel):
     auth = profiles()
     ap.command("0", auth)
@@ -386,6 +410,10 @@ def run(cedar, reference, case):
             reports(reference, cedar)
         if case == "rrm-idf":
             reports(cedar, reference)
+        if case == "btm":
+            transitions(reference, cedar)
+        if case == "btm-idf":
+            transitions(cedar, reference)
         if case in ("all", "combined"):
             combined(cedar, reference)
         if case == "vendor":
@@ -415,7 +443,7 @@ def main():
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
                                            "stats", "ofdm", "strongest", "csa", "csa-cedar",
-                                           "roam", "rrm", "rrm-idf", "all"),
+                                           "roam", "rrm", "rrm-idf", "btm", "btm-idf", "all"),
                         default="all")
     args = parser.parse_args()
     if Path(args.cedar).resolve() == Path(args.reference).resolve():
@@ -424,7 +452,7 @@ def main():
         def board(port, name):
             return Board(stack.enter_context(serial.Serial(port, 115200, timeout=0.25,
                                                             exclusive=True)), name)
-        peer = "cedar" if args.case in ("csa-cedar", "roam", "rrm") else "idf"
+        peer = "cedar" if args.case in ("csa-cedar", "roam", "rrm", "btm") else "idf"
         run(board(args.cedar, "cedar"), board(args.reference, peer), args.case)
 
 

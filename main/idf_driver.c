@@ -34,7 +34,7 @@ static struct {
     station_t receiver;
     void *waiter;
     uint16_t remaining;
-    int64_t deadline, dwell_limit;
+    int64_t deadline, dwell_limit, fresh_until;
     uint8_t id;
 } survey;
 
@@ -101,6 +101,7 @@ static void end_scan(esp_err_t result)
         }
     }
     idf.scanning = false;
+    survey.fresh_until = idf_clock_us() + 30000000;
     memset(&survey.receiver, 0, sizeof(survey.receiver));
     if (result != ESP_OK || !survey.records.count) {
         idf_scan_clear(&survey.records);
@@ -569,6 +570,29 @@ static esp_err_t station_command(idf_command_t *cmd)
         return ESP_OK;
     case IDF_SCAN:
         return begin_scan(cmd->input, cmd->out);
+    case IDF_BTM: {
+        if (!idf.connected) {
+            return ESP_ERR_WIFI_NOT_CONNECT;
+        }
+        if (!idf.profiles[WIFI_IF_STA].config.sta.btm_enabled || !idf_radio_btm(NULL)) {
+            return ESP_ERR_NOT_SUPPORTED;
+        }
+        if (!cmd->input) {
+            return ESP_OK;
+        }
+        if (idf.roaming || idf.scanning || idf_now_busy() || idf_ap()) {
+            return ESP_ERR_WIFI_STATE;
+        }
+        idf_btm_query_t query = *(const idf_btm_query_t *)cmd->input;
+        if (query.include_scan && idf_clock_us() < survey.fresh_until) {
+            idf_btm_append(&query.candidates, &survey.records, &association.ap);
+        }
+        if (!idf_radio_btm(&query)) {
+            return ESP_ERR_WIFI_STATE;
+        }
+        idf.roaming = true;
+        return ESP_OK;
+    }
     case IDF_RRM:
         if (!idf.connected) {
             return ESP_ERR_WIFI_NOT_CONNECT;
@@ -752,6 +776,10 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
     case IDF_GET_TSF:
         *(int64_t *)cmd->out = tsf_time(cmd->role);
         return ESP_OK;
+    case IDF_AP_BTM:
+        return idf_ap() ? idf_ap_btm(cmd->value) : ESP_ERR_WIFI_MODE;
+    case IDF_AP_TRANSITION:
+        return idf_ap() ? idf_ap_transition(cmd->value, cmd->out) : ESP_ERR_WIFI_MODE;
     case IDF_AP_NEIGHBORS:
         return idf_ap() ? idf_ap_neighbors(cmd->input, cmd->value) : ESP_ERR_WIFI_MODE;
     case IDF_AP_SWITCH:

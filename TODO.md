@@ -44,7 +44,7 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 - [x] [Channel Switch Announcements (CSA)](docs/scan.md#channel-switches)
 - [x] [Roaming between APs](docs/scan.md#roaming)
 - [x] [802.11k neighbor reports](docs/scan.md#80211k-neighbor-reports)
-- [ ] 802.11v BSS transition management
+- [x] [802.11v BSS transition management](docs/scan.md#80211v-bss-transitions)
 - [ ] 802.11r fast BSS transitions
 
 ### 📶 [MAC and 802.11n features](#mac-and-80211n)
@@ -293,7 +293,11 @@ the gap between replies across a move and checks the original lease.
 [802.11k neighbor reports](docs/scan.md#80211k-neighbor-reports) give
 the station channel hints. A SoftAP can publish a list for its clients.
 
-- Add 802.11v BSS transition management and 802.11r fast transitions.
+The station and SoftAP support [802.11v transition management](docs/api.md#bss-transition-management).
+The host tests verify a successful move. Both CedarMAC and ESP-IDF
+stations declined an unavailable target on hardware and kept their link.
+
+- Add 802.11r fast transitions.
 
 ### MAC and 802.11n
 

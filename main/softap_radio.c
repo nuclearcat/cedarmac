@@ -319,6 +319,19 @@ esp_err_t idf_ap_neighbors(const cedarmac_neighbor_t *entries, size_t count)
     return softap_set_neighbors(ap, entries, count) ? ESP_OK : ESP_ERR_INVALID_ARG;
 }
 
+esp_err_t idf_ap_btm(bool enabled)
+{
+    return softap_set_btm(ap, enabled) ? ESP_OK : ESP_ERR_WIFI_STATE;
+}
+
+esp_err_t idf_ap_transition(unsigned aid, cedarmac_transition_t *result)
+{
+    if (result) {
+        return softap_transition_result(ap, aid, result) ? ESP_OK : ESP_ERR_NOT_FOUND;
+    }
+    return softap_transition(ap, aid, esp_timer_get_time()) ? ESP_OK : ESP_ERR_WIFI_STATE;
+}
+
 void idf_ap_stats(idf_stats_t *s)
 {
     s->ap_queue = uxQueueMessagesWaiting(port.queue);

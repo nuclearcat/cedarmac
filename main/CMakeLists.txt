@@ -39,7 +39,7 @@ if(CONFIG_CEDARMAC_IDF_API)
         list(APPEND role "idf_example.c")
     endif()
     list(APPEND role "idf_wifi.c" "idf_driver.c" "idf_profile.c" "idf_scan.c" "idf_vendor.c"
-                     "idf_stats.c")
+                     "idf_stats.c" "idf_btm.c")
 else()
     list(APPEND role "main.c")
 endif()

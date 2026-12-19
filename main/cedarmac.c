@@ -1640,6 +1640,11 @@ bool idf_radio_rrm(bool request)
     return sta.rrm.supported && (!request || sta_rrm_request(&sta, now_ms(), false));
 }
 
+bool idf_radio_btm(const idf_btm_query_t *query)
+{
+    return sta.btm.supported && (!query || sta_btm_query(&sta, query->reason, &query->candidates, now_ms()));
+}
+
 esp_err_t idf_radio_join(void)
 {
     const idf_profile_t *p = &idf.profiles[WIFI_IF_STA];
@@ -1666,6 +1671,7 @@ esp_err_t idf_radio_join(void)
     sta.mobility.floor = c->threshold.rssi;
     sta.rrm.enabled = c->rm_enabled;
     sta.rrm.report = idf_neighbor_report;
+    sta.btm.enabled = c->btm_enabled && !idf_ap();
     sta.strongest = c->scan_method == WIFI_ALL_CHANNEL_SCAN;
 #ifdef CONFIG_CEDARMAC_DIRECTED_SCAN
     sta.scan_mode = STA_SCAN_DIRECTED;

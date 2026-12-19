@@ -7,6 +7,7 @@
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_rrm.h"
+#include "esp_wnm.h"
 #include "esp_timer.h"
 #include "net_port.h"
 #include "freertos/FreeRTOS.h"
@@ -345,6 +346,47 @@ esp_err_t cedarmac_ap_set_neighbors(const cedarmac_neighbor_t *entries, size_t c
     return submit((idf_command_t){.op = IDF_AP_NEIGHBORS, .input = entries, .value = count});
 }
 
+esp_err_t cedarmac_ap_set_btm(bool enabled)
+{
+    return submit((idf_command_t){.op = IDF_AP_BTM, .value = enabled});
+}
+
+esp_err_t cedarmac_ap_request_transition(uint16_t aid)
+{
+    return aid ? submit((idf_command_t){.op = IDF_AP_TRANSITION, .value = aid}) : ESP_ERR_INVALID_ARG;
+}
+
+esp_err_t cedarmac_ap_get_transition(uint16_t aid, cedarmac_transition_t *result)
+{
+    if (!aid || !result) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return submit((idf_command_t){.op = IDF_AP_TRANSITION, .value = aid, .out = result});
+}
+
+static int mobility_result(esp_err_t err)
+{
+    if (err == ESP_OK) {
+        return 0;
+    }
+    return err == ESP_ERR_NOT_SUPPORTED || err == ESP_ERR_WIFI_STATE ? -1 : -2;
+}
+
+bool esp_wnm_is_btm_supported_connection(void)
+{
+    return submit((idf_command_t){.op = IDF_BTM}) == ESP_OK;
+}
+
+int esp_wnm_send_bss_transition_mgmt_query(enum btm_query_reason reason, const char *candidates,
+                                           int cand_list)
+{
+    idf_btm_query_t q = {.reason = reason, .include_scan = cand_list != 0};
+    if (q.reason > REASON_PREMIUM_AP || !idf_btm_parse(&q.candidates, candidates)) {
+        return -1;
+    }
+    return mobility_result(submit((idf_command_t){.op = IDF_BTM, .input = &q}));
+}
+
 bool esp_rrm_is_rrm_supported_connection(void)
 {
     return submit((idf_command_t){.op = IDF_RRM}) == ESP_OK;
@@ -352,11 +394,7 @@ bool esp_rrm_is_rrm_supported_connection(void)
 
 int esp_rrm_send_neighbor_report_request(void)
 {
-    esp_err_t err = submit((idf_command_t){.op = IDF_RRM, .value = 1});
-    if (err == ESP_OK) {
-        return 0;
-    }
-    return err == ESP_ERR_NOT_SUPPORTED || err == ESP_ERR_WIFI_STATE ? -1 : -2;
+    return mobility_result(submit((idf_command_t){.op = IDF_RRM, .value = 1}));
 }
 
 esp_err_t cedarmac_roam(const uint8_t *bssid, unsigned channel)

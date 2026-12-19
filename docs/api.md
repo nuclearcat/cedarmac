@@ -183,6 +183,38 @@ eight [entries](../main/neighbor.h). Specify global operating class
 associated, authorized clients. Pass `NULL, 0` to stop reporting. An AP
 restart clears the list.
 
+### BSS transition management
+
+For [802.11v BSS transitions](scan.md#80211v-bss-transitions), use
+station mode, set `config.sta.btm_enabled = true` and include
+`esp_wnm.h`. Leave `bssid_set` clear. A pin and BTM together return
+`ESP_ERR_NOT_SUPPORTED`. Combined AP/STA mode keeps its shared channel
+and does not advertise station BTM support.
+
+Check `esp_wnm_is_btm_supported_connection()`. Send a query with
+`esp_wnm_send_bss_transition_mgmt_query(REASON_RSSI, NULL, 0)` or
+wait for the AP to initiate a request. A successful return queues the
+query. If the AP is silent, the station waits one second for an answer.
+Use `cedarmac_roaming()` and the normal association events to follow a
+move. A refusal leaves the current connection up.
+
+The second query argument can supply up to eight space-separated
+entries in the SDK's `neighbor=BSSID,info,class,channel,phy` format.
+Use a colon-separated address and decimal or `0x` fields. The optional
+sixth field supports a Candidate Preference subelement, for example
+`0301ff`. Setting the last argument to 1 appends compatible entries
+from unconsumed scan results for the same network up to 30 seconds old.
+It leaves those results available to the caller.
+
+For a SoftAP, set the neighbors first and call
+`cedarmac_ap_set_btm(true)` before clients join. The AP can answer a
+query or initiate a suggestion with `cedarmac_ap_request_transition(aid)`.
+Check `cedarmac_ap_get_transition(aid, &result)` while the client is
+associated. A nonzero `token` identifies the last request. When
+`answered` is true, status 0 includes a target address and status 7
+means no suitable candidate. The AP does not evict a client for
+declining. Clearing the neighbor list also disables BTM.
+
 ### Radio and events
 
 - A station following its AP's [channel switch](scan.md#channel-switches)
@@ -301,8 +333,8 @@ component archive before unused functions are removed. The count covers
 function names. It does not measure support for every parameter, return
 code or event. The default ESP-NETIF helpers, `WIFI_EVENT` and
 [ESP-NOW](espnow.md) are separate from this count. The check also
-verifies both [neighbor report](#neighbor-reports) functions in the
-installed `esp_rrm.h` independently.
+verifies the [neighbor report](#neighbor-reports) and [BSS transition](#bss-transition-management)
+functions in the installed `esp_rrm.h` and `esp_wnm.h` independently.
 
 | Area | Implemented functions |
 | --- | --- |
@@ -370,6 +402,7 @@ python tests/wifi_pair.py --case ofdm
 python tests/wifi_pair.py --case strongest
 python tests/wifi_pair.py --case csa
 python tests/wifi_pair.py --case rrm-idf
+python tests/wifi_pair.py --case btm-idf
 ```
 
 For the `csa` case, CedarMAC runs the AP and ESP-IDF runs the station.
@@ -383,13 +416,20 @@ cedarmac_pair_build -p /dev/ttyUSB1 -b 115200 flash
 python tests/wifi_pair.py --case csa-cedar
 python tests/wifi_pair.py --case roam
 python tests/wifi_pair.py --case rrm
+python tests/wifi_pair.py --case btm
 ```
 
-The `rrm-idf` case needs `CONFIG_ESP_WIFI_11KV_SUPPORT=y` on the
+The `rrm-idf` and `btm-idf` cases need `CONFIG_ESP_WIFI_11KV_SUPPORT=y` on the
 reference build. If a saved configuration predates this setting,
 enable it in menuconfig. Both report cases require two different
 tokens, the supplied neighbor details, a timeout event when the AP
 stops responding and bidirectional traffic.
+
+The `btm` and `btm-idf` cases use an intentionally absent second
+BSSID. Each station queries the AP, receives a suggestion, then handles
+an unsolicited suggestion. The AP must receive status 7 both times.
+The [in-memory test](../tests/softap_test.c) supplies a real second
+authenticator to check acceptance and reassociation.
 
 The [roaming test](scan.md#roaming) changes the AP's address while
 the station is surveying for a new BSSID. It times the last reply
@@ -467,6 +507,11 @@ Both the CedarMAC station and the ESP-IDF station received two 802.11k
 neighbor reports from the CedarMAC AP. Both received a timeout event
 after the AP stopped answering. Each link then passed five pings in
 each direction.
+
+Both stations also sent an 802.11v query with reason 5 and one
+candidate. Both declined the missing target in the reply and in an
+unsolicited request. The original WPA2 association stayed up and
+all ten pings passed in each case.
 
 The `stats` case checked the five individual masks, all groups,
 zero and an unknown bit before start, in each role and after stop.

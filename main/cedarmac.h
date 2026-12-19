@@ -44,6 +44,11 @@ esp_err_t cedarmac_set_modem_sleep(bool enabled);
 // Set the current SoftAP's neighbor reports. A count of zero disables
 // reporting. A stopped AP discards its list.
 esp_err_t cedarmac_ap_set_neighbors(const cedarmac_neighbor_t *entries, size_t count);
+// Enable 802.11v after configuring neighbors and before clients join.
+// Suggestions are advisory. Query the result by current association ID.
+esp_err_t cedarmac_ap_set_btm(bool enabled);
+esp_err_t cedarmac_ap_request_transition(uint16_t aid);
+esp_err_t cedarmac_ap_get_transition(uint16_t aid, cedarmac_transition_t *result);
 // AP-only, channels 1..11. Announce the change over csa_count beacons
 // (default 3). Wait for WIFI_EVENT_HOME_CHANNEL_CHANGE before using it.
 esp_err_t cedarmac_ap_switch_channel(unsigned channel);

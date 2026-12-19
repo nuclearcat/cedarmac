@@ -106,6 +106,21 @@ bool idf_radio_rrm(bool request)
     return sta.rrm.supported && (!request || sta_rrm_request(&sta, clock_us / 1000, false));
 }
 
+bool idf_radio_btm(const idf_btm_query_t *q)
+{
+    return sta.btm.supported && (!q || sta_btm_query(&sta, q->reason, &q->candidates, clock_us / 1000));
+}
+
+esp_err_t idf_ap_btm(bool enabled)
+{
+    return enabled ? ESP_OK : ESP_ERR_WIFI_STATE;
+}
+
+esp_err_t idf_ap_transition(unsigned aid, cedarmac_transition_t *result)
+{
+    return aid && !result ? ESP_OK : ESP_ERR_NOT_FOUND;
+}
+
 esp_err_t idf_ap_neighbors(const cedarmac_neighbor_t *entries, size_t count)
 {
     return !count && !entries ? ESP_OK : ESP_ERR_INVALID_ARG;
@@ -116,6 +131,7 @@ esp_err_t idf_radio_join(void)
     assert(sta_init(&sta, idf.mac[0], idf.profiles[0].ssid, 6));
     sta.mobility.tune = visit;
     sta.rrm.enabled = idf.profiles[0].config.sta.rm_enabled;
+    sta.btm.enabled = idf.profiles[0].config.sta.btm_enabled;
     sta.rrm.report = idf_neighbor_report;
     sta.submit = idf_probe;
     sta.strongest = idf.profiles[0].config.sta.scan_method == WIFI_ALL_CHANNEL_SCAN;
@@ -214,6 +230,8 @@ static void lifecycle(void)
     assert(call(IDF_CONNECT) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_DISCONNECT_CLIENT) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_AP_NEIGHBORS) == ESP_ERR_WIFI_MODE);
+    assert(call(IDF_AP_BTM, .value = true) == ESP_ERR_WIFI_MODE);
+    assert(call(IDF_AP_TRANSITION, .value = 1) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_WAKE) == ESP_OK && call(IDF_WAKE) == ESP_OK);
     assert(call(IDF_RELEASE) == ESP_OK && call(IDF_STOP) == ESP_ERR_WIFI_STATE);
     assert(call(IDF_RELEASE) == ESP_OK && call(IDF_RELEASE) == ESP_ERR_WIFI_STATE);
@@ -252,6 +270,8 @@ static void lifecycle(void)
     assert(call(IDF_SET_MODE, .value = WIFI_MODE_AP) == ESP_OK && call(IDF_START) == ESP_OK);
     assert(call(IDF_AP_SWITCH, .value = 6) == ESP_ERR_INVALID_ARG);
     assert(call(IDF_AP_NEIGHBORS) == ESP_OK);
+    assert(call(IDF_AP_BTM, .value = true) == ESP_OK);
+    assert(call(IDF_AP_TRANSITION, .value = 1) == ESP_OK);
     assert(call(IDF_AP_SWITCH, .value = 12) == ESP_ERR_INVALID_ARG);
     busy = true;
     assert(call(IDF_AP_SWITCH, .value = 1) == ESP_ERR_WIFI_STATE);
@@ -423,7 +443,10 @@ static void connection(void)
     assert(call(IDF_STA_AID, .out = &aid) == ESP_ERR_WIFI_NOT_CONNECT);
     assert(call(IDF_ROAM) == ESP_ERR_WIFI_NOT_CONNECT);
     assert(call(IDF_RRM) == ESP_ERR_WIFI_NOT_CONNECT);
+    assert(call(IDF_BTM) == ESP_ERR_WIFI_NOT_CONNECT);
     config.sta.rm_enabled = true;
+    config.sta.btm_enabled = true;
+    assert(idf_profile_prepare(WIFI_IF_STA, &config, &p) == ESP_ERR_NOT_SUPPORTED);
     config.sta.bssid_set = false;
     assert(idf_profile_prepare(WIFI_IF_STA, &config, &p) == ESP_OK);
     assert(call(IDF_SET_CONFIG, .input = &p, .profile_generation = idf_profile_generation()) == ESP_OK);
@@ -446,6 +469,17 @@ static void connection(void)
     idf_neighbor_report((uint8_t[]){7}, 1);
     assert(events[WIFI_EVENT_STA_NEIGHBOR_REP] == 2);
     puts("PASS  ESP-IDF neighbor query, busy result, timeout and variable length event");
+    assert(sta.btm.enabled && call(IDF_BTM) == ESP_ERR_NOT_SUPPORTED);
+    sta.btm.supported = true;
+    assert(call(IDF_BTM) == ESP_OK && !sta.btm.phase);
+    idf_btm_query_t q = {.reason = 5, .include_scan = true};
+    assert(call(IDF_BTM, .input = &q) == ESP_OK && sta.btm.phase == BTM_QUERY && idf.roaming);
+    assert(call(IDF_BTM, .input = &q) == ESP_ERR_WIFI_STATE);
+    assert(call(IDF_RRM, .value = 1) == ESP_ERR_WIFI_STATE);
+    sta_btm_step(&sta, clock_us / 1000 + 1000, true, false);
+    idf.roaming = sta.btm.phase != BTM_IDLE;
+    assert(!idf.roaming);
+    puts("PASS  ESP-IDF BTM capabilities, pin protection, asynchronous query and timeout");
     assert(call(IDF_ROAM, .input = bssid) == ESP_ERR_INVALID_ARG);
     assert(call(IDF_ROAM, .value = 14) == ESP_ERR_INVALID_ARG);
     busy = true;
@@ -505,6 +539,44 @@ static void vendor_lifetime(void)
     puts("PASS  Vendor slots and callbacks survive stop and clear on restore and deinit");
 }
 
+static void transition_list(void)
+{
+    neighbor_list_t list;
+    assert(idf_btm_parse(&list, NULL) && !list.count);
+    const char *bad[] = {
+        "neighbors=x", "neighbor=", "neighbor=12:34", "neighbor=12:34:56:78:90:ab,1,81",
+        "neighbor=12:34:56:78:90:ab,0x100000000,81,6,7",
+        "neighbor=12:34:56:78:90:ab,1,81,256,7",
+        "neighbor=12:34:56:78:90:ab,0x,81,6,7",
+        "neighbor=13:34:56:78:90:ab,1,81,6,7",
+        "neighbor=12:34:56:78:90:ab,1,81,6,7,0301f",
+        "neighbor=12:34:56:78:90:ab,1,81,6,7,0301ff00",
+        "neighbor=12:34:56:78:90:ab,1,81,6,7,0301ff neighbor=12:34:56:78:90:ab,1,81,1,7",
+    };
+    for (unsigned i = 0; i < sizeof(bad) / sizeof(*bad); ++i) {
+        assert(!idf_btm_parse(&list, bad[i]));
+    }
+    assert(idf_btm_parse(&list, " neighbor=12:34:56:78:90:AB,0xFFFFFFFF,81,6,7,0301ff "
+                                "neighbor=12:34:56:78:90:ac,4,84,11,6"));
+    assert(list.count == 2 && list.entries[0].bssid_info == UINT32_MAX);
+    assert(list.entries[0].has_preference && list.entries[0].preference == 255);
+    assert(!list.entries[1].has_preference && list.entries[1].channel == 11);
+    wifi_ap_record_t home = {.ssid = "site", .bssid = {2,0,0,0,1,1}, .primary = 1,
+                             .authmode = WIFI_AUTH_WPA2_PSK, .phy_11n = true};
+    wifi_ap_record_t items[5] = {home, home, home, home, home};
+    for (int i = 0; i < 5; ++i) {
+        items[i].bssid[5] += i;
+    }
+    items[1].ssid[1] = 'a';
+    items[2].authmode = WIFI_AUTH_OPEN;
+    memcpy(items[3].bssid, list.entries[0].bssid, 6);
+    idf_scan_t scan = {.list = items, .count = 5};
+    idf_btm_append(&list, &scan, &home);
+    assert(list.count == 3 && same(list.entries[2].bssid, items[4].bssid));
+    assert(scan.count == 5 && scan.list == items && list.entries[2].phy_type == 7);
+    puts("PASS  ESP-IDF BTM candidate text, numeric bounds and non-destructive scan merge");
+}
+
 int main(void)
 {
     lifecycle();
@@ -512,4 +584,5 @@ int main(void)
     scanning();
     connection();
     vendor_lifetime();
+    transition_list();
 }

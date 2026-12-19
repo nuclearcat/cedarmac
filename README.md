@@ -217,7 +217,9 @@ For a connected station, [roaming](docs/scan.md#roaming) can search for
 a stronger AP when the signal stays weak. The [application API](docs/api.md#request-a-roam)
 also accepts one-time requests for a particular BSSID. An
 [802.11k neighbor report](docs/scan.md#80211k-neighbor-reports) can
-prioritize nearby channels during a survey.
+prioritize nearby channels during a survey. With
+[802.11v BSS transitions](docs/scan.md#80211v-bss-transitions) enabled,
+the station checks candidates suggested by its AP before deciding to move.
 
 ### Source dependency
 

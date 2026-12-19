@@ -6,6 +6,10 @@
 #include "esp_netif.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#if defined(CONFIG_CEDARMAC_IDF_API) || defined(CONFIG_ESP_WIFI_WNM_SUPPORT)
+#include "esp_wnm.h"
+#define PAIR_BTM
+#endif
 #include "wifi_rate_check.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
@@ -213,6 +217,7 @@ static esp_err_t set_profiles(const char *line)
         cfg.sta.channel = CHANNEL;
         cfg.sta.listen_interval = 8;
         cfg.sta.rm_enabled = line[0] == '8' || line[0] == 'K';
+        cfg.sta.btm_enabled = cfg.sta.rm_enabled;
         err = esp_wifi_set_config(WIFI_IF_STA, &cfg);
         wipe(&cfg, sizeof(cfg));
     }
@@ -385,7 +390,7 @@ static esp_err_t stop(void)
     return ESP_OK;
 }
 
-#ifdef PAIR_RRM
+#if defined(PAIR_RRM) || defined(PAIR_BTM)
 // Both endpoints derive a second local address from the disposable
 // test AP. The network name, PMK and subnet stay the same.
 static void alternate(uint8_t mac[6])
@@ -393,7 +398,9 @@ static void alternate(uint8_t mac[6])
     mac[0] |= 2;
     mac[5] ^= 0x40;
 }
+#endif
 
+#ifdef PAIR_RRM
 static esp_err_t report_test(bool enabled)
 {
 #ifdef CONFIG_CEDARMAC_IDF_API
@@ -431,7 +438,51 @@ static esp_err_t report_test(bool enabled)
 }
 #endif
 
+#ifdef PAIR_BTM
+static esp_err_t transition_query(void)
+{
+    wifi_ap_record_t r;
+    if (!esp_wnm_is_btm_supported_connection() || esp_wifi_sta_get_ap_info(&r) != ESP_OK) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    uint8_t *m = r.bssid;
+    alternate(m);
+    char list[80];
+    snprintf(list, sizeof(list), " neighbor=%02x:%02x:%02x:%02x:%02x:%02x,0x0000,81,11,7,0301c8",
+             m[0], m[1], m[2], m[3], m[4], m[5]);
+    return esp_wnm_send_bss_transition_mgmt_query(REASON_RSSI, list, 0) ? ESP_FAIL : ESP_OK;
+}
+#endif
+
 #ifdef CONFIG_CEDARMAC_IDF_API
+static esp_err_t transition_result(bool query)
+{
+    wifi_sta_list_t list;
+    uint16_t aid;
+    if (esp_wifi_ap_get_sta_list(&list) != ESP_OK || list.num != 1 ||
+        esp_wifi_ap_get_sta_aid(list.sta[0].mac, &aid) != ESP_OK || !aid) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    if (!query && cedarmac_ap_request_transition(aid) != ESP_OK) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    cedarmac_transition_t r = {0};
+    for (int i = 0; i < 275; ++i) {
+        if (cedarmac_ap_get_transition(aid, &r) != ESP_OK) {
+            return ESP_ERR_NOT_FOUND;
+        }
+        if (r.token && r.query == query && r.answered) {
+            if (query && (r.reason != REASON_RSSI || r.candidates != 1)) {
+                return ESP_ERR_INVALID_ARG;
+            }
+            // Neither board is running the suggested second BSSID.
+            return r.status == 7 ? ESP_OK : ESP_ERR_INVALID_RESPONSE;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    return r.token ? ESP_ERR_TIMEOUT : ESP_ERR_NOT_SUPPORTED;
+}
+
 static uint8_t target[6], target_channel;
 static uint32_t lease;
 
@@ -691,7 +742,12 @@ static esp_err_t command(const char *line)
 #ifdef PAIR_RRM
     case 'k': case 'z': return report_test(line[0] == 'k');
 #endif
+#ifdef PAIR_BTM
+    case 'v': return transition_query();
+#endif
 #ifdef CONFIG_CEDARMAC_IDF_API
+    case 'b': return cedarmac_ap_set_btm(true);
+    case 'r': case 'a': return transition_result(line[0] == 'r');
     case '2': case '3': case '4': case '5': case '7': case '9': return roam_test(line[0]);
     case '+': return stream_start();
     case '-': return wait_for(STREAM_DONE, 6000) && last_old && first_new ? ESP_OK : ESP_FAIL;

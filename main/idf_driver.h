@@ -3,6 +3,7 @@
 
 #include "idf_profile.h"
 #include "idf_scan.h"
+#include "idf_btm.h"
 #include "idf_stats.h"
 #include "idf_vendor.h"
 #include "esp_bit_defs.h"
@@ -16,7 +17,7 @@ typedef enum {
     IDF_SET_MAC, IDF_GET_MAC, IDF_SET_PROTOCOL, IDF_GET_PROTOCOL, IDF_SET_11B,
     IDF_SET_WIDTH, IDF_GET_WIDTH, IDF_SET_CHANNEL, IDF_GET_CHANNEL, IDF_GET_HOME, IDF_AP_SWITCH,
     IDF_SET_PS, IDF_GET_PS, IDF_CONNECT, IDF_DISCONNECT,
-    IDF_ROAM, IDF_ROAMING, IDF_RRM, IDF_AP_NEIGHBORS,
+    IDF_ROAM, IDF_ROAMING, IDF_RRM, IDF_BTM, IDF_AP_NEIGHBORS, IDF_AP_BTM, IDF_AP_TRANSITION,
     IDF_SET_TIMES, IDF_GET_TIMES, IDF_SCAN, IDF_CANCEL, IDF_COUNT, IDF_RECORDS, IDF_CLEAR,
     IDF_AP_INFO, IDF_STA_AID, IDF_PHY_MODE, IDF_RSSI, IDF_RSSI_THRESHOLD,
     IDF_CLIENTS, IDF_CLIENT_AID, IDF_DISCONNECT_CLIENT, IDF_SET_INACTIVE, IDF_GET_INACTIVE,
@@ -94,7 +95,10 @@ void idf_radio_step(void);
 esp_err_t idf_radio_join(void);
 bool idf_radio_roam(const uint8_t *target, uint8_t channel);
 bool idf_radio_rrm(bool request);
+bool idf_radio_btm(const idf_btm_query_t *query);
 esp_err_t idf_ap_neighbors(const cedarmac_neighbor_t *entries, size_t count);
+esp_err_t idf_ap_btm(bool enabled);
+esp_err_t idf_ap_transition(unsigned aid, cedarmac_transition_t *result);
 void idf_radio_leave(void);
 esp_err_t idf_radio_tune(uint8_t channel);
 bool idf_probe(const uint8_t *frame, size_t len);
