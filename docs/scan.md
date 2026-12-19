@@ -47,6 +47,33 @@ The wait doubles up to eight seconds. A new pass starts on the same
 channel as the last pass unless a join attempt changes the starting
 channel. The receiver stays awake throughout each visit.
 
+## Signal selection
+
+Enable `CONFIG_CEDARMAC_STRONGEST_AP` on the default station or request
+`WIFI_ALL_CHANNEL_SCAN` and `WIFI_CONNECT_AP_BY_SIGNAL` in the
+[application profile](api.md#scans-and-joining). Both use the configured
+channel order. On a fixed channel only APs on that channel compete.
+
+1. Finish a complete pass. Keep up to eight different BSSIDs with a
+   matching SSID, security mode and usable rates. The application can
+   also specify a BSSID and minimum RSSI. An open AP cannot win a WPA2
+   search. No handshake state is created while ranking offers.
+2. Order the candidates by their best observed RSSI. Equal values keep
+   discovery order. Revisit the winner's channel and require a fresh
+   matching offer before authentication. This checks the AP's current
+   settings without keeping old frame buffers.
+3. If that visit expires, confirm the next candidate. A pass fails only
+   when all candidates have expired. A rejected authentication or a key
+   failure still follows the usual retry policy.
+
+The host [join tests](../tests/join_test.c) simulate competing APs,
+security changes, a missing winner, late replies and ties. With two
+boards, [the Wi-Fi test](api.md#two-board-wi-fi-test) exercises one
+physical AP at a time. In the `--case strongest` run, CedarMAC joined
+the reference hidden WPA2 AP twice, including DHCP, pings both ways
+and buffered traffic with maximum modem sleep. The ESP-IDF station also
+joined the visible CedarMAC AP twice using its all-channel scan.
+
 ## Matching a response
 
 The [request builder](../main/join.c) uses the station MAC as source,

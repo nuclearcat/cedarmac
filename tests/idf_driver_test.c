@@ -80,6 +80,7 @@ bool idf_probe(const uint8_t *request, size_t n)
 esp_err_t idf_radio_join(void)
 {
     assert(sta_init(&sta, idf.mac[0], idf.profiles[0].ssid, 6));
+    sta.strongest = idf.profiles[0].config.sta.scan_method == WIFI_ALL_CHANNEL_SCAN;
     return join_error;
 }
 
@@ -286,6 +287,7 @@ static void connection(void)
     assert(call(IDF_START) == ESP_OK);
     assert(call(IDF_CONNECT) == ESP_ERR_WIFI_SSID);
     wifi_config_t config = {.sta = {.ssid = "test", .threshold.rssi = -60, .bssid_set = true}};
+    config.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
     memcpy(config.sta.bssid, bssid, 6);
     idf_profile_t p;
     assert(idf_profile_prepare(WIFI_IF_STA, &config, &p) == ESP_OK);
@@ -313,6 +315,12 @@ static void connection(void)
     idf_join_dwell(&sta, 200, true);
     assert(sta.deadline_ms == 320);
     puts("PASS  ESP-IDF connection scans honor configured active minimum, maximum and passive dwell");
+    assert(sta.strongest && beacon(-47));
+    sta_rank(&sta.candidates, bssid, sta.channel, -47);
+    assert(idf_join_tick(&sta, 320));
+    assert(sta_tick(&sta, 320) == STA_TUNE && sta.candidates.confirming);
+    assert(!beacon(-62) && idf_join_tick(&sta, sta.deadline_ms - 1));
+    puts("PASS  ESP-IDF signal selection gets a confirmation dwell with the RSSI filter still active");
     assert(beacon(-48));
     sta.aid = 9;
     sta.ht.mcs = 255;

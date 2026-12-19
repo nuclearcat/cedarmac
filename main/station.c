@@ -223,6 +223,7 @@ static sta_event_t leave(station_t *s, sta_event_t cause, uint16_t reason, int64
     // opens a new scan dwell, even if it reuses the same primary.
     s->channel = 0;
     ++s->tx_epoch;
+    s->candidates = (sta_candidates_t){0};
     stop_ba(s);
     s->tx_ba = (sta_tx_ba_t){.token = s->tx_ba.token};
     personal_reset(s->security);
@@ -269,6 +270,15 @@ static uint8_t following_channel(const station_t *s)
            ? s->configured_channel : 1;
 }
 
+bool sta_pass_complete(const station_t *s, int64_t now)
+{
+    if (s->phase != STA_SCANNING || !s->channel || now < s->deadline_ms) {
+        return false;
+    }
+    return s->candidates.confirming ? s->candidates.count <= 1 :
+           s->next_channel == s->scan_first_channel && !s->candidates.count;
+}
+
 sta_event_t sta_tick(station_t *s, int64_t now)
 {
     if (s->phase == STA_ASSOCIATED) {
@@ -290,9 +300,20 @@ sta_event_t sta_tick(station_t *s, int64_t now)
         // This also covers a fixed channel and fallback from 12 or 13.
         if (!s->channel) {
             s->scan_first_channel = s->next_channel;
-        } else if (s->scan_sleep && s->next_channel == s->scan_first_channel) {
-            scan_wait(s, now);
-            return STA_IDLE;
+        } else if (s->next_channel == s->scan_first_channel) {
+            uint8_t check = sta_next_candidate(&s->candidates);
+            if (check) {
+                // Keep next_channel at the wrap point until confirmation
+                // succeeds or every candidate has had a fresh dwell.
+                s->channel = check;
+                s->probe_sent = false;
+                s->deadline_ms = now + STA_PASSIVE_DWELL_MS;
+                return STA_TUNE;
+            }
+            if (s->scan_sleep) {
+                scan_wait(s, now);
+                return STA_IDLE;
+            }
         }
         s->phase = STA_SCANNING;
         s->probe_sent = false;
@@ -382,12 +403,14 @@ static sta_event_t refresh_link(station_t *s, const join_offer_t *ap, int64_t no
     return STA_IDLE;
 }
 
-static sta_event_t handle_offer(station_t *s, const uint8_t *f, size_t len, int64_t now)
+static sta_event_t handle_offer(station_t *s, const uint8_t *f, size_t len, int64_t now, int8_t rssi)
 {
     bool scanning = s->phase == STA_SCANNING;
     bool probe = f[0] == FC_PROBE_RESP;
     if (scanning) {
-        if (now < s->retry_after_ms || (probe && (!s->probe_sent || now >= s->deadline_ms))) {
+        if (now < s->retry_after_ms || (probe && !s->probe_sent) ||
+            ((probe || s->strongest) && now >= s->deadline_ms) ||
+            (s->candidates.confirming && !same(s->candidates.list[0].bssid, f + TA))) {
             return STA_IDLE;
         }
     } else if (probe || s->phase != STA_ASSOCIATED || !same(f + TA, s->bssid)) {
@@ -409,8 +432,22 @@ static sta_event_t handle_offer(station_t *s, const uint8_t *f, size_t len, int6
         }
         return result;
     }
+    if (s->strongest) {
+        if (!ap.interval || !ap.rates || (s->disable_11b && !(ap.rates & TX_OFDM_MASK))) {
+            return STA_IDLE;
+        }
+        if (!s->candidates.confirming) {
+            bool compatible = s->security ? ap.privacy && personal_compatible(s->security, &ap.security)
+                                         : !ap.privacy && !ap.security.rsn && !ap.security.wpa;
+            if (compatible) {
+                sta_rank(&s->candidates, ap.peer, s->channel, rssi);
+            }
+            return STA_IDLE;
+        }
+    }
     sta_event_t event = accept_offer(s, &ap, now);
     if (event == STA_FOUND) {
+        s->candidates = (sta_candidates_t){0};
         s->joined_by_probe = probe;
         s->probe_sent = false;
     }
@@ -582,7 +619,7 @@ static sta_event_t handle_data(station_t *s, const uint8_t *f, size_t len,
     return rx_window_push(&ba->window, seq, &frame, now) ? STA_DATA : STA_IDLE;
 }
 
-static sta_event_t management(station_t *s, const uint8_t *f, size_t len, int64_t now)
+static sta_event_t management(station_t *s, const uint8_t *f, size_t len, int64_t now, int8_t rssi)
 {
     if (f[1] & (TO_DS | FROM_DS | PROTECTED)) {
         return STA_IDLE;
@@ -590,7 +627,7 @@ static sta_event_t management(station_t *s, const uint8_t *f, size_t len, int64_
     switch (f[0]) {
     case FC_BEACON:
     case FC_PROBE_RESP:
-        return handle_offer(s, f, len, now);
+        return handle_offer(s, f, len, now, rssi);
     case FC_AUTH:
     case FC_ASSOC_RESP:
         return handle_reply(s, f, len, now);
@@ -632,7 +669,7 @@ sta_event_t sta_receive_hw(station_t *s, const uint8_t *f, size_t len,
     if (f[0] == FC_DATA || f[0] == FC_QOS_DATA) {
         return handle_data(s, f, len, now, stripped, phy);
     }
-    return management(s, f, len, now);
+    return management(s, f, len, now, phy.rssi);
 }
 
 sta_event_t sta_receive(station_t *sta, const uint8_t *f, size_t len, int64_t now)

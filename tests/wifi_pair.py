@@ -149,10 +149,10 @@ def profiles():
     return secrets.token_hex(28).encode()
 
 
-def single(ap, station, hidden=False):
+def single(ap, station, hidden=False, strongest=False):
     auth = profiles()
     ap.command("H" if hidden else "A", auth)
-    station.command("S", auth)
+    station.command("O" if strongest else "S", auth)
     station.command("F")
     for attempt in range(2):
         station.command("C")
@@ -170,6 +170,7 @@ def single(ap, station, hidden=False):
         station.command("D")
         ap.command("E")
         print(f"PASS  {station.name} station, {ap.name} {'hidden ' if hidden else ''}AP, "
+              f"{'RSSI selection, ' if strongest else ''}"
               f"{'reconnect' if attempt else 'first join'}, DHCP, client AID and ping", flush=True)
     station.command("Q")
     ap.command("Q")
@@ -295,6 +296,9 @@ def run(cedar, reference, case):
             single(cedar, reference, True)
         if case in ("all", "hidden"):
             single(reference, cedar, True)
+        if case == "strongest":
+            single(reference, cedar, hidden=True, strongest=True)
+            single(cedar, reference, strongest=True)
         if case in ("all", "combined"):
             combined(cedar, reference)
         if case == "vendor":
@@ -323,7 +327,7 @@ def main():
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
-                                           "stats", "ofdm", "all"),
+                                           "stats", "ofdm", "strongest", "all"),
                         default="all")
     args = parser.parse_args()
     if Path(args.cedar).resolve() == Path(args.reference).resolve():

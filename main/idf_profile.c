@@ -44,7 +44,9 @@ static esp_err_t station(idf_profile_t *p, const wifi_sta_config_t *in)
     }
     if (in->pmf_cfg.required || in->owe_enabled || in->ft_enabled || in->rm_enabled ||
         in->btm_enabled || in->mbo_enabled || in->transition_disable ||
-        in->scan_method != WIFI_FAST_SCAN || in->failure_retry_cnt) {
+        (in->scan_method != WIFI_FAST_SCAN &&
+         (in->scan_method != WIFI_ALL_CHANNEL_SCAN || in->sort_method != WIFI_CONNECT_AP_BY_SIGNAL)) ||
+        in->failure_retry_cnt) {
         return ESP_ERR_NOT_SUPPORTED;
     }
     wifi_auth_mode_t requested = in->threshold.authmode;

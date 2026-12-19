@@ -210,6 +210,14 @@ menu "CedarMAC Wi-Fi test"
             This also applies to a private WPA profile. Leave disabled
             to stay on a fixed channel. Channel 0 always scans 1-11.
 
+    config CEDARMAC_STRONGEST_AP
+        bool "Select the strongest compatible AP after one scan pass"
+        default n
+        help
+            Visit all configured channels, then confirm the strongest
+            matching BSSID before joining. If it disappeared, try the
+            next candidate. Leave disabled to join the first match.
+
     config CEDARMAC_ACTIVE_SCAN
         bool "Enable active scanning before joining"
         default n

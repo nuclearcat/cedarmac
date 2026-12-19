@@ -1243,6 +1243,9 @@ esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
         return ESP_ERR_INVALID_ARG;
     }
     sta.listen_interval = beacons;
+#ifdef CONFIG_CEDARMAC_STRONGEST_AP
+    sta.strongest = true;
+#endif
 #ifdef CONFIG_CEDARMAC_DIRECTED_SCAN
     sta.scan_mode = STA_SCAN_DIRECTED;
 #elif defined(CONFIG_CEDARMAC_ACTIVE_SCAN)
@@ -1500,6 +1503,7 @@ esp_err_t idf_radio_join(void)
     sta.ht_enabled = idf.protocol[WIFI_IF_STA] & WIFI_PROTOCOL_11N;
     sta.allow_ht40 = !idf_ap() && idf.width[WIFI_IF_STA] == WIFI_BW40;
     sta.scan_fallback = !idf_ap() && channel;
+    sta.strongest = c->scan_method == WIFI_ALL_CHANNEL_SCAN;
 #ifdef CONFIG_CEDARMAC_DIRECTED_SCAN
     sta.scan_mode = STA_SCAN_DIRECTED;
 #else

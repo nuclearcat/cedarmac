@@ -113,8 +113,12 @@ idf.py -B build-life -D SDKCONFIG="$PWD/sdkconfig.life" \
   `CONFIG_CEDARMAC_DIRECTED_SCAN` to include the configured name when
   joining a hidden AP. A preferred channel is tried first, then the
   remaining channels in 1–11. A failed attempt ends after one pass.
-  Fast scan joins the first compatible AP. An optional BSSID and RSSI
-  threshold further restrict eligibility.
+  `WIFI_FAST_SCAN` joins the first compatible AP. For
+  [signal selection](scan.md#signal-selection), set `scan_method` to
+  `WIFI_ALL_CHANNEL_SCAN` and `sort_method` to `WIFI_CONNECT_AP_BY_SIGNAL`.
+  An optional BSSID and RSSI threshold apply during discovery and
+  confirmation. Security sorting with all-channel scans and a nonzero
+  `failure_retry_cnt` are unsupported.
 - `esp_wifi_set_scan_parameters()` sets the defaults for explicit
   scans and connection attempts. The active maximum defaults to 120 ms,
   the passive dwell to 360 ms. A nonzero active minimum lets a quiet
@@ -306,6 +310,7 @@ python tests/wifi_pair.py --case hidden-ap
 python tests/wifi_pair.py --case vendor
 python tests/wifi_pair.py --case stats
 python tests/wifi_pair.py --case ofdm
+python tests/wifi_pair.py --case strongest
 ```
 
 On an original M5StickC with DIO flash and no accessories, optionally

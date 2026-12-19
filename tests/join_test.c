@@ -129,6 +129,115 @@ static void probe_response(uint8_t *p)
     memcpy(p + 44, "\1\1\x82", 3);
 }
 
+static sta_event_t sample(station_t *s, unsigned peer, int rssi, bool privacy)
+{
+    uint8_t f[48 + STA_FCS];
+    beacon(f);
+    f[15] = f[21] = peer;
+    f[43] = s->channel;
+    f[34] |= privacy ? 16 : 0;
+    memcpy(f + 44, (uint8_t[]){1, 2, 0x82, 12}, 4);
+    return sta_receive_hw(s, f, sizeof(f), s->deadline_ms - 1, 0, (rx_phy_t){.rssi = rssi});
+}
+
+static void ranked(void)
+{
+    sta_candidates_t set = {0};
+    for (unsigned i = 1; i <= STA_MAX_CANDIDATES + 2; ++i) {
+        sta_rank(&set, (uint8_t[]){2, 0, 0, 0, 0, i}, i, -70);
+    }
+    assert(set.count == STA_MAX_CANDIDATES && set.list[set.count - 1].channel == set.count);
+    sta_rank(&set, (uint8_t[]){2, 0, 0, 0, 0, 5}, 5, -30);
+    sta_rank(&set, (uint8_t[]){2, 0, 0, 0, 0, 5}, 5, -90);
+    sta_rank(&set, (uint8_t[]){2, 0, 0, 0, 0, 12}, 12, -40);
+    assert(set.count == STA_MAX_CANDIDATES && set.list[0].rssi == -30);
+    assert(sta_next_candidate(&set) == 5 && sta_next_candidate(&set) == 12);
+    for (unsigned i = 1; i < STA_MAX_CANDIDATES; ++i) {
+        if (i != 5) {
+            assert(sta_next_candidate(&set) == i);
+        }
+    }
+    assert(!sta_next_candidate(&set) && !set.confirming && !set.count);
+    puts("PASS  Ranked BSSIDs retain peak RSSI, keep stable ties and cap memory");
+
+    station_t s;
+    assert(sta_init(&s, local, "lab", 13));
+    s.scan_fallback = s.strongest = true;
+    sta_set_scan_sleep(&s, true);
+    for (unsigned i = 0; i <= 11; ++i) {
+        assert(sta_tick(&s, s.deadline_ms) == STA_TUNE && s.channel == (i ? i : 13));
+        assert(sample(&s, 99, -10, true) == STA_IDLE);
+        if (i == 0 || i == 5 || i == 11) {
+            assert(sample(&s, s.channel, -70 + 3 * (int)i, false) == STA_IDLE);
+        }
+        assert(!sta_pass_complete(&s, s.deadline_ms));
+    }
+    assert(s.candidates.count == 3 && !s.candidates.confirming);
+    assert(sta_tick(&s, s.deadline_ms) == STA_TUNE && s.channel == 11);
+    assert(sample(&s, 51, -10, false) == STA_IDLE); // Different BSSID
+    assert(sta_tick(&s, s.deadline_ms) == STA_TUNE && s.channel == 5);
+    assert(sample(&s, 5, -40, true) == STA_PROTECTED); // Security changed
+    assert(!sta_pass_complete(&s, s.deadline_ms));
+    assert(sta_tick(&s, s.deadline_ms) == STA_TUNE && s.channel == 13);
+    assert(!sta_pass_complete(&s, s.deadline_ms - 1) && sta_pass_complete(&s, s.deadline_ms));
+    assert(sample(&s, 13, -70, false) == STA_FOUND);
+    assert(s.bssid[5] == 13 && !s.candidates.count && !s.candidates.confirming);
+    puts("PASS  Full pass, final-channel winner, vanished and incompatible APs, passive confirmation");
+
+    assert(sta_init(&s, local, "lab", 6));
+    s.strongest = true;
+    s.scan_mode = STA_SCAN_DIRECTED;
+    s.submit = capture_probe;
+    sta_set_scan_sleep(&s, true);
+    uint8_t f[80];
+    probe_response(f);
+    for (int i = 0; i < 2; ++i) {
+        int64_t now = s.deadline_ms;
+        assert(sta_tick(&s, now) == STA_TUNE && sta_probe(&s, now));
+        probe_len = 0;
+        assert(sta_receive(&s, f, 47 + STA_FCS, now + 1) == STA_IDLE);
+        assert(sta_tick(&s, s.deadline_ms) == STA_TUNE && !s.probe_sent);
+        assert(sta_receive(&s, f, 47 + STA_FCS, s.deadline_ms - 1) == STA_IDLE);
+        if (!i) {
+            assert(sta_tick(&s, s.deadline_ms) == STA_IDLE && s.phase == STA_SCAN_WAIT);
+            assert(!s.candidates.count && !s.candidates.confirming);
+        }
+    }
+    assert(sta_probe(&s, s.deadline_ms - 300));
+    probe_len = 0;
+    assert(sta_receive(&s, f, 47 + STA_FCS, s.deadline_ms) == STA_IDLE);
+    assert(sta_receive(&s, f, 47 + STA_FCS, s.deadline_ms - 1) == STA_FOUND);
+    assert(s.joined_by_probe);
+    puts("PASS  Ranked hidden AP needs two directed responses and honors scan backoff on timeout");
+}
+
+static void ranked_wpa2(void)
+{
+    station_t s;
+    assert(sta_init(&s, local, "lab", 6));
+    assert(sta_secure(&s, PERSONAL_WPA2, (uint8_t[32]){1}, capture_probe));
+    s.strongest = true;
+    s.disable_11b = true;
+    assert(sta_tick(&s, 0) == STA_TUNE);
+    assert(sample(&s, 1, -10, false) == STA_IDLE && sample(&s, 2, -20, true) == STA_IDLE);
+    uint8_t f[69 + STA_FCS];
+    beacon(f);
+    f[34] |= 16;
+    const uint8_t tags[] = {1,1,12, 48,20,1,0,0,15,172,4,1,0,0,15,172,4,1,0,0,15,172,2,0,0};
+    memcpy(f + 44, tags, sizeof(tags));
+    f[67] = 0xc0; // PMF required
+    assert(sta_receive(&s, f, sizeof(f), 1) == STA_IDLE && !s.candidates.count);
+    f[67] = 0;
+    f[46] = 2;
+    assert(sta_receive(&s, f, sizeof(f), 2) == STA_IDLE && !s.candidates.count);
+    f[46] = 12;
+    assert(sta_receive(&s, f, sizeof(f), 3) == STA_IDLE && s.candidates.count == 1);
+    assert(sta_tick(&s, 350) == STA_TUNE && s.candidates.confirming);
+    assert(sta_receive(&s, f, sizeof(f), 351) == STA_FOUND && s.rate == TX_OFDM_6);
+    sta_deinit(&s);
+    puts("PASS  Ranked WPA2 rejects open, malformed, PMF-required and incompatible-rate offers");
+}
+
 static void scan_sleep(void)
 {
     static const unsigned gaps[] = {1000, 2000, 4000, 8000, 8000};
@@ -605,6 +714,8 @@ int main(void)
     shared_radio();
     ofdm();
     scan();
+    ranked();
+    ranked_wpa2();
     scan_sleep();
     scan_recovery();
     rejection_wait();

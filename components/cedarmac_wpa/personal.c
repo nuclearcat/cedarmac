@@ -180,19 +180,31 @@ static size_t ie_size(const uint8_t *ie)
     return ie ? 2u + ie[1] : 0;
 }
 
+static bool parse_suites(const personal_t *p, const personal_ies_t *ies, struct wpa_ie_data *parsed)
+{
+    bool rsn = p->mode == PERSONAL_WPA2;
+    const uint8_t *ie = rsn ? ies->rsn : ies->wpa;
+    return ie && !wpa_parse_wpa_ie(ie, ie_size(ie), parsed) &&
+           (unsigned)parsed->proto == (rsn ? WPA_PROTO_RSN : WPA_PROTO_WPA) &&
+           (parsed->key_mgmt & WPA_KEY_MGMT_PSK) &&
+           !(rsn && (parsed->capabilities & WPA_CAPABILITY_MFPR)) &&
+           (parsed->pairwise_cipher & (WPA_CIPHER_CCMP | WPA_CIPHER_TKIP)) &&
+           (parsed->group_cipher == WPA_CIPHER_CCMP || parsed->group_cipher == WPA_CIPHER_TKIP);
+}
+
+bool personal_compatible(const personal_t *p, const personal_ies_t *ies)
+{
+    struct wpa_ie_data parsed;
+    return p && ies && parse_suites(p, ies, &parsed);
+}
+
 bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t mac[6],
                       const uint8_t ap[6], const uint8_t *ssid, size_t ssid_len)
 {
     personal_reset(p);
     bool rsn = p->mode == PERSONAL_WPA2;
-    const uint8_t *ie = rsn ? ies->rsn : ies->wpa;
     struct wpa_ie_data parsed;
-    if (ssid_len > 32 || !ie || wpa_parse_wpa_ie(ie, ie_size(ie), &parsed) ||
-        (unsigned)parsed.proto != (rsn ? WPA_PROTO_RSN : WPA_PROTO_WPA) ||
-        !(parsed.key_mgmt & WPA_KEY_MGMT_PSK) ||
-        (rsn && (parsed.capabilities & WPA_CAPABILITY_MFPR)) ||
-        !(parsed.pairwise_cipher & (WPA_CIPHER_CCMP | WPA_CIPHER_TKIP)) ||
-        (parsed.group_cipher != WPA_CIPHER_CCMP && parsed.group_cipher != WPA_CIPHER_TKIP)) {
+    if (ssid_len > 32 || !parse_suites(p, ies, &parsed)) {
         return false;
     }
 

@@ -75,7 +75,15 @@ static void profiles(void)
     cfg.sta.bssid[0] = 1;
     reject(WIFI_IF_STA, &cfg, ESP_ERR_WIFI_MAC);
     cfg.sta.bssid[0] = 2;
+    cfg.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    cfg.sta.sort_method = WIFI_CONNECT_AP_BY_SECURITY;
+    reject(WIFI_IF_STA, &cfg, ESP_ERR_NOT_SUPPORTED);
+    cfg.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+    cfg.sta.failure_retry_cnt = 1;
+    reject(WIFI_IF_STA, &cfg, ESP_ERR_NOT_SUPPORTED);
+    cfg.sta.failure_retry_cnt = 0;
     assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
+    assert(profile.config.sta.scan_method == WIFI_ALL_CHANNEL_SCAN);
     cfg.sta.pmf_cfg.required = true;
     reject(WIFI_IF_STA, &cfg, ESP_ERR_NOT_SUPPORTED);
     cfg = (wifi_config_t){.ap = {.ssid = "short text", .ssid_len = 5}};

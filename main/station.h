@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "personal.h"
+#include "candidates.h"
 #include "ht.h"
 #include "rx_window.h"
 
@@ -99,6 +100,8 @@ typedef struct {
     uint16_t supported_rates; // One bit per ESP32 legacy PHY code
     sta_scan_mode_t scan_mode;
     uint8_t scan_first_channel;
+    bool strongest;
+    sta_candidates_t candidates;
     bool scan_sleep;
     uint16_t scan_backoff_ms;
     bool probe_sent, joined_by_probe;
@@ -132,6 +135,8 @@ void sta_set_inactive(station_t *sta, uint16_t seconds);
 // The radio task may cancel an optional scan wait. This never clears the
 // security deadline enforced by probe generation and offer selection.
 void sta_set_scan_sleep(station_t *sta, bool enabled);
+// Includes the final confirmation dwell for signal-ranked joins.
+bool sta_pass_complete(const station_t *sta, int64_t now_ms);
 sta_event_t sta_tick(station_t *sta, int64_t now_ms);
 // Call once after STA_TUNE, with RX ready on the new channel. If the
 // control queue is busy, keep listening for beacons for the full dwell.

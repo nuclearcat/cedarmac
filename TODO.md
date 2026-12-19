@@ -36,7 +36,7 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 - [x] Active scanning and directed probes for hidden SSIDs
 - [x] Automatic reconnect, DHCP and gateway ping
 - [x] [Application scan API with results and completion events](docs/api.md#scans-and-joining)
-- [ ] Strongest compatible AP selection by RSSI
+- [x] [Strongest compatible AP selection by RSSI](docs/scan.md#signal-selection)
 - [ ] Multiple saved networks
 - [x] Runtime SSID and credential changes in RAM
 - [x] Runtime connect and disconnect
@@ -115,7 +115,7 @@ driver on the same board before tuning it.
 | 4 | Automatic light sleep while associated | High | Confirm actual CPU sleep, buffered traffic delivery and continued operation on one association. |
 | 5 | [Clean driver shutdown and restart](docs/api.md#hardware-results) (done) | Medium | Repeated connect, stop and restart on hardware. A separate 12-cycle test checked scan cancellation, ADC2 ownership, task counts and heap integrity. |
 | 6 | Deep sleep and fast reconnection | Medium | Wake by timer, rejoin securely and obtain an IP address. Repeat after the AP changes channel. |
-| 7 | AP selection | Medium | [Directed discovery](docs/scan.md) passed on a hidden AP. Next, select the strongest compatible AP among several with the same SSID. |
+| 7 | AP selection (done) | Medium | [Directed discovery and RSSI selection](docs/scan.md) tested with a hidden AP. Host tests compare several APs sharing an SSID. |
 | 8 | Protected management frames (PMF, 802.11w) | High | Join PMF-optional and PMF-required APs. Test management frame integrity and replay handling in memory. |
 | 9 | WPA3-Personal with SAE | High | Test WPA3-only and transition networks, invalid credentials, PMF negotiation and reconnects. |
 | 10 | [Standalone SoftAP](docs/softap.md) (done) | High | A phone joined with WPA2, acquired a DHCP lease and fetched the local page before and after reconnecting. |
@@ -278,7 +278,9 @@ scans and RSSI-ordered results. A second ESP32 running Espressif's
 hidden AP verified directed discovery, reconnect and buffered delivery
 during maximum modem sleep.
 
-- Compare compatible APs by signal strength (RSSI) before joining.
+Both station builds can [rank compatible APs by RSSI](docs/scan.md#signal-selection)
+and recheck the winner before authentication.
+
 - Support multiple saved networks. The application build keeps one
   profile per role in RAM.
 - Handle Channel Switch Announcements (CSA) from the connected AP.

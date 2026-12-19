@@ -191,8 +191,10 @@ CedarMAC sends at most one request per visit to channels 1–11. It schedules
 120 ms after a probe when cycling through channels. A fixed-channel
 visit lasts 350 ms. Channels 12 and 13 always use passive discovery,
 so a hidden AP there cannot be discovered by probing.
-The station joins the first compatible AP and stops scanning while connected.
-See [scan behavior and hardware results](docs/scan.md).
+The default is to join the first compatible AP. Where several APs share
+a name, enable **Select the strongest compatible AP after one scan pass**
+(`CONFIG_CEDARMAC_STRONGEST_AP`). This takes longer and lets the station
+[compare signal strengths](docs/scan.md#signal-selection) before joining.
 
 ### Source dependency
 

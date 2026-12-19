@@ -135,7 +135,8 @@ static esp_err_t set_profiles(const char *line)
     if (strlen(line) != 57 || strspn(line + 1, "0123456789abcdef") != 56) {
         return ESP_ERR_INVALID_ARG;
     }
-    mode = line[0] == 'S' ? WIFI_MODE_STA : line[0] == 'B' ? WIFI_MODE_APSTA : WIFI_MODE_AP;
+    mode = (line[0] == 'S' || line[0] == 'O') ? WIFI_MODE_STA :
+           line[0] == 'B' ? WIFI_MODE_APSTA : WIFI_MODE_AP;
     esp_err_t err = esp_wifi_set_mode(mode);
     wifi_config_t cfg = {0};
     if (err == ESP_OK && mode != WIFI_MODE_STA) {
@@ -153,6 +154,8 @@ static esp_err_t set_profiles(const char *line)
         snprintf((char *)cfg.sta.ssid, sizeof(cfg.sta.ssid), "link-%u-%.8s", OTHER, line + 1);
         memcpy(cfg.sta.password, line + (LOCAL == 4 ? 33 : 9), 24);
         cfg.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+        cfg.sta.scan_method = line[0] == 'O' ? WIFI_ALL_CHANNEL_SCAN : WIFI_FAST_SCAN;
+        cfg.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
         cfg.sta.channel = CHANNEL;
         cfg.sta.listen_interval = 8;
         err = esp_wifi_set_config(WIFI_IF_STA, &cfg);
@@ -389,7 +392,7 @@ static esp_err_t command(const char *line)
         disable_b = line[1] - '0';
         return ESP_OK;
     }
-    if (line[0] && strchr("SHAB", line[0])) {
+    if (line[0] && strchr("SHABO", line[0])) {
         return start(line);
     }
     if (!strcmp(line, "Z")) {

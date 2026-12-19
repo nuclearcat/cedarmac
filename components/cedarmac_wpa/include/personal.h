@@ -18,6 +18,8 @@ personal_t *personal_create(personal_mode_t mode, const uint8_t pmk[32],
                             personal_send_t send, void *ctx);
 void personal_reset(personal_t *p);
 void personal_destroy(personal_t *p);
+// Inspect a scan result without resetting the live supplicant or installing keys.
+bool personal_compatible(const personal_t *p, const personal_ies_t *ies);
 bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t mac[6],
                       const uint8_t bssid[6], const uint8_t *ssid, size_t ssid_len);
 size_t personal_assoc_ie(const personal_t *p, uint8_t *dest, size_t capacity);

@@ -247,7 +247,9 @@ bool idf_receive(station_t *sta, const uint8_t *f, size_t n, int8_t rssi)
             (c->threshold.rssi && rssi < c->threshold.rssi)) {
             return false;
         }
-        if (valid && !memcmp(r.ssid, sta->ssid, sta->ssid_len) && !r.ssid[sta->ssid_len]) {
+        bool selecting = !sta->strongest ||
+                         (sta->candidates.confirming && same(f + TA, sta->candidates.list[0].bssid));
+        if (selecting && valid && !memcmp(r.ssid, sta->ssid, sta->ssid_len) && !r.ssid[sta->ssid_len]) {
             association.ap = r;
         }
     }
@@ -323,8 +325,7 @@ void idf_disconnected(unsigned reason)
 
 bool idf_join_tick(const station_t *sta, int64_t now)
 {
-    if (idf.connecting && sta->phase == STA_SCANNING && sta->channel &&
-        sta->next_channel == sta->scan_first_channel && now >= sta->deadline_ms) {
+    if (idf.connecting && sta_pass_complete(sta, now)) {
         idf_disconnected(WIFI_REASON_NO_AP_FOUND);
     }
     return idf.connecting || idf.connected;
