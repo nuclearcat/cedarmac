@@ -14,7 +14,7 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 - [x] Runtime switching between sleep policies
 - [x] Sleep between unsuccessful scans with bounded reconnect backoff
 - [x] Dynamic frequency scaling (DFS)
-- [ ] Automatic light sleep while connected
+- [x] [Automatic light sleep while connected](docs/sleep.md#automatic-light-sleep)
 - [ ] Manual light sleep with station restart on wake
 - [ ] Deep sleep with fast reconnection
 - [ ] WMM unscheduled automatic power save delivery (U-APSD)
@@ -104,8 +104,9 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 CedarMAC supports a station, a standalone [SoftAP](docs/softap.md)
 and [both roles on one channel](docs/softap.md#simultaneous-station-and-ap).
 The station supports continuous reception, minimum and maximum modem
-sleep, sleep between scans and dynamic frequency scaling (DFS).
-**The next power feature is automatic light sleep while connected.**
+sleep, sleep between scans, dynamic frequency scaling (DFS) and
+automatic light sleep while connected.
+**The next power feature is manual light sleep with station restart.**
 
 This roadmap covers the original ESP32, including the ESP32-PICO-D4.
 The reference driver is Espressif's Wi-Fi stack in ESP-IDF v6.1.1.
@@ -119,13 +120,14 @@ driver on the same board before tuning it.
 | 1 | [Maximum modem sleep and configurable listen interval](docs/sleep.md#hardware-comparison) (done) | Low | Verified association fields on the host and wake times above and below the DTIM period on the board. |
 | 2 | [Disconnected-state sleep and reconnect backoff](docs/sleep.md#disconnected-hardware-comparison) (done) | Low | Verified the PHY-off intervals, then simulated AP loss at the receiver and confirmed WPA2, DHCP and gateway replies on recovery. |
 | 3 | [Dynamic frequency scaling (DFS)](docs/sleep.md#dynamic-frequency-scaling) (done) | Medium | Checked CPU clocks, radio lock activity and buffered traffic on the board. Tested key renewal with an in-memory peer. |
-| 4 | Automatic light sleep while associated | High | Confirm actual CPU sleep, buffered traffic delivery and continued operation on one association. |
+| 4 | [Automatic light sleep while associated](docs/sleep.md#automatic-light-sleep) (done) | High | Verified CPU sleep entries, wake locks and buffered traffic with both modem sleep policies on one association. |
 | 5 | [Clean driver shutdown and restart](docs/api.md#hardware-results) (done) | Medium | Repeated connect, stop and restart on hardware. A separate 12-cycle test checked scan cancellation, ADC2 ownership, task counts and heap integrity. |
-| 6 | Deep sleep and fast reconnection | Medium | Wake by timer, rejoin securely and obtain an IP address. Repeat after the AP changes channel. |
-| 7 | AP selection (done) | Medium | [Directed discovery and RSSI selection](docs/scan.md) tested with a hidden AP. Host tests compare several APs sharing an SSID. |
-| 8 | Protected management frames (PMF, 802.11w) | High | Join PMF-optional and PMF-required APs. Test management frame integrity and replay handling in memory. |
-| 9 | WPA3-Personal with SAE | High | Test WPA3-only and transition networks, invalid credentials, PMF negotiation and reconnects. |
-| 10 | [Standalone SoftAP](docs/softap.md) (done) | High | A phone joined with WPA2, acquired a DHCP lease and fetched the local page before and after reconnecting. |
+| 6 | Manual light sleep with station restart | Medium | Stop Wi-Fi, wake by timer, restart and confirm a fresh association, DHCP and traffic. |
+| 7 | Deep sleep and fast reconnection | Medium | Wake by timer, rejoin securely and obtain an IP address. Repeat after the AP changes channel. |
+| 8 | AP selection (done) | Medium | [Directed discovery and RSSI selection](docs/scan.md) tested with a hidden AP. Host tests compare several APs sharing an SSID. |
+| 9 | Protected management frames (PMF, 802.11w) | High | Join PMF-optional and PMF-required APs. Test management frame integrity and replay handling in memory. |
+| 10 | WPA3-Personal with SAE | High | Test WPA3-only and transition networks, invalid credentials, PMF negotiation and reconnects. |
+| 11 | [Standalone SoftAP](docs/softap.md) (done) | High | A phone joined with WPA2, acquired a DHCP lease and fetched the local page before and after reconnecting. |
 
 ## Power management
 
@@ -148,7 +150,7 @@ and PHY transitions in both builds.
 | Configurable listen interval | 1–65535 beacons, default 10 in the station example and 3 in the ESP-IDF API | Advertised at association |
 | Disconnected-state modem sleep | Implemented with 1–8 s scan backoff | No active association |
 | Modem sleep with DFS | Implemented with ESP-IDF power management | Kept |
-| Automatic light sleep | Missing | Kept by design |
+| Automatic light sleep | Opt-in with either modem sleep policy after DHCP | Kept |
 | Manual light sleep with driver stop and restart | Missing | Reconnect on wake |
 | Deep sleep with fast reconnection | Missing | Reconnect after boot |
 | WMM unscheduled automatic power save delivery (U-APSD) | Missing | Kept by design |
@@ -157,9 +159,9 @@ The [sleep policy](main/power_save.c) waits for at least 50 ms of
 unicast inactivity after DHCP. The AP must acknowledge a Null Data
 frame requesting buffering. The [radio task](main/cedarmac.c) checks
 for outstanding work, pauses the MAC and turns off the PHY. The CPU
-keeps running and can lower its clock with DFS. The Wi-Fi power
-domain stays on, ADC2 remains reserved, and
-keys, DMA buffers, association and IP state survive the nap.
+can lower its clock with DFS or enter automatic light sleep when idle.
+The Wi-Fi power domain stays on, ADC2 remains reserved, and keys,
+DMA buffers, association and IP state survive the nap.
 
 The [association request](main/join.c) advertises the listen interval
 selected in menuconfig or at startup. Minimum mode targets the next
@@ -188,13 +190,10 @@ recovery. See [sleep timing, counters and hardware tests](docs/sleep.md).
   The [PHY controls](main/radio_phy.c) hold the APB clock at 80 MHz
   while the radio is active. See [clock measurements and the serial
   test](docs/sleep.md#dynamic-frequency-scaling).
-- **Automatic light sleep.** Enable `CONFIG_FREERTOS_USE_TICKLESS_IDLE`
-  and call `esp_pm_configure()` with `light_sleep_enable` set to true.
-  Prevent sleep while the MAC, interrupts or DMA need service. Coordinate
-  timer deadlines, PHY shutdown and wakeup. Check clock drift, missed
-  DTIMs, early TX and key renewal.
-  Verify CPU sleep separately from PHY-off time. See [ESP-IDF power
-  management and locks](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/system/power_management.html).
+- **Automatic light sleep.** Enable `CONFIG_CEDARMAC_LIGHT_SLEEP` with
+  modem sleep, ESP-IDF power management and FreeRTOS tickless idle.
+  The [hardware checks](docs/sleep.md#automatic-light-sleep) use ESP-IDF's
+  successful CPU sleep count separately from PHY-off time.
 - **Manual light sleep.** Stop the station, select a wake source,
   resume the application and restart the station cleanly.
 - **Deep sleep.** Shut down the radio before sleep. On wake, try
@@ -284,6 +283,11 @@ explicit connect, disconnect, stop and restart, blocking and asynchronous
 scans and RSSI-ordered results. A second ESP32 running Espressif's
 hidden AP verified directed discovery, reconnect and buffered delivery
 during maximum modem sleep.
+
+Investigate intermittent first-scan misses in `tests/wifi_pair.py --case hidden`.
+The first directed scan sometimes missed the test AP with automatic
+light sleep both enabled and disabled, before association. In a separate
+run each build found the AP on 12 of 12 consecutive directed scans.
 
 Both station builds can [rank compatible APs by RSSI](docs/scan.md#signal-selection)
 and recheck the winner before authentication. The standalone build
@@ -396,7 +400,8 @@ stations also kept a WPA2 association through a 400 ms channel visit.
    sleep on the same association. Add `--sleep-policy max --listen-interval 10`
    to check timing for that configuration. With
    `CONFIG_CEDARMAC_DFS_REPORT` enabled, add `--require-dfs` to check
-   clock modes and radio lock activity. For disconnected sleep,
+   clock modes and radio lock activity or `--require-light-sleep` to
+   verify successful CPU sleep entries. For disconnected sleep,
    [check the retry cap and recovery](docs/sleep.md#check-an-absent-ap-and-recovery)
    with `--expect scan-sleep` and `--require-scan-sleep` in separate runs.
 4. For SoftAP, use the [phone test](docs/softap.md#phone-test) and

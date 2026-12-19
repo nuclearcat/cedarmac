@@ -46,7 +46,7 @@ Original ESP32 with [ESP-IDF v6.1.1](https://docs.espressif.com/projects/esp-idf
 | Open, WPA and WPA2-Personal | ✅ | ✅ | Legacy WPA on station only |
 | [WPA3, Enterprise, PMF and OWE](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-security.html) | ❌ | ✅ | |
 | [Modem sleep and DFS](docs/sleep.md) | ✅ | ✅ | Minimum, maximum and configurable listen interval |
-| [Automatic light sleep while connected](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/low-power-mode/low-power-mode-wifi.html) | ❌ | ✅ | |
+| [Automatic light sleep while connected](docs/sleep.md#automatic-light-sleep) | ✅ | ✅ | Opt-in with minimum or maximum modem sleep after DHCP |
 | [Monitor](docs/monitor.md) and [CSI](docs/csi.md) | ✅ | ✅ | Receive filters and channel estimates |
 | [ESP-NOW](docs/espnow.md) | ✅ | ✅ | v1/v2, broadcast, CCMP and [channel switching](docs/espnow.md#temporary-channels) |
 | [Scheduled ESP-NOW wake windows](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_now.html) | ❌ | ✅ | Continuous reception only |
@@ -56,4 +56,4 @@ Original ESP32 with [ESP-IDF v6.1.1](https://docs.espressif.com/projects/esp-idf
 | [Remain on channel and action TX](docs/api.md#off-channel-requests) | 🟡 | ✅ | Station visits up to 500 ms while connected, AP stays home |
 | [Wi-Fi API](docs/api.md#api-inventory) | 🟡 | ✅ | 82 of 89 `esp_wifi.h` functions, RAM profiles |
 
-[Roadmap](TODO.md) · [Benchmarks](docs/guide.md#benchmark-laptop-to-esp32-throughput) · [Driver internals](docs/guide.md#what-runs-on-the-board) · [Attribution and licenses](NOTICE.md)
+[Roadmap](TODO.md) · [Benchmarks](docs/guide.md#benchmark-laptop-to-esp32-throughput) · [Memory comparison](docs/sleep.md#automatic-sleep-results-on-the-m5stickc) · [Driver internals](docs/guide.md#what-runs-on-the-board) · [Attribution and licenses](NOTICE.md)

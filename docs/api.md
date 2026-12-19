@@ -392,6 +392,10 @@ ESP_ERROR_CHECK(esp_wifi_remain_on_channel(&visit));
   DHCP. Scanning, AP operation, ESP-NOW, monitor callbacks, CSI or an
   active wake lock keep the radio awake. Balance each
   `esp_wifi_force_wakeup_acquire()` with a release.
+- With [automatic light sleep](sleep.md#automatic-light-sleep) enabled,
+  `WIFI_PS_MIN_MODEM` and `WIFI_PS_MAX_MODEM` also allow CPU sleep when
+  idle after DHCP. Use an `ESP_PM_NO_LIGHT_SLEEP` lock to keep the CPU
+  awake while still allowing modem sleep. `WIFI_PS_NONE` keeps both awake.
 - The inactivity defaults are 6 seconds for the station and 300 seconds
   for the AP. Set them while running, with minimums of 3 and 10 seconds
   respectively. The low-RSSI event fires once per threshold setting.
@@ -549,6 +553,8 @@ Verify both targets with `python -m serial.tools.list_ports -v` before
 flashing. The following commands replace the firmware on both boards.
 The [same application](../tests/wifi_pair.c) runs on CedarMAC and the
 separate ESP-IDF reference project. The test uses channel 6.
+For [automatic light sleep](sleep.md#two-board-sleep-test), use the
+profiling configuration for the station instead.
 
 ```sh
 cedarmac_pair_build() {
@@ -913,6 +919,12 @@ passed all 12 shutdown cycles again. The test also checks the 11b rate
 setting before initialization, with an invalid interface, during operation
 and between restarts. With `ed1da91` all 12 cycles ended with eight tasks
 and 213,804 bytes free.
+
+With [automatic light sleep](sleep.md#automatic-light-sleep) enabled,
+the lifecycle test alternated between an application that already
+allowed CPU sleep and one that left it disabled. The radio preserved
+both CPU frequency limits and restored the original policy at the end
+of each cycle. All 12 snapshots showed eight tasks and 212,332 bytes free.
 
 A separate station test called `esp_wifi_connect()` from the start event,
 obtained three leases across reconnects and switched to maximum sleep.

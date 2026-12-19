@@ -321,9 +321,9 @@ extend the wait. Disable this option for continuous scanning. See
 [disconnected sleep and recovery tests](sleep.md#sleep-between-scans).
 
 After DHCP, both policies let the AP buffer traffic while the PHY is
-off. Local transmissions wake the radio early. The CPU keeps running
-and the station keeps its IP address and keys. The driver limits each
-interval to 512 ms in minimum mode or 5 seconds in maximum mode.
+off. Local transmissions wake the radio early. The station keeps
+its IP address and keys. The driver limits each interval to 512 ms
+in minimum mode or 5 seconds in maximum mode.
 
 Applications can call `cedarmac_start_with_listen_interval(10)` in
 place of `cedarmac_start()` to override the interval before association.
@@ -353,11 +353,19 @@ power management** and **Enable dynamic frequency scaling (DFS) at
 startup** in **Component config → Power Management**. Keep modem sleep
 enabled. CedarMAC holds the APB bus at 80 MHz while the PHY is active.
 With the PHY off and no other locks, the CPU can drop to the crystal
-frequency (40 MHz on the M5StickC). Automatic light sleep stays off.
+frequency (40 MHz on the M5StickC).
 
 The [DFS test guide](sleep.md#dynamic-frequency-scaling) includes
 an opt-in build and a `--require-dfs` check for clock changes during
 buffered pings. Regular builds leave profiling off.
+
+### Automatic light sleep
+
+Enable modem sleep, ESP-IDF power management and FreeRTOS tickless
+idle, then select **Allow automatic light sleep while associated**.
+After DHCP the CPU can sleep between beacons with either policy.
+Use the [build profile and hardware
+test](sleep.md#automatic-light-sleep) to verify actual CPU sleep.
 
 ## Benchmark laptop-to-ESP32 throughput
 

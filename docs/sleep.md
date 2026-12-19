@@ -1,10 +1,10 @@
-# Wi-Fi modem sleep on the original ESP32
+# Wi-Fi power saving on the original ESP32
 
 The station powers down the PHY between unsuccessful scans and, after
-DHCP, between scheduled beacons. Both paths leave the CPU running, the
-Wi-Fi power domain on and ADC2 reserved. On an established link the
-station retains its association, keys, DMA buffers and IP address.
-CPU light sleep and deep sleep are separate features.
+DHCP, between scheduled beacons. The Wi-Fi power domain stays on and
+ADC2 stays reserved. On an established link the station retains its
+association, keys, DMA buffers and IP address. The CPU can also enter
+[automatic light sleep](#automatic-light-sleep) between beacons.
 
 Modem sleep requires a station-only build. An [active SoftAP](softap.md#simultaneous-station-and-ap)
 keeps the PHY awake for its clients, even when the station is disconnected.
@@ -170,7 +170,7 @@ Enable `CONFIG_PM_ENABLE` and `CONFIG_PM_DFS_INIT_AUTO` under **Component
 config → Power Management**. Keep modem sleep enabled to allow the
 lowest clock during scan delays and between beacons. ESP-IDF sets the
 maximum CPU frequency to the configured default and the minimum to the
-crystal frequency. Automatic light sleep remains disabled. Applications
+crystal frequency. The DFS profile leaves automatic light sleep off. Applications
 that configure their own limits with `esp_pm_configure()` can leave
 startup DFS off. See [ESP-IDF power management](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/system/power_management.html).
 
@@ -257,6 +257,166 @@ and pairwise keys six times each. Each exchange followed a measured
 low-clock interval with the PHY off. Protected traffic passed after
 renewal. The live router's rekey schedule was unchanged.
 
+## Automatic light sleep
+
+Enable `CONFIG_CEDARMAC_LIGHT_SLEEP` to let ESP-IDF suspend the CPU
+while the associated station waits for a beacon. It defaults to off.
+The [light sleep profile](../sdkconfig.light-sleep.defaults) enables
+modem sleep, power management, startup DFS and FreeRTOS tickless idle.
+For an existing configuration, enable `CONFIG_CEDARMAC_MODEM_SLEEP`,
+`CONFIG_PM_ENABLE` and `CONFIG_FREERTOS_USE_TICKLESS_IDLE` to expose
+the option in menuconfig. Both sleep policies work after DHCP.
+
+The driver keeps an `ESP_PM_NO_LIGHT_SLEEP` lock until the AP has
+acknowledged buffering, DMA is idle, the wake timer is armed and the
+PHY is off. It takes the lock again before restoring the PHY, including
+on an early wake. Failed scans can still use DFS between retries.
+Continuous reception, active scans, AP mode and Wi-Fi wake locks keep
+the CPU awake.
+
+ESP-IDF selects the next task or timer deadline, including CedarMAC's
+one-shot `esp_timer` alarm 9 ms before the target beacon. Both cores
+must be idle long enough. A busy task, frequent timer or application
+lock can prevent CPU sleep even while the modem sleeps. Hold an
+`ESP_PM_NO_LIGHT_SLEEP` lock when a peripheral needs continuous
+service, such as a UART receiving commands. See [ESP-IDF power
+management](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/system/power_management.html).
+
+The driver preserves the application's CPU frequency limits at startup.
+If it enabled light sleep, it restores the prior setting on radio shutdown
+when the active PM configuration still matches. An application that
+already enabled light sleep retains that setting.
+
+### Verify CPU sleep
+
+With a [private station profile](../README.md#first-run), use a fresh
+configuration and add the DFS diagnostics for this test. A new SDK
+configuration uses its own board and scan settings. If a saved channel
+may have changed, enable [channel fallback](scan.md) in menuconfig.
+
+```sh
+umask 077
+cedarmac_sleep_build() {
+    idf.py -B build-sleep -D SDKCONFIG="$PWD/sdkconfig.sleep" \
+        -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.light-sleep.defaults;sdkconfig.dfs.defaults" "$@"
+}
+cedarmac_sleep_build menuconfig
+cedarmac_sleep_build build
+cedarmac_sleep_build -p /dev/ttyUSB0 -b 115200 flash
+python tests/serial_test.py --security wpa2 --expect sleep --sleep-policy min --listen-interval 10 --require-light-sleep
+```
+
+Use `--sleep-policy max` for maximum mode. The test requires an increase
+in ESP-IDF's `light_sleep_counts` during the [buffered traffic
+check](#checking-a-connection). Rejected attempts, time in an idle
+clock mode and PHY-off time alone cannot pass. For ordinary operation
+omit `sdkconfig.dfs.defaults` in a fresh build to leave profiling off.
+
+### Two-board sleep test
+
+Use the [two-board setup](api.md#two-board-wi-fi-test) with the stock
+ESP-IDF AP on USB1. Leave that AP image unchanged. For the station on
+USB0, use a fresh build directory and SDK configuration for each driver.
+Both use the same [test application](../tests/wifi_pair.c) and temporary
+WPA2 profile. The commands below replace the station firmware.
+
+```sh
+cedarmac_sleep_reference() {
+    idf.py -C tests/espnow_peer -B "$PWD/build-sleep-ref" \
+        -D SDKCONFIG="$PWD/sdkconfig.sleep-ref" \
+        -D SDKCONFIG_DEFAULTS="$PWD/tests/espnow_peer/sdkconfig.defaults;$PWD/tests/espnow_peer/sdkconfig.roaming.defaults;$PWD/tests/sdkconfig.light-sleep.defaults" \
+        -D CEDARMAC_PEER_WIFI_TEST=ON "$@"
+}
+cedarmac_sleep_pair() {
+    idf.py -B build-sleep-pair -D SDKCONFIG="$PWD/sdkconfig.sleep-pair" \
+        -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.api.defaults;sdkconfig.pair.defaults;sdkconfig.light-sleep.defaults;tests/sdkconfig.light-sleep.defaults" \
+        -D CEDARMAC_IDF_APP="$PWD/tests/wifi_pair.c" "$@"
+}
+cedarmac_sleep_reference -p /dev/ttyUSB0 -b 115200 flash
+python tests/wifi_pair.py --case light-sleep-idf
+cedarmac_sleep_pair -p /dev/ttyUSB0 -b 115200 flash
+python tests/wifi_pair.py --case light-sleep
+```
+
+The station runs autonomously during each trial. Polling the UART every
+tick would prevent automatic sleep. The host sends commands to the AP
+while the station can be asleep. Each trial requires five local and five
+downlink ping replies without changing the association, channel or lease.
+
+1. Minimum modem sleep with an application `ESP_PM_NO_LIGHT_SLEEP` lock
+   must allow modem naps and prevent CPU sleep.
+2. Minimum and maximum modem sleep without that lock must each show
+   successful CPU sleeps during idle and downlink. CedarMAC must also
+   report new modem naps and buffered unicast indications.
+3. Each trial checks that `WIFI_PS_NONE` and a Wi-Fi force-wake lock
+   prevent CPU sleep. The last snapshot reports free internal byte-addressable
+   heap and the largest available block after returning to continuous reception.
+
+### Automatic sleep results on the M5StickC
+
+The same ESP32-PICO-D4 ran both stations with ESP-IDF v6.1.1, HT20,
+WPA2-CCMP, DFS, a 100 Hz tick and an eight-beacon listen interval.
+A second M5StickC ran the stock AP on channel 6. Both station builds
+included the M5StickC peripheral shutdown code. The table shows one
+complete run per driver, with the CedarMAC code from `1d6c38b`.
+Both kept one association and DHCP lease.
+
+| Trial | CedarMAC CPU sleeps | ESP-IDF CPU sleeps | Ping replies per driver |
+| --- | ---: | ---: | ---: |
+| Minimum with application lock | 0 | 0 | 10 / 10 |
+| Minimum | 119 | 112 | 10 / 10 |
+| Maximum | 27 | 34 | 10 / 10 |
+
+Neither driver slept during continuous reception or a Wi-Fi force-wake
+lock. CedarMAC recorded 3, 5 and 3 buffered indications and 14, 4 and 0
+missed beacon deadlines respectively. Counts vary with traffic and
+reception. Each entry records one successful CPU sleep of any duration.
+Current and battery life remain unmeasured.
+
+| Resource in this test app, bytes | CedarMAC | ESP-IDF |
+| --- | ---: | ---: |
+| Application image | 613,504 | 849,968 |
+| Instruction RAM | 59,995 | 88,159 |
+| Static data RAM | 89,363 | 38,455 |
+| Free internal heap after either automatic trial | 173,852 | 221,792 |
+| Largest free block | 110,592 | 110,592 |
+
+The application image was 28% smaller with CedarMAC. The linked feature
+sets differ. CedarMAC reserves [ten receive buffers](../main/rx_dma.h)
+totaling 39,360 bytes up front. The linker maps give static usage.
+The heap readings show available memory after traffic. Peak usage can differ.
+
+With the ESP-IDF PM, profiling and tickless idle options held constant,
+`CONFIG_CEDARMAC_LIGHT_SLEEP` added 688 bytes to the CedarMAC app
+image, 16 bytes of static data RAM and no instruction RAM. This excludes
+the runtime allocation for the extra PM lock.
+
+A separate 50-ping test used a temporary AP with a 60-second group-key
+renewal interval. CedarMAC installed the replacement key in maximum
+mode, switched back to minimum mode and completed all 50 pings on one
+lease. A test hook timed PHY restart against 224 scheduled wake targets.
+The PHY was ready by each target. Missed beacon deadlines still occurred
+with and without CPU sleep. The cause remains open.
+
+A diagnostic station build printed PM counters after passive scan
+retries with the test AP off. The PHY powered down for waits of 1, 2,
+4, 8, 8 and 8 seconds. The CPU sleep count stayed at zero. After
+WPA2 and DHCP the counter advanced. Removing the AP again left the
+count unchanged at 67 across waits of 1, 2 and 4 seconds. On reconnect,
+the station resumed CPU sleep, answered buffered pings and received
+all three gateway replies.
+
+The station example also ran on a separate WPA2 network with HT20,
+100 TU beacons, DTIM 2 and a listen interval of ten. Both serial
+checks received all ten laptop replies without rejoining. The CPU
+column counts new successful sleeps between profiler snapshots during
+the check. The remaining counters come from the final station report.
+
+| Policy | CPU sleeps | Longest PHY nap | Buffered indications | Missed deadlines | Unconfirmed PM transitions | Gateway replies |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Minimum | 86 | 195.9 ms | 44 | 13 | 8 | 2 / 3 |
+| Maximum | 34 | 1,014.4 ms | 23 | 2 | 9 | 3 / 3 |
+
 ## Packet delivery
 
 1. The [station](../main/join.c) takes its association ID from the
@@ -281,9 +441,9 @@ renewal. The live router's rekey schedule was unchanged.
    switches back to active mode for a keepalive. Scanning, authentication
    and the initial key exchange always run awake.
 
-CedarMAC uses the CPU timer for wakeups and protocol timeouts. The
-application uses CedarMAC's own control API. The stock Wi-Fi MAC and
-`esp_wifi_set_ps` are absent from the firmware.
+CedarMAC uses `esp_timer` for wakeups and protocol timeouts. The
+station example uses CedarMAC's control API. The [ESP-IDF application
+build](api.md#radio-and-events) also provides `esp_wifi_set_ps`.
 
 ## Checking a connection
 
