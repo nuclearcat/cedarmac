@@ -15,6 +15,15 @@ static uint8_t channel, failed_channel;
 static wifi_second_chan_t tuned_second;
 static bool country_error;
 static int8_t phy_power;
+static int8_t sense_dbm;
+static unsigned sense_updates;
+
+void radio_phy_sense(int8_t dbm)
+{
+    assert(dbm >= -99 && dbm <= -65);
+    sense_dbm = dbm;
+    ++sense_updates;
+}
 
 void radio_phy_limit(uint8_t power, int8_t country_dbm)
 {
@@ -290,6 +299,7 @@ static bool beacon(int rssi)
 static void lifecycle(void)
 {
     assert(call(IDF_INIT) == ESP_OK);
+    assert(call(IDF_DYNAMIC_CS, .value = true) == ESP_ERR_WIFI_NOT_STARTED);
     idf_stats_t stats;
     memset(&stats, 0xff, sizeof(stats));
     assert(call(IDF_GET_STATS, .out = &stats) == ESP_OK && !stats.rx_pool && !stats.channel);
@@ -355,6 +365,7 @@ static void lifecycle(void)
     uint8_t domain[] = {0x12, 0x34};
     assert(call(IDF_AP_DOMAIN, .input = domain) == ESP_ERR_NOT_SUPPORTED);
     assert(call(IDF_START) == ESP_OK && idf.home == 6);
+    assert(call(IDF_DYNAMIC_CS, .value = true) == ESP_OK && !idf.dynamic_cs);
     assert(call(IDF_AP_SWITCH, .value = 1) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_AP_NEIGHBORS) == ESP_OK);
     assert(idf.disable_11b[WIFI_IF_STA] && !idf.disable_11b[WIFI_IF_AP]);
@@ -375,6 +386,7 @@ static void lifecycle(void)
     assert(call(IDF_STOP) == ESP_OK);
     assert(events[WIFI_EVENT_STA_STOP] == 1 && events[WIFI_EVENT_AP_STOP] == 1);
     assert(call(IDF_SET_MODE, .value = WIFI_MODE_AP) == ESP_OK && call(IDF_START) == ESP_OK);
+    assert(call(IDF_DYNAMIC_CS, .value = true) == ESP_OK && !idf.dynamic_cs);
     assert(call(IDF_AP_SWITCH, .value = 6) == ESP_ERR_INVALID_ARG);
     assert(call(IDF_AP_NEIGHBORS) == ESP_OK);
     assert(call(IDF_AP_BTM, .value = true) == ESP_OK);
@@ -487,6 +499,42 @@ static void scanning(void)
     puts("PASS  ESP-IDF active and passive dwell, results, cancellation, timeout and waiter release");
 }
 
+static void carrier_checks(void)
+{
+    int64_t saved = clock_us;
+    assert(!idf.dynamic_cs && !sense_updates);
+    assert(call(IDF_DYNAMIC_CS, .value = true) == ESP_OK);
+    idf_beacon(1000, INT8_MIN);
+    idf_beacon(1000, 1);
+    idf_beacon(UINT64_MAX, -50);
+    idf.current = idf.home == 6 ? 1 : 6;
+    idf_beacon(1000, -50);
+    idf.current = idf.home;
+    assert(!sense_updates);
+    idf_beacon(1000, -60);
+    assert(sense_dbm == -75 && sense_updates == 1);
+    clock_us += 999999;
+    idf_beacon(2000, -70);
+    assert(sense_updates == 1);
+    ++clock_us;
+    idf_beacon(3000, -72);
+    assert(sense_updates == 2 && sense_dbm == -79);
+    assert(call(IDF_DYNAMIC_CS, .value = false) == ESP_OK);
+    assert(sense_dbm == -99 && sense_updates == 3);
+    assert(call(IDF_DYNAMIC_CS, .value = true) == ESP_OK);
+    idf_beacon(4000, -12);
+    assert(sense_dbm == -65);
+    clock_us += 3000000;
+    assert(idf_join_tick(&sta, clock_us / 1000) && sense_dbm == -99);
+    idf_beacon(5000, -98);
+    assert(sense_dbm == -99);
+    idf_carrier_reset();
+    idf_beacon(6000, -32);
+    assert(sense_dbm == -65);
+    clock_us = saved;
+    puts("PASS  Dynamic carrier sense uses home beacons, filters RSSI, bounds thresholds and recovers on silence");
+}
+
 static void connection(void)
 {
     assert(call(IDF_START) == ESP_OK);
@@ -538,12 +586,12 @@ static void connection(void)
     assert(call(IDF_ROAMING, .out = &roaming) == ESP_OK && !roaming);
     int64_t timestamp;
     assert(call(IDF_GET_TSF, .out = &timestamp) == ESP_OK && !timestamp);
-    idf_sync_clock(UINT64_MAX);
+    idf_beacon(UINT64_MAX, -75);
     assert(call(IDF_GET_TSF, .out = &timestamp) == ESP_OK && !timestamp);
-    idf_sync_clock(INT64_MAX);
+    idf_beacon(INT64_MAX, -75);
     ++clock_us;
     assert(call(IDF_GET_TSF, .out = &timestamp) == ESP_OK && !timestamp);
-    idf_sync_clock(1ULL << 34);
+    idf_beacon(1ULL << 34, -75);
     clock_us += 123;
     assert(call(IDF_GET_TSF, .out = &timestamp) == ESP_OK && timestamp == (1LL << 34) + 123);
     int rssi;
@@ -554,8 +602,10 @@ static void connection(void)
     assert(call(IDF_RSSI, .out = &rssi) == ESP_OK && rssi == -48);
     assert(call(IDF_RSSI_THRESHOLD, .value = -50) == ESP_OK);
     assert(beacon(-51) && beacon(-52) && events[WIFI_EVENT_STA_BSS_RSSI_LOW] == 1);
+    carrier_checks();
     sta.channel = 1;
     idf_switched(&sta);
+    assert(idf.dynamic_cs && sense_dbm == -99);
     assert(idf.connected && events[WIFI_EVENT_HOME_CHANNEL_CHANGE] == 2 && leaves == 1);
     assert(call(IDF_GET_TSF, .out = &timestamp) == ESP_OK && !timestamp);
     wifi_ap_record_t info;
@@ -564,7 +614,10 @@ static void connection(void)
     assert(call(IDF_STA_AID, .out = &aid) == ESP_OK && aid == 9);
     puts("PASS  ESP-IDF channel event updates AP and home channel, retains AID and resets TSF");
     assert(call(IDF_SCAN) == ESP_ERR_WIFI_STATE);
+    idf_beacon(6500, -55);
+    assert(sense_dbm == -70);
     assert(call(IDF_DISCONNECT) == ESP_OK && leaves == 2 && reason == WIFI_REASON_ASSOC_LEAVE);
+    assert(sense_dbm == -99);
     assert(call(IDF_GET_TSF, .out = &timestamp) == ESP_OK && !timestamp);
     puts("PASS  ESP-IDF TSF uses accepted beacons, checks overflow and resets after disconnect");
     assert(call(IDF_DISCONNECT) == ESP_ERR_WIFI_NOT_CONNECT);

@@ -113,7 +113,9 @@ static void exercise(unsigned iteration)
     check(esp_wifi_get_max_tx_power(&power) == ESP_ERR_WIFI_NOT_INIT);
     check(esp_wifi_config_11b_rate(WIFI_IF_STA, true) == ESP_ERR_WIFI_NOT_INIT);
     check(esp_wifi_connectionless_module_set_wake_interval(100) == ESP_ERR_WIFI_NOT_INIT);
+    check(esp_wifi_set_dynamic_cs(true) == ESP_ERR_WIFI_NOT_INIT);
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+    check(esp_wifi_set_dynamic_cs(true) == ESP_ERR_WIFI_NOT_STARTED);
     ESP_ERROR_CHECK(esp_wifi_connectionless_module_set_wake_interval(100));
     ESP_ERROR_CHECK(esp_wifi_get_country(&country));
     check(esp_wifi_set_max_tx_power(40) == ESP_ERR_WIFI_NOT_STARTED);
@@ -135,6 +137,8 @@ static void exercise(unsigned iteration)
     ESP_ERROR_CHECK(esp_wifi_start());
     wait_for(STARTED);
     wait_for(WINDOW);
+    ESP_ERROR_CHECK(esp_wifi_set_dynamic_cs(true));
+    ESP_ERROR_CHECK(esp_wifi_set_dynamic_cs(false));
 #ifdef CONFIG_CEDARMAC_LIGHT_SLEEP
     ESP_ERROR_CHECK(esp_pm_get_configuration(&current));
     check(current.light_sleep_enable && current.min_freq_mhz == before.min_freq_mhz &&

@@ -196,10 +196,10 @@ static void delivery_beacon(sta_tim_t tim)
 #endif
 
 #ifdef CONFIG_CEDARMAC_ESPNOW
-static void sync_beacon(uint64_t timestamp)
+static void sync_beacon(uint64_t timestamp, int8_t rssi)
 {
 #ifdef CONFIG_CEDARMAC_IDF_API
-    idf_sync_clock(timestamp);
+    idf_beacon(timestamp, rssi);
 #endif
     now_sync(esp_timer_get_time(), timestamp, sta.beacon_interval_tu);
 }
@@ -616,6 +616,9 @@ static void resume_scan(void)
 static esp_err_t tune_channel(uint8_t channel, uint8_t secondary)
 {
     if (tuned_channel != channel || tuned_secondary != secondary) {
+#ifdef CONFIG_CEDARMAC_IDF_API
+        idf_carrier_reset();
+#endif
         esp_err_t err = esp32_radio_tune(channel, secondary);
         if (err != ESP_OK) {
             return err;

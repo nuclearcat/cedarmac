@@ -58,6 +58,18 @@ enum { WINDOW_START = 512, WINDOW_ECHO = 1024, WINDOW_COUNT = 6 };
 static uint8_t window_peer[6];
 static atomic_uint window_at, echo_at, window_token;
 static unsigned window_gaps[WINDOW_COUNT - 1], slowest_echo;
+static atomic_int sense;
+static atomic_uint sense_writes;
+
+// Observe the actual PHY interface in both test binaries. Do not
+// substitute a software receiver for the over-the-air test.
+extern void __real_set_rx_sense(int dbm);
+void __wrap_set_rx_sense(int dbm)
+{
+    __real_set_rx_sense(dbm);
+    sense = dbm;
+    ++sense_writes;
+}
 static atomic_uint visit_id, visit_channel, visit_status;
 static uint8_t expected_id;
 static unsigned initial_joins, initial_leases;
@@ -1087,6 +1099,18 @@ static esp_err_t light_sleep_test(wifi_ps_type_t policy)
 
 static esp_err_t command(const char *line)
 {
+    if (running && mode == WIFI_MODE_STA && (!strcmp(line, "CS1") || !strcmp(line, "CS0"))) {
+        bool enable = line[2] == '1';
+        unsigned before = sense_writes;
+        if (esp_wifi_set_ps(WIFI_PS_NONE) != ESP_OK || esp_wifi_set_dynamic_cs(enable) != ESP_OK) {
+            return ESP_FAIL;
+        }
+        vTaskDelay(pdMS_TO_TICKS(2200));
+        if (enable) {
+            return sense_writes > before && sense >= -99 && sense <= -65 ? ESP_OK : ESP_FAIL;
+        }
+        return sense == -99 && associations == 1 && leases == 1 && !reason ? ESP_OK : ESP_FAIL;
+    }
     if (running && line[0] == 'N' && line[1] && !line[2]) {
         switch (line[1]) {
         case '0': return window_pair();

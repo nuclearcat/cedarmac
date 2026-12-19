@@ -50,6 +50,11 @@ idf_component_register(SRCS ${role} "esp32_radio.c" "radio_phy.c" "ht.c" "rx_dma
                                      esp_timer esp_wifi lwip nvs_flash esp_driver_i2c esp_driver_gpio)
 
 if(CONFIG_CEDARMAC_IDF_API)
+    if("${CMAKE_CURRENT_LIST_DIR}/../tests/wifi_pair.c" IN_LIST CEDARMAC_IDF_APP
+       OR "${PROJECT_DIR}/tests/wifi_pair.c" IN_LIST CEDARMAC_IDF_APP)
+        # Observe PHY calls only in the paired hardware test.
+        idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=set_rx_sense" APPEND)
+    endif()
     # The SDK stores ISO codes as fixed two-byte fields.
     set_source_files_properties("${country_data}" PROPERTIES
                                 COMPILE_OPTIONS -Wno-unterminated-string-initialization)

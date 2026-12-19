@@ -663,7 +663,7 @@ static sta_event_t handle_offer(station_t *s, const uint8_t *f, size_t len, int6
             for (unsigned i = 0; i < 8; ++i) {
                 timestamp |= (uint64_t)f[HEADER + i] << (i * 8);
             }
-            s->sync_clock(timestamp);
+            s->sync_clock(timestamp, rssi);
         }
         return result;
     }

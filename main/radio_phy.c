@@ -7,6 +7,12 @@
 // chips and boots, so always read back the PHY's actual selection.
 extern void phy_set_most_tpw(int8_t power);
 extern int8_t phy_get_most_tpw(void);
+extern void set_rx_sense(int dbm);
+
+void radio_phy_sense(int8_t dbm)
+{
+    set_rx_sense(dbm);
+}
 
 int8_t radio_phy_power(void)
 {

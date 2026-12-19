@@ -292,6 +292,7 @@ esp_err_t esp_wifi_get_mode(wifi_mode_t *mode) { return get(IDF_GET_MODE, mode);
 esp_err_t esp_wifi_set_storage(wifi_storage_t storage) { return set(IDF_STORAGE, storage); }
 esp_err_t esp_wifi_set_ps(wifi_ps_type_t ps) { return set(IDF_SET_PS, ps); }
 esp_err_t esp_wifi_get_ps(wifi_ps_type_t *ps) { return get(IDF_GET_PS, ps); }
+esp_err_t esp_wifi_set_dynamic_cs(bool enabled) { return set(IDF_DYNAMIC_CS, enabled); }
 esp_err_t esp_wifi_force_wakeup_acquire(void) { return run(IDF_WAKE); }
 esp_err_t esp_wifi_force_wakeup_release(void) { return run(IDF_RELEASE); }
 esp_err_t esp_wifi_connectionless_module_set_wake_interval(uint16_t ms)

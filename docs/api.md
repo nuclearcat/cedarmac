@@ -1,6 +1,6 @@
 # Using ESP-IDF applications with CedarMAC
 
-The optional compatibility layer provides **83 of 89 functions** declared in
+The optional compatibility layer provides **84 of 89 functions** declared in
 [ESP-IDF v6.1.1's Wi-Fi header](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html)
 for the original ESP32 with the configuration below. It supports switching
 between station, SoftAP, APSTA and null mode at runtime. Applications use
@@ -274,6 +274,19 @@ environment byte (space, I, O or X). Provide a fourth zero byte for a C string.
   join, channel switch, roam or ESP-NOW session. An idle radio outside
   the new range moves to its first channel.
 
+### Dynamic carrier sense
+
+Call `esp_wifi_set_dynamic_cs(true)` after starting a station. CedarMAC
+uses the RSSI of validated beacons from its own AP. The receiver
+threshold follows a smoothed RSSI with 15 dB of headroom, bounded
+between −99 and −65 dBm. The first beacon sets the threshold and
+subsequent updates run at most once per second.
+
+Use `false` to restore normal sensitivity. A retune, link loss or three
+seconds without a usable beacon also restores full sensitivity. The
+setting defaults to off on each start. AP and APSTA accept the call
+and keep normal sensitivity for their clients.
+
 ### Transmit power
 
 After `esp_wifi_start()`, use `esp_wifi_set_max_tx_power(44)` to request
@@ -495,6 +508,7 @@ and `esp_wnm.h` independently.
 | Band and channel | `esp_wifi_set_band`, `esp_wifi_get_band`, `esp_wifi_set_band_mode`, `esp_wifi_get_band_mode`, `esp_wifi_set_channel`, `esp_wifi_get_channel`, `esp_wifi_get_home_channel`, `esp_wifi_get_tsf_time` |
 | [Country](#country-settings) | `esp_wifi_set_country`, `esp_wifi_get_country`, `esp_wifi_set_country_code`, `esp_wifi_get_country_code` |
 | [Transmit power](#transmit-power) | `esp_wifi_set_max_tx_power`, `esp_wifi_get_max_tx_power` |
+| [Carrier sense](#dynamic-carrier-sense) | `esp_wifi_set_dynamic_cs` |
 | [Raw frames](#raw-80211-transmission) | `esp_wifi_80211_tx`, `esp_wifi_register_80211_tx_cb`, `esp_wifi_config_80211_tx`, `esp_wifi_config_80211_tx_rate` |
 | [Temporary channel](#off-channel-requests) | `esp_wifi_remain_on_channel`, `esp_wifi_action_tx_req` |
 | Protocols, rates and width | `esp_wifi_set_protocol`, `esp_wifi_get_protocol`, `esp_wifi_set_protocols`, `esp_wifi_get_protocols`, `esp_wifi_config_11b_rate`, `esp_wifi_set_bandwidth`, `esp_wifi_get_bandwidth`, `esp_wifi_set_bandwidths`, `esp_wifi_get_bandwidths` |
@@ -509,11 +523,10 @@ and `esp_wnm.h` independently.
 
 ## Remaining gaps
 
-These 6 declarations are missing from the tested ESP32 build.
+These 5 declarations are missing from the tested ESP32 build.
 
 | Area | Missing functions |
 | --- | --- |
-| Carrier sense | `esp_wifi_set_dynamic_cs` |
 | Fine timing measurement | `esp_wifi_ftm_initiate_session`, `esp_wifi_ftm_end_session`, `esp_wifi_ftm_get_report`, `esp_wifi_ftm_resp_set_offset` |
 | Protected management frames | `esp_wifi_disable_pmf_config` |
 
@@ -584,6 +597,7 @@ python tests/wifi_pair.py --case vendor
 python tests/wifi_pair.py --case stats
 python tests/wifi_pair.py --case ofdm
 python tests/wifi_pair.py --case power
+python tests/wifi_pair.py --case carrier
 python tests/wifi_pair.py --case wake
 python tests/wifi_pair.py --case wake-idf
 python tests/wifi_pair.py --case offchannel
@@ -601,6 +615,11 @@ For the country test, set `COUNTRY` to your local two-letter code. Run
 `python tests/wifi_pair.py --case country --country-code "$COUNTRY"`.
 Both boards use channel 6. They exchange roles to check the scan record,
 automatic policy after association, DHCP, ping and reset on disconnect.
+
+The `carrier` case observes calls to the ESP32 PHY in the two test
+images. It checks that enabling dynamic carrier sense programs a
+threshold and disabling it restores normal sensitivity. Each station
+must receive five pings in each state on the same DHCP lease.
 
 For [ESP-NOW windows](espnow.md#connected-window-results), `wake` uses
 the CedarMAC station and `wake-idf` reverses the roles. Each station

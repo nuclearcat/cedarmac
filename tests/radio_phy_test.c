@@ -11,6 +11,13 @@ static unsigned starts, stops;
 
 static int8_t tx_power;
 static unsigned updates;
+static int sensitivity;
+
+void set_rx_sense(int value)
+{
+    assert(powered);
+    sensitivity = value;
+}
 
 void phy_set_most_tpw(int8_t value)
 {
@@ -27,6 +34,10 @@ int8_t phy_get_most_tpw(void)
 
 static void limits(void)
 {
+    radio_phy_sense(-65);
+    assert(sensitivity == -65);
+    radio_phy_sense(-99);
+    assert(sensitivity == -99);
     radio_phy_limit(0, 20);
     assert(!updates);
     radio_phy_limit(84, 30);

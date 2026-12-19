@@ -355,7 +355,7 @@ temporary channel requests against ESP-IDF. Both boards also tested
 and local transmission between windows.
 [CSI reporting](docs/csi.md) supports the ESP-IDF configuration,
 enable and callback functions and the ESP32 first-word indicator.
-The [ESP-IDF application layer](docs/api.md) defines 83 of 89 public
+The [ESP-IDF application layer](docs/api.md) defines 84 of 89 public
 `esp_wifi.h` functions in the tested configuration. This includes the
 SDK's no-op fast-connect cleanup call. The same test
 application on two M5StickC boards verified both APSTA links and a

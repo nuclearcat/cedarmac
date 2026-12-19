@@ -31,6 +31,48 @@ static struct {
     bool threshold_pending;
 } association;
 
+// Only validated beacons from the current station link enter this filter.
+// Other roles and temporary channels need the full receive range.
+enum { CS_DEFAULT = -99, CS_CEILING = -65, CS_MARGIN = 15, CS_PERIOD_US = 1000000 };
+static struct {
+    int average_q8;
+    int8_t applied;
+    int64_t next_us, last_us;
+} carrier;
+
+void idf_carrier_reset(void)
+{
+    if (carrier.applied && carrier.applied != CS_DEFAULT) {
+        radio_phy_sense(CS_DEFAULT);
+    }
+    memset(&carrier, 0, sizeof(carrier));
+}
+
+static void carrier_beacon(int8_t rssi, int64_t now)
+{
+    if (!idf.dynamic_cs || idf.current != idf.home || idf.roaming ||
+        idf_visit_busy() || rssi == INT8_MIN || rssi > 0) {
+        return;
+    }
+    // Retain fractional dB so a run of weak samples can lower a high
+    // threshold even when each individual change is less than one dB.
+    int sample = rssi * 256;
+    carrier.average_q8 = carrier.applied ? (4 * carrier.average_q8 + sample) / 5 : sample;
+    carrier.last_us = now;
+    if (now < carrier.next_us) {
+        return;
+    }
+    carrier.next_us = now + CS_PERIOD_US;
+    int dbm = (carrier.average_q8 - 128) / 256 - CS_MARGIN;
+    if (dbm < CS_DEFAULT) {
+        dbm = CS_DEFAULT;
+    } else if (dbm > CS_CEILING) {
+        dbm = CS_CEILING;
+    }
+    radio_phy_sense(dbm);
+    carrier.applied = dbm;
+}
+
 static struct {
     idf_scan_t records;
     station_t receiver;
@@ -389,6 +431,7 @@ void idf_connected(const station_t *sta)
 
 void idf_switched(const station_t *sta)
 {
+    idf_carrier_reset();
     wifi_event_home_channel_change_t event = {
         .old_chan = idf.home, .old_snd = association.ap.second,
         .new_chan = sta->channel, .new_snd = WIFI_SECOND_CHAN_NONE,
@@ -419,12 +462,13 @@ void idf_ap_switched(bool tuned)
     }
 }
 
-void idf_sync_clock(uint64_t timestamp)
+void idf_beacon(uint64_t timestamp, int8_t rssi)
 {
     if (idf.connected && timestamp <= INT64_MAX) {
         association.timestamp = (int64_t)timestamp;
         association.received_us = idf_clock_us();
         association.synchronized = true;
+        carrier_beacon(rssi, association.received_us);
     }
 }
 
@@ -458,6 +502,7 @@ static wifi_event_sta_disconnected_t disconnect_info(unsigned reason)
 
 void idf_reassociating(const station_t *sta, const uint8_t *f, size_t len, int8_t rssi)
 {
+    idf_carrier_reset();
     wifi_event_sta_disconnected_t event = disconnect_info(WIFI_REASON_ROAMING);
     idf.connected = false;
     idf.connecting = idf.roaming = true;
@@ -471,6 +516,7 @@ void idf_disconnected(unsigned reason)
     if (!idf.connecting && !idf.connected) {
         return;
     }
+    idf_carrier_reset();
     idf_visit_abort();
     wifi_event_sta_disconnected_t event = disconnect_info(reason);
     idf.roaming = false;
@@ -483,6 +529,11 @@ void idf_disconnected(unsigned reason)
 
 bool idf_join_tick(const station_t *sta, int64_t now)
 {
+    // If a fading link stops delivering beacons, recover sensitivity
+    // before the link watchdog ends the association.
+    if (carrier.applied && idf_clock_us() - carrier.last_us >= 3 * CS_PERIOD_US) {
+        idf_carrier_reset();
+    }
     if (idf.connecting && sta_pass_complete(sta, now)) {
         idf_disconnected(WIFI_REASON_NO_AP_FOUND);
     }
@@ -530,6 +581,7 @@ static esp_err_t stop(void)
     end_scan(ESP_ERR_WIFI_NOT_STARTED);
     idf_visit_abort();
     idf_disconnected(WIFI_REASON_ASSOC_LEAVE);
+    idf.dynamic_cs = false;
     esp_err_t result = idf_radio_stop();
     idf.ap_target = 0;
     idf_scan_clear(&survey.records);
@@ -923,6 +975,14 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
     switch (cmd->op) {
     case IDF_RAW_TX:
         return idf_tx_submit(cmd->role, cmd->input, idf.connected ? association.ap.bssid : NULL);
+    case IDF_DYNAMIC_CS:
+        // ESP-IDF accepts the request in other roles too. Do not
+        // narrow an AP's receive range based on one station link.
+        idf.dynamic_cs = cmd->value && idf.mode == WIFI_MODE_STA;
+        if (!idf.dynamic_cs) {
+            idf_carrier_reset();
+        }
+        return ESP_OK;
     case IDF_ROC:
         return idf_visit_roc(cmd->out, idf.connected ? association.ap.bssid : NULL);
     case IDF_ACTION_TX:

@@ -21,3 +21,6 @@ void radio_phy_allow_light_sleep(bool allow);
 // country ceiling and quarter-dBm readback from the calibrated PHY.
 void radio_phy_limit(uint8_t requested, int8_t country_dbm);
 int8_t radio_phy_power(void);
+
+// Original ESP32 carrier-sense threshold in dBm, owned by the radio task.
+void radio_phy_sense(int8_t dbm);

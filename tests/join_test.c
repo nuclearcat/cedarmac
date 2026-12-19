@@ -416,8 +416,9 @@ static void probe_offers(void)
 static unsigned reports;
 static uint64_t synchronized;
 
-static void timestamp(uint64_t value)
+static void timestamp(uint64_t value, int8_t rssi)
 {
+    (void)rssi;
     synchronized = value;
 }
 

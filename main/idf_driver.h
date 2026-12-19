@@ -20,7 +20,7 @@ typedef enum {
     IDF_SET_MAC, IDF_GET_MAC, IDF_SET_PROTOCOL, IDF_GET_PROTOCOL, IDF_SET_11B,
     IDF_SET_WIDTH, IDF_GET_WIDTH, IDF_SET_CHANNEL, IDF_GET_CHANNEL, IDF_GET_HOME, IDF_AP_SWITCH,
     IDF_SET_COUNTRY, IDF_GET_COUNTRY, IDF_SET_COUNTRY_CODE, IDF_GET_COUNTRY_CODE,
-    IDF_SET_POWER, IDF_GET_POWER,
+    IDF_SET_POWER, IDF_GET_POWER, IDF_DYNAMIC_CS,
     IDF_RAW_TX, IDF_RAW_CALLBACK, IDF_RAW_RATE,
     IDF_ROC, IDF_ACTION_TX, IDF_NOW_CHANNEL,
     IDF_SET_PS, IDF_GET_PS, IDF_CONNECT, IDF_DISCONNECT,
@@ -62,6 +62,7 @@ typedef struct {
     idf_profile_t profiles[2];
     bool started, connecting, connected, scanning, roaming;
     bool disconnected_pm;
+    bool dynamic_cs;
     uint16_t wake_interval;
     bool disable_11b[2];
     unsigned wake_locks, inactive[2];
@@ -98,7 +99,8 @@ void idf_neighbor_report(const uint8_t *report, size_t len);
 void idf_reassociating(const station_t *sta, const uint8_t *f, size_t len, int8_t rssi);
 void idf_switched(const station_t *sta);
 void idf_ap_switched(bool tuned);
-void idf_sync_clock(uint64_t timestamp);
+void idf_beacon(uint64_t timestamp, int8_t rssi);
+void idf_carrier_reset(void);
 void idf_disconnected(unsigned reason);
 bool idf_join_tick(const station_t *sta, int64_t now);
 

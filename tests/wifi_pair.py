@@ -743,6 +743,26 @@ def ofdm(ap, station):
               flush=True)
 
 
+def carrier_sense(ap, station):
+    auth = profiles()
+    ap.command("A", auth)
+    station.command("S", auth)
+    station.command("C")
+    ap.command("L")
+    station.command("CS1")
+    station.command("U")
+    station.command("CS0")
+    station.command("U")
+    station.command("D")
+    joined, left, _, _ = ap.command("E")
+    if joined != 1 or left != 1:
+        raise RuntimeError("carrier sense interrupted the association")
+    station.command("Q")
+    ap.command("Q")
+    print(f"PASS  {station.name} dynamic carrier sense, PHY update and reset, ten pings on one lease",
+          flush=True)
+
+
 def diagnostics(cedar, reference):
     for board in (cedar, reference):
         board.diagnostics()
@@ -776,6 +796,9 @@ def run(cedar, reference, case, country_code=None):
         if case == "power":
             transmit_power(cedar, reference)
             transmit_power(reference, cedar)
+        if case == "carrier":
+            carrier_sense(reference, cedar)
+            carrier_sense(cedar, reference)
         if case == "offchannel":
             offchannel(reference, cedar)
             offchannel(cedar, reference)
@@ -849,7 +872,7 @@ def main():
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
-                                           "stats", "ofdm", "strongest", "country", "power", "offchannel",
+                                           "stats", "ofdm", "strongest", "country", "power", "carrier", "offchannel",
                                            "offchannel-repeat", "disconnect", "light-sleep", "light-sleep-idf",
                                            "wake", "wake-idf", "wake-light-sleep", "csa", "csa-cedar",
                                            "roam", "roam-busy", "roam-repeat", "rrm", "rrm-idf", "btm", "btm-idf",
