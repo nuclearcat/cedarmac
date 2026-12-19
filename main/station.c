@@ -4,6 +4,7 @@
 #include "join.h"
 #include "tx_control.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 enum {
@@ -207,8 +208,15 @@ void sta_set_inactive(station_t *sta, uint16_t seconds)
     sta->inactive_ms = limit;
 }
 
+static void discard_key_reply(station_t *s)
+{
+    free(s->key_reply.frame);
+    s->key_reply = (sta_key_reply_t){0};
+}
+
 void sta_deinit(station_t *sta)
 {
+    discard_key_reply(sta);
     sta_rrm_reset(sta);
     sta_btm_reset(sta);
     sta_roam_reset(sta);
@@ -279,6 +287,7 @@ static void retire_peer(station_t *s)
     // opens a new scan dwell, even if it reuses the same primary.
     s->channel = 0;
     ++s->tx_epoch;
+    discard_key_reply(s);
     sta_rrm_reset(s);
     sta_btm_reset(s);
     sta_roam_reset(s);
@@ -456,6 +465,17 @@ sta_event_t sta_tick(station_t *s, int64_t now)
         personal_poll();
         if (personal_failed(s->security)) {
             return leave(s, STA_KEY_FAILED, 0, now);
+        }
+        if (s->key_reply.frame) {
+            if (now >= s->key_reply.until_ms || now >= s->deadline_ms) {
+                return leave(s, STA_KEY_FAILED, 0, now);
+            }
+            if (!s->submit(s->key_reply.frame, s->key_reply.len)) {
+                return STA_IDLE;
+            }
+            discard_key_reply(s);
+            // The supplicant can finish before the radio accepts M4.
+            return personal_ready(s->security) ? connected(s, now) : STA_IDLE;
         }
     }
     if (s->phase == STA_ASSOCIATED) {

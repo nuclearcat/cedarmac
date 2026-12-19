@@ -375,7 +375,11 @@ static bool submit_protocol(const uint8_t *frame, size_t len)
         return false;
     }
     memcpy(control_buf, frame, len);
-    return submit_control(len);
+    bool sent = submit_control(len);
+    if (sent && frame == sta.key_reply.frame) {
+        ESP_LOGI(CLIENT_TAG, "Submitted deferred initial key reply");
+    }
+    return sent;
 }
 
 static bool next_data(tx_frame_t *frame, uint8_t *buf)
@@ -1112,7 +1116,7 @@ static uint32_t wait_for_work(void)
             wait = left > 0 ? pdMS_TO_TICKS(left - 1) + 1 : sta.csa.target ? 1 : 0;
         }
     }
-    if (sta.roam.phase || sta.btm.phase || sta.rrm.queued || sta.rrm.pending) {
+    if (sta.key_reply.frame || sta.roam.phase || sta.btm.phase || sta.rrm.queued || sta.rrm.pending) {
         wait = 1;
     }
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP

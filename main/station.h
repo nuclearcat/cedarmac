@@ -111,6 +111,13 @@ typedef struct {
     bool fallback, apsta;
 } sta_networks_t;
 
+// A single initial key reply waiting for the control DMA slot.
+typedef struct {
+    uint8_t *frame;
+    size_t len;
+    int64_t until_ms;
+} sta_key_reply_t;
+
 typedef struct {
     uint8_t mac[6], bssid[6];
     bool reassociating, ft_enabled, fast_transition;
@@ -144,6 +151,7 @@ typedef struct {
     uint16_t last_seq[17]; // sixteen QoS TIDs and one non-QoS stream
     int64_t deadline_ms, retry_after_ms;
     personal_t *security;
+    sta_key_reply_t key_reply;
     sta_submit_t submit;
     sta_deliver_t deliver;
     sta_observe_t observe;

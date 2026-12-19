@@ -773,6 +773,83 @@ static void secure(void)
     puts("PASS  WPA2 SoftAP wrong key, simultaneous CCMP joins, integrity and controlled port");
 }
 
+static unsigned blocked;
+static uint8_t held_reply[STA_MAX_TX];
+static size_t held_len;
+
+static bool busy_slot(const uint8_t *frame, size_t len)
+{
+    assert(len <= sizeof(held_reply) && tx_clear_key_reply(frame, len));
+    if (!blocked++) {
+        memcpy(held_reply, frame, len);
+        held_len = len;
+    } else {
+        assert(held_len == len && !memcmp(frame, held_reply, len));
+    }
+    return false;
+}
+
+static void busy_handshake(void)
+{
+    const uint8_t pmk[32] = {13, 3, 11};
+    softap_config_t cfg = lab;
+    cfg.pmk = pmk;
+    enum { RELEASE, SLOT_EXPIRED, HANDSHAKE_EXPIRED, CANCEL, STOP };
+    for (unsigned result = RELEASE; result <= STOP; ++result) {
+        unsigned before = online;
+        softap_t *ap = softap_create(&cfg);
+        station_t s;
+        join(ap, &s, phone, 1000, pmk);
+        for (unsigned turn = 0; turn < 2; ++turn) {
+            int64_t ms = 5 + turn * 10;
+            softap_tick(ap, ms * 1000);
+            size_t n = next(ap, ms * 1000);
+            assert(n && downlink[0] == FC_DATA);
+            s.submit = busy_slot;
+            blocked = 0;
+            assert(sta_receive(&s, downlink, n, ms) == STA_IDLE);
+            assert(blocked == 1 && !personal_failed(s.security));
+            uint32_t epoch = s.tx_epoch;
+            assert(sta_receive(&s, downlink, n, ms + 1) == STA_IDLE);
+            assert(blocked == 1 && s.tx_epoch == epoch);
+            assert(sta_tick(&s, ms + 2) == STA_IDLE && blocked == 2);
+            assert(s.phase == STA_SECURING && online == before && !up);
+            uint8_t ip[64] = {[12] = 8};
+            memcpy(ip + 6, phone, 6);
+            assert(!sta_encapsulate(&s, ip, sizeof(ip), downlink));
+            s.submit = send;
+            if (turn && result != RELEASE) {
+                if (result == SLOT_EXPIRED) {
+                    assert(sta_tick(&s, ms + 100) == STA_KEY_FAILED);
+                } else if (result == HANDSHAKE_EXPIRED) {
+                    s.deadline_ms = ms + 3;
+                    assert(sta_tick(&s, s.deadline_ms) == STA_KEY_FAILED);
+                } else if (result == CANCEL) {
+                    assert(sta_link_lost(&s, ms + 3) == STA_DISCONNECTED);
+                } else {
+                    break; // Deinitialize with the final reply still pending.
+                }
+                assert(!personal_has_ptk(s.security) && !s.key_reply.frame && !up && online == before);
+                assert(sta_tick(&s, s.retry_after_ms) == STA_TUNE && !up);
+                break;
+            }
+            assert(sta_tick(&s, ms + 3) == (turn ? STA_CONNECTED : STA_IDLE));
+            assert(up == held_len && !memcmp(held_reply, uplink, up) && s.tx_epoch == epoch);
+            softap_receive(ap, uplink, up, 0, (ms + 4) * 1000);
+            up = 0;
+            assert(sta_tick(&s, ms + 5) == STA_IDLE && !up);
+        }
+        if (result == RELEASE) {
+            softap_tick(ap, 21000);
+            assert(online == before + 1);
+            exchange(ap, &s, 22000);
+        }
+        sta_deinit(&s);
+        softap_destroy(ap);
+    }
+    puts("PASS  WPA2 busy control queue holds both key replies, gates IP and cancels on link loss or timeout");
+}
+
 static void shared_station(void)
 {
     const uint8_t station[] = {2, 2, 0, 1, 0, 1};
@@ -1460,6 +1537,7 @@ int main(void)
     ht_clients();
     ht_aggregate();
     secure();
+    busy_handshake();
     shared_station();
     disconnect_members();
     switch_channel();

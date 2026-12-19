@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 #include "dot11.h"
+#include "tx_control.h"
 
 #include <stdlib.h>
 
-enum { ETH_HEADER = 14, LLC_HEADER = 8, EAPOL = 0x888e };
+enum { ETH_HEADER = 14, LLC_HEADER = 8, EAPOL = 0x888e, KEY_QUEUE_MS = 100 };
 static const uint8_t rfc1042[] = {0xaa, 0xaa, 0x03, 0, 0, 0};
 
 static uint16_t be16(const uint8_t *p)
@@ -80,6 +81,9 @@ size_t sta_encapsulate(const station_t *s, const uint8_t *eth, size_t len, uint8
 bool dot11_eapol(void *ctx, const uint8_t *payload, size_t len)
 {
     station_t *s = ctx;
+    if (s->key_reply.frame) {
+        return false;
+    }
     uint8_t *frame = malloc(STA_MAX_TX);
     if (!frame) {
         return false;
@@ -89,6 +93,13 @@ bool dot11_eapol(void *ctx, const uint8_t *payload, size_t len)
     // reply. Encryption may already have consumed a fresh packet number.
     ++s->tx_epoch;
     bool sent = n && s->submit(frame, n);
+    // The AP's next request can arrive before the radio reports the
+    // previous TX completion. Retain only an unprotected initial reply.
+    if (!sent && s->phase == STA_SECURING && tx_clear_key_reply(frame, n)) {
+        s->key_reply.frame = frame;
+        s->key_reply.len = n;
+        return true;
+    }
     free(frame);
     return sent;
 }
@@ -162,19 +173,23 @@ bool dot11_amsdu(const uint8_t *dest, const uint8_t *source, sta_deliver_t recei
     return sent;
 }
 
-static sta_event_t key_message(station_t *s, const msdu_t *m, bool encrypted)
+static sta_event_t key_message(station_t *s, const msdu_t *m, bool encrypted, int64_t now)
 {
     if (!s->security || !same(m->dest, s->mac) || !same(m->src, s->bssid)) {
         return STA_IDLE;
     }
     ++s->tx_epoch;
     personal_eapol(s->security, m->llc + LLC_HEADER, m->len - LLC_HEADER, encrypted);
+    if (s->key_reply.frame) {
+        s->key_reply.until_ms = now + KEY_QUEUE_MS;
+        return STA_IDLE;
+    }
     return s->phase == STA_SECURING && personal_ready(s->security) ? STA_CONNECTED : STA_IDLE;
 }
 
 sta_event_t dot11_data(station_t *s, const uint8_t *f, size_t len, int64_t now, size_t stripped)
 {
-    if (s->phase != STA_ASSOCIATED && s->phase != STA_SECURING) {
+    if (s->key_reply.frame || (s->phase != STA_ASSOCIATED && s->phase != STA_SECURING)) {
         return STA_IDLE;
     }
     bool qos = f[0] == FC_QOS_DATA;
@@ -203,7 +218,7 @@ sta_event_t dot11_data(station_t *s, const uint8_t *f, size_t len, int64_t now, 
             return STA_IDLE;
         }
         if (be16(m.llc + 6) == EAPOL) {
-            return key_message(s, &m, encrypted);
+            return key_message(s, &m, encrypted, now);
         }
     }
     if (!s->deliver || s->phase != STA_ASSOCIATED || (s->security && !encrypted)) {
