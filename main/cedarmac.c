@@ -45,11 +45,6 @@ static uint8_t tuned_secondary;
 #define TX_DEPTH (2 * RX_WINDOW)
 #define TX_WAIT_MS 50
 
-extern void tx_pwctrl_background(int enable, int update);
-extern void bb_wdt_timeout_clear(void);
-extern void noise_check_loop(int enable, int update);
-extern int read_hw_noisefloor(void);
-
 _Static_assert(STA_MAX_TX + TX_TAILROOM <= DMA_BUFFER_SIZE, "TX descriptor needs 32 bytes of tailroom");
 _Static_assert(RX_PREFIX + 4 + 26 + CEDARMAC_MAX_AMSDU + 16 + 3 <= RX_BUFFER_SIZE &&
                RX_BUFFER_SIZE <= 4095 && RX_BUFFER_SIZE % 4 == 0, "RX descriptor must fit one A-MSDU");
@@ -201,15 +196,12 @@ static void finish_pair(tx_result_t result, uint32_t info, uint32_t low, uint32_
 // clearing it to tell a received ACK from a timeout.
 static void finish_tx(void)
 {
-    static unsigned batches;
     tx_events_t events = tx_dma_events(ESP32_WMAC);
     if (!events.done && !events.errors) {
         return;
     }
-    if (events.done && ++batches == 5) {
-        batches = 0;
-        tx_pwctrl_background(1, 0);
-        ++power_checks;
+    if (events.done) {
+        power_checks += esp32_radio_tx_complete();
     }
     for (tx_queue_t queue = TXQ_CTRL; queue < TXQ_COUNT; ++queue) {
         tx_completion_t status;
@@ -455,8 +447,8 @@ static void maintain_phy(void)
     if (now < next_noise_us) {
         return;
     }
-    noise_check_loop(1, 1);
-    int noise_dbm = (read_hw_noisefloor() + 2) >> 2;
+    int noise_dbm;
+    esp32_radio_check_noise(&noise_dbm);
     next_noise_us += noise_us;
     if (next_noise_us <= now) {
         next_noise_us = now + noise_us;
@@ -853,12 +845,7 @@ static void radio_task(void *arg)
         {
             xTaskNotifyWait(0, UINT32_MAX, &cause, wait);
         }
-        if (cause & 0x800) {
-            bb_wdt_timeout_clear();
-        }
-        if (cause & 0x600000) {
-            ESP_LOGW(CLIENT_TAG, "DMA error flags %08" PRIx32, cause);
-        }
+        esp32_radio_handle_irq(cause);
         finish_tx();
         drain_rx();
         int64_t now = now_ms();

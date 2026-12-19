@@ -411,8 +411,9 @@ any subframes to lwIP. SoftAP currently uses legacy rates.
 - The [AP radio task](main/softap_radio.c) connects the
   [SoftAP state machine](main/softap.c) to ESP-NETIF, the DHCP server
   and the [WPA2 authenticator](components/cedarmac_wpa/ap_auth.c).
-- [ESP32 radio setup](main/esp32_radio.c) powers the PHY, tunes channels
-  and bounds hardware waits. The [hardware component](components/cedarmac_hw)
+- The [ESP32 radio driver](main/esp32_radio.c) starts the PHY, tunes channels,
+  handles interrupts and runs PHY maintenance for both roles.
+  The [hardware component](components/cedarmac_hw)
   owns the register layout, filters, Block ACK responder and key slots.
 - [Receive DMA](main/rx_dma.c) decodes packet metadata from bytes and
   returns complete batches of descriptors to the radio. The

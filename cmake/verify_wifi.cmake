@@ -12,7 +12,8 @@ endforeach()
 if(NOT inputs MATCHES "/cedarmac_hw/libcedarmac_hw\\.a")
     message(FATAL_ERROR "Missing the CedarMAC hardware component")
 endif()
-set(required wmac_configure rx_collect net_port_open net_port_input net_port_take)
+set(required wmac_configure rx_collect net_port_open net_port_input net_port_take
+             esp32_radio_handle_irq esp32_radio_tx_complete esp32_radio_check_noise)
 if(SOFTAP)
     list(APPEND required cedarmac_softap_start softap_create softap_receive softap_next_tx
                          ap_auth_create wpa_init wpa_receive tx_dma_ap wmac_set_ap_key)

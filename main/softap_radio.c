@@ -33,9 +33,6 @@
 _Static_assert(sizeof(SOFTAP_SSID) >= 2 && sizeof(SOFTAP_SSID) <= STA_MAX_SSID + 1,
                "SoftAP SSID must have 1 to 32 bytes");
 _Static_assert(SOFTAP_CHANNEL >= 1 && SOFTAP_CHANNEL <= 11, "SoftAP channel must be 1..11");
-extern void tx_pwctrl_background(int enable, int update);
-extern void bb_wdt_timeout_clear(void);
-extern void noise_check_loop(int enable, int update);
 #ifdef CONFIG_CEDARMAC_AP_PAGE
 esp_err_t softap_page_start(void);
 #endif
@@ -133,9 +130,8 @@ static void complete(void)
     if (!tx_dma_finish(ESP32_WMAC, &tx, TXQ_CTRL, events, &status)) {
         return;
     }
-    if (++completions % 5 == 0) {
-        tx_pwctrl_background(1, 0);
-    }
+    ++completions;
+    esp32_radio_tx_complete();
     unsigned limit = frame[RA] & 1 ? 0 : TX_RETRY_LIMIT;
     tx_result_t outcome = tx_result(status.pmd, status.collision || status.timeout, retries,
                                     limit, meta.epoch, softap_epoch(ap));
@@ -218,7 +214,7 @@ static void radio(void *arg)
         softap_tick(ap, now);
         pump(now);
         if (now >= noise) {
-            noise_check_loop(1, 1);
+            esp32_radio_check_noise(NULL);
             noise = now + noise_period_us(SOFTAP_BEACON_TU);
         }
         if (now >= report) {
@@ -228,12 +224,7 @@ static void radio(void *arg)
         }
         uint32_t cause = 0;
         xTaskNotifyWait(0, UINT32_MAX, &cause, pdMS_TO_TICKS(20));
-        if (cause & 0x800) {
-            bb_wdt_timeout_clear();
-        }
-        if (cause & 0x600000) {
-            ESP_LOGW(TAG, "DMA error flags %08x", (unsigned)cause);
-        }
+        esp32_radio_handle_irq(cause);
     }
 }
 

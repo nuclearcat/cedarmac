@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
+#include <inttypes.h>
 #include "esp32_radio.h"
 #include "ht.h"
 
+#include "esp_log.h"
 #include "esp_phy_init.h"
 #include "esp_private/adc_share_hw_ctrl.h"
 #include "esp_private/periph_ctrl.h"
@@ -23,6 +25,13 @@ extern void disable_wifi_agc(void);
 extern void enable_wifi_agc(void);
 extern void phy_disable_low_rate(void);
 extern void bb_wdt_int_enable(uint8_t enable);
+extern void bb_wdt_timeout_clear(void);
+extern void tx_pwctrl_background(int enable, int update);
+extern void noise_check_loop(int enable, int update);
+extern int read_hw_noisefloor(void);
+
+_Static_assert((WMAC_IRQ_MASK & (WMAC_IRQ_BB_WATCHDOG | WMAC_IRQ_DMA_FAULT)) ==
+               (WMAC_IRQ_BB_WATCHDOG | WMAC_IRQ_DMA_FAULT), "PHY interrupts must be enabled");
 
 static bool wait_for(unsigned offset, uint32_t mask, uint32_t expected)
 {
@@ -102,6 +111,38 @@ esp_err_t esp32_radio_enable_rx(intr_handle_t *interrupt)
     bb_wdt_int_enable(1);
     WMAC_REG(ESP32_WMAC, WMAC_RX_CONTROL) |= WMAC_RX_ENABLE;
     return ESP_OK;
+}
+
+void esp32_radio_handle_irq(uint32_t cause)
+{
+    if (cause & WMAC_IRQ_BB_WATCHDOG) {
+        bb_wdt_timeout_clear();
+    }
+    if (cause & WMAC_IRQ_DMA_FAULT) {
+        ESP_LOGW("cedarmac-radio", "DMA error flags %08" PRIx32, cause);
+    }
+}
+
+bool esp32_radio_tx_complete(void)
+{
+    // Match the measured ESP32 PHY cadence even if several DMA slots
+    // completed together. Keep this independent of wrapping TX statistics.
+    enum { CHECK_INTERVAL = 5 };
+    static unsigned remaining = CHECK_INTERVAL;
+    if (--remaining) {
+        return false;
+    }
+    remaining = CHECK_INTERVAL;
+    tx_pwctrl_background(1, 0);
+    return true;
+}
+
+void esp32_radio_check_noise(int *floor_dbm)
+{
+    noise_check_loop(1, 1);
+    if (floor_dbm) {
+        *floor_dbm = (read_hw_noisefloor() + 2) >> 2;
+    }
 }
 
 esp_err_t esp32_radio_tune(uint8_t primary, uint8_t secondary)
