@@ -68,7 +68,7 @@ if(CONFIG_CEDARMAC_BENCHMARK)
 endif()
 
 if(CONFIG_CEDARMAC_MODEM_SLEEP)
-    target_sources(${COMPONENT_LIB} PRIVATE "power_save.c")
+    target_sources(${COMPONENT_LIB} PRIVATE "power_save.c" "radio_wait.c")
 endif()
 
 if(NOT CONFIG_IDF_TARGET_ESP32)

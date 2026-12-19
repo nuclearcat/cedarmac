@@ -35,6 +35,7 @@
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
 #include "power_save.h"
 #include "radio_phy.h"
+#include "radio_wait.h"
 #endif
 #include "esp32_radio.h"
 #include "net_port.h"
@@ -1036,62 +1037,22 @@ static bool power_management(void)
 // only time spent with the PHY disabled, excluding setup and wakeup.
 static int64_t phy_wait(int64_t until, cedarmac_ps_t scheduled, uint32_t *cause)
 {
-    if (scheduled == CEDARMAC_PS_NONE || tx.busy[TXQ_CTRL] || tx.busy[TXQ_DATA]) {
+    if (scheduled == CEDARMAC_PS_NONE || effective_policy() != scheduled ||
+        tx.busy[TXQ_CTRL] || tx.busy[TXQ_DATA] || net_port_pending(&port)) {
         return 0;
     }
-    // No handler may touch the MAC while its shared PHY clock is gated.
-    // Quiesce it first and look for work that raced the last queue check.
-    ESP_ERROR_CHECK(esp_intr_disable(mac_interrupt));
-    if (!esp32_radio_pause()) {
-        // A busy MAC can skip this nap without resetting the connection.
-        esp32_radio_resume();
-        ESP_ERROR_CHECK(esp_intr_enable(mac_interrupt));
+    radio_wait_t wait = {
+        .timer = wake_timer, .interrupt = mac_interrupt, .head = rx_queue.head,
+        // Only an acknowledged PM=1 permits buffering and CPU sleep.
+        .light_sleep = link_up && sta.phase == STA_ASSOCIATED && ps.mode == PS_BUFFERED,
+    };
+    int64_t elapsed = radio_wait_off(&wait, until, cause);
+    if (elapsed < 0) {
         if (link_up) {
             ps_activity(&ps, esp_timer_get_time());
         }
         return 0;
     }
-    const mac_desc_t *head = rx_queue.head;
-    int64_t delay = until - esp_timer_get_time();
-    int64_t elapsed = 0;
-    if (delay >= 4000 && effective_policy() == scheduled && head && dma_idle(head) &&
-        !(WMAC_REG(ESP32_WMAC, WMAC_IRQ_STATUS) & WMAC_IRQ_MASK) && !net_port_pending(&port) &&
-        !xTaskNotifyWait(0, UINT32_MAX, cause, 0) &&
-        esp_timer_start_once(wake_timer, delay) == ESP_OK) {
-        // Drop the APB lock only for the actual PHY-off interval.
-        radio_phy_sleep();
-        int64_t off = esp_timer_get_time();
-#ifdef CONFIG_CEDARMAC_LIGHT_SLEEP
-        // Only an acknowledged PM=1 permits buffering. The non-skippable
-        // one-shot above bounds tickless idle even if no task runs.
-        bool light = link_up && sta.phase == STA_ASSOCIATED && ps.mode == PS_BUFFERED;
-        if (light) {
-            radio_phy_allow_light_sleep(true);
-        }
-#endif
-        // FreeRTOS ticks can run ahead of esp_timer during DFS. A tick
-        // timeout is a fallback for a late alarm, not a reason to cycle
-        // the PHY early. Even a zero-valued notification must wake us.
-        int64_t on = off;
-        while (on < until) {
-            TickType_t ticks = pdMS_TO_TICKS((until - on) / 1000) + 1;
-            BaseType_t notified = xTaskNotifyWait(0, UINT32_MAX, cause, ticks);
-            on = esp_timer_get_time();
-            if (notified == pdTRUE) {
-                break;
-            }
-        }
-#ifdef CONFIG_CEDARMAC_LIGHT_SLEEP
-        if (light) {
-            radio_phy_allow_light_sleep(false);
-        }
-#endif
-        ESP_ERROR_CHECK(radio_phy_wake());
-        (void)esp_timer_stop(wake_timer);
-        elapsed = on - off;
-    }
-    esp32_radio_resume();
-    ESP_ERROR_CHECK(esp_intr_enable(mac_interrupt));
     return elapsed;
 }
 
