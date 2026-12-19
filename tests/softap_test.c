@@ -842,6 +842,82 @@ static const cedarmac_neighbor_t destination = {
     .has_preference = true, .preference = 200,
 };
 
+static void sleeping_transition(void)
+{
+    const uint8_t key[32] = {9, 21, 11};
+    softap_config_t cfg = lab;
+    cfg.pmk = key;
+    softap_t *ap = softap_create(&cfg);
+    station_t s;
+    cedarmac_neighbor_t excluded = destination;
+    excluded.preference = 0;
+    assert(softap_set_neighbors(ap, &excluded, 1) && softap_set_btm(ap, true));
+    join_at(ap, &s, phone, 1000, key, LEGACY_PEER, TX_CCK_1, USE_BTM);
+    handshake(ap, &s, true);
+    s.mobility.tune = transition_tune;
+    size_t n = sta_null_data(&s, uplink, true);
+    softap_receive(ap, uplink, n, 0, 7000);
+    assert(softap_transition(ap, s.aid, 8000) && !next(ap, 8000));
+    assert(!softap_transition(ap, s.aid, 9000));
+    cedarmac_transition_t request;
+    assert(softap_transition_result(ap, s.aid, &request) && request.token);
+    uint8_t *p = dot11_start(&s, uplink, FC_ACTION, 0, lab.mac);
+    memcpy(p, (uint8_t[]){10, 8, request.token, 7, 0}, 5);
+    softap_receive(ap, uplink, dot11_end(uplink, p + 5), 0, 10000);
+    assert(softap_transition_result(ap, s.aid, &request) && !request.answered);
+    int64_t now = 8 * SOFTAP_BEACON_US;
+    n = next(ap, now);
+    assert(n && downlink[0] == FC_BEACON && sta_receive(&s, downlink, n, now / 1000) == STA_IDLE);
+    assert(tim.unicast && !tim.group && !next(ap, now));
+    // Fetch one request by PS-Poll. The queued data must stay protected.
+    uint8_t eth[60] = {[12] = 8}, poll[20] = {0xa4};
+    memcpy(eth, s.mac, 6);
+    memcpy(eth + 6, lab.mac, 6);
+    assert(softap_ethernet(ap, eth, sizeof(eth)));
+    memcpy(poll + RA, lab.mac, 6);
+    memcpy(poll + TA, s.mac, 6);
+    put16(poll + 2, 0xc000 | s.aid);
+    softap_receive(ap, poll, sizeof(poll), 0, now);
+    n = next(ap, now);
+    assert(n && downlink[0] == FC_ACTION && downlink[1] == 0x20 && !meta.key_slot);
+    assert(downlink[HEADER + 2] == request.token && downlink[HEADER + 6] == 43);
+    assert(sta_receive(&s, downlink, n, now / 1000) == STA_IDLE && !next(ap, now));
+    assert(sta_btm_step(&s, now / 1000, true, false) == STA_IDLE && !up && s.btm.phase == BTM_REPLY);
+    n = sta_null_data(&s, uplink, false);
+    softap_receive(ap, uplink, n, 0, now + 1000);
+    sta_btm_step(&s, now / 1000 + 2, true, true);
+    assert(up);
+    softap_receive(ap, uplink, up, 0, now + 2000);
+    up = 0;
+    sta_btm_ack(&s, true);
+    assert(softap_transition_result(ap, s.aid, &request) && request.answered);
+    assert(request.status == BTM_NO_TARGET && !s.roam.phase);
+    n = next(ap, now + 3000);
+    assert(n && (downlink[1] & PROTECTED));
+    assert(sta_receive(&s, downlink, n, now / 1000 + 3) == STA_DATA);
+    check_packet(eth, sizeof(eth));
+    n = sta_null_data(&s, uplink, true);
+    softap_receive(ap, uplink, n, 0, now + 4000);
+    assert(softap_transition(ap, s.aid, now + 5000));
+    now += 51 * SOFTAP_BEACON_US;
+    n = next(ap, now);
+    assert(n && sta_receive(&s, downlink, n, now / 1000) == STA_IDLE && !tim.unicast);
+    assert(softap_transition_result(ap, s.aid, &request) && !request.token);
+    assert(softap_transition(ap, s.aid, now) && softap_set_neighbors(ap, &destination, 1));
+    assert(softap_transition_result(ap, s.aid, &request) && !request.token);
+    assert(softap_transition(ap, s.aid, now) && softap_set_btm(ap, false));
+    assert(softap_transition_result(ap, s.aid, &request) && !request.token);
+    assert(softap_set_btm(ap, true) && softap_transition(ap, s.aid, now));
+    assert(!softap_switch_due(ap, 1, 3, now));
+    assert(softap_transition_result(ap, s.aid, &request) && !request.token);
+    n = sta_null_data(&s, uplink, false);
+    softap_receive(ap, uplink, n, 0, now + 1000);
+    assert(!next(ap, now + 1000));
+    sta_deinit(&s);
+    softap_destroy(ap);
+    puts("PASS  Buffered 802.11v TIM, PS-Poll, wake before reply, expiry and neighbor changes");
+}
+
 static void assisted_move(softap_t *ap, softap_t *target, station_t *s)
 {
     s->mobility.tune = transition_tune;
@@ -1360,6 +1436,7 @@ int main(void)
     switch_channel();
     reassociate(false);
     reassociate(true);
+    sleeping_transition();
     neighbor_reports();
     mobility_domain();
     fast_transition(FT_VALID);

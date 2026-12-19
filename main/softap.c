@@ -16,6 +16,7 @@ enum {
     AUTH_US = 5000000, IDLE_US = 300000000,
     REASON_PREVIOUS_AUTH = 2, REASON_LEAVING = 3, REASON_INACTIVE = 4, REASON_KEY_TIMEOUT = 15,
     CONTROL_LIMIT = 12, DATA_LIMIT = 4, MAX_RSN = 80, MGMT_LEN = 288, KEY_US = 12000000,
+    BTM_VALID_BEACONS = 50,
 };
 _Static_assert((int)SOFTAP_MAX_CLIENTS <= (int)WMAC_AP_CLIENTS, "Missing AP pairwise key slots");
 
@@ -33,7 +34,7 @@ _Static_assert(HEADER + 7 + CEDARMAC_MAX_NEIGHBORS * NEIGHBOR_MAX_LEN <= MGMT_LE
 
 typedef struct {
     uint8_t mac[6], aid;
-    bool associated, online, asleep, polled, wmm, btm, fast;
+    bool associated, online, asleep, polled, wmm, btm, fast, pending_btm;
     cedarmac_transition_t transition;
     int64_t transition_until;
     tx_sequences_t sequences;
@@ -334,6 +335,22 @@ static uint8_t *tag(uint8_t *p, uint8_t id, const uint8_t *bytes, uint8_t len)
     return p + 2 + len;
 }
 
+static void cancel_suggestion(client_t *c)
+{
+    c->pending_btm = false;
+    c->transition = (cedarmac_transition_t){0};
+}
+
+static void cancel_suggestions(softap_t *ap)
+{
+    for (unsigned i = 0; i < ap->limit; ++i) {
+        client_t *c = &ap->clients[i];
+        if (c->pending_btm) {
+            cancel_suggestion(c);
+        }
+    }
+}
+
 static bool mixed_bss(const softap_t *ap)
 {
     for (unsigned i = 0; i < ap->limit; ++i) {
@@ -355,6 +372,7 @@ bool softap_switch_due(softap_t *ap, uint8_t channel, uint8_t count, int64_t now
         int64_t first = ap->next_beacon > now ? ap->next_beacon : now - now % SOFTAP_BEACON_US;
         ap->switch_at = first + (count ? count : 3) * SOFTAP_BEACON_US;
         ap->target = channel;
+        cancel_suggestions(ap);
     }
     return ap->target == channel && now >= ap->switch_at;
 }
@@ -381,6 +399,7 @@ bool softap_set_neighbors(softap_t *ap, const cedarmac_neighbor_t *entries, size
     if (!ap || !neighbors_set(&ap->neighbors, entries, count, ap->mac)) {
         return false;
     }
+    cancel_suggestions(ap);
     if (!count) {
         ap->btm = false;
     }
@@ -393,6 +412,9 @@ bool softap_set_btm(softap_t *ap, bool enabled)
         return false;
     }
     ap->btm = enabled;
+    if (!enabled) {
+        cancel_suggestions(ap);
+    }
     return true;
 }
 
@@ -428,7 +450,7 @@ static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t n
         // Every beacon is a DTIM. AIDs 1..4 fit in the first bitmap octet.
         uint8_t tim[] = {0, 1, ap->pending[0] != 0, 0};
         for (unsigned i = 1; i <= ap->limit; ++i) {
-            if (ap->pending[i]) {
+            if (ap->pending[i] || ap->clients[i - 1].pending_btm) {
                 tim[3] |= 1u << i;
             }
         }
@@ -849,23 +871,33 @@ static bool suggest(softap_t *ap, client_t *c, cedarmac_transition_t request, in
         (c->transition.token && !c->transition.answered && now < c->transition_until)) {
         return false;
     }
-    enum { VALID_BEACONS = 50 };
-    uint8_t frame[MGMT_LEN];
+    // Keep one outstanding dialog per AID. The client can be in power
+    // save, so announce it in the TIM and build the request at delivery.
+    c->transition = request;
+    c->pending_btm = true;
+    c->transition_until = now + BTM_VALID_BEACONS * SOFTAP_BEACON_US;
+    return true;
+}
+
+static size_t send_suggestion(softap_t *ap, client_t *c, uint8_t *frame, int64_t now)
+{
     uint8_t *p = header(ap, frame, FC_ACTION, c->mac);
+    if (ap->pending[c->aid]) {
+        frame[1] |= MORE_DATA;
+    }
     *p++ = WNM_ACTION;
     *p++ = WNM_REQUEST;
-    *p++ = request.token;
+    *p++ = c->transition.token;
     *p++ = BTM_LIST | BTM_ABRIDGED;
     put16(p, 0); // Advisory only. Never remove a client for declining.
     p += 2;
-    *p++ = VALID_BEACONS;
+    unsigned periods = (c->transition_until - now + SOFTAP_BEACON_US - 1) / SOFTAP_BEACON_US;
+    *p++ = periods;
+    // Honor the complete validity period advertised to the station.
+    c->transition_until = now + periods * SOFTAP_BEACON_US;
     p += neighbors_write(&ap->neighbors, p);
-    if (!enqueue(ap, c->aid, AP_CONTROL, frame, p - frame)) {
-        return false;
-    }
-    c->transition = request;
-    c->transition_until = now + VALID_BEACONS * SOFTAP_BEACON_US;
-    return true;
+    c->pending_btm = c->polled = false;
+    return dot11_end(frame, p);
 }
 
 bool softap_transition(softap_t *ap, unsigned aid, int64_t now)
@@ -899,7 +931,7 @@ static void transition(softap_t *ap, client_t *c, const uint8_t *p, size_t len, 
             .token = p[2], .query = true, .reason = p[3], .candidates = list.count,
         }, now);
     } else if (p[1] == WNM_RESPONSE && len >= 5 && p[2] == c->transition.token &&
-               !c->transition.answered && now < c->transition_until) {
+               !c->pending_btm && !c->transition.answered && now < c->transition_until) {
         if (p[3] == BTM_ACCEPT) {
             if (len < 11 || !unicast(p + 5) || same(p + 5, ap->mac) ||
                 !neighbors_read(&list, p + 11, len - 11)) {
@@ -1040,6 +1072,12 @@ size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap
     if (ap->disable_11b) {
         memset(meta->rates.rate, TX_OFDM_6, sizeof(meta->rates.rate));
     }
+    for (unsigned i = 0; i < ap->limit; ++i) {
+        client_t *c = &ap->clients[i];
+        if (c->pending_btm && now >= c->transition_until) {
+            cancel_suggestion(c);
+        }
+    }
     if (now >= ap->next_beacon) {
         // Stay on the original schedule without sending a burst after a stall.
         ap->next_beacon = now + SOFTAP_BEACON_US - now % SOFTAP_BEACON_US;
@@ -1050,7 +1088,10 @@ size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap
     for (unsigned i = 0; i < ap->limit; ++i) {
         client_t *c = &ap->clients[i];
         sleepers |= c->asleep;
-        if (c->polled && !ap->pending[c->aid]) {
+        if (c->pending_btm && (!c->asleep || c->polled) && !ap->control) {
+            return send_suggestion(ap, c, out, now);
+        }
+        if (c->polled && !c->pending_btm && !ap->pending[c->aid]) {
             c->polled = false;
             uint8_t *end = header(ap, out, FC_NULL, c->mac);
             out[1] = FROM_DS;

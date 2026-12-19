@@ -208,7 +208,12 @@ def transitions(ap, station):
     ap.command("r")
     print(f"PASS  {station.name} sent 802.11v query with RSSI reason and one candidate, "
           "declined missing target", flush=True)
+    station.command("M")
+    time.sleep(2)
     ap.command("a")
+    if station.name == "cedar":
+        station.check_sleep_stats(*station.require_buffered_delivery())
+        print("PASS  Buffered 802.11v request and eight-beacon modem sleep", flush=True)
     station.command("U")
     joined, left, _, _ = ap.command("P")
     if (joined, left) != (1, 0):

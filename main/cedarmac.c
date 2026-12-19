@@ -1224,7 +1224,7 @@ static void radio_step(void)
         roam_service(now);
     }
     bool paused = sta_tx_paused(&sta, now_ms()) || sta.roam.phase > ROAM_HOME ||
-                  sta.btm.phase >= BTM_REPLY || sta.reassociating;
+                  sta.btm.phase >= BTM_ACK || sta.reassociating;
 #ifdef CONFIG_CEDARMAC_ESPNOW
     tx_sequences_t *ap_seq = NULL;
 #ifdef WITH_SOFTAP
@@ -1252,6 +1252,11 @@ static void radio_step(void)
             return;
         }
 #endif
+        // A direct decline can arrive in power save. Let the station
+        // finish waking before the reply, but keep data behind it.
+        if (sta.btm.phase == BTM_REPLY) {
+            return;
+        }
         queue_data();
         if (next_dhcp_check && now_ms() >= next_dhcp_check) {
             esp_netif_ip_info_t ip = {0};

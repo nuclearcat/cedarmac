@@ -213,7 +213,12 @@ Check `cedarmac_ap_get_transition(aid, &result)` while the client is
 associated. A nonzero `token` identifies the last request. When
 `answered` is true, status 0 includes a target address and status 7
 means no suitable candidate. The AP does not evict a client for
-declining. Clearing the neighbor list also disables BTM.
+declining. For a sleeping client the AP sets the traffic indication in
+the beacon and delivers the request after a PS-Poll or a wake-up.
+Each client can have one pending request. Delivery must begin within
+50 beacon intervals. Expiry, changing the neighbor list, disabling BTM
+or starting a channel switch cancels an undelivered request and clears
+its token. Clearing the neighbor list also disables BTM.
 
 ### Fast transitions
 
@@ -461,7 +466,9 @@ stops responding and bidirectional traffic.
 
 The `btm` and `btm-idf` cases use an intentionally absent second
 BSSID. Each station queries the AP, receives a suggestion, then handles
-an unsolicited suggestion. The AP must receive status 7 both times.
+an unsolicited suggestion after selecting maximum modem sleep. The AP
+must receive status 7 both times. The CedarMAC station also checks its
+buffered delivery count and eight-beacon sleep interval.
 The [in-memory test](../tests/softap_test.c) supplies a real second
 authenticator to check acceptance and reassociation.
 
@@ -556,8 +563,9 @@ each direction.
 
 Both stations also sent an 802.11v query with reason 5 and one
 candidate. Both declined the missing target in the reply and in an
-unsolicited request. The original WPA2 association stayed up and
-all ten pings passed in each case.
+unsolicited request after enabling maximum modem sleep. The CedarMAC
+station reported an eight-beacon nap and buffered delivery. The original
+WPA2 association stayed up and all ten pings passed in each case.
 
 The `ft-idf` case passed all 30 pings with the ESP-IDF station.
 The CedarMAC AP reported the initial FT-PSK association and both
