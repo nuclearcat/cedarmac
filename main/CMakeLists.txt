@@ -21,8 +21,8 @@ endif()
 if(CONFIG_CEDARMAC_ESPNOW)
     list(APPEND role "now.c" "now_frame.c" "now_radio.c")
 endif()
-if(CONFIG_CEDARMAC_PROMISCUOUS OR CONFIG_CEDARMAC_ESPNOW)
-    list(APPEND role "rx_info.c")
+if(CONFIG_CEDARMAC_RX_INFO)
+    list(APPEND role "rx_info.c" "rx_services.c")
 endif()
 idf_component_register(SRCS "main.c" ${role} "esp32_radio.c" "radio_phy.c" "ht.c" "rx_dma.c"
                        PRIV_REQUIRES cedarmac_hw cedarmac_wpa esp_event esp_netif esp_phy esp_pm

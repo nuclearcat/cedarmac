@@ -13,8 +13,8 @@
 #include "esp_timer.h"
 
 #include "cedarmac.h"
-#ifdef CONFIG_CEDARMAC_PROMISCUOUS
-#include "promiscuous.h"
+#ifdef CONFIG_CEDARMAC_RX_INFO
+#include "rx_services.h"
 #endif
 #include "dot11.h"
 #include "esp32_radio.h"
@@ -114,7 +114,7 @@ void softap_radio_receive(rx_phy_t phy, const uint8_t *f, size_t len, size_t str
 }
 
 #ifdef CONFIG_CEDARMAC_SOFTAP
-#if defined(CONFIG_CEDARMAC_PROMISCUOUS) || defined(CONFIG_CEDARMAC_ESPNOW)
+#ifdef CONFIG_CEDARMAC_RX_INFO
 static void notify_radio(void)
 {
     xTaskNotify(port.worker, 0, eNoAction);
@@ -126,17 +126,14 @@ static void drain_rx(void)
     static uint8_t scratch[RX_MAX_PPDU];
     unsigned drained = 0;
     while (drained < RX_POOL) {
-        const uint8_t *bytes;
+        uint8_t *bytes;
         size_t len;
         unsigned count = rx_collect(rx.head, scratch, &bytes, &len);
         if (!count) {
             break;
         }
-#ifdef CONFIG_CEDARMAC_PROMISCUOUS
-        promiscuous_receive(bytes, len, SOFTAP_CHANNEL, 0);
-#endif
-#ifdef CONFIG_CEDARMAC_ESPNOW
-        now_radio_receive(bytes, len, SOFTAP_CHANNEL, 0);
+#ifdef CONFIG_CEDARMAC_RX_INFO
+        rx_services_read(&bytes, &len, SOFTAP_CHANNEL, 0);
 #endif
         if (!rx_unpack(bytes, len, softap_radio_receive)) {
             ++dropped;
@@ -357,8 +354,8 @@ static void radio(void *arg)
         uint32_t cause = 0;
         xTaskNotifyWait(0, UINT32_MAX, &cause, pdMS_TO_TICKS(20));
         esp32_radio_handle_irq(cause);
-#ifdef CONFIG_CEDARMAC_PROMISCUOUS
-        promiscuous_sync(ESP32_WMAC);
+#ifdef CONFIG_CEDARMAC_RX_INFO
+        rx_services_sync(ESP32_WMAC);
 #endif
     }
 }
@@ -369,8 +366,8 @@ esp_err_t cedarmac_softap_start(void)
     if (xTaskCreatePinnedToCore(radio, "cedarmac-ap", 16384, NULL, 22, &port.worker, 0) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
-#ifdef CONFIG_CEDARMAC_PROMISCUOUS
-    promiscuous_init(notify_radio);
+#ifdef CONFIG_CEDARMAC_RX_INFO
+    rx_services_init(notify_radio);
 #endif
 #ifdef CONFIG_CEDARMAC_ESPNOW
     now_attach(NULL, profile.mac, notify_radio);

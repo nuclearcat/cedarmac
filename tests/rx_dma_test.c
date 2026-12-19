@@ -52,7 +52,7 @@ static void three_descriptors(void)
             .next = i == 2 ? NULL : items + i + 1,
         };
     }
-    const uint8_t *buf;
+    uint8_t *buf;
     size_t len;
     assert(!rx_collect(items, joined, &buf, &len));
     items[2].control = DMA_END | DMA_OWNED | dma_counts(RX_BUFFER_SIZE, OPEN_TOTAL - 2 * RX_BUFFER_SIZE);
@@ -83,7 +83,7 @@ static void recycle(void)
             }
             assert(!dma_idle(d));
         }
-        const uint8_t *bytes;
+        uint8_t *bytes;
         size_t len;
         assert(rx_collect(q.head, scratch, &bytes, &len) == count);
         assert((bytes != NULL) == (count <= 2));
@@ -99,7 +99,7 @@ static void recycle(void)
         }
         assert(!d && !rx_successor(&q, (uintptr_t)q.head + 1));
     }
-    const uint8_t *bytes;
+    uint8_t *bytes;
     size_t len;
     q.tail->next = q.head;
     assert(!rx_collect(q.head, scratch, &bytes, &len));
@@ -171,7 +171,7 @@ int main(void)
         .control = DMA_OWNED | dma_counts(RX_BUFFER_SIZE, RX_BUFFER_SIZE),
         .buffer = raw, .next = &last,
     };
-    const uint8_t *buf;
+    uint8_t *buf;
     size_t len;
     assert(rx_collect(&first, joined, &buf, &len) == 0 && !buf);
     last.control |= DMA_END;

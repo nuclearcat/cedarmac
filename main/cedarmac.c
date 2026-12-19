@@ -23,8 +23,8 @@
 #ifdef CONFIG_CEDARMAC_ESPNOW
 #include "now_radio.h"
 #endif
-#ifdef CONFIG_CEDARMAC_PROMISCUOUS
-#include "promiscuous.h"
+#ifdef CONFIG_CEDARMAC_RX_INFO
+#include "rx_services.h"
 #endif
 #ifdef CONFIG_CEDARMAC_APSTA
 #include "dot11.h"
@@ -126,13 +126,8 @@ static bool null_pending;
 
 static cedarmac_ps_t effective_policy(void)
 {
-#ifdef CONFIG_CEDARMAC_ESPNOW
-    if (now_active()) {
-        return CEDARMAC_PS_NONE;
-    }
-#endif
-#ifdef CONFIG_CEDARMAC_PROMISCUOUS
-    if (promiscuous_enabled()) {
+#ifdef CONFIG_CEDARMAC_RX_INFO
+    if (rx_services_active()) {
         return CEDARMAC_PS_NONE;
     }
 #endif
@@ -741,7 +736,7 @@ static void receive_mpdu(rx_phy_t phy, const uint8_t *payload,
     }
 }
 
-#if defined(CONFIG_CEDARMAC_PROMISCUOUS) || defined(CONFIG_CEDARMAC_ESPNOW)
+#ifdef CONFIG_CEDARMAC_RX_INFO
 static void notify_radio(void)
 {
     xTaskNotify(port.worker, 0, eNoAction);
@@ -755,18 +750,15 @@ static void drain_rx(void)
     static uint8_t scratch[RX_MAX_PPDU];
     unsigned drained = 0;
     while (drained < RX_POOL) {
-        const uint8_t *bytes;
+        uint8_t *bytes;
         size_t len;
         unsigned count = rx_collect(rx_queue.head, scratch, &bytes, &len);
         if (!count) {
             return;
         }
         rx_chains += count > 1;
-#ifdef CONFIG_CEDARMAC_PROMISCUOUS
-        promiscuous_receive(bytes, len, tuned_channel, tuned_secondary);
-#endif
-#ifdef CONFIG_CEDARMAC_ESPNOW
-        now_radio_receive(bytes, len, tuned_channel, tuned_secondary);
+#ifdef CONFIG_CEDARMAC_RX_INFO
+        rx_services_read(&bytes, &len, tuned_channel, tuned_secondary);
 #endif
         if (!rx_unpack(bytes, len, receive_mpdu)) {
             ++rx_invalid;
@@ -985,8 +977,8 @@ static void radio_task(void *arg)
 
     for (;;) {
         esp32_radio_handle_irq(wait_for_work());
-#ifdef CONFIG_CEDARMAC_PROMISCUOUS
-        promiscuous_sync(ESP32_WMAC);
+#ifdef CONFIG_CEDARMAC_RX_INFO
+        rx_services_sync(ESP32_WMAC);
 #endif
         finish_tx();
 #ifdef CONFIG_CEDARMAC_DISCONNECTED_SLEEP
@@ -1160,8 +1152,8 @@ esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
     if (xTaskCreatePinnedToCore(radio_task, "cedarmac", stack, NULL, 22, &port.worker, 0) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
-#ifdef CONFIG_CEDARMAC_PROMISCUOUS
-    promiscuous_init(notify_radio);
+#ifdef CONFIG_CEDARMAC_RX_INFO
+    rx_services_init(notify_radio);
 #endif
 #ifdef CONFIG_CEDARMAC_ESPNOW
 #ifdef CONFIG_CEDARMAC_APSTA

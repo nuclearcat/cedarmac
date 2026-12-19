@@ -62,7 +62,7 @@ mac_desc_t *rx_successor(rx_queue_t *q, uintptr_t address)
 }
 
 unsigned rx_collect(const mac_desc_t *first, uint8_t scratch[RX_MAX_PPDU],
-                    const uint8_t **bytes, size_t *len)
+                    uint8_t **bytes, size_t *len)
 {
     *bytes = NULL;
     *len = 0;

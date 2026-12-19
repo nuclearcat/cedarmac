@@ -24,7 +24,7 @@ mac_desc_t *rx_successor(rx_queue_t *q, uintptr_t address);
 // Zero means no complete PPDU. Recycle the returned number of descriptors
 // even when a malformed completion has left *bytes NULL.
 unsigned rx_collect(const mac_desc_t *first, uint8_t scratch[RX_MAX_PPDU],
-                    const uint8_t **bytes, size_t *len);
+                    uint8_t **bytes, size_t *len);
 
 typedef void (*rx_member_t)(rx_phy_t phy, const uint8_t *frame, size_t len, size_t stripped);
 bool rx_unpack(const uint8_t *bytes, size_t len, rx_member_t deliver);

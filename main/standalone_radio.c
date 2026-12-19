@@ -2,8 +2,8 @@
 // Shared fixed-channel worker. Only ESP-NOW enables an address and auto-ACK.
 #include "cedarmac.h"
 #include "esp32_radio.h"
-#ifdef CONFIG_CEDARMAC_PROMISCUOUS
-#include "promiscuous.h"
+#ifdef CONFIG_CEDARMAC_RX_INFO
+#include "rx_services.h"
 #endif
 #ifdef CONFIG_CEDARMAC_NOW_ONLY
 #include "now_radio.h"
@@ -28,17 +28,14 @@ static void drain(uint8_t channel)
 {
     static uint8_t scratch[RX_MAX_PPDU];
     for (unsigned used = 0; used < RX_POOL; ) {
-        const uint8_t *bytes;
+        uint8_t *bytes;
         size_t len;
         unsigned count = rx_collect(rx.head, scratch, &bytes, &len);
         if (!count) {
             return;
         }
-#ifdef CONFIG_CEDARMAC_PROMISCUOUS
-        promiscuous_receive(bytes, len, channel, 0);
-#endif
-#ifdef CONFIG_CEDARMAC_NOW_ONLY
-        now_radio_receive(bytes, len, channel, 0);
+#ifdef CONFIG_CEDARMAC_RX_INFO
+        rx_services_read(&bytes, &len, channel, 0);
 #endif
         ESP_ERROR_CHECK(esp32_radio_recycle(&rx, count));
         used += count;
@@ -60,8 +57,8 @@ static void radio(void *arg)
     ESP_ERROR_CHECK(esp32_radio_enable_rx(&interrupt));
     int64_t noise = esp_timer_get_time() + 307200;
     for (;;) {
-#ifdef CONFIG_CEDARMAC_PROMISCUOUS
-        promiscuous_sync(ESP32_WMAC);
+#ifdef CONFIG_CEDARMAC_RX_INFO
+        rx_services_sync(ESP32_WMAC);
 #endif
         drain(channel);
 #ifdef CONFIG_CEDARMAC_NOW_ONLY
@@ -104,8 +101,8 @@ esp_err_t cedarmac_monitor_start(unsigned channel)
                                 22, &worker, 0) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
-#ifdef CONFIG_CEDARMAC_PROMISCUOUS
-    promiscuous_init(wake);
+#ifdef CONFIG_CEDARMAC_RX_INFO
+    rx_services_init(wake);
 #endif
 #ifdef CONFIG_CEDARMAC_NOW_ONLY
     now_attach(local, NULL, wake);
