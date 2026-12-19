@@ -19,9 +19,9 @@ struct personal {
     uint8_t next_group;
     uint8_t ap[6];
     enum wpa_states state;
-    bool failed, ft;
+    bool failed, ft, transitioning;
     int pairwise, group;
-    uint8_t assoc_ie[80];
+    uint8_t assoc_ie[384];
     size_t ie_len;
     struct temporal_key ptk, gtk[WMAC_GROUP_KEYS];
     struct cipher_buffer work;

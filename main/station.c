@@ -273,6 +273,35 @@ static void scan_wait(station_t *s, int64_t now)
     }
 }
 
+static void retire_peer(station_t *s)
+{
+    // RX can still contain frames from the old link. Only STA_TUNE
+    // opens a new scan dwell, even if it reuses the same primary.
+    s->channel = 0;
+    ++s->tx_epoch;
+    sta_rrm_reset(s);
+    sta_btm_reset(s);
+    sta_roam_reset(s);
+    s->mobility.measured = false;
+    s->mobility.weak = 0;
+    s->csa = (channel_switch_t){0};
+    stop_ba(s);
+    s->tx_ba = (sta_tx_ba_t){.token = s->tx_ba.token};
+    s->ht = (ht_link_t){0};
+    s->aid = 0;
+    s->beacon_interval_tu = 0;
+    s->probe_sent = false;
+    s->joined_by_probe = false;
+    s->supported_rates = 0;
+    s->rate = s->disable_11b ? TX_OFDM_6 : TX_CCK_1;
+    memset(s->bssid, 0, sizeof(s->bssid));
+    s->reassociating = false;
+    memset(s->previous_ap, 0, sizeof(s->previous_ap));
+    s->phase = STA_SCANNING;
+    s->fast_transition = false;
+    s->attempts = 0;
+}
+
 static sta_event_t leave(station_t *s, sta_event_t cause, uint16_t reason, int64_t now)
 {
     bool lost_link = s->phase == STA_ASSOCIATED && cause == STA_DISCONNECTED;
@@ -296,32 +325,9 @@ static sta_event_t leave(station_t *s, sta_event_t cause, uint16_t reason, int64
     if (s->scan_fallback && s->channel) {
         s->next_channel = s->channel;
     }
-    // RX can still contain frames from the old link. Only STA_TUNE
-    // opens a new scan dwell, even if it reuses the same primary.
-    s->channel = 0;
-    ++s->tx_epoch;
-    sta_rrm_reset(s);
-    sta_btm_reset(s);
-    sta_roam_reset(s);
-    s->mobility.measured = false;
-    s->mobility.weak = 0;
-    s->csa = (channel_switch_t){0};
-    stop_ba(s);
-    s->tx_ba = (sta_tx_ba_t){.token = s->tx_ba.token};
+    retire_peer(s);
     personal_reset(s->security);
-    s->ht = (ht_link_t){0};
-    s->aid = 0;
-    s->beacon_interval_tu = 0;
-    s->probe_sent = false;
-    s->joined_by_probe = false;
-    s->supported_rates = 0;
-    s->rate = s->disable_11b ? TX_OFDM_6 : TX_CCK_1;
-    memset(s->bssid, 0, sizeof(s->bssid));
-    s->reassociating = false;
-    memset(s->previous_ap, 0, sizeof(s->previous_ap));
-    s->phase = STA_SCANNING;
     s->reason = reason;
-    s->attempts = 0;
     s->retry_after_ms = retry;
     s->deadline_ms = now;
     // Give an established link one immediate recovery pass. A failed
@@ -526,8 +532,9 @@ static sta_event_t accept_offer(station_t *s, const join_offer_t *ap, int64_t no
         }
     }
     if (s->security) {
-        if (!ap->privacy || !personal_prepare(s->security, &ap->security, s->mac,
-                                               ap->peer, s->ssid, s->ssid_len)) {
+        if (!ap->privacy || !(s->fast_transition ?
+            personal_ft_start(s->security, &ap->security, ap->peer) :
+            personal_prepare(s->security, &ap->security, s->mac, ap->peer, s->ssid, s->ssid_len))) {
             return STA_INCOMPATIBLE;
         }
     } else if (ap->privacy || ap->security.rsn || ap->security.wpa) {
@@ -560,10 +567,11 @@ sta_event_t sta_reassociate(station_t *s, const uint8_t *f, size_t len, uint8_t 
     }
     uint8_t old[6];
     memcpy(old, s->bssid, 6);
-    // Retire the old peer's Block ACK agreements, keys and queued TX
-    // retries. A planned move is not a failed HT40 association.
-    s->ht.secondary = 0;
-    leave(s, STA_DISCONNECTED, 0, now);
+    // The old TX epoch and agreements end here. A fast transition keeps
+    // the supplicant's domain state until the new keys are confirmed.
+    retire_peer(s);
+    s->fast_transition = personal_uses_ft(s->security);
+    s->retry_after_ms = now;
     s->channel = s->next_channel = channel;
     if (accept_offer(s, &ap, now) != STA_FOUND) {
         return leave(s, STA_KEY_FAILED, 0, now);
@@ -666,6 +674,9 @@ static sta_event_t handle_reply(station_t *s, const uint8_t *f, size_t len, int6
         return leave(s, STA_REJECTED, reply.status, now);
     }
     if (s->phase == STA_AUTHENTICATING) {
+        if (s->fast_transition && !personal_ft_authenticated(s->security, reply.ies, reply.ies_len)) {
+            return leave(s, STA_KEY_FAILED, 0, now);
+        }
         request_phase(s, STA_ASSOCIATING, now);
         return STA_IDLE;
     }
@@ -681,7 +692,7 @@ static sta_event_t handle_reply(station_t *s, const uint8_t *f, size_t len, int6
     if (!personal_associated(s->security, reply.ies, reply.ies_len)) {
         return leave(s, STA_KEY_FAILED, 0, now);
     }
-    return STA_HANDSHAKE;
+    return s->fast_transition ? connected(s, now) : STA_HANDSHAKE;
 }
 
 static sta_event_t deliver_frame(station_t *s, const rx_mpdu_t *mpdu, int64_t now)

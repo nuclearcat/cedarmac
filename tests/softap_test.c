@@ -1107,6 +1107,114 @@ static void mobility_domain(void)
     puts("PASS  FT-PSK initial mobility domain association, ordinary PSK clients and networks");
 }
 
+typedef enum { FT_VALID, FT_NO_AUTH_IES, FT_NO_ASSOC_IES, FT_LATE } ft_test_t;
+
+static void visit(station_t *s, softap_t *target, uint8_t channel, int64_t ms, ft_test_t test)
+{
+    uint8_t from[6];
+    memcpy(from, s->bssid, 6);
+    uint32_t epoch = s->tx_epoch;
+    size_t n = next(target, ms * 1000);
+    assert(n && downlink[0] == FC_BEACON);
+    assert(sta_reassociate(s, downlink, n - STA_FCS, channel, ms) == STA_FOUND);
+    assert(s->fast_transition && !personal_has_ptk(s->security) && s->tx_epoch != epoch);
+    assert(sta_tick(s, ms) == STA_SEND_REQUEST);
+    size_t len = sta_request(s, uplink);
+    assert(len > HEADER + 6 + STA_FCS && uplink[0] == FC_AUTH && le16(uplink + HEADER) == 2);
+    unsigned before = online;
+    ++ms;
+    softap_receive(target, uplink, len, 0, ms * 1000);
+    n = next(target, ms * 1000);
+    assert(n > HEADER + 6 + STA_FCS && downlink[0] == FC_AUTH && !le16(downlink + HEADER + 4));
+    assert(online == before);
+    downlink[HEADER] = 0;
+    assert(sta_receive(s, downlink, n, ms) == STA_IDLE && s->phase == STA_AUTHENTICATING);
+    downlink[HEADER] = 2;
+    if (test == FT_NO_AUTH_IES) {
+        assert(sta_receive(s, downlink, HEADER + 6 + STA_FCS, ms) == STA_KEY_FAILED);
+        return;
+    }
+    assert(sta_receive(s, downlink, n, ms) == STA_IDLE && s->phase == STA_ASSOCIATING);
+    assert(!personal_ready(s->security));
+    assert(sta_tick(s, ms) == STA_SEND_REQUEST);
+    len = sta_request(s, uplink);
+    assert(len && uplink[0] == FC_REASSOC_REQ && same(uplink + HEADER + 4, from));
+    ++ms;
+    if (test == FT_LATE) {
+        ms += 1100;
+        softap_tick(target, ms * 1000);
+        assert(next(target, ms * 1000) && downlink[0] == FC_BEACON);
+    }
+    softap_receive(target, uplink, len, 0, ms * 1000);
+    n = next(target, ms * 1000);
+    assert(n && downlink[0] == FC_REASSOC_RESP);
+    if (test == FT_LATE) {
+        assert(le16(downlink + HEADER + 2) && online == before);
+        assert(sta_receive(s, downlink, n, ms) == STA_REJECTED);
+        return;
+    }
+    assert(!le16(downlink + HEADER + 2) && online == before + 1);
+    if (test == FT_NO_ASSOC_IES) {
+        assert(sta_receive(s, downlink, HEADER + 6 + STA_FCS, ms) == STA_KEY_FAILED);
+        return;
+    }
+    // Lose the first response. A MAC retry must not open the port twice.
+    uplink[1] |= RETRY;
+    softap_receive(target, uplink, len, 0, ms * 1000);
+    n = next(target, ms * 1000);
+    assert(n && downlink[0] == FC_REASSOC_RESP && !le16(downlink + HEADER + 2));
+    assert(online == before + 1);
+    assert(sta_receive(s, downlink, n, ms) == STA_CONNECTED);
+    assert(personal_ready(s->security) && s->fast_transition && s->ht.mcs && !s->reassociating);
+    assert(!up && !next(target, ms * 1000));
+    assert(sta_receive(s, downlink, n, ms) == STA_IDLE);
+    exchange(target, s, (ms + 1) * 1000);
+}
+
+static void fast_transition(ft_test_t test)
+{
+    const uint8_t key[32] = {91, 4, 31};
+    const uint8_t domain[] = {18, 52}, other[] = {18, 53};
+    softap_config_t cfg = lab;
+    cfg.mobility_domain = domain;
+    cfg.pmk = key;
+    cfg.wmm = cfg.ht20 = true;
+    softap_t *first = softap_create(&cfg);
+    station_t s;
+    join_at(first, &s, phone, 1000, key, HT_PEER, TX_CCK_1, USE_FT);
+    assert(personal_uses_ft(s.security));
+    handshake(first, &s, true);
+    s.scan_fallback = true;
+    uint32_t epoch = s.tx_epoch;
+    cfg.channel = 11;
+    cfg.mac[5]++;
+    for (unsigned i = 0; i < 2; ++i) {
+        cfg.mobility_domain = i ? other : NULL;
+        softap_t *ineligible = softap_create(&cfg);
+        size_t n = next(ineligible, 6000);
+        assert(n && sta_reassociate(&s, downlink, n - STA_FCS, 11, 6) == STA_IDLE);
+        assert(s.tx_epoch == epoch && personal_ready(s.security));
+        softap_destroy(ineligible);
+    }
+    exchange(first, &s, 7000);
+    cfg.mobility_domain = domain;
+    softap_t *target = softap_create(&cfg);
+    visit(&s, target, 11, 8, test);
+    if (test == FT_VALID) {
+        assert(same(s.bssid, cfg.mac));
+        visit(&s, first, lab.channel, 110, test);
+        assert(same(s.bssid, lab.mac));
+        visit(&s, target, 11, 220, test);
+        puts("PASS  802.11r FT-PSK repeated handoffs, lost replies and traffic without another EAPOL exchange");
+    } else {
+        assert(s.phase == STA_SCANNING && !s.fast_transition && !personal_has_ptk(s.security));
+        assert(!personal_uses_ft(s.security) && !personal_ready(s.security) && !up);
+    }
+    sta_deinit(&s);
+    softap_destroy(first);
+    softap_destroy(target);
+}
+
 int main(void)
 {
     discovery();
@@ -1125,4 +1233,9 @@ int main(void)
     reassociate(true);
     neighbor_reports();
     mobility_domain();
+    fast_transition(FT_VALID);
+    fast_transition(FT_NO_AUTH_IES);
+    fast_transition(FT_NO_ASSOC_IES);
+    fast_transition(FT_LATE);
+    puts("PASS  802.11r incomplete responses and late requests return to scanning without traffic keys");
 }

@@ -211,8 +211,65 @@ bool personal_compatible(const personal_t *p, const personal_ies_t *ies)
 {
     struct wpa_ie_data parsed;
     return p && ies && parse_suites(p, ies, &parsed) &&
+           (!p->ft || (ft_suites(p, ies, &parsed) && wpa_sm_has_ft_keys(p->sm, ies->mdie + 2))) &&
            (p->pairwise != WPA_CIPHER_CCMP || (parsed.pairwise_cipher & WPA_CIPHER_CCMP)) &&
            (p->group != WPA_CIPHER_CCMP || parsed.group_cipher == WPA_CIPHER_CCMP);
+}
+
+static int ft_elements(void *ctx, const uint8_t *domain, const uint8_t *ies, size_t len)
+{
+    personal_t *p = ctx;
+    if (!p->transitioning || !domain || !ies || !len || len > sizeof(p->assoc_ie) ||
+        memcmp(domain, wpa_sm_get_ft_md(p->sm), 2)) {
+        return -1;
+    }
+    memcpy(p->assoc_ie, ies, len);
+    p->ie_len = len;
+    return 0;
+}
+
+static bool set_ap_ies(personal_t *p, const personal_ies_t *ies)
+{
+    return !wpa_sm_set_ap_wpa_ie(p->sm, ies->wpa, ie_size(ies->wpa)) &&
+           !wpa_sm_set_ap_rsn_ie(p->sm, ies->rsn, ie_size(ies->rsn)) &&
+           !wpa_sm_set_ap_rsnxe(p->sm, ies->rsnxe, ie_size(ies->rsnxe));
+}
+
+bool personal_ft_start(personal_t *p, const personal_ies_t *target, const uint8_t bssid[6])
+{
+    if (!p || !p->ft || !personal_ready(p) || !personal_compatible(p, target) ||
+        !memcmp(p->ap, bssid, 6) || !set_ap_ies(p, target)) {
+        return false;
+    }
+#ifdef ESP_PLATFORM
+    wmac_clear_keys(ESP32_WMAC);
+#endif
+    forced_memzero(&p->ptk, sizeof(p->ptk));
+    forced_memzero(p->gtk, sizeof(p->gtk));
+    forced_memzero(&p->work, sizeof(p->work));
+    p->next_group = 0;
+    p->transitioning = true;
+    p->state = WPA_AUTHENTICATING;
+    memcpy(p->ap, bssid, 6);
+    wpa_reset_ft_completed(p->sm);
+    p->ie_len = 0;
+    // Hostap hands the generated request to ft_elements. Require both
+    // successful status and actual elements before transmitting.
+    return !wpa_ft_prepare_auth_request(p->sm, target->mdie) && p->ie_len;
+}
+
+bool personal_ft_authenticated(personal_t *p, const uint8_t *ies, size_t len)
+{
+    if (!p || !p->transitioning || p->state != WPA_AUTHENTICATING) {
+        return false;
+    }
+    p->ie_len = 0;
+    if (wpa_ft_process_response(p->sm, ies, len, 0, p->ap, NULL, 0) ||
+        !wpa_ft_is_completed(p->sm) || !p->ie_len) {
+        return false;
+    }
+    p->state = WPA_ASSOCIATING;
+    return true;
 }
 
 bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t mac[6],
@@ -235,6 +292,7 @@ bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t ma
         .get_network_ctx = network, .get_bssid = bssid, .ether_send = send_eapol,
         .get_beacon_ie = get_beacon, .cancel_auth_timeout = cancel_timeout,
         .alloc_eapol = alloc_eapol, .mlme_setprotection = protection,
+        .update_ft_ies = ft_elements,
     };
     p->sm = wpa_sm_init(cb);
     if (!p->sm) {
@@ -258,9 +316,7 @@ bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t ma
         wpa_sm_set_param(p->sm, WPA_PARAM_PAIRWISE, p->pairwise) ||
         wpa_sm_set_param(p->sm, WPA_PARAM_GROUP, p->group) ||
         wpa_sm_set_param(p->sm, WPA_PARAM_RSN_ENABLED, rsn) ||
-        wpa_sm_set_ap_wpa_ie(p->sm, ies->wpa, ie_size(ies->wpa)) ||
-        wpa_sm_set_ap_rsn_ie(p->sm, ies->rsn, ie_size(ies->rsn)) ||
-        wpa_sm_set_ap_rsnxe(p->sm, ies->rsnxe, ie_size(ies->rsnxe)) ||
+        !set_ap_ies(p, ies) ||
         wpa_sm_set_assoc_wpa_ie_default(p->sm, p->assoc_ie, &p->ie_len)) {
         personal_reset(p);
         return false;
@@ -302,12 +358,18 @@ bool personal_associated(personal_t *p, const uint8_t *ies, size_t len)
                      info.r0kh_id_len && info.r1kh_id &&
                      !memcmp(info.mdie, wpa_sm_get_ft_md(p->sm), 2);
         wpa_ft_parse_ies_free(&info);
-        if (!valid || wpa_sm_set_ft_params(p->sm, ies, len)) {
+        if (!valid || (p->transitioning && (p->state != WPA_ASSOCIATING ||
+                       wpa_ft_validate_reassoc_resp(p->sm, ies, len, p->ap))) ||
+            wpa_sm_set_ft_params(p->sm, ies, len)) {
             return false;
         }
     }
     p->state = WPA_ASSOCIATED;
     wpa_sm_notify_assoc(p->sm, p->ap);
+    if (p->transitioning) {
+        p->transitioning = false;
+        return personal_ready(p);
+    }
     return true;
 }
 

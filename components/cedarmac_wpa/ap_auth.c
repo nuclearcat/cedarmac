@@ -3,20 +3,29 @@
 #include "includes.h"
 #include "common.h"
 #include "ap/wpa_auth.h"
+#include "ap/vlan.h"
 #include "ap_auth.h"
 #include "frame_cipher.h"
 #include "wmac.h"
 
 typedef struct {
-    struct wpa_state_machine *sm;
+    uint8_t *ies;
+    size_t len;
+    uint16_t status;
+} ft_reply_t;
+
+typedef struct {
+    struct wpa_state_machine *sm, *pending;
     uint8_t mac[6], aid;
-    bool authorized, failed;
+    bool authorized, failed, fast, validated;
+    ft_reply_t *reply;
     struct temporal_key ptk;
 } peer_t;
 
 struct ap_auth {
     struct wpa_authenticator *wpa;
     uint8_t pmk[32], mac[6], group_id;
+    bool ft;
     peer_t peers[WMAC_AP_CLIENTS];
     struct temporal_key gtk[WMAC_GROUP_KEYS];
     struct cipher_buffer work;
@@ -70,12 +79,37 @@ static const uint8_t *psk(void *ctx, const uint8_t *addr, const uint8_t *p2p,
     return prev || !lookup(a, addr) ? NULL : a->pmk;
 }
 
+// FT transfers per-station policy too. The Personal AP has one untagged
+// interface and no enterprise identities. Reject any incompatible policy.
+static int get_vlan(void *ctx, const uint8_t *sta, struct vlan_description *vlan)
+{
+    *vlan = (struct vlan_description){0};
+    return lookup(ctx, sta) ? 0 : -1;
+}
+
+static int set_vlan(void *ctx, const uint8_t *sta, struct vlan_description *vlan)
+{
+    return lookup(ctx, sta) && !vlan->notempty ? 0 : -1;
+}
+
+static int no_identity(void *ctx, const uint8_t *sta, const uint8_t *value, size_t len)
+{
+    (void)value;
+    return lookup(ctx, sta) && !len ? 0 : -1;
+}
+
 static int key(void *ctx, int vlan, enum wpa_alg alg, const uint8_t *addr, int idx,
                uint8_t *tk, size_t len, enum key_flag flags)
 {
     (void)vlan;
     ap_auth_t *a = ctx;
     peer_t *p = lookup(a, addr);
+    if (p && p->reply) {
+        // During FT authentication hostap first offers a provisional PTK.
+        // Keep any live association intact. WPA_ASSOC_FT offers it again
+        // after the reassociation request has been validated.
+        return -1;
+    }
     // Install a PTK only after a successful exchange. Clear EAPOL-Key
     // responses must remain receivable during the initial handshake.
     if (alg == WPA_ALG_NONE) {
@@ -157,6 +191,8 @@ ap_auth_t *ap_auth_create(const uint8_t mac[6], const uint8_t pmk[32], const cha
         .disconnect = disconnected, .set_eapol = port_state, .get_psk = psk,
         .set_key = key, .get_seqnum = group_sequence, .send_eapol = send_key,
         .for_each_sta = each_peer,
+        .get_vlan = get_vlan, .set_vlan = set_vlan,
+        .set_identity = no_identity, .set_radius_cui = no_identity,
     };
     struct wpa_auth_config config = {
         .wpa = WPA_PROTO_RSN, .wpa_key_mgmt = WPA_KEY_MGMT_PSK,
@@ -177,7 +213,7 @@ ap_auth_t *ap_auth_create(const uint8_t mac[6], const uint8_t pmk[32], const cha
         config.r0_key_holder_len = 6;
         memcpy(config.r1_key_holder, mac, 6);
         config.r0_key_lifetime = 3600;
-        config.reassociation_deadline = 1000;
+        config.reassociation_deadline = AP_FT_REASSOC_TU;
         config.ft_psk_generate_local = 1;
     }
     ap_auth_t *a = calloc(1, sizeof(*a));
@@ -185,6 +221,7 @@ ap_auth_t *ap_auth_create(const uint8_t mac[6], const uint8_t pmk[32], const cha
         return NULL;
     }
     a->send = send;
+    a->ft = domain != NULL;
     a->ctx = ctx;
     memcpy(a->mac, mac, 6);
     memcpy(a->pmk, pmk, 32);
@@ -196,10 +233,20 @@ ap_auth_t *ap_auth_create(const uint8_t mac[6], const uint8_t pmk[32], const cha
     return a;
 }
 
+void ap_auth_cancel_ft(ap_auth_t *a, unsigned aid)
+{
+    peer_t *p = peer(a, aid);
+    if (p && p->pending) {
+        wpa_auth_sta_deinit(p->pending);
+        p->pending = NULL;
+    }
+}
+
 void ap_auth_drop(ap_auth_t *a, unsigned aid)
 {
     peer_t *p = peer(a, aid);
     if (p) {
+        ap_auth_cancel_ft(a, aid);
         if (p->sm) {
             wpa_auth_sta_deinit(p->sm);
         }
@@ -230,23 +277,98 @@ const uint8_t *ap_auth_ie(ap_auth_t *a, size_t *len)
     return wpa_auth_get_wpa_ie(a->wpa, len);
 }
 
-bool ap_auth_prepare(ap_auth_t *a, unsigned aid, const uint8_t mac[6], unsigned channel,
-                     const uint8_t *rsn, size_t len, const uint8_t *mdie)
+static bool init_peer(ap_auth_t *a, peer_t *p, unsigned aid, const uint8_t mac[6])
 {
-    peer_t *p = peer(a, aid);
-    if (!p || !rsn || len < 2 || rsn[0] != 48 || len != 2u + rsn[1]) {
-        return false;
-    }
     ap_auth_drop(a, aid);
     p->aid = aid;
     memcpy(p->mac, mac, 6);
     p->sm = wpa_auth_sta_init(a->wpa, mac, NULL);
-    if (!p->sm || wpa_validate_wpa_ie(a->wpa, p->sm, 2407 + 5 * channel, rsn, len, NULL, 0,
-                                      mdie ? mdie + 2 : NULL, mdie ? mdie[1] : 0,
-                                      NULL, 0, NULL, false) != WPA_IE_OK) {
-        ap_auth_drop(a, aid);
+    return p->sm != NULL;
+}
+
+static void ft_response(void *ctx, const uint8_t *dst, uint16_t transaction, uint16_t status,
+                        const uint8_t *ies, size_t len)
+{
+    peer_t *p = ctx;
+    if (!p->reply || transaction != 2 || memcmp(p->mac, dst, 6)) {
+        return;
+    }
+    if (status) {
+        p->reply->status = status;
+    } else if (ies && len && len <= AP_FT_IE_SPACE) {
+        memcpy(p->reply->ies, ies, len);
+        p->reply->len = len;
+        p->reply->status = WLAN_STATUS_SUCCESS;
+    }
+}
+
+uint16_t ap_auth_ft(ap_auth_t *a, unsigned aid, const uint8_t mac[6], const uint8_t *ies,
+                    size_t len, uint8_t out[AP_FT_IE_SPACE], size_t *used)
+{
+    *used = 0;
+    peer_t *p = peer(a, aid);
+    if (!p || !a->ft || !ies || !len || (p->aid && memcmp(p->mac, mac, 6))) {
+        return WLAN_STATUS_UNSPECIFIED_FAILURE;
+    }
+    ap_auth_cancel_ft(a, aid);
+    p->aid = aid;
+    memcpy(p->mac, mac, 6);
+    p->pending = wpa_auth_sta_init(a->wpa, mac, NULL);
+    if (!p->pending) {
+        return WLAN_STATUS_UNSPECIFIED_FAILURE;
+    }
+    // This AP derives FT-PSK locally. There is no network key pull or
+    // deferred transaction. A missing reply cancels the pending exchange.
+    ft_reply_t reply = {.ies = out, .status = WLAN_STATUS_UNSPECIFIED_FAILURE};
+    p->reply = &reply;
+    wpa_ft_process_auth(p->pending, 1, ies, len, ft_response, p);
+    p->reply = NULL;
+    if (reply.status || p->failed || wpa_auth_sta_key_mgmt(p->pending) != WPA_KEY_MGMT_FT_PSK) {
+        ap_auth_cancel_ft(a, aid);
+        return reply.status ? reply.status : WLAN_STATUS_UNSPECIFIED_FAILURE;
+    }
+    *used = reply.len;
+    return WLAN_STATUS_SUCCESS;
+}
+
+bool ap_auth_prepare(ap_auth_t *a, unsigned aid, const uint8_t mac[6], unsigned channel,
+                     const ap_auth_request_t *request)
+{
+    peer_t *p = peer(a, aid);
+    const uint8_t *rsn = request->rsn, *mdie = request->mdie;
+    if (!p || !rsn || rsn[0] != WLAN_EID_RSN) {
         return false;
     }
+    if (request->fast) {
+        if (!p->pending || p->failed || memcmp(mac, p->mac, 6)) {
+            return false;
+        }
+    } else if (!init_peer(a, p, aid, mac)) {
+        return false;
+    }
+    struct wpa_state_machine *sm = request->fast ? p->pending : p->sm;
+    wpa_auth_set_auth_alg(sm, request->fast ? WLAN_AUTH_FT : WLAN_AUTH_OPEN);
+    if (wpa_validate_wpa_ie(a->wpa, sm, 2407 + 5 * channel, rsn, 2u + rsn[1], NULL, 0,
+                            mdie ? mdie + 2 : NULL, mdie ? mdie[1] : 0,
+                            NULL, 0, NULL, false) != WPA_IE_OK ||
+        (request->fast && (wpa_auth_sta_key_mgmt(sm) != WPA_KEY_MGMT_FT_PSK ||
+                           wpa_ft_validate_reassoc(sm, request->ies, request->len) != WLAN_STATUS_SUCCESS))) {
+        if (request->fast) {
+            ap_auth_cancel_ft(a, aid);
+        } else {
+            ap_auth_drop(a, aid);
+        }
+        return false;
+    }
+    if (request->fast) {
+        p->pending = NULL;
+        ap_auth_drop(a, aid);
+        p->sm = sm;
+        p->fast = true;
+        p->aid = aid;
+        memcpy(p->mac, mac, 6);
+    }
+    p->validated = true;
     return true;
 }
 
@@ -255,13 +377,14 @@ bool ap_auth_assoc_ies(ap_auth_t *a, unsigned aid, const uint8_t *request, size_
 {
     *used = 0;
     peer_t *p = peer(a, aid);
-    if (!p || !p->sm) {
+    if (!p || !p->sm || !p->validated) {
         return false;
     }
     if (wpa_auth_sta_key_mgmt(p->sm) != WPA_KEY_MGMT_FT_PSK) {
         return true;
     }
-    uint8_t *end = wpa_sm_write_assoc_resp_ies(p->sm, out, AP_FT_IE_SPACE, WLAN_AUTH_OPEN,
+    uint8_t *end = wpa_sm_write_assoc_resp_ies(p->sm, out, AP_FT_IE_SPACE,
+                                               p->fast ? WLAN_AUTH_FT : WLAN_AUTH_OPEN,
                                                request, len, 1, reassoc, 0);
     if (!end || end <= out || end > out + AP_FT_IE_SPACE) {
         return false;
@@ -273,7 +396,16 @@ bool ap_auth_assoc_ies(ap_auth_t *a, unsigned aid, const uint8_t *request, size_
 bool ap_auth_start(ap_auth_t *a, unsigned aid)
 {
     peer_t *p = peer(a, aid);
-    return p && p->sm && !wpa_auth_sta_associated(a->wpa, p->sm);
+    if (!p || !p->sm || !p->validated || p->failed ||
+        (p->fast && wpa_auth_sm_event(p->sm, WPA_ASSOC_FT)) ||
+        wpa_auth_sta_associated(a->wpa, p->sm)) {
+        return false;
+    }
+    if (p->fast) {
+        p->authorized = !p->failed && p->ptk.alg == WPA_ALG_CCMP;
+        return p->authorized;
+    }
+    return true;
 }
 
 void ap_auth_input(ap_auth_t *a, unsigned aid, const uint8_t *message, size_t len)

@@ -27,6 +27,10 @@ bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t ma
 size_t personal_assoc_ie(const personal_t *p, uint8_t *dest, size_t capacity);
 bool personal_associated(personal_t *p, const uint8_t *ies, size_t len);
 bool personal_uses_ft(const personal_t *p);
+// An over-the-air transition keeps the mobility-domain state in hostap
+// and drops the previous AP's traffic keys. Reset on any failure.
+bool personal_ft_start(personal_t *p, const personal_ies_t *target, const uint8_t bssid[6]);
+bool personal_ft_authenticated(personal_t *p, const uint8_t *ies, size_t len);
 void personal_eapol(personal_t *p, const uint8_t *buf, size_t length, bool encrypted);
 bool personal_ready(const personal_t *p);
 bool personal_failed(const personal_t *p);

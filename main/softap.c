@@ -33,7 +33,7 @@ _Static_assert(HEADER + 7 + CEDARMAC_MAX_NEIGHBORS * NEIGHBOR_MAX_LEN <= MGMT_LE
 
 typedef struct {
     uint8_t mac[6], aid;
-    bool associated, online, asleep, polled, wmm, btm;
+    bool associated, online, asleep, polled, wmm, btm, fast;
     cedarmac_transition_t transition;
     int64_t transition_until;
     tx_sequences_t sequences;
@@ -42,7 +42,7 @@ typedef struct {
     ht_link_t ht;
     tx_rates_t rates;
     tx_feedback_t feedback;
-    int64_t last_rx;
+    int64_t last_rx, ft_until;
 } client_t;
 
 typedef enum { AP_CONTROL, AP_REKEY, AP_PAYLOAD } packet_kind_t;
@@ -57,7 +57,7 @@ typedef struct packet {
 
 struct softap {
     uint8_t mac[6], ssid[STA_MAX_SSID], ssid_len, channel, limit;
-    bool hidden, wmm, ht20, disable_11b;
+    bool hidden, wmm, ht20, disable_11b, ft;
     ap_auth_t *auth;
     const uint8_t *rsn;
     size_t rsn_len;
@@ -107,6 +107,7 @@ softap_t *softap_create(const softap_config_t *cfg)
         ap->wmm = cfg->wmm;
         ap->ht20 = cfg->ht20 && cfg->wmm;
         ap->disable_11b = cfg->disable_11b;
+        ap->ft = cfg->mobility_domain != NULL;
         ap->deliver = cfg->deliver;
         ap->event = cfg->event;
         ap->on_probe = cfg->on_probe;
@@ -181,12 +182,9 @@ static void discard(softap_t *ap, packet_t **at)
     free(p);
 }
 
-static void forget(softap_t *ap, client_t *c, uint16_t reason)
+static void retire_client(softap_t *ap, client_t *c, uint16_t reason)
 {
     ++ap->epoch;
-    if (ap->auth) {
-        ap_auth_drop(ap->auth, c->aid);
-    }
     // Group frames queued under an old membership must not reach new peers.
     for (packet_t **at = &ap->queue; *at;) {
         packet_t *p = *at;
@@ -199,6 +197,14 @@ static void forget(softap_t *ap, client_t *c, uint16_t reason)
     c->leave_reason = reason;
     notify(ap, c, AP_LEFT);
     *c = (client_t){0};
+}
+
+static void forget(softap_t *ap, client_t *c, uint16_t reason)
+{
+    if (ap->auth) {
+        ap_auth_drop(ap->auth, c->aid);
+    }
+    retire_client(ap, c, reason);
 }
 
 void softap_destroy(softap_t *ap)
@@ -255,6 +261,10 @@ void softap_tick(softap_t *ap, int64_t now)
         client_t *c = &ap->clients[i];
         if (!c->aid) {
             continue;
+        }
+        if (c->ft_until && now >= c->ft_until) {
+            ap_auth_cancel_ft(ap->auth, c->aid);
+            c->ft_until = 0;
         }
         int64_t timeout = c->online ? ap->inactive_us : c->associated ? KEY_US : AUTH_US;
         if (now - c->last_rx >= timeout || (ap->auth && ap_auth_failed(ap->auth, c->aid))) {
@@ -444,7 +454,7 @@ static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t n
 }
 
 typedef struct {
-    const uint8_t *name, *rsn, *ht, *ext, *mdie;
+    const uint8_t *name, *rsn, *ht, *ext, *mdie, *ftie;
     bool wpa, have_rates, have_extended, wmm;
     uint16_t rates;
 } request_t;
@@ -478,6 +488,12 @@ static bool parse(request_t *r, const uint8_t *p, size_t len)
                 return false;
             }
             r->mdie = ie;
+            break;
+        case 55:
+            if (r->ftie) {
+                return false;
+            }
+            r->ftie = ie;
             break;
         case EXT_CAPS_IE:
             if (r->ext) {
@@ -542,39 +558,57 @@ static void probe(softap_t *ap, const uint8_t *f, size_t len, int64_t now)
     enqueue(ap, 0, AP_CONTROL, response, n);
 }
 
+static void init_client(client_t *c, unsigned aid, const uint8_t *mac)
+{
+    c->aid = aid;
+    memcpy(c->mac, mac, 6);
+    memset(c->rx_seq, 0xff, sizeof(c->rx_seq));
+}
+
 static void authenticate(softap_t *ap, const uint8_t *f, size_t len, int64_t now)
 {
     if (len < HEADER + 6 || le16(f + HEADER + 2) != 1 || le16(f + HEADER + 4)) {
         return;
     }
-    unsigned status = le16(f + HEADER) ? 13 : 0; // Open System only
+    unsigned algorithm = le16(f + HEADER);
+    bool fast = algorithm == 2 && ap->ft;
+    unsigned status = algorithm && !fast ? 13 : 0;
     client_t *c = find(ap, f + TA);
     if (!status) {
-        if (c && c->associated && !(f[1] & RETRY)) {
+        if (!fast && c && c->associated && !(f[1] & RETRY)) {
             forget(ap, c, REASON_PREVIOUS_AUTH);
             c = NULL;
         }
         for (unsigned i = 0; !c && i < ap->limit; ++i) {
             if (!ap->clients[i].aid) {
                 c = &ap->clients[i];
-                c->aid = i + 1;
-                memcpy(c->mac, f + TA, 6);
-                memset(c->rx_seq, 0xff, sizeof(c->rx_seq));
+                init_client(c, i + 1, f + TA);
                 notify(ap, c, AP_AUTHENTICATED);
             }
         }
-        if (c) {
-            c->last_rx = now;
-        } else {
+        if (!c) {
             status = 17; // No free association IDs.
+        } else if (!c->associated) {
+            c->last_rx = now;
+            c->fast = fast;
+            if (!fast && c->ft_until) {
+                ap_auth_cancel_ft(ap->auth, c->aid);
+                c->ft_until = 0;
+            }
         }
     }
-    uint8_t reply[HEADER + 6];
+    uint8_t reply[HEADER + 6 + AP_FT_IE_SPACE];
     uint8_t *body = header(ap, reply, FC_AUTH, f + TA);
-    put16(body, le16(f + HEADER));
+    size_t used = 0;
+    if (!status && fast) {
+        status = ap_auth_ft(ap->auth, c->aid, c->mac, f + HEADER + 6, len - HEADER - 6,
+                            body + 6, &used);
+        c->ft_until = status ? 0 : now + AP_FT_REASSOC_TU * 1024;
+    }
+    put16(body, algorithm);
     put16(body + 2, 2);
     put16(body + 4, status);
-    enqueue(ap, c ? c->aid : 0, AP_CONTROL, reply, sizeof(reply));
+    enqueue(ap, c ? c->aid : 0, AP_CONTROL, reply, HEADER + 6 + used);
 }
 
 static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, int64_t now)
@@ -602,17 +636,28 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
         status = 40;
     }
     bool retry = c->associated && (f[1] & RETRY) && c->assoc_seq == le16(f + SEQUENCE);
+    bool fast = retry ? c->fast : c->ft_until > now;
+    if (fast ? (!reassoc || !r.mdie || !r.ftie) : (r.ftie || (!c->associated && c->fast))) {
+        status = 40;
+    }
     if (!status && !retry) {
-        if (c->associated) {
+        ap_auth_request_t request = {
+            .rsn = r.rsn, .mdie = r.mdie, .ies = f + fixed, .len = len - fixed, .fast = fast,
+        };
+        if (c->associated && !fast) {
             uint8_t aid = c->aid;
             forget(ap, c, REASON_PREVIOUS_AUTH);
-            c->aid = aid;
-            memcpy(c->mac, f + TA, 6);
-            memset(c->rx_seq, 0xff, sizeof(c->rx_seq));
+            init_client(c, aid, f + TA);
         }
-        if (ap->auth && !ap_auth_prepare(ap->auth, c->aid, c->mac, ap->channel,
-                                          r.rsn, 2u + r.rsn[1], r.mdie)) {
+        c->ft_until = 0;
+        if (ap->auth && !ap_auth_prepare(ap->auth, c->aid, c->mac, ap->channel, &request)) {
             status = 40;
+        } else if (c->associated) {
+            // A returning station can still have an active entry. Retire
+            // its old queues only after hostap accepted the new request.
+            uint8_t aid = c->aid;
+            retire_client(ap, c, REASON_PREVIOUS_AUTH);
+            init_client(c, aid, f + TA);
         }
     }
     uint8_t reply[MGMT_LEN + AP_FT_IE_SPACE];
@@ -652,6 +697,7 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
         return;
     }
     c->associated = true;
+    c->fast = fast;
     c->wmm = wmm;
     c->btm = r.ext && r.ext[1] >= 3 && (r.ext[4] & EXT_BSS_TRANSITION);
     c->assoc_seq = le16(f + SEQUENCE);

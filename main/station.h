@@ -113,7 +113,7 @@ typedef struct {
 
 typedef struct {
     uint8_t mac[6], bssid[6];
-    bool reassociating, ft_enabled;
+    bool reassociating, ft_enabled, fast_transition;
     uint8_t previous_ap[6];
     uint8_t ssid[STA_MAX_SSID];
     uint8_t ssid_len, configured_channel, channel, next_channel, rate;

@@ -6,12 +6,12 @@
 
 enum {
     SSID = 0, RATES = 1, DS = 3, TIM = 5, RSN = 48, MORE_RATES = 50,
-    MOBILITY_DOMAIN = 54, HT_OPERATION = 61, VENDOR = 221, RSNXE = 244,
+    MOBILITY_DOMAIN = 54, FAST_TRANSITION = 55, HT_OPERATION = 61, VENDOR = 221, RSNXE = 244,
     OFFER_FIELDS = 12, REPLY_FIELDS = 6, ESS = 1, PRIVACY = 0x10,
 };
 
 typedef struct {
-    const uint8_t *name, *channel, *operation, *tim, *rm, *ext;
+    const uint8_t *name, *channel, *operation, *tim, *rm, *ext, *ftie;
     bool ambiguous_tim, have_rates, have_extended;
     uint16_t rates, basic;
     personal_ies_t security;
@@ -81,6 +81,11 @@ static bool collect(elements_t *ap, const uint8_t *tags, size_t len, uint8_t cha
             break;
         case MOBILITY_DOMAIN:
             if (ie[1] != 3 || !remember(&ap->security.mdie, ie)) {
+                return false;
+            }
+            break;
+        case FAST_TRANSITION:
+            if (!remember(&ap->ftie, ie)) {
                 return false;
             }
             break;
@@ -245,15 +250,22 @@ bool join_reply(const station_t *s, const uint8_t *f, size_t len, join_reply_t *
     const uint8_t *body = f + HEADER;
     if (s->phase == STA_AUTHENTICATING) {
         // Open System authentication is also the first step for WPA/WPA2.
-        if (f[0] != FC_AUTH || le16(body) != 0 || le16(body + 2) != 2) {
+        if (f[0] != FC_AUTH || le16(body) != (s->fast_transition ? 2 : 0) || le16(body + 2) != 2) {
             return false;
         }
-        ie_reader_t extras = {f + fixed, len - fixed};
-        while (ie_next(&extras)) {
-            // Optional IEs do not affect Open System authentication.
-        }
-        if (extras.left) {
-            return false;
+        if (s->fast_transition) {
+            elements_t tags = {0};
+            if (!collect(&tags, f + fixed, len - fixed, s->channel)) {
+                return false;
+            }
+        } else {
+            ie_reader_t extras = {f + fixed, len - fixed};
+            while (ie_next(&extras)) {
+                // Optional IEs do not affect Open System authentication.
+            }
+            if (extras.left) {
+                return false;
+            }
         }
         *out = (join_reply_t){.status = le16(body + 4), .ies = f + fixed, .ies_len = len - fixed};
         return true;
@@ -348,10 +360,18 @@ size_t sta_request(const station_t *s, uint8_t out[STA_MAX_TX])
 {
     if (s->phase == STA_AUTHENTICATING) {
         uint8_t *auth = dot11_start(s, out, FC_AUTH, 0, s->bssid);
-        put16(auth, 0);
+        put16(auth, s->fast_transition ? 2 : 0);
         put16(auth + 2, 1);
         put16(auth + 4, 0);
-        return dot11_end(out, auth + 6);
+        uint8_t *end = auth + 6;
+        if (s->fast_transition) {
+            size_t n = personal_assoc_ie(s->security, end, STA_MAX_TX - HEADER - 6 - STA_FCS);
+            if (!n) {
+                return 0;
+            }
+            end += n;
+        }
+        return dot11_end(out, end);
     }
     if (s->phase != STA_ASSOCIATING || !s->listen_interval ||
         !s->ssid_len || s->ssid_len > STA_MAX_SSID) {

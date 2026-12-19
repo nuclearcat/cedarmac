@@ -15,9 +15,18 @@ ap_auth_t *ap_auth_create(const uint8_t mac[6], const uint8_t pmk[32], const cha
                           const uint8_t *domain, ap_send_key_t send, void *ctx);
 void ap_auth_destroy(ap_auth_t *auth);
 const uint8_t *ap_auth_ie(ap_auth_t *auth, size_t *len);
+enum { AP_FT_IE_SPACE = 384, AP_FT_REASSOC_TU = 1000 };
+// Return an IEEE 802.11 status and complete reply IEs for FT authentication.
+uint16_t ap_auth_ft(ap_auth_t *auth, unsigned aid, const uint8_t mac[6],
+                    const uint8_t *ies, size_t len, uint8_t out[AP_FT_IE_SPACE], size_t *used);
+void ap_auth_cancel_ft(ap_auth_t *auth, unsigned aid);
+typedef struct {
+    const uint8_t *rsn, *mdie, *ies;
+    size_t len;
+    bool fast;
+} ap_auth_request_t;
 bool ap_auth_prepare(ap_auth_t *auth, unsigned aid, const uint8_t mac[6], unsigned channel,
-                     const uint8_t *rsn, size_t len, const uint8_t *mdie);
-enum { AP_FT_IE_SPACE = 384 };
+                     const ap_auth_request_t *request);
 bool ap_auth_assoc_ies(ap_auth_t *auth, unsigned aid, const uint8_t *request, size_t len,
                        bool reassoc, uint8_t *out, size_t *used);
 bool ap_auth_start(ap_auth_t *auth, unsigned aid);
