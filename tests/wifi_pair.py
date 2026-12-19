@@ -159,7 +159,7 @@ class Board:
 
 
 def profiles():
-    # Separate, throwaway WPA2 keys and names, never printed or saved.
+    # Separate, throwaway passwords and names, never printed or saved.
     return secrets.token_hex(28).encode()
 
 
@@ -872,10 +872,12 @@ def run(cedar, reference, case, country_code=None):
             protected_link(reference, cedar, "2", "6", "WPA3 SAE hash-to-element")
             protected_link(reference, cedar, "3", "7", "WPA3 preferred on a transition network")
             protected_link(reference, cedar, "3", "9", "WPA2 PSK on a transition network")
+            protected_link(reference, cedar, "4", "d", "WPA2 with PMF disabled on a transition network")
         if case in ("wpa3", "wpa3-ap"):
             protected_link(cedar, reference, "1", "5", "WPA3 SAE hunting-and-pecking")
             protected_link(cedar, reference, "2", "6", "WPA3 SAE hash-to-element")
             protected_link(cedar, reference, "3", "7", "WPA3 required on a transition network")
+            protected_link(cedar, reference, "4", "d", "WPA2 with PMF disabled on a transition network")
         if case == "wpa3-cache":
             sae_cache(reference, cedar)
         if case == "wpa3-stress":

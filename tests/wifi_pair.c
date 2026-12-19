@@ -40,9 +40,8 @@ enum { LOCAL = 4, OTHER = 5 };
 static const uint8_t domain[2] = {0x63, 0x6d};
 static bool domain_ap;
 static bool expect_sae;
-static atomic_bool verified_sae;
-enum { FULL_SAE = 1, CACHED_SAE = 2 };
-static atomic_uint auth_path;
+enum { FULL_SAE = 1, CACHED_SAE = 2, PSK_AUTH = 4 };
+static atomic_uint auth_path, ap_auth_path;
 
 extern size_t __real_sta_request(const station_t *, uint8_t *);
 size_t __wrap_sta_request(const station_t *sta, uint8_t *frame)
@@ -58,17 +57,14 @@ size_t __wrap_sta_request(const station_t *sta, uint8_t *frame)
 extern uint16_t __real_ap_auth_prepare(ap_auth_t *, unsigned, const uint8_t *, unsigned,
                                        const ap_auth_request_t *);
 
-// The stock station can report the AP's mixed mode. Confirm that the
-// CedarMAC authenticator actually accepted a completed SAE exchange.
+// Observe the authenticator decision separately from the station event.
 uint16_t __wrap_ap_auth_prepare(ap_auth_t *auth, unsigned aid, const uint8_t *mac, unsigned channel,
                                 const ap_auth_request_t *request)
 {
     uint16_t status = __real_ap_auth_prepare(auth, aid, mac, channel, request);
     if (!status) {
-        verified_sae = ap_auth_uses_sae(auth, aid);
-        if (verified_sae) {
-            printf("Pair SAE %s\n", request->sae ? "fresh" : "resumed");
-        }
+        ap_auth_path = !ap_auth_uses_sae(auth, aid) ? PSK_AUTH :
+                       request->sae ? FULL_SAE : CACHED_SAE;
     }
     return status;
 }
@@ -283,7 +279,7 @@ static esp_err_t set_profiles(const char *line)
         return ESP_ERR_NOT_SUPPORTED;
     }
 #endif
-    mode = strchr("SOK8tig5679", line[0]) ? WIFI_MODE_STA :
+    mode = strchr("SOK8tigd5679", line[0]) ? WIFI_MODE_STA :
            line[0] == 'B' ? WIFI_MODE_APSTA : WIFI_MODE_AP;
     neighbor_channel = staged ? CHANNEL : 11;
     esp_err_t err = esp_wifi_set_mode(mode);
@@ -297,6 +293,7 @@ static esp_err_t set_profiles(const char *line)
         }
         domain_ap = line[0] == 'f' || staged;
         expect_sae = strchr("123", line[0]) != NULL;
+        ap_auth_path = 0;
         // A roaming fixture can restart as the second AP during a single dwell.
         if ((line[0] == '0' || domain_ap) && !use_psk(cfg.ap.ssid, cfg.ap.password)) {
             wipe(&cfg, sizeof(cfg));
@@ -304,8 +301,9 @@ static esp_err_t set_profiles(const char *line)
         }
 #endif
         bool pure = line[0] == '1' || line[0] == '2';
+        bool mixed = line[0] == '3' || line[0] == '4';
         cfg.ap.authmode = pure ? WIFI_AUTH_WPA3_PSK :
-                          line[0] == '3' ? WIFI_AUTH_WPA2_WPA3_PSK : WIFI_AUTH_WPA2_PSK;
+                          mixed ? WIFI_AUTH_WPA2_WPA3_PSK : WIFI_AUTH_WPA2_PSK;
         cfg.ap.pmf_cfg.required = pure || line[0] == 'G';
         cfg.ap.sae_pwe_h2e = line[0] == '1' ? WPA3_SAE_PWE_HUNT_AND_PECK :
                              line[0] == '2' ? WPA3_SAE_PWE_HASH_TO_ELEMENT : WPA3_SAE_PWE_BOTH;
@@ -337,6 +335,7 @@ static esp_err_t set_profiles(const char *line)
 #ifndef CONFIG_CEDARMAC_IDF_API
         strict |= line[0] == '7';
 #endif
+        cfg.sta.disable_wpa3_compatible_mode = line[0] == 'd';
         expected_auth = strict || line[0] == '7' ? WIFI_AUTH_WPA3_PSK : WIFI_AUTH_WPA2_PSK;
         expected_record = line[0] == '7' || line[0] == '9' ?
                           WIFI_AUTH_WPA2_WPA3_PSK : expected_auth;
@@ -353,6 +352,11 @@ static esp_err_t set_profiles(const char *line)
         cfg.sta.rm_enabled = line[0] == '8' || line[0] == 'K' || line[0] == 't';
         cfg.sta.btm_enabled = cfg.sta.rm_enabled;
         err = esp_wifi_set_config(WIFI_IF_STA, &cfg);
+        // Model an older WPA2 station on the same mixed SoftAP. The
+        // test checks the selected AKM at both ends of the link.
+        if (err == ESP_OK && line[0] == 'd') {
+            err = esp_wifi_disable_pmf_config(WIFI_IF_STA);
+        }
         wipe(&cfg, sizeof(cfg));
     }
     return err;
@@ -587,10 +591,12 @@ static esp_err_t client(void)
         return ESP_ERR_TIMEOUT;
     }
 #ifdef CONFIG_CEDARMAC_IDF_API
-    if (verified_sae != expect_sae) {
+    // The ESP-IDF reference station reuses its SAE session on the second join.
+    unsigned expected = !expect_sae ? PSK_AUTH : joined == 1 ? FULL_SAE : CACHED_SAE;
+    if (ap_auth_path != expected) {
         return ESP_ERR_INVALID_RESPONSE;
     }
-    verified_sae = false;
+    ap_auth_path = 0;
 #endif
     wifi_sta_list_t list;
     uint16_t aid;
@@ -1249,7 +1255,7 @@ static esp_err_t command(const char *line)
         disable_b = line[1] - '0';
         return ESP_OK;
     }
-    if (strlen(line) == 57 && strchr("SHABOK80ftijGg1235679", line[0])) {
+    if (strlen(line) == 57 && strchr("SHABOK80ftijGgd12345679", line[0])) {
         return start(line);
     }
     if (!strcmp(line, "Z")) {
