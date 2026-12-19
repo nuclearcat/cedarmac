@@ -135,7 +135,7 @@ static bool parameters(size_t len, size_t start)
 }
 
 typedef enum { LEGACY_PEER, WMM_PEER, HT_PEER, HT_LONG_GI } peer_mode_t;
-enum { USE_RRM = 1, USE_BTM = 2 };
+enum { USE_RRM = 1, USE_BTM = 2, USE_FT = 4 };
 
 static void join_at(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now,
                     const uint8_t *pmk, peer_mode_t mode, uint8_t basic, unsigned options)
@@ -143,6 +143,7 @@ static void join_at(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now
     assert(sta_init(s, addr, lab.ssid, lab.channel));
     s->rrm.enabled = options & USE_RRM;
     s->btm.enabled = options & USE_BTM;
+    s->ft_enabled = options & USE_FT;
     s->disable_11b = basic == TX_OFDM_6;
     s->ht_enabled = mode == HT_PEER || mode == HT_LONG_GI;
     s->allow_sgi = mode == HT_PEER;
@@ -1044,7 +1045,7 @@ static void neighbor_reports(void)
     sta_rrm_step(&s, 12, false);
     assert(!up && s.rrm.queued);
     sta_rrm_step(&s, 13, true);
-    assert(up == HEADER + 5 + s.ssid_len + STA_FCS && uplink[0] == FC_ACTION);
+    assert(up == HEADER + 5u + s.ssid_len + STA_FCS && uplink[0] == FC_ACTION);
     assert(!memcmp(uplink + HEADER, (uint8_t[]){5, 4, 1, 0, s.ssid_len}, 5));
     assert(!memcmp(uplink + HEADER + 5, lab.ssid, s.ssid_len));
     uplink[HEADER + 5] ^= 1;
@@ -1082,6 +1083,30 @@ static void neighbor_reports(void)
     puts("PASS  802.11k WPA2 reports match peer, SSID and token, filter channels and expire once");
 }
 
+static void mobility_domain(void)
+{
+    const uint8_t key[32] = {91, 4, 31};
+    const uint8_t domain[] = {18, 52};
+    softap_config_t cfg = lab;
+    cfg.mobility_domain = domain;
+    assert(!softap_create(&cfg));
+    cfg.pmk = key;
+    cfg.wmm = cfg.ht20 = true;
+    for (unsigned mode = 0; mode < 3; ++mode) {
+        cfg.mobility_domain = mode == 2 ? NULL : domain;
+        softap_t *ap = softap_create(&cfg);
+        assert(ap);
+        station_t s;
+        join_at(ap, &s, phone, 1000, key, HT_PEER, TX_CCK_1, mode ? USE_FT : 0);
+        assert(personal_uses_ft(s.security) == (mode == 1));
+        handshake(ap, &s, true);
+        exchange(ap, &s, 7000);
+        sta_deinit(&s);
+        softap_destroy(ap);
+    }
+    puts("PASS  FT-PSK initial mobility domain association, ordinary PSK clients and networks");
+}
+
 int main(void)
 {
     discovery();
@@ -1099,4 +1124,5 @@ int main(void)
     reassociate(false);
     reassociate(true);
     neighbor_reports();
+    mobility_domain();
 }

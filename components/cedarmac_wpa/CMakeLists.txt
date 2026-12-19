@@ -27,7 +27,8 @@ if(CONFIG_CEDARMAC_ESPNOW)
     list(APPEND sources crypto/aes-wrap.c crypto/aes-encblock.c)
 endif()
 if(CONFIG_CEDARMAC_SOFTAP OR CONFIG_CEDARMAC_APSTA OR CONFIG_CEDARMAC_IDF_API)
-    set(authenticator ap/wpa_auth.c ap/wpa_auth_ie.c ap/pmksa_cache_auth.c crypto/aes-wrap.c)
+    set(authenticator ap/wpa_auth.c ap/wpa_auth_ie.c ap/wpa_auth_ft.c ap/pmksa_cache_auth.c
+                      crypto/aes-wrap.c crypto/aes-siv.c crypto/aes-ctr.c)
     list(APPEND sources ${authenticator})
     list(APPEND role ap_auth.c)
 endif()
@@ -55,6 +56,6 @@ if(CONFIG_CEDARMAC_SOFTAP OR CONFIG_CEDARMAC_APSTA OR CONFIG_CEDARMAC_IDF_API)
     set_source_files_properties("${upstream}/ap/wpa_auth.c" PROPERTIES
                                 COMPILE_OPTIONS "-Wno-format")
 endif()
-# Disabling debug output leaves a parsed flags byte unused in upstream wpa.c.
-set_source_files_properties("${upstream}/rsn_supp/wpa.c" PROPERTIES
+# These upstream files keep local values solely for disabled debug messages.
+set_source_files_properties("${upstream}/rsn_supp/wpa.c" "${upstream}/ap/wpa_auth_ft.c" PROPERTIES
                             COMPILE_OPTIONS "-Wno-unused-but-set-variable")

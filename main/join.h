@@ -15,6 +15,8 @@ typedef struct {
 
 typedef struct {
     uint16_t status, aid;
+    const uint8_t *ies;
+    size_t ies_len;
     ht_link_t ht;
 } join_reply_t;
 

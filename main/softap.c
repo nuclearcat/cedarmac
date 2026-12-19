@@ -87,7 +87,7 @@ static bool unicast(const uint8_t *a)
 softap_t *softap_create(const softap_config_t *cfg)
 {
     if (!cfg || !unicast(cfg->mac) || !cfg->ssid || !cfg->ssid[0] ||
-        !cfg->channel || cfg->channel > STA_SCAN_CHANNELS ||
+        !cfg->channel || cfg->channel > STA_SCAN_CHANNELS || (cfg->mobility_domain && !cfg->pmk) ||
         !cfg->max_clients || cfg->max_clients > SOFTAP_MAX_CLIENTS) {
         return NULL;
     }
@@ -111,7 +111,7 @@ softap_t *softap_create(const softap_config_t *cfg)
         ap->event = cfg->event;
         ap->on_probe = cfg->on_probe;
         if (cfg->pmk) {
-            ap->auth = ap_auth_create(ap->mac, cfg->pmk, send_key, ap);
+            ap->auth = ap_auth_create(ap->mac, cfg->pmk, cfg->ssid, cfg->mobility_domain, send_key, ap);
             if (ap->auth) {
                 ap->rsn = ap_auth_ie(ap->auth, &ap->rsn_len);
             }
@@ -444,7 +444,7 @@ static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t n
 }
 
 typedef struct {
-    const uint8_t *name, *rsn, *ht, *ext;
+    const uint8_t *name, *rsn, *ht, *ext, *mdie;
     bool wpa, have_rates, have_extended, wmm;
     uint16_t rates;
 } request_t;
@@ -473,6 +473,12 @@ static bool parse(request_t *r, const uint8_t *p, size_t len)
             }
             break;
         }
+        case 54:
+            if (r->mdie || ie[1] != 3) {
+                return false;
+            }
+            r->mdie = ie;
+            break;
         case EXT_CAPS_IE:
             if (r->ext) {
                 return false;
@@ -605,17 +611,24 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
             memset(c->rx_seq, 0xff, sizeof(c->rx_seq));
         }
         if (ap->auth && !ap_auth_prepare(ap->auth, c->aid, c->mac, ap->channel,
-                                          r.rsn, 2u + r.rsn[1])) {
+                                          r.rsn, 2u + r.rsn[1], r.mdie)) {
             status = 40;
         }
     }
-    uint8_t reply[MGMT_LEN];
+    uint8_t reply[MGMT_LEN + AP_FT_IE_SPACE];
     uint8_t *p = header(ap, reply, reassoc ? FC_REASSOC_RESP : FC_ASSOC_RESP, c->mac);
     put16(p, capabilities(ap));
     put16(p + 2, status);
     put16(p + 4, status ? 0 : 0xc000 | c->aid);
     p = tag(p + 6, 1, rates, sizeof(rates));
     p = tag(p, 50, extended, sizeof(extended));
+    if (!status && ap->auth) {
+        size_t used;
+        if (!ap_auth_assoc_ies(ap->auth, c->aid, f + fixed, len - fixed, reassoc, p, &used)) {
+            return;
+        }
+        p += used;
+    }
     bool wmm = retry ? c->wmm : ap->wmm && r.wmm;
     ht_link_t ht = {0};
     if (retry) {

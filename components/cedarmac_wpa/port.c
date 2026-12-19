@@ -114,14 +114,14 @@ int eloop_cancel_timeout(eloop_timeout_handler fn, void *ctx, void *data)
     return removed;
 }
 
-int eloop_deplete_timeout(unsigned int secs, unsigned int usecs, eloop_timeout_handler fn,
-                          void *ctx, void *data)
+static int adjust_timeout(unsigned int secs, unsigned int usecs, eloop_timeout_handler fn,
+                          void *ctx, void *data, bool extend)
 {
     int64_t deadline = monotonic_us() + (int64_t)secs * 1000000 + usecs;
     for (size_t i = 0; i < ARRAY_SIZE(timers); ++i) {
         wpa_timer_t *timer = &timers[i];
         if (timer->handler == fn && timer->ctx == ctx && timer->data == data) {
-            if (timer->deadline <= deadline) {
+            if (extend ? timer->deadline >= deadline : timer->deadline <= deadline) {
                 return 0;
             }
             timer->deadline = deadline;
@@ -129,6 +129,18 @@ int eloop_deplete_timeout(unsigned int secs, unsigned int usecs, eloop_timeout_h
         }
     }
     return -1;
+}
+
+int eloop_deplete_timeout(unsigned int secs, unsigned int usecs, eloop_timeout_handler fn,
+                          void *ctx, void *data)
+{
+    return adjust_timeout(secs, usecs, fn, ctx, data, false);
+}
+
+int eloop_replenish_timeout(unsigned int secs, unsigned int usecs, eloop_timeout_handler fn,
+                            void *ctx, void *data)
+{
+    return adjust_timeout(secs, usecs, fn, ctx, data, true);
 }
 
 void personal_poll(void)

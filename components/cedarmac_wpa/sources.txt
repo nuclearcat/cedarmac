@@ -1,4 +1,5 @@
 rsn_supp/wpa.c
+rsn_supp/wpa_ft.c
 rsn_supp/wpa_ie.c
 rsn_supp/pmksa_cache.c
 common/wpa_common.c

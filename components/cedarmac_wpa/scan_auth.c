@@ -27,7 +27,7 @@ bool scan_auth(const personal_ies_t *security, scan_auth_t *out)
         if (wpa_parse_wpa_ie(ie, 2u + ie[1], &fields) || fields.proto != WPA_PROTO_RSN) {
             return false;
         }
-        out->psk = fields.key_mgmt & (WPA_KEY_MGMT_PSK | WPA_KEY_MGMT_PSK_SHA256);
+        out->psk = fields.key_mgmt & (WPA_KEY_MGMT_PSK | WPA_KEY_MGMT_PSK_SHA256 | WPA_KEY_MGMT_FT_PSK);
         out->sae = fields.key_mgmt & WPA_KEY_MGMT_SAE;
         out->owe = fields.key_mgmt & WPA_KEY_MGMT_OWE;
     }

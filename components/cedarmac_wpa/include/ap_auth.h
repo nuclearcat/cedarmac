@@ -11,11 +11,15 @@ typedef bool (*ap_send_key_t)(void *ctx, unsigned aid, const uint8_t *data, size
 
 // WPA2-Personal with CCMP only. The radio task owns the authenticator and
 // calls personal_poll() for its timers. AID zero denotes group traffic.
-ap_auth_t *ap_auth_create(const uint8_t mac[6], const uint8_t pmk[32], ap_send_key_t send, void *ctx);
+ap_auth_t *ap_auth_create(const uint8_t mac[6], const uint8_t pmk[32], const char *ssid,
+                          const uint8_t *domain, ap_send_key_t send, void *ctx);
 void ap_auth_destroy(ap_auth_t *auth);
 const uint8_t *ap_auth_ie(ap_auth_t *auth, size_t *len);
 bool ap_auth_prepare(ap_auth_t *auth, unsigned aid, const uint8_t mac[6], unsigned channel,
-                     const uint8_t *rsn, size_t len);
+                     const uint8_t *rsn, size_t len, const uint8_t *mdie);
+enum { AP_FT_IE_SPACE = 384 };
+bool ap_auth_assoc_ies(ap_auth_t *auth, unsigned aid, const uint8_t *request, size_t len,
+                       bool reassoc, uint8_t *out, size_t *used);
 bool ap_auth_start(ap_auth_t *auth, unsigned aid);
 void ap_auth_input(ap_auth_t *auth, unsigned aid, const uint8_t *message, size_t len);
 bool ap_auth_ready(ap_auth_t *auth, unsigned aid);

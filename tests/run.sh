@@ -40,15 +40,17 @@ mapfile -t sources < "$base/sources.txt"
     "$tmp/cedarmac_wpa.a" -Wl,--gc-sections -o "$tmp/roam_test"
 "$tmp/roam_test"
 
+authenticator=("$src"/ap/{wpa_auth,wpa_auth_ie,wpa_auth_ft,pmksa_cache_auth}.c
+               "$src"/crypto/{aes-wrap,aes-siv,aes-ctr}.c)
 "$cc" "${flags[@]}" "${upstream[@]}" -DHOSTAPD -DCONFIG_NO_RADIUS \
     -I"$base" tests/softap_test.c main/softap.c main/wmm.c main/rx_dma.c "${station[@]}" \
-    "$base/ap_auth.c" "$src"/ap/{wpa_auth,wpa_auth_ie,pmksa_cache_auth}.c "$src/crypto/aes-wrap.c" \
+    "$base/ap_auth.c" "${authenticator[@]}" \
     "$tmp/cedarmac_wpa.a" -Wl,--gc-sections -o "$tmp/softap_test"
 "$tmp/softap_test"
 
 "$cc" "${flags[@]}" "${upstream[@]}" -DHOSTAPD -DCONFIG_NO_RADIUS -DCONFIG_TESTING_OPTIONS \
     -I"$base" tests/personal_test.c "${station[@]}" \
-    "$src"/ap/{wpa_auth,wpa_auth_ie,pmksa_cache_auth}.c "$src/crypto/aes-wrap.c" \
+    "${authenticator[@]}" \
     "$tmp/cedarmac_wpa.a" -Wl,--gc-sections -o "$tmp/personal_test"
 "$tmp/personal_test"
 

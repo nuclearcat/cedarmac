@@ -16,6 +16,7 @@ typedef struct {
     uint8_t mac[6];
     const char *ssid;
     const uint8_t *pmk; // 32 bytes for WPA2-CCMP. NULL selects an open AP.
+    const uint8_t *mobility_domain; // Optional two-byte domain, copied at creation.
     unsigned channel, max_clients;
     bool hidden, wmm, ht20, disable_11b;
     sta_deliver_t deliver;

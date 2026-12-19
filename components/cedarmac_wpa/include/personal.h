@@ -11,10 +11,10 @@ typedef bool (*personal_send_t)(void *ctx, const uint8_t *eapol, size_t length);
 
 // Each non-NULL element includes its ID, checked length byte and complete value.
 typedef struct {
-    const uint8_t *wpa, *rsn, *rsnxe;
+    const uint8_t *wpa, *rsn, *rsnxe, *mdie;
 } personal_ies_t;
 
-personal_t *personal_create(personal_mode_t mode, const uint8_t pmk[32],
+personal_t *personal_create(personal_mode_t mode, const uint8_t pmk[32], bool allow_ft,
                             personal_send_t send, void *ctx);
 void personal_reset(personal_t *p);
 // Switch between validated saved credentials, keeping TKIP countermeasure timers.
@@ -25,7 +25,8 @@ bool personal_compatible(const personal_t *p, const personal_ies_t *ies);
 bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t mac[6],
                       const uint8_t bssid[6], const uint8_t *ssid, size_t ssid_len);
 size_t personal_assoc_ie(const personal_t *p, uint8_t *dest, size_t capacity);
-void personal_associated(personal_t *p);
+bool personal_associated(personal_t *p, const uint8_t *ies, size_t len);
+bool personal_uses_ft(const personal_t *p);
 void personal_eapol(personal_t *p, const uint8_t *buf, size_t length, bool encrypted);
 bool personal_ready(const personal_t *p);
 bool personal_failed(const personal_t *p);

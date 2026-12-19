@@ -6,7 +6,7 @@
 
 enum {
     SSID = 0, RATES = 1, DS = 3, TIM = 5, RSN = 48, MORE_RATES = 50,
-    HT_OPERATION = 61, VENDOR = 221, RSNXE = 244,
+    MOBILITY_DOMAIN = 54, HT_OPERATION = 61, VENDOR = 221, RSNXE = 244,
     OFFER_FIELDS = 12, REPLY_FIELDS = 6, ESS = 1, PRIVACY = 0x10,
 };
 
@@ -77,6 +77,11 @@ static bool collect(elements_t *ap, const uint8_t *tags, size_t len, uint8_t cha
         case TIM:
             if (!remember(&ap->tim, ie)) {
                 ap->ambiguous_tim = true;
+            }
+            break;
+        case MOBILITY_DOMAIN:
+            if (ie[1] != 3 || !remember(&ap->security.mdie, ie)) {
+                return false;
             }
             break;
         case EXT_CAPS_IE:
@@ -250,7 +255,7 @@ bool join_reply(const station_t *s, const uint8_t *f, size_t len, join_reply_t *
         if (extras.left) {
             return false;
         }
-        *out = (join_reply_t){.status = le16(body + 4)};
+        *out = (join_reply_t){.status = le16(body + 4), .ies = f + fixed, .ies_len = len - fixed};
         return true;
     }
     if (s->phase != STA_ASSOCIATING ||
@@ -263,7 +268,8 @@ bool join_reply(const station_t *s, const uint8_t *f, size_t len, join_reply_t *
         return false;
     }
     uint16_t id = le16(body + 4) & 0x3fff;
-    *out = (join_reply_t){.status = le16(body + 2), .aid = id <= STA_MAX_AID ? id : 0};
+    *out = (join_reply_t){.status = le16(body + 2), .aid = id <= STA_MAX_AID ? id : 0,
+                          .ies = f + fixed, .ies_len = len - fixed};
     if (!out->status && s->ht.mcs) {
         // Intersect the confirmation with the offer we actually accepted.
         ht_link_t ht = capabilities(s, f + fixed, len - fixed, s->channel);

@@ -135,7 +135,7 @@ static int set_key(void *arg, int link, enum wpa_alg alg, const uint8_t *addr, i
     return 0;
 }
 
-personal_t *personal_create(personal_mode_t mode, const uint8_t pmk[32],
+personal_t *personal_create(personal_mode_t mode, const uint8_t pmk[32], bool allow_ft,
                             personal_send_t send, void *ctx)
 {
     if (!pmk || !send || (mode != PERSONAL_WPA && mode != PERSONAL_WPA2)) {
@@ -144,6 +144,7 @@ personal_t *personal_create(personal_mode_t mode, const uint8_t pmk[32],
     personal_t *p = calloc(1, sizeof(*p));
     if (p) {
         p->mode = mode;
+        p->allow_ft = allow_ft;
         p->send = send;
         p->ctx = ctx;
         memcpy(p->pmk, pmk, 32);
@@ -187,13 +188,20 @@ static size_t ie_size(const uint8_t *ie)
     return ie ? 2u + ie[1] : 0;
 }
 
+static bool ft_suites(const personal_t *p, const personal_ies_t *ies, const struct wpa_ie_data *rsn)
+{
+    return p->allow_ft && rsn->proto == WPA_PROTO_RSN && ies->mdie && ies->mdie[1] == 3 &&
+           (rsn->key_mgmt & WPA_KEY_MGMT_FT_PSK) && (rsn->pairwise_cipher & WPA_CIPHER_CCMP) &&
+           rsn->group_cipher == WPA_CIPHER_CCMP;
+}
+
 static bool parse_suites(const personal_t *p, const personal_ies_t *ies, struct wpa_ie_data *parsed)
 {
     bool rsn = p->mode == PERSONAL_WPA2;
     const uint8_t *ie = rsn ? ies->rsn : ies->wpa;
     return ie && !wpa_parse_wpa_ie(ie, ie_size(ie), parsed) &&
            (unsigned)parsed->proto == (rsn ? WPA_PROTO_RSN : WPA_PROTO_WPA) &&
-           (parsed->key_mgmt & WPA_KEY_MGMT_PSK) &&
+           ((parsed->key_mgmt & WPA_KEY_MGMT_PSK) || ft_suites(p, ies, parsed)) &&
            !(rsn && (parsed->capabilities & WPA_CAPABILITY_MFPR)) &&
            (parsed->pairwise_cipher & (WPA_CIPHER_CCMP | WPA_CIPHER_TKIP)) &&
            (parsed->group_cipher == WPA_CIPHER_CCMP || parsed->group_cipher == WPA_CIPHER_TKIP);
@@ -234,6 +242,7 @@ bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t ma
         return false;
     }
     memcpy(p->ap, ap, 6);
+    p->ft = ft_suites(p, ies, &parsed);
     p->pairwise = (parsed.pairwise_cipher & WPA_CIPHER_CCMP) ? WPA_CIPHER_CCMP : WPA_CIPHER_TKIP;
     p->group = parsed.group_cipher;
     struct rsn_supp_config config = {
@@ -245,7 +254,7 @@ bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t ma
     wpa_sm_set_pmk(p->sm, p->pmk, 32, NULL, NULL);
     p->ie_len = sizeof(p->assoc_ie);
     if (wpa_sm_set_param(p->sm, WPA_PARAM_PROTO, parsed.proto) ||
-        wpa_sm_set_param(p->sm, WPA_PARAM_KEY_MGMT, WPA_KEY_MGMT_PSK) ||
+        wpa_sm_set_param(p->sm, WPA_PARAM_KEY_MGMT, p->ft ? WPA_KEY_MGMT_FT_PSK : WPA_KEY_MGMT_PSK) ||
         wpa_sm_set_param(p->sm, WPA_PARAM_PAIRWISE, p->pairwise) ||
         wpa_sm_set_param(p->sm, WPA_PARAM_GROUP, p->group) ||
         wpa_sm_set_param(p->sm, WPA_PARAM_RSN_ENABLED, rsn) ||
@@ -255,6 +264,15 @@ bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t ma
         wpa_sm_set_assoc_wpa_ie_default(p->sm, p->assoc_ie, &p->ie_len)) {
         personal_reset(p);
         return false;
+    }
+    if (p->ft) {
+        if (wpa_sm_set_ft_params(p->sm, ies->mdie, ie_size(ies->mdie)) ||
+            wpa_ft_add_mdie(p->sm, p->assoc_ie + p->ie_len, sizeof(p->assoc_ie) - p->ie_len,
+                            ies->mdie) != 5) {
+            personal_reset(p);
+            return false;
+        }
+        p->ie_len += 5;
     }
     return true;
 }
@@ -268,10 +286,29 @@ size_t personal_assoc_ie(const personal_t *p, uint8_t *dest, size_t capacity)
     return p->ie_len;
 }
 
-void personal_associated(personal_t *p)
+bool personal_uses_ft(const personal_t *p)
 {
+    return p && p->ft;
+}
+
+bool personal_associated(personal_t *p, const uint8_t *ies, size_t len)
+{
+    if (p->ft) {
+        struct wpa_ft_ies info = {0};
+        if (wpa_ft_parse_ies(ies, len, &info, WPA_KEY_MGMT_FT_PSK, false)) {
+            return false;
+        }
+        bool valid = info.mdie && info.mdie_len == 3 && info.ftie && info.r0kh_id &&
+                     info.r0kh_id_len && info.r1kh_id &&
+                     !memcmp(info.mdie, wpa_sm_get_ft_md(p->sm), 2);
+        wpa_ft_parse_ies_free(&info);
+        if (!valid || wpa_sm_set_ft_params(p->sm, ies, len)) {
+            return false;
+        }
+    }
     p->state = WPA_ASSOCIATED;
     wpa_sm_notify_assoc(p->sm, p->ap);
+    return true;
 }
 
 void personal_eapol(personal_t *p, const uint8_t *buf, size_t length, bool encrypted)

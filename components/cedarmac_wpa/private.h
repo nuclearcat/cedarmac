@@ -9,6 +9,7 @@
 
 struct personal {
     personal_mode_t mode;
+    bool allow_ft;
     uint8_t pmk[32];
     personal_send_t send;
     void *ctx;
@@ -18,7 +19,7 @@ struct personal {
     uint8_t next_group;
     uint8_t ap[6];
     enum wpa_states state;
-    bool failed;
+    bool failed, ft;
     int pairwise, group;
     uint8_t assoc_ie[80];
     size_t ie_len;

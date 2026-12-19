@@ -150,7 +150,8 @@ static int each_peer(void *ctx, int (*visit)(struct wpa_state_machine *, void *)
     return 0;
 }
 
-ap_auth_t *ap_auth_create(const uint8_t mac[6], const uint8_t pmk[32], ap_send_key_t send, void *ctx)
+ap_auth_t *ap_auth_create(const uint8_t mac[6], const uint8_t pmk[32], const char *ssid,
+                          const uint8_t *domain, ap_send_key_t send, void *ctx)
 {
     static const struct wpa_auth_callbacks callbacks = {
         .disconnect = disconnected, .set_eapol = port_state, .get_psk = psk,
@@ -164,6 +165,21 @@ ap_auth_t *ap_auth_create(const uint8_t mac[6], const uint8_t pmk[32], ap_send_k
         .wpa_group_update_count = 4, .wpa_pairwise_update_count = 4,
         .wpa_group_rekey = 3600, .wpa_strict_rekey = 1,
     };
+    if (domain) {
+        if (!ssid || !*ssid || strlen(ssid) > sizeof(config.ssid)) {
+            return NULL;
+        }
+        config.ssid_len = strlen(ssid);
+        memcpy(config.ssid, ssid, config.ssid_len);
+        config.wpa_key_mgmt |= WPA_KEY_MGMT_FT_PSK;
+        memcpy(config.mobility_domain, domain, sizeof(config.mobility_domain));
+        memcpy(config.r0_key_holder, mac, 6);
+        config.r0_key_holder_len = 6;
+        memcpy(config.r1_key_holder, mac, 6);
+        config.r0_key_lifetime = 3600;
+        config.reassociation_deadline = 1000;
+        config.ft_psk_generate_local = 1;
+    }
     ap_auth_t *a = calloc(1, sizeof(*a));
     if (!a) {
         return NULL;
@@ -215,7 +231,7 @@ const uint8_t *ap_auth_ie(ap_auth_t *a, size_t *len)
 }
 
 bool ap_auth_prepare(ap_auth_t *a, unsigned aid, const uint8_t mac[6], unsigned channel,
-                     const uint8_t *rsn, size_t len)
+                     const uint8_t *rsn, size_t len, const uint8_t *mdie)
 {
     peer_t *p = peer(a, aid);
     if (!p || !rsn || len < 2 || rsn[0] != 48 || len != 2u + rsn[1]) {
@@ -226,10 +242,31 @@ bool ap_auth_prepare(ap_auth_t *a, unsigned aid, const uint8_t mac[6], unsigned 
     memcpy(p->mac, mac, 6);
     p->sm = wpa_auth_sta_init(a->wpa, mac, NULL);
     if (!p->sm || wpa_validate_wpa_ie(a->wpa, p->sm, 2407 + 5 * channel, rsn, len, NULL, 0,
-                                      NULL, 0, NULL, 0, NULL, false) != WPA_IE_OK) {
+                                      mdie ? mdie + 2 : NULL, mdie ? mdie[1] : 0,
+                                      NULL, 0, NULL, false) != WPA_IE_OK) {
         ap_auth_drop(a, aid);
         return false;
     }
+    return true;
+}
+
+bool ap_auth_assoc_ies(ap_auth_t *a, unsigned aid, const uint8_t *request, size_t len,
+                       bool reassoc, uint8_t *out, size_t *used)
+{
+    *used = 0;
+    peer_t *p = peer(a, aid);
+    if (!p || !p->sm) {
+        return false;
+    }
+    if (wpa_auth_sta_key_mgmt(p->sm) != WPA_KEY_MGMT_FT_PSK) {
+        return true;
+    }
+    uint8_t *end = wpa_sm_write_assoc_resp_ies(p->sm, out, AP_FT_IE_SPACE, WLAN_AUTH_OPEN,
+                                               request, len, 1, reassoc, 0);
+    if (!end || end <= out || end > out + AP_FT_IE_SPACE) {
+        return false;
+    }
+    *used = end - out;
     return true;
 }
 

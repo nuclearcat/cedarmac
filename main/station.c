@@ -59,7 +59,7 @@ bool sta_secure(station_t *s, personal_mode_t mode, const uint8_t pmk[32], sta_s
         (mode != PERSONAL_WPA2 && mode != PERSONAL_WPA)) {
         return false;
     }
-    personal_t *session = personal_create(mode, pmk, dot11_eapol, s);
+    personal_t *session = personal_create(mode, pmk, s->ft_enabled, dot11_eapol, s);
     if (!session) {
         return false;
     }
@@ -678,7 +678,9 @@ static sta_event_t handle_reply(station_t *s, const uint8_t *f, size_t len, int6
     }
     s->phase = STA_SECURING;
     s->deadline_ms = now + KEY_MS;
-    personal_associated(s->security);
+    if (!personal_associated(s->security, reply.ies, reply.ies_len)) {
+        return leave(s, STA_KEY_FAILED, 0, now);
+    }
     return STA_HANDSHAKE;
 }
 
