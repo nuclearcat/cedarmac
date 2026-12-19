@@ -584,6 +584,8 @@ python tests/wifi_pair.py --case vendor
 python tests/wifi_pair.py --case stats
 python tests/wifi_pair.py --case ofdm
 python tests/wifi_pair.py --case power
+python tests/wifi_pair.py --case wake
+python tests/wifi_pair.py --case wake-idf
 python tests/wifi_pair.py --case offchannel
 python tests/wifi_pair.py --case offchannel-repeat
 python tests/wifi_pair.py --case disconnect
@@ -599,6 +601,12 @@ For the country test, set `COUNTRY` to your local two-letter code. Run
 `python tests/wifi_pair.py --case country --country-code "$COUNTRY"`.
 Both boards use channel 6. They exchange roles to check the scan record,
 automatic policy after association, DHCP, ping and reset on disconnect.
+
+For [ESP-NOW windows](espnow.md#connected-window-results), `wake` uses
+the CedarMAC station and `wake-idf` reverses the roles. Each station
+requests an echo from its AP at six consecutive interval events per
+policy. The test checks each event gap, echo deadline and ten pings
+per policy. The association and DHCP lease must survive both trials.
 
 For `offchannel`, the WPA2 station visits channel 1 for 400 ms while
 the AP on channel 6 starts a ping burst. The station enables

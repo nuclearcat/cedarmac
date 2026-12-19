@@ -326,6 +326,79 @@ def country(ap, station, code):
           flush=True)
 
 
+def window_cpu(station):
+    station.port.write(b"N4\n")
+    counts = sleep_snapshot(station, 7)
+    station.result("N4")
+    return counts[0]
+
+
+def window_timing(name, policy, width, line):
+    report = re.fullmatch(rb"WINDOWS ((?:\d+ ){5}\d+)", line)
+    if not report:
+        error = re.match(rb"RESULT (\d+)", line)
+        status = int(error[1]) if error else "unknown"
+        raise RuntimeError(f"{name} window trial {policy} failed with status {status}")
+    slowest, *gaps = map(int, report[1].split())
+    expected = policy * 102400  # AP uses 100 TU beacons.
+    if name == "idf" and policy == 2:
+        # The reference with an eight-beacon listen interval also uses
+        # its local 200 ms timer and can realign to a later beacon.
+        regular = sum(195000 <= gap <= 210000 for gap in gaps)
+        cadence = regular >= 4 and all(190000 <= gap <= 307200 for gap in gaps)
+    else:
+        cadence = all(abs(gap - expected) <= 9000 for gap in gaps)
+    if not cadence or not 0 < slowest < width * 1000:
+        raise RuntimeError(f"window timing mismatch, gaps {gaps} us, slowest echo {slowest} us")
+    print(f"PASS  {name} six ESP-NOW echoes, gaps {gaps} us, "
+          f"slowest echo {slowest} us in {width} ms window", flush=True)
+
+
+def wake_windows(ap, station, light=False):
+    auth = profiles()
+    ap.command("A", auth)
+    station.command("S", auth)
+    station.command("C")
+    ap.command("L")
+    ap.command("N0")
+    station.command("N0")
+    for policy, width in ((1, 20), (2, 60)):
+        if station.name == "cedar":
+            before = {}
+            station.command("T5", stats=before)
+        if light:
+            previous_cpu = window_cpu(station)
+        op = f"N{policy}"
+        station.port.write(op.encode() + b"\n")
+        window_timing(station.name, policy, width, station.wait())
+        station.result(op)
+        if light:
+            delta = window_cpu(station) - previous_cpu
+            if delta <= 0:
+                raise RuntimeError("no automatic light sleep between ESP-NOW events")
+            print(f"PASS  {delta} successful CPU sleeps during the trial", flush=True)
+        if station.name == "cedar":
+            stats = {}
+            station.command("T5", stats=stats)
+            s = stats["sleep"]
+            naps = s["naps"] - before["sleep"]["naps"]
+            off = s["off_us"] - before["sleep"]["off_us"]
+            if s["effective"] != policy or naps <= 0 or off <= 0 or s["locks"]:
+                raise RuntimeError("no modem sleep between ESP-NOW events")
+            print(f"PASS  {naps} new PHY naps, {off} us off", flush=True)
+        ap.command("P")
+        station.command("U")
+        print(f"PASS  {station.name} ten ping replies with window {width} ms on one lease", flush=True)
+    station.command("N3")
+    ap.command("N3")
+    station.command("D")
+    joined, left, _, _ = ap.command("E")
+    if joined != 1 or left != 1:
+        raise RuntimeError("ESP-NOW windows interrupted the association")
+    station.command("Q")
+    ap.command("Q")
+
+
 def offchannel(ap, station, repeat=False):
     auth = profiles()
     ap.command("A", auth)
@@ -712,6 +785,10 @@ def run(cedar, reference, case, country_code=None):
             disconnect_after_sleep(reference, cedar)
         if case in ("light-sleep", "light-sleep-idf"):
             light_sleep(reference, cedar)
+        if case in ("wake", "wake-light-sleep"):
+            wake_windows(reference, cedar, light=case == "wake-light-sleep")
+        if case == "wake-idf":
+            wake_windows(cedar, reference)
         if case in ("all", "ap"):
             single(cedar, reference)
         if case == "hidden-ap":
@@ -774,7 +851,7 @@ def main():
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
                                            "stats", "ofdm", "strongest", "country", "power", "offchannel",
                                            "offchannel-repeat", "disconnect", "light-sleep", "light-sleep-idf",
-                                           "csa", "csa-cedar",
+                                           "wake", "wake-idf", "wake-light-sleep", "csa", "csa-cedar",
                                            "roam", "roam-busy", "roam-repeat", "rrm", "rrm-idf", "btm", "btm-idf",
                                            "ft", "ft-idf", "ft-stress", "ft-btm", "all"),
                         default="all")

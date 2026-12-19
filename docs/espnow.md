@@ -88,6 +88,16 @@ on that board.
 
 ### Board results
 
+With `--wake`, both the standalone and Wi-Fi API builds passed the
+clear and CCMP window checks against ESP-IDF v6.1.1. The API build
+also woke for CSI during a gap and stopped acknowledging packets
+after capture ended. A separate HT20 short guard interval check after
+reset missed a one-byte unicast ACK. The full repeat passed.
+
+On a `--wake-long` run, the host saw the maximum-interval events
+after 65.547 s on CedarMAC and 65.548 s on ESP-IDF, including USB
+latency. Both receivers accepted the encrypted message on wake.
+
 Two M5StickC boards passed `--offchannel` with both standalone CedarMAC
 and the Wi-Fi API against ESP-IDF v6.1.1. A separate standalone run
 received all 156 clear and encrypted unicast messages with ACKs.
@@ -197,13 +207,43 @@ Allow for event delivery, retries and clock error when sizing a window.
   On a 100 TU network, requests of 100, 200 and 250 ms follow one, two
   and three beacon periods respectively. Shorter than 100 ms, the
   schedule uses the local timer. The first interval after a change
-  can be longer while aligning to a beacon. Espressif recommends
-  disabling DFS for beacon synchronization on the original ESP32.
+  can be longer while aligning to a beacon. Two peers listening every
+  second beacon can choose opposite beacons. Use one beacon period
+  for a shared schedule or coordinate which intervals to use.
+  Espressif specifies disabling DFS for beacon synchronization on
+  the original ESP32.
 - **Other traffic** may keep the radio on outside the window. This
   includes a SoftAP, monitoring, CSI, force-wake locks and temporary
   channel visits. The PHY starts up to 5 ms early and stays on across
   gaps with less than 4 ms left for sleep. A window controls radio
   availability. Packets heard during other work may still be delivered.
+
+### Connected window results
+
+Two M5StickCs ran the [Wi-Fi test](api.md#two-board-wi-fi-test) with
+100 TU beacons on channel 6. The station sent clear ESP-NOW requests
+to its WPA2 AP. The table shows five consecutive event gaps per trial
+and the slowest of six echoes. The CedarMAC station used the
+[automatic light sleep build](sleep.md#two-board-sleep-test).
+
+| Station | Modem sleep | Window / interval | Event gaps | Slowest echo |
+| --- | --- | --- | --- | --- |
+| CedarMAC | Minimum | 20 / 100 ms | 102.4–102.5 ms | 9.7 ms |
+| ESP-IDF v6.1.1 | Minimum | 20 / 100 ms | 100.9–104.0 ms | 8.3 ms |
+| CedarMAC | Maximum | 60 / 200 ms | 204.8–205.3 ms | 8.6 ms |
+| ESP-IDF v6.1.1 | Maximum | 60 / 200 ms | 200.1–200.6 ms | 6.8 ms |
+
+Both stations completed 12 echoes and 20 pings on one lease each.
+CedarMAC recorded 12 successful CPU sleeps in minimum mode and 15 in
+maximum mode. The event gaps show the effect of beacon alignment.
+The reference sometimes used its local timer in maximum mode.
+
+With the drivers swapped between boards and CPU sleep disabled,
+both stations passed again. One reference station attempt timed out
+during association before the trial. One subsequent reference event
+gap lasted 260 ms. Allow for resynchronization and packet loss.
+These checks establish delivery and sleep transitions. Energy use
+remains unmeasured.
 
 ## Temporary channels
 

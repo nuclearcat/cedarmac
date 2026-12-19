@@ -9,7 +9,7 @@ from softap_serial import Check
 from serial_lines import read_port
 from monitor_serial import verify as verify_counts
 from espnow_pair import Board, SIZES, pair
-from wifi_pair import Board as WifiBoard, check_sleep_steps, roam, sleep_snapshot
+from wifi_pair import Board as WifiBoard, check_sleep_steps, roam, sleep_snapshot, window_timing
 
 
 class Log:
@@ -461,6 +461,40 @@ with patch("espnow_pair.time.sleep"), patch("espnow_pair.time.monotonic",
         else:
             raise AssertionError("failed broadcast was accepted")
 print("PASS  ESP-NOW pair test binds fresh keys, checks data in both directions and hides identifiers")
+
+for value in (0, 4294967295):
+    assert Board(Log([f"PAIR AWAKE {value}"]), "cedar").interval_timestamp() == value
+for invalid in ("", "-1", "4294967296", "22 23", "unknown"):
+    try:
+        Board(Log([f"PAIR AWAKE {invalid}"]), "cedar").interval_timestamp()
+    except RuntimeError as error:
+        assert "interval timestamp" in str(error)
+    else:
+        raise AssertionError("invalid interval timestamp accepted")
+print("PASS  ESP-NOW interval reports accept only one 32-bit event timestamp")
+
+with redirect_stdout(StringIO()):
+    window_timing("cedar", 1, 20, b"WINDOWS 3902 102500 102405 101820 102415 102490")
+    window_timing("idf", 2, 60, b"WINDOWS 9602 200240 200213 248000 200223 200239")
+    for bad in (b"WINDOWS 0 102400 102400 102400 102400 102400",
+                b"WINDOWS 20000 102400 102400 102400 102400 102400",
+                b"WINDOWS 100 102400 102400 0 204800 102400",
+                b"WINDOWS 500 102400 102400 102400 102400",
+                b"RESULT 1 0 0 0 0 0"):
+        try:
+            window_timing("cedar", 1, 20, bad)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("accepted a missed window, late echo or invalid result")
+    with patch.object(left, "command"), patch.object(left, "wait", return_value=[b"1"]):
+        try:
+            left.expect_asleep(right)
+        except RuntimeError as error:
+            assert "acknowledged" in str(error)
+        else:
+            raise AssertionError("application silence alone must not prove the radio slept")
+print("PASS  ESP-NOW windows require individual deadlines, in-window replies and missing ACKs during gaps")
 
 
 summary = ("cedarmac: PS status cycles 5, off 2980 ms of 5340 ms, buffered 1, local 2, "

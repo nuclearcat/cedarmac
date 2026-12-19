@@ -339,9 +339,15 @@ cedarmac_sleep_reference -p /dev/ttyUSB0 -b 115200 flash
 python tests/wifi_pair.py --case light-sleep-idf
 cedarmac_sleep_pair -p /dev/ttyUSB0 -b 115200 flash
 python tests/wifi_pair.py --case light-sleep
+python tests/wifi_pair.py --case wake-light-sleep
 ```
 
-The station runs autonomously during each trial. Polling the UART every
+The `wake-light-sleep` case checks [ESP-NOW windows](espnow.md#scheduled-receive-windows)
+on the connected station. It requires new PHY naps and successful
+CPU sleeps during each trial. The [two-board results](espnow.md#connected-window-results)
+include the event spacing and ping checks.
+
+For `light-sleep`, the station runs autonomously. Polling the UART every
 tick would prevent automatic sleep. The host sends commands to the AP
 while the station can be asleep. Each trial requires five local and five
 downlink ping replies without changing the association, channel or lease.

@@ -54,6 +54,10 @@ static atomic_uint associations, leases;
 static atomic_uint neighbor_channel;
 static uint16_t joined_aid;
 enum { VISIT_DONE = 256 };
+enum { WINDOW_START = 512, WINDOW_ECHO = 1024, WINDOW_COUNT = 6 };
+static uint8_t window_peer[6];
+static atomic_uint window_at, echo_at, window_token;
+static unsigned window_gaps[WINDOW_COUNT - 1], slowest_echo;
 static atomic_uint visit_id, visit_channel, visit_status;
 static uint8_t expected_id;
 static unsigned initial_joins, initial_leases;
@@ -112,6 +116,9 @@ static void on_event(void *ctx, esp_event_base_t base, int32_t id, void *data)
 #endif
     } else if (id == WIFI_EVENT_STA_CONNECTED) {
         ++associations;
+    } else if (id == WIFI_EVENT_CONNECTIONLESS_MODULE_WAKE_INTERVAL_START) {
+        window_at = esp_timer_get_time();
+        xEventGroupSetBits(events, WINDOW_START);
     } else if (id == WIFI_EVENT_ROC_DONE) {
         const wifi_event_roc_done_t *e = data;
         visit_id = e->op_id;
@@ -494,6 +501,83 @@ static esp_err_t client(void)
         return ESP_FAIL;
     }
     return ESP_OK;
+}
+
+// The AP and the associated station are also one another's ESP-NOW peers.
+// Only the AP echoes, and only to the client from this test association.
+static void window_receive(const esp_now_recv_info_t *info, const uint8_t *data, int len)
+{
+    if (len != 4 || memcmp(data, "win", 3) || memcmp(info->src_addr, window_peer, 6)) {
+        return;
+    }
+    if (mode == WIFI_MODE_AP) {
+        esp_now_send(window_peer, data, len);
+    } else if (data[3] == window_token) {
+        echo_at = esp_timer_get_time();
+        xEventGroupSetBits(events, WINDOW_ECHO);
+    }
+}
+
+static esp_err_t window_pair(void)
+{
+    esp_now_peer_info_t peer = {.channel = CHANNEL};
+    if (mode == WIFI_MODE_AP) {
+        wifi_sta_list_t list;
+        if (esp_wifi_ap_get_sta_list(&list) != ESP_OK || list.num != 1) {
+            return ESP_ERR_INVALID_STATE;
+        }
+        peer.ifidx = WIFI_IF_AP;
+        memcpy(window_peer, list.sta[0].mac, 6);
+    } else {
+        wifi_ap_record_t record;
+        if (mode != WIFI_MODE_STA || esp_wifi_sta_get_ap_info(&record) != ESP_OK) {
+            return ESP_ERR_INVALID_STATE;
+        }
+        peer.ifidx = WIFI_IF_STA;
+        memcpy(window_peer, record.bssid, 6);
+    }
+    memcpy(peer.peer_addr, window_peer, 6);
+    esp_err_t err = esp_now_init();
+    if (err == ESP_OK) {
+        err = esp_now_add_peer(&peer);
+    }
+    return err == ESP_OK ? esp_now_register_recv_cb(window_receive) : err;
+}
+
+static esp_err_t window_test(unsigned policy)
+{
+    unsigned width = policy == 1 ? 20 : 60;
+    if (mode != WIFI_MODE_STA ||
+        esp_wifi_set_ps(policy == 1 ? WIFI_PS_MIN_MODEM : WIFI_PS_MAX_MODEM) != ESP_OK ||
+        esp_now_set_wake_window(width) != ESP_OK ||
+        esp_wifi_connectionless_module_set_wake_interval(policy * 100) != ESP_OK) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    // Discard setup events and allow PM=1 and the first TIM to settle.
+    vTaskDelay(pdMS_TO_TICKS(1400));
+    uint32_t previous = 0;
+    slowest_echo = 0;
+    for (unsigned i = 0; i < WINDOW_COUNT; ++i) {
+        xEventGroupClearBits(events, WINDOW_START | WINDOW_ECHO);
+        if (!wait_for(WINDOW_START, 750)) {
+            return ESP_ERR_TIMEOUT;
+        }
+        uint32_t start = window_at;
+        if (i) {
+            window_gaps[i - 1] = start - previous;
+        }
+        previous = start;
+        uint8_t request[] = {'w', 'i', 'n', ++window_token};
+        esp_err_t err = esp_now_send(window_peer, request, sizeof(request));
+        if (err != ESP_OK || !wait_for(WINDOW_ECHO, 500)) {
+            return err == ESP_OK ? ESP_ERR_TIMEOUT : err;
+        }
+        unsigned us = echo_at - start;
+        if (us > slowest_echo) {
+            slowest_echo = us;
+        }
+    }
+    return associations == 1 && leases == 1 && !reason ? ESP_OK : ESP_ERR_INVALID_STATE;
 }
 
 static esp_err_t stop(void)
@@ -1003,6 +1087,25 @@ static esp_err_t light_sleep_test(wifi_ps_type_t policy)
 
 static esp_err_t command(const char *line)
 {
+    if (running && line[0] == 'N' && line[1] && !line[2]) {
+        switch (line[1]) {
+        case '0': return window_pair();
+        case '1': case '2': return window_test(line[1] - '0');
+        case '3':
+            if (mode == WIFI_MODE_STA &&
+                (esp_wifi_connectionless_module_set_wake_interval(0) != ESP_OK ||
+                 esp_wifi_set_ps(WIFI_PS_NONE) != ESP_OK ||
+                 associations != 1 || leases != 1 || reason)) {
+                return ESP_ERR_INVALID_STATE;
+            }
+            return esp_now_deinit();
+#ifdef PAIR_LIGHT_SLEEP
+        case '4':
+            sleep_snapshot(7);
+            return ESP_OK;
+#endif
+        }
+    }
 #ifdef PAIR_LIGHT_SLEEP
     if (running && !strcmp(line, "L0")) {
         // Model an application which permits modem naps but needs the
@@ -1193,6 +1296,14 @@ void app_main(void)
                     err = command(line);
                 }
                 char report = used == 1 && err == ESP_OK ? line[0] : 0;
+                if (used == 2 && err == ESP_OK && line[0] == 'N' &&
+                    (line[1] == '1' || line[1] == '2')) {
+                    printf("WIRE WINDOWS %u", slowest_echo);
+                    for (unsigned i = 0; i < WINDOW_COUNT - 1; ++i) {
+                        printf(" %u", window_gaps[i]);
+                    }
+                    puts("");
+                }
                 wipe(line, sizeof(line));
                 used = 0;
 #ifdef CONFIG_CEDARMAC_IDF_API
