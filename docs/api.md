@@ -1,6 +1,6 @@
 # Using ESP-IDF applications with CedarMAC
 
-The optional compatibility layer provides **74 of 89 functions** declared in
+The optional compatibility layer provides **76 of 89 functions** declared in
 [ESP-IDF v6.1.1's Wi-Fi header](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html)
 for the original ESP32 with the configuration below. It supports switching
 between station, SoftAP, APSTA and null mode at runtime. Applications use
@@ -274,6 +274,19 @@ environment byte (space, I, O or X). Provide a fourth zero byte for a C string.
   join, channel switch, roam or ESP-NOW session. An idle radio outside
   the new range moves to its first channel.
 
+### Transmit power
+
+After `esp_wifi_start()`, use `esp_wifi_set_max_tx_power(44)` to request
+an 11 dBm ceiling. Requests use quarter-dBm units and must be in 8–84.
+The driver applies the lower of the request, country limit and PHY build
+limit. `esp_wifi_get_max_tx_power()` reads the calibrated PHY selection
+in the same units. It may be below the request and vary across boots.
+`wifi_country_t.max_tx_power` reports the country's limit in whole dBm.
+
+The limit applies to both interfaces and survives stop/start in RAM.
+Restoring defaults or reinitializing clears the request. Output depends
+on the board, rate and calibration. A PHY readback is not an RF measurement.
+
 ### Radio and events
 
 - A station following its AP's [channel switch](scan.md#channel-switches)
@@ -402,6 +415,7 @@ functions in the installed `esp_rrm.h` and `esp_wnm.h` independently.
 | Power and inactivity | `esp_wifi_set_ps`, `esp_wifi_get_ps`, `esp_wifi_force_wakeup_acquire`, `esp_wifi_force_wakeup_release`, `esp_wifi_set_inactive_time`, `esp_wifi_get_inactive_time` |
 | Band and channel | `esp_wifi_set_band`, `esp_wifi_get_band`, `esp_wifi_set_band_mode`, `esp_wifi_get_band_mode`, `esp_wifi_set_channel`, `esp_wifi_get_channel`, `esp_wifi_get_home_channel`, `esp_wifi_get_tsf_time` |
 | [Country](#country-settings) | `esp_wifi_set_country`, `esp_wifi_get_country`, `esp_wifi_set_country_code`, `esp_wifi_get_country_code` |
+| [Transmit power](#transmit-power) | `esp_wifi_set_max_tx_power`, `esp_wifi_get_max_tx_power` |
 | Protocols, rates and width | `esp_wifi_set_protocol`, `esp_wifi_get_protocol`, `esp_wifi_set_protocols`, `esp_wifi_get_protocols`, `esp_wifi_config_11b_rate`, `esp_wifi_set_bandwidth`, `esp_wifi_get_bandwidth`, `esp_wifi_set_bandwidths`, `esp_wifi_get_bandwidths` |
 | Event filters | `esp_wifi_set_event_mask`, `esp_wifi_get_event_mask` |
 | [Diagnostics and compatibility](#diagnostics) | `esp_wifi_statis_dump`, `esp_wifi_clear_fast_connect` (SDK no-op) |
@@ -414,11 +428,10 @@ functions in the installed `esp_rrm.h` and `esp_wnm.h` independently.
 
 ## Remaining gaps
 
-These 15 declarations are missing from the tested ESP32 build.
+These 13 declarations are missing from the tested ESP32 build.
 
 | Area | Missing functions |
 | --- | --- |
-| Transmit power | `esp_wifi_set_max_tx_power`, `esp_wifi_get_max_tx_power` |
 | Carrier sense | `esp_wifi_set_dynamic_cs` |
 | Frame transmission | `esp_wifi_80211_tx`, `esp_wifi_register_80211_tx_cb`, `esp_wifi_config_80211_tx`, `esp_wifi_config_80211_tx_rate`, `esp_wifi_action_tx_req` |
 | Connectionless operation | `esp_wifi_connectionless_module_set_wake_interval`, `esp_wifi_remain_on_channel` |
@@ -459,6 +472,7 @@ python tests/wifi_pair.py --case hidden-ap
 python tests/wifi_pair.py --case vendor
 python tests/wifi_pair.py --case stats
 python tests/wifi_pair.py --case ofdm
+python tests/wifi_pair.py --case power
 python tests/wifi_pair.py --case strongest
 python tests/wifi_pair.py --case csa
 python tests/wifi_pair.py --case rrm-idf
@@ -471,6 +485,12 @@ For the country test, set `COUNTRY` to your local two-letter code. Run
 `python tests/wifi_pair.py --case country --country-code "$COUNTRY"`.
 Both boards use channel 6. They exchange roles to check the scan record,
 automatic policy after association, DHCP, ping and reset on disconnect.
+
+For `power`, keep both boards stationary with enough separation to avoid
+receiver saturation. Each AP selects high, medium, low and high ceilings.
+The station checks 12 matching beacons and five pings at each step.
+The runner requires the low setting to reduce mean RSSI by at least 3 dB
+relative to both high readings.
 
 For the `csa` case, CedarMAC runs the AP and ESP-IDF runs the station.
 Each channel change test moves from channel 6 to 1 and back and checks
@@ -644,6 +664,19 @@ CedarMAC and ESP-IDF v6.1.1 both reported the peer's Country element,
 adopted the code on association, completed DHCP and ping, and restored
 `01` on disconnect. The 12-cycle lifecycle test also checked a one-channel
 manual plan and restored the automatic plan while the radio was running.
+
+The power test on channel 6 received 20 of 20 pings with each AP.
+Each RSSI value is the peer's mean over 12 beacons. The boards exchanged
+roles, so the results include their different antennas and calibrations.
+
+| AP | Requests (¼ dBm) | PHY readback (¼ dBm) | Peer RSSI (dBm) |
+| --- | --- | --- | --- |
+| CedarMAC | 80, 44, 8, 80 | 75, 41, 5, 75 | −50, −56, −68, −53 |
+| ESP-IDF v6.1.1 | 80, 44, 8, 80 | 69, 43, −1, 69 | −50, −54, −55, −51 |
+
+These observations show the direction of the change. Use a calibrated
+RF setup to measure absolute output. The API accepts signed readbacks,
+including values below the smallest allowed request.
 
 Two M5StickC boards with ESP32-PICO-D4 chips and ESP-IDF v6.1.1 ran
 the paired test with the checks from `12e2269`. The main suite received

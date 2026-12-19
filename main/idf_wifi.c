@@ -565,6 +565,16 @@ esp_err_t esp_wifi_get_country_code(char *code)
     return get(IDF_GET_COUNTRY_CODE, code);
 }
 
+esp_err_t esp_wifi_set_max_tx_power(int8_t power)
+{
+    return set(IDF_SET_POWER, power);
+}
+
+esp_err_t esp_wifi_get_max_tx_power(int8_t *power)
+{
+    return get(IDF_GET_POWER, power);
+}
+
 esp_err_t esp_wifi_set_channel(uint8_t primary, wifi_second_chan_t second)
 {
     return submit((idf_command_t){.op = IDF_SET_CHANNEL, .value = primary, .input = &second});

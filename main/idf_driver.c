@@ -2,6 +2,7 @@
 // The radio task owns the command state. Callers can read the profile generation.
 #include "idf_driver.h"
 #include "dot11.h"
+#include "radio_phy.h"
 #include <limits.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -888,6 +889,16 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
     }
     switch (cmd->op) {
     // The original ESP32 has one 2.4 GHz PHY.
+    case IDF_SET_POWER:
+        if (cmd->value < 8 || cmd->value > 84) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        idf.tx_power = cmd->value;
+        radio_phy_limit(idf.tx_power, idf.country.max_tx_power);
+        return ESP_OK;
+    case IDF_GET_POWER:
+        *(int8_t *)cmd->out = radio_phy_power();
+        return ESP_OK;
     case IDF_SET_BAND: return cmd->value == WIFI_BAND_2G ? ESP_OK : ESP_ERR_INVALID_ARG;
     case IDF_SET_BAND_MODE: return cmd->value == WIFI_BAND_MODE_2G_ONLY ? ESP_OK : ESP_ERR_INVALID_ARG;
     case IDF_GET_BAND:

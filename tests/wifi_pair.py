@@ -96,6 +96,14 @@ class Board:
                                f"joins {joined}, leaves {left}, probes {probes}, ping replies {replies}")
         return joined, left, probes, replies
 
+    def measure(self, op, field):
+        self.port.write(op + b"\n")
+        self.port.flush()
+        result = re.fullmatch(field + rb" (-?\d+)", self.wait())
+        if not result:
+            raise RuntimeError(f"invalid {self.name} power test report for {op!r}")
+        return int(result[1])
+
     def vendor_report(self, expected):
         self.port.write(b"W\n")
         self.port.flush()
@@ -198,6 +206,31 @@ def country(ap, station, code):
     ap.command("c01")
     print(f"PASS  {station.name} station, {ap.name} AP, Country IE, 802.11d join, DHCP, ping and reset",
           flush=True)
+
+
+def transmit_power(ap, station):
+    auth = profiles()
+    ap.command("A", auth)
+    station.command("S", auth)
+    station.command("C")
+    power = []
+    signal = []
+    for op, limit in ((b"n", 80), (b"m", 44), (b"l", 8), (b"n", 80)):
+        power.append(ap.measure(op, b"POWER"))
+        if power[-1] > limit:
+            raise RuntimeError("PHY readback exceeds requested maximum")
+        time.sleep(0.25)
+        signal.append(station.measure(b"q", b"SIGNAL"))
+        station.command("U")
+    print(f"{ap.name} AP, quarter-dBm readbacks {power}, mean beacon RSSI in dBm {signal}", flush=True)
+    if not (power[0] > power[1] > power[2] and power[0] == power[3]):
+        raise RuntimeError("inconsistent PHY readback across power levels")
+    if min(signal[0], signal[3]) - signal[2] < 3:
+        raise RuntimeError("inconclusive RSSI change, check separation and interference")
+    station.command("D")
+    station.command("Q")
+    ap.command("Q")
+    print(f"PASS  {ap.name} AP power limits, peer RSSI, restoration and pings at all levels", flush=True)
 
 
 def reports(ap, station):
@@ -521,6 +554,9 @@ def run(cedar, reference, case, country_code=None):
         if case == "country":
             country(reference, cedar, country_code)
             country(cedar, reference, country_code)
+        if case == "power":
+            transmit_power(cedar, reference)
+            transmit_power(reference, cedar)
         if case in ("all", "ap"):
             single(cedar, reference)
         if case == "hidden-ap":
@@ -581,7 +617,7 @@ def main():
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
-                                           "stats", "ofdm", "strongest", "country", "csa", "csa-cedar",
+                                           "stats", "ofdm", "strongest", "country", "power", "csa", "csa-cedar",
                                            "roam", "roam-busy", "roam-repeat", "rrm", "rrm-idf", "btm", "btm-idf",
                                            "ft", "ft-idf", "ft-stress", "ft-btm", "all"),
                         default="all")

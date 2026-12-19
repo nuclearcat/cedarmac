@@ -18,6 +18,7 @@ typedef enum {
     IDF_SET_MAC, IDF_GET_MAC, IDF_SET_PROTOCOL, IDF_GET_PROTOCOL, IDF_SET_11B,
     IDF_SET_WIDTH, IDF_GET_WIDTH, IDF_SET_CHANNEL, IDF_GET_CHANNEL, IDF_GET_HOME, IDF_AP_SWITCH,
     IDF_SET_COUNTRY, IDF_GET_COUNTRY, IDF_SET_COUNTRY_CODE, IDF_GET_COUNTRY_CODE,
+    IDF_SET_POWER, IDF_GET_POWER,
     IDF_SET_PS, IDF_GET_PS, IDF_CONNECT, IDF_DISCONNECT,
     IDF_ROAM, IDF_ROAMING, IDF_RRM, IDF_BTM, IDF_AP_NEIGHBORS, IDF_AP_BTM, IDF_AP_TRANSITION,
     IDF_AP_DOMAIN, IDF_STA_FT, IDF_AP_FT,
@@ -49,6 +50,7 @@ typedef struct {
     wifi_bandwidth_t width[2];
     wifi_country_t configured, country;
     uint16_t channels, probe_channels;
+    uint8_t tx_power;
     wifi_scan_default_params_t times;
     idf_profile_t profiles[2];
     bool started, connecting, connected, scanning, roaming;

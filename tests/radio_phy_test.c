@@ -9,6 +9,41 @@
 static bool powered, receiving;
 static unsigned starts, stops;
 
+static int8_t tx_power;
+static unsigned updates;
+
+void phy_set_most_tpw(int8_t value)
+{
+    assert(powered && value >= 8 && value <= 4 * CONFIG_ESP_PHY_MAX_TX_POWER);
+    ++updates;
+    tx_power = value;
+}
+
+int8_t phy_get_most_tpw(void)
+{
+    assert(powered);
+    return tx_power - 1;
+}
+
+static void limits(void)
+{
+    radio_phy_limit(0, 20);
+    assert(!updates);
+    radio_phy_limit(84, 30);
+    assert(tx_power == 4 * CONFIG_ESP_PHY_MAX_TX_POWER && radio_phy_power() == tx_power - 1);
+    radio_phy_limit(72, 9);
+    assert(tx_power == 36);
+    radio_phy_limit(0, 9);
+    assert(tx_power == 36);
+    radio_phy_limit(8, 20);
+    assert(tx_power == 8);
+    radio_phy_limit(0, 20);
+    assert(updates == 5 && tx_power == 4 * CONFIG_ESP_PHY_MAX_TX_POWER);
+    radio_phy_limit(0, 20);
+    assert(updates == 5);
+    puts("PASS  PHY readback, build and country caps, default power after a manual request");
+}
+
 #ifdef CONFIG_PM_ENABLE
 static struct esp_pm_lock {
     bool allocated, held;
@@ -96,6 +131,7 @@ int main(void)
     fail_acquire = false;
 #endif
     assert(radio_phy_open() == ESP_OK && powered);
+    limits();
     radio_phy_close(); // Startup timeout before enabling the MAC interrupt.
     assert(radio_phy_open() == ESP_OK && powered);
 #ifdef CONFIG_PM_ENABLE

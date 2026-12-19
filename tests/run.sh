@@ -138,6 +138,7 @@ country=(main/idf_country.c "$tmp/domains.o")
 for pm in "" -DCONFIG_PM_ENABLE=1; do
     for sleep in "" -DCONFIG_CEDARMAC_MODEM_SLEEP=1; do
         "$cc" "${flags[@]}" -Wall -Wextra ${pm:+"$pm"} ${sleep:+"$sleep"} \
+            -DCONFIG_CEDARMAC_IDF_API=1 -DCONFIG_ESP_PHY_MAX_TX_POWER=16 \
             -DCONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=1 -I"$tmp/phy" \
             -I"$idf/esp_common/include" -I"$idf/esp_pm/include" -I"$idf/esp_phy/include" \
             tests/radio_phy_test.c main/radio_phy.c -o "$tmp/phy/test"

@@ -52,6 +52,12 @@ static atomic_uint rates_b, rates_g, sent_b, sent_g, unexpected;
 static int disable_b = -1;
 static bool running;
 static _Atomic(wifi_mode_t) mode;
+static uint8_t power_peer[6];
+static atomic_uint samples;
+enum { POWER_SAMPLES = 12 };
+static int8_t signal_dbm[POWER_SAMPLES];
+static int8_t power_readback;
+static int mean_rssi;
 
 #if defined(CONFIG_CEDARMAC_IDF_API) || defined(CONFIG_ESP_WIFI_RRM_SUPPORT)
 #define PAIR_RRM
@@ -759,6 +765,54 @@ static esp_err_t rate_check(bool start)
     return err == ESP_OK ? esp_wifi_set_promiscuous(true) : err;
 }
 
+static void sample_beacon(void *data, wifi_promiscuous_pkt_type_t type)
+{
+    const wifi_promiscuous_pkt_t *pkt = data;
+    unsigned i = samples;
+    if (i < POWER_SAMPLES && type == WIFI_PKT_MGMT && pkt && !pkt->rx_ctrl.rx_state &&
+        pkt->rx_ctrl.sig_len >= 40 && pkt->payload[0] == 0x80 &&
+        !memcmp(pkt->payload + 10, power_peer, 6) && !memcmp(pkt->payload + 16, power_peer, 6)) {
+        signal_dbm[i] = pkt->rx_ctrl.rssi;
+        samples = i + 1;
+    }
+}
+
+static esp_err_t sample_signal(void)
+{
+    wifi_ap_record_t peer;
+    esp_err_t err = esp_wifi_sta_get_ap_info(&peer);
+    if (err != ESP_OK) {
+        return err;
+    }
+    memcpy(power_peer, peer.bssid, 6);
+    samples = 0;
+    wifi_promiscuous_filter_t filter = {.filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT};
+    err = esp_wifi_set_promiscuous_filter(&filter);
+    if (err == ESP_OK) {
+        err = esp_wifi_set_promiscuous_rx_cb(sample_beacon);
+    }
+    if (err == ESP_OK) {
+        err = esp_wifi_set_promiscuous(true);
+    }
+    if (err != ESP_OK) {
+        esp_wifi_set_promiscuous_rx_cb(NULL);
+        return err;
+    }
+    for (unsigned i = 0; i < 80 && samples < POWER_SAMPLES; ++i) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    err = rate_check(false);
+    if (err != ESP_OK || samples < POWER_SAMPLES) {
+        return err != ESP_OK ? err : ESP_ERR_TIMEOUT;
+    }
+    int sum = 0;
+    for (unsigned i = 0; i < POWER_SAMPLES; ++i) {
+        sum += signal_dbm[i];
+    }
+    mean_rssi = sum / POWER_SAMPLES;
+    return ESP_OK;
+}
+
 static esp_err_t vendor_test(char op)
 {
     if (mode == WIFI_MODE_APSTA) {
@@ -849,6 +903,12 @@ static esp_err_t command(const char *line)
     case '-': return wait_for(STREAM_DONE, 6000) && last_old && first_new ? ESP_OK : ESP_FAIL;
 #endif
     case '1': case '6': return move_channel(line[0] - '0');
+    case 'l': case 'm': case 'n': {
+        int8_t limit = line[0] == 'l' ? 8 : line[0] == 'm' ? 44 : 80;
+        esp_err_t err = esp_wifi_set_max_tx_power(limit);
+        return err == ESP_OK ? esp_wifi_get_max_tx_power(&power_readback) : err;
+    }
+    case 'q': return sample_signal();
     case 'N': return rate_check(true);
     case 'I': return rate_check(false);
     case 'V': case 'J': case 'Y': return vendor_test(line[0]);
@@ -952,6 +1012,10 @@ void app_main(void)
 #endif
                 if (report == 'W') {
                     printf("WIRE VENDOR %u\n", vendor_seen);
+                } else if (report == 'l' || report == 'm' || report == 'n') {
+                    printf("WIRE POWER %d\n", power_readback);
+                } else if (report == 'q') {
+                    printf("WIRE SIGNAL %d\n", mean_rssi);
                 } else if (report == 'I') {
                     printf("WIRE RATES %u %u %u %u %u\n", rates_b, rates_g, sent_b, sent_g, unexpected);
                 } else {

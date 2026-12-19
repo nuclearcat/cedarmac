@@ -47,6 +47,7 @@ static uint8_t tuned_secondary;
 #ifdef CONFIG_CEDARMAC_IDF_API
 #include "idf_driver.h"
 #include "esp_phy_init.h"
+#include "radio_phy.h"
 #define NETWORK_MODE (idf.profiles[WIFI_IF_STA].auth == WIFI_AUTH_WPA2_PSK ? "WPA2" : \
                       idf.profiles[WIFI_IF_STA].auth == WIFI_AUTH_WPA_PSK ? "WPA" : "open")
 static _Atomic(TaskHandle_t) radio_worker;
@@ -1516,6 +1517,7 @@ esp_err_t idf_radio_country(const wifi_country_t *country)
     }
     esp_err_t err = esp_phy_update_country_info(country->cc);
     if (err == ESP_OK) {
+        radio_phy_limit(idf.tx_power, country->max_tx_power);
         sta.channels = channels;
         sta.probe_channels = country->policy == WIFI_COUNTRY_POLICY_AUTO ?
                              channels & STA_DEFAULT_CHANNELS : channels;

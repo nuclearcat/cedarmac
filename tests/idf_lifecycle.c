@@ -93,10 +93,14 @@ static void exercise(unsigned iteration)
 {
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     wifi_country_t country;
+    int8_t power;
     check(esp_wifi_get_country(&country) == ESP_ERR_WIFI_NOT_INIT);
+    check(esp_wifi_get_max_tx_power(&power) == ESP_ERR_WIFI_NOT_INIT);
     check(esp_wifi_config_11b_rate(WIFI_IF_STA, true) == ESP_ERR_WIFI_NOT_INIT);
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
     ESP_ERROR_CHECK(esp_wifi_get_country(&country));
+    check(esp_wifi_set_max_tx_power(40) == ESP_ERR_WIFI_NOT_STARTED);
+    check(esp_wifi_get_max_tx_power(&power) == ESP_ERR_WIFI_NOT_STARTED);
     check(country.schan == 1 && country.nchan == 11 && !memcmp(country.cc, "01 ", 3));
     check(esp_wifi_set_country_code("ZZ", true) == ESP_ERR_INVALID_ARG);
     ESP_ERROR_CHECK(esp_wifi_set_country_code("DEI", false));
@@ -121,6 +125,22 @@ static void exercise(unsigned iteration)
     ESP_ERROR_CHECK(esp_wifi_set_country_code("01", true));
     ESP_ERROR_CHECK(esp_wifi_get_country(&country));
     check(country.nchan == 11 && country.policy == WIFI_COUNTRY_POLICY_AUTO);
+    check(esp_wifi_get_max_tx_power(NULL) == ESP_ERR_INVALID_ARG);
+    check(esp_wifi_set_max_tx_power(7) == ESP_ERR_INVALID_ARG);
+    check(esp_wifi_set_max_tx_power(85) == ESP_ERR_INVALID_ARG);
+    ESP_ERROR_CHECK(esp_wifi_get_max_tx_power(&power));
+    check(power >= 28 && power <= 80);
+    ESP_ERROR_CHECK(esp_wifi_set_max_tx_power(84));
+    ESP_ERROR_CHECK(esp_wifi_get_max_tx_power(&power));
+    check(power >= 28 && power <= 80);
+    ESP_ERROR_CHECK(esp_wifi_set_max_tx_power(8));
+    ESP_ERROR_CHECK(esp_wifi_get_max_tx_power(&power));
+    check(power <= 8);
+    ESP_ERROR_CHECK(esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE));
+    ESP_ERROR_CHECK(esp_wifi_set_channel(6, WIFI_SECOND_CHAN_NONE));
+    int8_t limited;
+    ESP_ERROR_CHECK(esp_wifi_get_max_tx_power(&limited));
+    check(limited == power);
     check(esp_wifi_config_11b_rate(WIFI_IF_STA, false) == ESP_ERR_WIFI_NOT_STOPPED);
     check(adc_lock_try_acquire(ADC_UNIT_2) == ESP_ERR_TIMEOUT);
     ESP_ERROR_CHECK(esp_wifi_force_wakeup_acquire());
@@ -142,6 +162,8 @@ static void exercise(unsigned iteration)
         ESP_ERROR_CHECK(esp_wifi_config_11b_rate(WIFI_IF_STA, false));
         ESP_ERROR_CHECK(esp_wifi_start());
         wait_for(STARTED);
+        ESP_ERROR_CHECK(esp_wifi_get_max_tx_power(&limited));
+        check(limited == power);
     }
     scan.scan_time.passive = 150;
     ESP_ERROR_CHECK(esp_wifi_scan_start(&scan, false));

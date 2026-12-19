@@ -2,6 +2,7 @@
 // Run the public command state machine with a simulated clock and radio.
 #include "idf_driver.h"
 #include "dot11.h"
+#include "radio_phy.h"
 #include <assert.h>
 #include <limits.h>
 #include <stdio.h>
@@ -10,6 +11,15 @@
 static unsigned events[WIFI_EVENT_MAX], probes, starts, stops, signals, leaves;
 static uint8_t channel, failed_channel;
 static bool country_error;
+static int8_t phy_power;
+
+void radio_phy_limit(uint8_t power, int8_t country_dbm)
+{
+    assert(country_dbm > 0 && power >= 8 && power <= 84);
+    phy_power = power - 2;
+}
+
+int8_t radio_phy_power(void) { return phy_power; }
 static unsigned reason;
 static esp_err_t start_error, join_error, signal_result;
 static bool busy;
@@ -638,6 +648,9 @@ static void transition_list(void)
 static void country(void)
 {
     assert(call(IDF_INIT) == ESP_OK);
+    int8_t power;
+    assert(call(IDF_GET_POWER, .out = &power) == ESP_ERR_WIFI_NOT_STARTED);
+    assert(call(IDF_SET_POWER, .value = 20) == ESP_ERR_WIFI_NOT_STARTED);
     char code[4] = {0, 0, 0, '.'};
     wifi_country_t c;
     assert(call(IDF_GET_COUNTRY, .out = &c) == ESP_OK);
@@ -647,6 +660,15 @@ static void country(void)
     assert(call(IDF_SET_COUNTRY_CODE, .input = "DEI") == ESP_OK);
     assert(call(IDF_GET_COUNTRY_CODE, .out = code) == ESP_OK && !memcmp(code, "DEI.", 4));
     assert(call(IDF_START) == ESP_OK);
+    for (int i = -128; i <= 127; ++i) {
+        unsigned prev = idf.tx_power;
+        bool valid = i >= 8 && i <= 84;
+        assert(call(IDF_SET_POWER, .value = i) == (valid ? ESP_OK : ESP_ERR_INVALID_ARG));
+        assert(idf.tx_power == (valid ? (unsigned)i : prev));
+        assert(call(IDF_GET_POWER, .out = &power) == ESP_OK && power == phy_power);
+        assert(!valid || power == i - 2);
+    }
+    puts("PASS  Transmit power validates every signed byte and returns hardware readback");
     wifi_second_chan_t second = WIFI_SECOND_CHAN_NONE;
     assert(call(IDF_SET_CHANNEL, .value = 13, .input = &second) == ESP_OK && channel == 13);
     wifi_scan_config_t scan = {.channel = 13};
@@ -705,7 +727,7 @@ static void country(void)
     assert(call(IDF_DISCONNECT) == ESP_OK && idf.channels == 0x3ffe);
     assert(!memcmp(idf.country.cc, "DE ", 3));
     assert(call(IDF_STOP) == ESP_OK && call(IDF_RESTORE) == ESP_OK);
-    assert(!memcmp(idf.country.cc, "01 ", 3) && idf.channels == STA_DEFAULT_CHANNELS);
+    assert(!memcmp(idf.country.cc, "01 ", 3) && idf.channels == STA_DEFAULT_CHANNELS && !idf.tx_power);
     assert(call(IDF_DEINIT) == ESP_OK);
     puts("PASS  Associated AP may narrow automatic country, manual override and disconnect restore");
 }

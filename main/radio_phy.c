@@ -2,6 +2,43 @@
 #include "radio_phy.h"
 #include "esp_phy_init.h"
 
+#ifdef CONFIG_CEDARMAC_IDF_API
+// Original ESP32 libphy entry points. The calibrated steps vary across
+// chips and boots, so always read back the PHY's actual selection.
+extern void phy_set_most_tpw(int8_t power);
+extern int8_t phy_get_most_tpw(void);
+
+int8_t radio_phy_power(void)
+{
+    return phy_get_most_tpw();
+}
+
+void radio_phy_limit(uint8_t requested, int8_t country_dbm)
+{
+    // libphy retains a manual cap across a PHY disable/enable cycle.
+    // Leave the startup calibration intact until a lower ceiling or an
+    // explicit API call requires changing it.
+    static bool overridden;
+#ifdef CONFIG_ESP_PHY_MAX_TX_POWER
+    const int maximum = 4 * CONFIG_ESP_PHY_MAX_TX_POWER;
+#else
+    const int maximum = 80;
+#endif
+    int limit = country_dbm * 4;
+    if (limit > maximum) {
+        limit = maximum;
+    }
+    if (requested && requested < limit) {
+        limit = requested;
+    }
+    bool manual = requested || limit < maximum;
+    if (manual || overridden) {
+        phy_set_most_tpw(limit);
+    }
+    overridden = manual;
+}
+#endif
+
 #ifdef CONFIG_PM_ENABLE
 #include "esp_pm.h"
 
