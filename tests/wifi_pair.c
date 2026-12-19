@@ -6,6 +6,7 @@
 #include "esp_netif.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#include "wifi_rate_check.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "ping/ping_sock.h"
@@ -31,6 +32,8 @@ static esp_netif_t *station, *ap;
 static EventGroupHandle_t events;
 static atomic_uint reason, joined, left, probes, replies, client_ip;
 static atomic_uint vendor_seen;
+static atomic_uint rates_b, rates_g, sent_b, sent_g, unexpected;
+static int disable_b = -1;
 static bool running;
 static _Atomic(wifi_mode_t) mode;
 
@@ -182,6 +185,10 @@ static esp_err_t start(const char *line)
     if (err == ESP_OK) {
         err = esp_wifi_set_ps(WIFI_PS_NONE);
     }
+    if (err == ESP_OK && disable_b >= 0) {
+        wifi_interface_t role = mode == WIFI_MODE_AP ? WIFI_IF_AP : WIFI_IF_STA;
+        err = esp_wifi_config_11b_rate(role, disable_b != 0);
+    }
     if (err == ESP_OK) {
         err = esp_wifi_start();
         running = err == ESP_OK;
@@ -307,6 +314,45 @@ static void vendor_rx(void *ctx, wifi_vendor_ie_type_t type, const uint8_t sourc
     }
 }
 
+static void observe_rates(void *data, wifi_promiscuous_pkt_type_t type)
+{
+    const wifi_promiscuous_pkt_t *pkt = data;
+    test_rates_t rates;
+    if (!pkt || type != WIFI_PKT_MGMT || pkt->rx_ctrl.rx_state || pkt->rx_ctrl.sig_len < 4 ||
+        !test_rates(pkt->payload, pkt->rx_ctrl.sig_len - 4, OTHER, &rates)) {
+        return;
+    }
+    unsigned bit = 1u << rates.kind;
+    if (rates.legacy) {
+        atomic_fetch_or(&rates_b, bit);
+    }
+    if (rates.ofdm) {
+        atomic_fetch_or(&rates_g, bit);
+    }
+    if (!pkt->rx_ctrl.sig_mode && pkt->rx_ctrl.rate == WIFI_PHY_RATE_1M_L) {
+        atomic_fetch_or(&sent_b, bit);
+    } else if (!pkt->rx_ctrl.sig_mode && pkt->rx_ctrl.rate == WIFI_PHY_RATE_6M) {
+        atomic_fetch_or(&sent_g, bit);
+    } else {
+        atomic_fetch_or(&unexpected, bit);
+    }
+}
+
+static esp_err_t rate_check(bool start)
+{
+    if (!start) {
+        esp_err_t err = esp_wifi_set_promiscuous(false);
+        return err == ESP_OK ? esp_wifi_set_promiscuous_rx_cb(NULL) : err;
+    }
+    rates_b = rates_g = sent_b = sent_g = unexpected = 0;
+    wifi_promiscuous_filter_t filter = {.filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT};
+    esp_err_t err = esp_wifi_set_promiscuous_filter(&filter);
+    if (err == ESP_OK) {
+        err = esp_wifi_set_promiscuous_rx_cb(observe_rates);
+    }
+    return err == ESP_OK ? esp_wifi_set_promiscuous(true) : err;
+}
+
 static esp_err_t vendor_test(char op)
 {
     if (mode == WIFI_MODE_APSTA) {
@@ -339,6 +385,10 @@ static esp_err_t vendor_test(char op)
 
 static esp_err_t command(const char *line)
 {
+    if (!running && (!strcmp(line, "G1") || !strcmp(line, "G0"))) {
+        disable_b = line[1] - '0';
+        return ESP_OK;
+    }
     if (line[0] && strchr("SHAB", line[0])) {
         return start(line);
     }
@@ -356,6 +406,8 @@ static esp_err_t command(const char *line)
         return ESP_ERR_INVALID_STATE;
     }
     switch (line[0]) {
+    case 'N': return rate_check(true);
+    case 'I': return rate_check(false);
     case 'V': case 'J': case 'Y': return vendor_test(line[0]);
     case 'R': vendor_seen = 0; return ESP_OK;
     case 'W': return ESP_OK;
@@ -446,11 +498,13 @@ void app_main(void)
                     line[used] = 0;
                     err = command(line);
                 }
-                bool report = used == 1 && line[0] == 'W' && err == ESP_OK;
+                char report = used == 1 && err == ESP_OK ? line[0] : 0;
                 wipe(line, sizeof(line));
                 used = 0;
-                if (report) {
+                if (report == 'W') {
                     printf("WIRE VENDOR %u\n", vendor_seen);
+                } else if (report == 'I') {
+                    printf("WIRE RATES %u %u %u %u %u\n", rates_b, rates_g, sent_b, sent_g, unexpected);
                 } else {
                     printf("WIRE RESULT %u %u %u %u %u %u\n", (unsigned)err, reason, joined, left, probes, replies);
                 }

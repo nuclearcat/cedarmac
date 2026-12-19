@@ -92,10 +92,14 @@ static void profile_reset(void)
 static void exercise(unsigned iteration)
 {
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    check(esp_wifi_config_11b_rate(WIFI_IF_STA, true) == ESP_ERR_WIFI_NOT_INIT);
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+    check(esp_wifi_config_11b_rate(WIFI_IF_MAX, true) == ESP_ERR_WIFI_IF);
+    ESP_ERROR_CHECK(esp_wifi_config_11b_rate(WIFI_IF_STA, iteration & 1));
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_start());
     wait_for(STARTED);
+    check(esp_wifi_config_11b_rate(WIFI_IF_STA, false) == ESP_ERR_WIFI_NOT_STOPPED);
     check(adc_lock_try_acquire(ADC_UNIT_2) == ESP_ERR_TIMEOUT);
     ESP_ERROR_CHECK(esp_wifi_force_wakeup_acquire());
     check(esp_wifi_stop() == ESP_ERR_WIFI_STATE);
@@ -113,6 +117,7 @@ static void exercise(unsigned iteration)
     wait_for(CANCELLED);
     if (stop) {
         wait_for(STOPPED);
+        ESP_ERROR_CHECK(esp_wifi_config_11b_rate(WIFI_IF_STA, false));
         ESP_ERROR_CHECK(esp_wifi_start());
         wait_for(STARTED);
     }

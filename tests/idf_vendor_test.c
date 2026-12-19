@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "idf_driver.h"
 #include "dot11.h"
+#include "wifi_rate_check.h"
 #include <assert.h>
 #include <stdio.h>
 
@@ -106,6 +107,36 @@ static void exercise(uint8_t subtype, wifi_vendor_ie_type_t type, size_t fixed)
     assert(idf_vendor_append(f, base, total) == base + sizeof(small));
     assert(set(false, type, 0, large) == ESP_OK);
     assert(idf_vendor_append(f, base, total) == base);
+
+    // Check the paired rate observer for every management subtype.
+    const uint8_t tagged[] = {1, 2, 0x82, 0x96, 50, 2, 0x8c, 108,
+                              221, 8, 2, 0, 1, 0x40, 0xce, 5, type, 0};
+    memcpy(f + fixed, tagged, sizeof(tagged));
+    end = fixed + sizeof(tagged);
+    test_rates_t rates;
+    for (size_t n = 0; n < end; ++n) {
+        assert(!test_rates(f, n, 5, &rates));
+    }
+    if (subtype == 0x20 || subtype == 0x30) {
+        // Reassociation frames cannot satisfy a fresh join check.
+        assert(!test_rates(f, end, 5, &rates));
+        return;
+    }
+    assert(!test_rates(f, end, 4, &rates) && !test_rates(f, end + 1, 5, &rates));
+    assert(test_rates(f, end, 5, &rates) && rates.kind == type && rates.legacy && rates.ofdm);
+    f[fixed] = 10;
+    assert(test_rates(f, end, 5, &rates) && !rates.legacy && rates.ofdm);
+    f[fixed] = 1;
+    f[fixed + 4] = 10;
+    assert(test_rates(f, end, 5, &rates) && rates.legacy && !rates.ofdm);
+    f[fixed + 1] = 9;
+    assert(!test_rates(f, end, 5, &rates));
+    f[fixed + 1] = 2;
+    f[SEQUENCE] |= 1;
+    assert(!test_rates(f, end, 5, &rates));
+    f[SEQUENCE] &= ~1;
+    f[1] = PROTECTED;
+    assert(!test_rates(f, end, 5, &rates));
 }
 
 int main(void)

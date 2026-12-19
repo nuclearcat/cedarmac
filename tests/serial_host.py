@@ -461,6 +461,29 @@ for expected in (0x0cc, 0x333, 0x044, 0x111):
 print("PASS  Wi-Fi pair test checks both vendor slots and removal in each direction")
 
 
+class RateReport(VendorReport):
+    def write(self, data):
+        assert data == b"I\n"
+
+
+for peer, is_ap, disabled, expected in (("cedar", False, True, "10 10 0 10"),
+                                       ("idf", True, True, "21 21 0 21"),
+                                       ("cedar", True, False, "21 21 21 0"),
+                                       ("idf", True, False, "21 21 5 16"),
+                                       ("idf", False, False, "10 10 10 0")):
+    report = f"WIRE RATES {expected}"
+    WifiBoard(RateReport([report + " 0"]), "test").rate_report(peer, is_ap, disabled)
+    for invalid in (report, report + " 1", "WIRE RATES 0 0 0 0 0", "WIRE RATES 21 21 21 21 0",
+                    "WIRE RATES 10 0 10 0 0", "WIRE RESULT 0 0 0 0 0 0"):
+        try:
+            WifiBoard(RateReport([invalid]), "test").rate_report(peer, is_ap, disabled)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("incomplete or mixed rate report accepted")
+print("PASS  Paired radio tests check advertised rates and actual management frame speeds")
+
+
 class SleepReply(Log):
     def write(self, data):
         assert data == b"T5\n"

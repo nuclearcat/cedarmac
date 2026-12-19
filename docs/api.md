@@ -305,6 +305,7 @@ python tests/wifi_pair.py --cedar /dev/ttyUSB0 --reference /dev/ttyUSB1
 python tests/wifi_pair.py --case hidden-ap
 python tests/wifi_pair.py --case vendor
 python tests/wifi_pair.py --case stats
+python tests/wifi_pair.py --case ofdm
 ```
 
 On an original M5StickC with DIO flash and no accessories, optionally
@@ -380,6 +381,20 @@ The reference emitted no counter lines with the test log settings.
 CedarMAC reported active traffic in both roles and zero counters after
 stop. The boards exchanged 20 successful pings across both links.
 
+The `ofdm` case checked both choices of AP and all four combinations
+of the two boards' 11b settings. Each receiver counted marked frames from the
+other board. Both drivers continued to advertise 11b and OFDM rates.
+With 11b disabled, all five tagged frame types used 6 Mbps. After enabling
+11b, both drivers used 1 Mbps for beacons, probes and association requests.
+The ESP-IDF AP sent its association response at 6 Mbps and the CedarMAC
+AP used 1 Mbps. All eight joins completed WPA2 and DHCP and returned
+**80 of 80** pings. Host tests also force repeated data retries to check
+the rate floor with legacy and HT20 clients.
+
+With the driver from `ed1da91`, a run of all five commands above
+received **215 of 215** replies across the main suite and the
+`hidden-ap`, `vendor`, `stats` and `ofdm` cases.
+
 The `hidden-ap` case had intermittent discovery misses. An explicit scan
 occasionally returned no record. A connection attempt also reported
 `WIFI_REASON_NO_AP_FOUND` after a successful scan. A 600 ms delay did
@@ -401,7 +416,10 @@ taking any measurements. A later [regression test](../tests/idf_lifecycle.c)
 resets the driver from another task while it processes a synthetic
 password with Wi-Fi stopped. Before `fd1c93a` the previous profile could
 reappear after reset. The corrected driver left the profile empty and
-passed all 12 shutdown cycles again.
+passed all 12 shutdown cycles again. The test also checks the 11b rate
+setting before initialization, with an invalid interface, during operation
+and between restarts. With `ed1da91` all 12 cycles ended with eight tasks
+and 213,804 bytes free.
 
 A separate station test called `esp_wifi_connect()` from the start event,
 obtained three leases across reconnects and switched to maximum sleep.

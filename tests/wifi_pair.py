@@ -103,6 +103,21 @@ class Board:
         if seen != expected:
             raise RuntimeError(f"{self.name} saw vendor slots {seen:#05x}, expected {expected:#05x}")
 
+    def rate_report(self, sender, ap, disabled):
+        self.port.write(b"I\n")
+        self.port.flush()
+        result = re.fullmatch(rb"RATES (\d+) (\d+) (\d+) (\d+) (\d+)", self.wait())
+        if not result:
+            raise RuntimeError(f"invalid {self.name} rate report")
+        # Each bit identifies a tagged frame type. The IDF AP already
+        # uses 6 Mbps for the association response at its default setting.
+        types = 0x15 if ap else 0x0a
+        ofdm = types if disabled else 0x10 if ap and sender == "idf" else 0
+        expected = (types, types, types ^ ofdm, ofdm, 0)
+        seen = tuple(map(int, result.groups()))
+        if seen != expected:
+            raise RuntimeError(f"{self.name} saw rate masks {seen} from {sender}, expected {expected}")
+
     def diagnostics(self, role=None):
         self.command("Z")
         names = ["buffers", "traffic", "radio", "errors", "sleep"]
@@ -217,6 +232,36 @@ def vendor(ap, station):
           flush=True)
 
 
+def ofdm(ap, station):
+    # Change one setting at a time, ending with both defaults restored.
+    for ap_off, sta_off in ((True, False), (True, True), (False, True), (False, False)):
+        auth = profiles()
+        ap.command("G1" if ap_off else "G0")
+        station.command("G1" if sta_off else "G0")
+        ap.command("A", auth)
+        station.command("S", auth)
+        for board in (ap, station):
+            board.command("V")
+            board.command("N")
+        station.command("F")
+        station.command("C")
+        ap.command("L")
+        station.command("U")
+        ap.command("P")
+        ap.rate_report(station.name, False, sta_off)
+        station.rate_report(ap.name, True, ap_off)
+        station.command("D")
+        ap.command("E")
+        for board in (station, ap):
+            board.command("J")
+            board.command("Y")
+            board.command("Q")
+        print(f"PASS  {ap.name} AP 11b {'off' if ap_off else 'on'}, "
+              f"{station.name} station 11b {'off' if sta_off else 'on'}, "
+              "tagged management rates, WPA2 and 10 pings",
+              flush=True)
+
+
 def diagnostics(cedar, reference):
     for board in (cedar, reference):
         board.diagnostics()
@@ -257,6 +302,9 @@ def run(cedar, reference, case):
             vendor(reference, cedar)
         if case == "stats":
             diagnostics(cedar, reference)
+        if case == "ofdm":
+            ofdm(cedar, reference)
+            ofdm(reference, cedar)
     finally:
         # A reset drops RAM-only settings and leaves each test app idle.
         for board in (cedar, reference):
@@ -274,7 +322,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
-    parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor", "stats", "all"),
+    parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
+                                           "stats", "ofdm", "all"),
                         default="all")
     args = parser.parse_args()
     if Path(args.cedar).resolve() == Path(args.reference).resolve():
