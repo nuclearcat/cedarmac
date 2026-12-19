@@ -72,7 +72,7 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 - [x] Simultaneous SoftAP and station mode
 - [x] Monitor mode and a promiscuous receive API
 - [x] [ESP-NOW peers, on-channel messaging and CCMP](docs/espnow.md)
-- [ ] Channel State Information (CSI) reporting
+- [x] [Channel State Information (CSI) reporting](docs/csi.md)
 - [ ] ESP-IDF `esp_wifi_*` API compatibility
 
 ### 🧪 Hardware validation
@@ -319,6 +319,8 @@ receive callbacks and type and control-subtype filters.
 [ESP-NOW](docs/espnow.md) supports standalone use, station, SoftAP
 and combined mode. Two ESP32 boards verified clear and protected unicast,
 key changes and 802.11b/g/n rates against ESP-IDF.
+[CSI reporting](docs/csi.md) supports the ESP-IDF configuration,
+enable and callback functions and the ESP32 first-word indicator.
 
 - Test multiple physical clients together, including a sleeping client,
   group rekey after departure and recovery when all slots are occupied.
@@ -329,7 +331,9 @@ key changes and 802.11b/g/n rates against ESP-IDF.
   long A-MPDUs and control traffic against an independent receiver.
 - Exercise broadcast and multiple physical ESP-NOW peers. Add scheduled
   wake windows and off-channel operation with explicit channel ownership.
-- Report Channel State Information (CSI).
+- Verify HT40 and STBC CSI on hardware. Compare subcarrier order and
+  scaling against an independent receiver. Current live checks cover
+  legacy OFDM and HT20.
 - Add an `esp_wifi_*` compatibility layer for applications. Keep the
   [link check](cmake/verify_wifi.cmake) that excludes stock Wi-Fi MAC
   and supplicant archives.

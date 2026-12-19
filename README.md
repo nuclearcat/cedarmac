@@ -10,6 +10,8 @@ The [passive monitor](docs/monitor.md) counts frames without joining a
 network. Applications can also enable receive callbacks in either role.
 [ESP-NOW](docs/espnow.md) supports direct peer messages, including
 encrypted unicast and version 2 payloads up to 1,470 bytes.
+[Channel State Information](docs/csi.md) reports per-subcarrier
+measurements from the ESP32 PHY.
 
 The station supports 802.11b/g/n, open networks, WPA2-Personal and legacy
 WPA-Personal. See [802.11n](#80211n) for the HT20 and HT40 options.
@@ -131,6 +133,13 @@ unicast between CedarMAC and an independent ESP-IDF peer. The standalone
 CedarMAC build uses `sdkconfig.espnow.defaults`, takes no Wi-Fi credentials
 and waits for the test program over USB. To use `esp_now.h` in a networked
 application, enable `CONFIG_CEDARMAC_ESPNOW` and stay on the current channel.
+
+### Channel State Information
+
+Enable `CONFIG_CEDARMAC_CSI` to use the four ESP-IDF CSI calls.
+The [two-board CSI test](docs/csi.md#two-board-test) checks the training
+fields on encrypted ESP-NOW messages. The callback receives radio
+metadata and channel estimates. The test reports only counts and sizes.
 
 ### Open station network
 
