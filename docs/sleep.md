@@ -189,7 +189,7 @@ a 40 MHz crystal, idle CPU cores can drop to 80 MHz with the PHY on and
 Enable **Print ESP-IDF clock and lock counters with sleep reports**
 (`CONFIG_CEDARMAC_DFS_REPORT`) for the test. It enables PM profiling,
 which adds overhead. Leave it off for ordinary use. To try this in
-a separate build with [a configured WPA2 profile](../README.md#first-run)
+a separate build with [a configured WPA2 profile](../README.md#standalone-run)
 and ESP-IDF active, run the following from the project root.
 
 ```sh
@@ -292,7 +292,7 @@ already enabled light sleep retains that setting.
 
 ### Verify CPU sleep
 
-With a [private station profile](../README.md#first-run), use a fresh
+With a [private station profile](../README.md#standalone-run), use a fresh
 configuration and add the DFS diagnostics for this test. A new SDK
 configuration uses its own board and scan settings. If a saved channel
 may have changed, enable [channel fallback](scan.md) in menuconfig.

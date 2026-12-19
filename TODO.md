@@ -391,7 +391,7 @@ stations also kept a WPA2 association through a 400 ms channel visit.
    [scan retries](tests/join_test.c). Check the
    [PHY lock lifetime](tests/radio_phy_test.c) and serial reporting in
    [the monitor tests](tests/serial_host.py).
-2. Follow the [build instructions](README.md#first-run) and run
+2. Follow the [build instructions](README.md#standalone-run) and run
    `idf.py build` with the feature enabled and disabled where applicable.
    Check that the firmware still passes the link check.
 3. For modem sleep on a WPA2 test network, run

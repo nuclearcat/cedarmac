@@ -1,6 +1,6 @@
 # CedarMAC build and test guide
 
-See [First run](../README.md#first-run) for prerequisites and setup.
+See [Standalone run](../README.md#standalone-run) for prerequisites and setup.
 Run these commands from the project root with ESP-IDF active.
 The first build downloads the [supplicant sources](#source-dependency).
 

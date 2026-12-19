@@ -3,9 +3,19 @@
 An open-source Wi-Fi MAC in C for the **original ESP32**, including ESP32-PICO-D4.
 The MAC and WPA handshake build from source. The PHY and RTC still use Espressif binaries.
 
-[Use CedarMAC in an existing ESP-IDF project](docs/integration.md)
+## Build your project
 
-## First run
+Run from your project root with ESP-IDF v6.1.1 active.
+
+```sh
+git clone https://github.com/nuclearcat/cedarmac.git ../cedarmac
+idf.py -B build-cedar -D SDKCONFIG="$PWD/sdkconfig.cedar" \
+    -D EXTRA_COMPONENT_DIRS=../cedarmac/components build
+```
+
+Look for `CedarMAC link check passed`. [More build options](docs/integration.md)
+
+## Standalone run
 
 Use a 4 MB ESP32, a USB data cable and a 2.4 GHz WPA2-Personal network.
 Start in the directory containing your [ESP-IDF v6.1.1 installation](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/get-started/).

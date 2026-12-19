@@ -13,7 +13,7 @@ RAM. The standalone example below stores a derived WPA2 key.
 ## Build a private AP
 
 Run these commands in Bash from the repository root. The example assumes
-the [ESP-IDF setup](../README.md#first-run) and an adjacent ESP-IDF tree.
+the [ESP-IDF setup](../README.md#standalone-run) and an adjacent ESP-IDF tree.
 
 ```sh
 . ../esp-idf/export.sh
@@ -69,7 +69,7 @@ can reveal the name on the air. Hiding it adds no access control.
 
 ## Simultaneous station and AP
 
-Configure [the station](../README.md#first-run) and [the AP](#build-a-private-ap)
+Configure [the station](../README.md#standalone-run) and [the AP](#build-a-private-ap)
 with separate names and passphrases. Keep the combined image private.
 It contains both profiles. Use an upstream subnet that does not overlap
 the AP's `192.168.4.0/24`. Keep IPv4 and IPv6 forwarding disabled.
