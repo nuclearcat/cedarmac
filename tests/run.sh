@@ -108,6 +108,19 @@ for dual in "" -DCONFIG_CEDARMAC_APSTA=1; do
         "$hardware"/{wmac,keys}.c -o "$tmp/now_dma"
     "$tmp/now_dma"
 done
+# Run the real ESP-NOW completion loop with register and clock substitutes.
+mkdir "$tmp/driver"
+printf '%s\n' '#include "wmac.h"' 'extern wmac_t test_mac;' '#undef ESP32_WMAC' \
+    '#define ESP32_WMAC (&test_mac)' > "$tmp/driver/mmio.h"
+echo 'typedef void *intr_handle_t;' > "$tmp/driver/esp_intr_alloc.h"
+echo '#define DMA_ATTR __attribute__((aligned(4)))' > "$tmp/driver/esp_attr.h"
+echo 'uint32_t esp_random(void);' > "$tmp/driver/esp_random.h"
+echo 'int64_t esp_timer_get_time(void);' > "$tmp/driver/esp_timer.h"
+"$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_ESPNOW=1 \
+    -I"$tmp/driver" -include "$tmp/driver/mmio.h" tests/now_radio_test.c \
+    main/{now_radio,now_frame,tx_dma,tx_control,wmm}.c "$hardware"/{wmac,keys}.c \
+    -Wl,--gc-sections -o "$tmp/now_radio"
+"$tmp/now_radio"
 (
     cd "$tmp"
     "$cc" "${flags[@]}" "${upstream[@]}" -c "$base/now_key.c" "$src"/crypto/{aes-wrap,aes-encblock}.c

@@ -3,6 +3,7 @@
 #include "esp32_radio.h"
 #include "esp_attr.h"
 #include "esp_random.h"
+#include "esp_timer.h"
 #include "rx_info.h"
 #include "tx_dma.h"
 #include "wifi_rate.h"
@@ -12,6 +13,7 @@ static DMA_ATTR tx_dma_t tx;
 static DMA_ATTR uint8_t frame[NOW_MAX_WIRE + TX_TAILROOM];
 static now_tx_t current;
 static unsigned attempt;
+static int64_t retry_at;
 #ifdef CONFIG_CEDARMAC_IDF_API
 static bool raw, system_sequence, no_ack;
 _Static_assert(IDF_RAW_MAX + 4 <= NOW_MAX_WIRE, "Raw frame exceeds shared TX buffer");
@@ -52,7 +54,7 @@ static bool launch(void)
 
 bool now_radio_idle(void)
 {
-    return !tx.busy[TXQ_NOW];
+    return !tx.busy[TXQ_NOW] && !retry_at;
 }
 
 #ifdef CONFIG_CEDARMAC_IDF_API
@@ -103,15 +105,40 @@ static bool retry_allowed(void)
 
 void now_radio_service(tx_sequences_t *station, tx_sequences_t *ap)
 {
+    if (retry_at) {
+        // The descriptor is idle but the peer still owns the frame.
+        // Recheck channel ownership before rearming it, including when
+        // another radio service woke the task before the retry time.
+        bool valid = now_can_retry();
+        if (valid && esp_timer_get_time() < retry_at) {
+            return;
+        }
+        retry_at = 0;
+        if (valid && launch()) {
+            return;
+        }
+        complete(false);
+    }
     tx_completion_t status;
     tx_events_t events = tx_dma_now_events(ESP32_WMAC);
     if (tx_dma_finish(ESP32_WMAC, &tx, TXQ_NOW, events, &status)) {
         esp32_radio_tx_complete();
-        unsigned limit = frame[4] & 1 ? 0 : TX_RETRY_LIMIT;
+        unsigned limit = TX_NOW_RETRY_LIMIT;
+#ifdef CONFIG_CEDARMAC_IDF_API
+        if (raw) {
+            limit = TX_RETRY_LIMIT;
+        }
+#endif
         tx_result_t r = tx_result(status.pmd, status.timeout || status.collision,
-                                  attempt, limit, 0, 0);
+                                  attempt, frame[4] & 1 ? 0 : limit, 0, 0);
         if (r == TX_RETRY && retry_allowed()) {
             ++attempt;
+            if (attempt > TX_RETRY_LIMIT) {
+                // Only ESP-NOW unicast gets the three spaced retries.
+                // Keep the same sequence, random value and CCMP counter.
+                retry_at = esp_timer_get_time() + (5000u << (attempt - TX_RETRY_LIMIT - 1));
+                return;
+            }
             if (launch()) {
                 return;
             }

@@ -203,6 +203,7 @@ bool tx_dma_now(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f, unsigned iface,
                 unsigned key_slot, unsigned attempt, uint32_t random)
 {
     if (tx->busy[TXQ_NOW] || !valid(f) || iface > WMAC_AP_INTERFACE ||
+        attempt > TX_NOW_RETRY_LIMIT || (attempt && (f->payload[4] & 1)) ||
         f->payload[0] != 0xd0 || (f->payload[1] & ~0x48)) {
         return false;
     }
@@ -222,7 +223,11 @@ bool tx_dma_now(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f, unsigned iface,
     }
     tx_sequence(f->payload, &tx->seq, attempt);
     describe(&tx->head[TXQ_NOW], f, NULL, 0);
-    launch(mac, tx, TXQ_NOW, f, tx_access(NULL, attempt, random), false, f->len,
+    // Preserve the initial access time. A unicast retry needs a fresh,
+    // growing contention window instead of repeating a 0–3 slot burst.
+    uint32_t access = attempt ? tx_contention(2, 4, 10, attempt, random) :
+                                tx_access(NULL, 0, random);
+    launch(mac, tx, TXQ_NOW, f, access, false, f->len,
            encrypted ? wmac_now_index(key_slot) : 0, iface, false);
     return true;
 }

@@ -45,14 +45,22 @@ static void transmit(unsigned iface, unsigned slot)
     assert(tx_dma_now(&mac, &tx, &packet, iface, slot, 0, 7));
     assert(!tx_dma_now(&mac, &tx, &packet, iface, slot, 0, 7));
     assert(REG(0xd20 - 8 * 3) & 0xc0000000);
+    assert(((REG(0xd1c - 8 * 3) >> 12) & 1023) == 3);
     assert(REG(0x1258 - 60 * 3) ==
            (n + 4 + (secure ? ((24 - slot) << 17) + (iface << 23) : 0)));
     assert(!REG(0xd20) && !REG(0xd18) && !REG(0xd10));
     uint8_t seq[2] = {frame[22], frame[23]};
     finish(true);
-    assert(tx_dma_now(&mac, &tx, &packet, iface, slot, 1, 7));
-    assert(!memcmp(frame + 22, seq, 2) && (frame[1] & 8));
-    finish(false);
+    for (unsigned retry = 1; retry <= TX_NOW_RETRY_LIMIT; ++retry) {
+        assert(tx_dma_now(&mac, &tx, &packet, iface, slot, retry, UINT32_MAX));
+        assert(((REG(0xd1c - 8 * 3) >> 12) & 1023) == (1u << (4 + retry)) - 1);
+        assert(!memcmp(frame + 22, seq, 2) && (frame[1] & 8));
+        finish(false);
+    }
+    assert(!tx_dma_now(&mac, &tx, &packet, iface, slot, TX_NOW_RETRY_LIMIT + 1, 7));
+    frame[4] |= 1;
+    assert(!tx_dma_now(&mac, &tx, &packet, iface, slot, 1, 7));
+    frame[4] &= ~1;
     frame[4] ^= 2;
     if (secure) {
         assert(!tx_dma_now(&mac, &tx, &packet, iface, slot, 1, 7));

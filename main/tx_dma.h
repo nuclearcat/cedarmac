@@ -56,6 +56,7 @@ tx_events_t tx_dma_ap_events(wmac_t *mac);
 // The radio task arbitrates slot 3 between ESP-NOW and plain 802.11 frames.
 bool tx_dma_raw(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *frame, unsigned iface,
                 bool system_sequence, bool no_ack, unsigned attempt, uint32_t random);
+enum { TX_NOW_RETRY_LIMIT = 6 };
 bool tx_dma_now(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *frame, unsigned iface,
                 unsigned key_slot, unsigned attempt, uint32_t random);
 tx_events_t tx_dma_now_events(wmac_t *mac);
