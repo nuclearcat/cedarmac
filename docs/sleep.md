@@ -553,6 +553,22 @@ performance difference between revisions. To isolate the loss, compare
 the same traffic with sleep off and trace queue occupancy, allocation
 failures and TX confirmations during each burst.
 
+For a separate check of [automatic light sleep](#automatic-light-sleep),
+the M5StickC ran two unprofiled builds of `ec42fb1`. Both used HT20,
+aggregation, DFS, tickless idle, maximum modem sleep at ten beacons and
+the socket benchmark receiver. The only configuration difference was
+`CONFIG_CEDARMAC_LIGHT_SLEEP`.
+
+| CPU sleep | Spaced replies after each boot | Follow-up on a live connection |
+| --- | ---: | ---: |
+| Enabled | 8 / 10, 9 / 10 | 29 / 30 |
+| Disabled | 10 / 10, 10 / 10 | 30 / 30 |
+| Enabled again | 10 / 10 | 30 / 30 |
+
+The follow-ups used the same payload sizes and 1.15 s spacing, with up
+to 1.1 s extra for outstanding replies and no retries. These sequential
+tests on a shared channel cannot isolate the cause of the missed replies.
+
 ## Earlier hardware comparison
 
 These measurements were collected before the standalone CedarMAC driver.
