@@ -99,6 +99,9 @@ check counted individual losses and continued without retries.
 The same application passed `--oui --rates --csi` with all 340
 deliveries, including the 104 identifier checks. Two earlier runs
 stopped on missing unicast acknowledgments at 250 and 1,000 bytes.
+In a separate diagnostic run, the receiving applications verified all
+312 messages. A single clear message reached the ESP-IDF application
+even though CedarMAC reported a missing ACK after four attempts.
 
 ## Using the API
 
