@@ -54,7 +54,7 @@ authenticator=("$src"/ap/{wpa_auth,wpa_auth_ie,wpa_auth_ft,pmksa_cache_auth}.c
 "$cc" "${flags[@]}" "${upstream[@]}" -DHOSTAPD -DCONFIG_NO_RADIUS \
     -I"$base" tests/softap_test.c main/softap.c main/wmm.c main/rx_dma.c "${station[@]}" \
     "$base/ap_auth.c" "${authenticator[@]}" \
-    "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections -o "$tmp/softap_test"
+    "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections,--wrap=os_get_reltime -o "$tmp/softap_test"
 "$tmp/softap_test"
 
 "$cc" "${flags[@]}" "${upstream[@]}" -DHOSTAPD -DCONFIG_NO_RADIUS -DCONFIG_TESTING_OPTIONS \

@@ -3,6 +3,8 @@
 #include "includes.h"
 #include "common.h"
 #include "ap/wpa_auth.h"
+struct hostapd_data;
+#include "ap/pmksa_cache_auth.h"
 #include "ap/vlan.h"
 #include "ap_auth.h"
 #include "frame_cipher.h"
@@ -19,8 +21,8 @@ typedef struct {
     struct wpa_state_machine *sm, *pending;
     uint8_t mac[6], aid;
     bool authorized, failed, fast, validated;
-    bool sae;
-    uint8_t sae_pmk[32];
+    bool sae, cache_after_join;
+    cedar_sae_keys_t keys;
     ft_reply_t *reply;
     struct temporal_key ptk;
 } peer_t;
@@ -30,6 +32,7 @@ struct ap_auth {
     eloop_timeout_handler renew_group;
     uint8_t pmk[32], mac[6], group_id;
     uint8_t password[63], password_len;
+    uint8_t cached[WMAC_AP_CLIENTS][6], evict;
     bool ft;
     peer_t peers[WMAC_AP_CLIENTS];
     struct temporal_key gtk[WMAC_GROUP_KEYS];
@@ -86,7 +89,7 @@ static const uint8_t *psk(void *ctx, const uint8_t *addr, const uint8_t *p2p,
     if (prev || !p) {
         return NULL;
     }
-    return p->sae ? p->sae_pmk : a->pmk;
+    return p->sae ? p->keys.pmk : a->pmk;
 }
 
 // FT transfers per-station policy too. The Personal AP has one untagged
@@ -412,8 +415,40 @@ uint16_t ap_auth_ft(ap_auth_t *a, unsigned aid, const uint8_t mac[6], const uint
     return WLAN_STATUS_SUCCESS;
 }
 
-bool ap_auth_prepare(ap_auth_t *a, unsigned aid, const uint8_t mac[6], unsigned channel,
-                     const ap_auth_request_t *request)
+static enum wpa_validate_result select_sae(peer_t *p, const cedar_sae_keys_t *fresh)
+{
+    if (wpa_auth_sta_key_mgmt(p->sm) != WPA_KEY_MGMT_SAE) {
+        return fresh ? WPA_INVALID_AKMP : WPA_IE_OK;
+    }
+    if (!wpa_auth_uses_mfp(p->sm)) {
+        return WPA_MGMT_FRAME_PROTECTION_VIOLATION;
+    }
+    // hostap matches the peer address, PMKID and AKM in the association
+    // request. Expiration must hold even before the next timer poll.
+    struct rsn_pmksa_cache_entry *entry = wpa_auth_sta_get_pmksa(p->sm);
+    if (fresh) {
+        if (entry) {
+            wpa_auth_sta_clear_pmksa(p->sm, entry);
+        }
+        p->keys = *fresh;
+        p->cache_after_join = true;
+    } else {
+        struct os_reltime now;
+        if (!entry || entry->akmp != WPA_KEY_MGMT_SAE || memcmp(entry->spa, p->mac, 6) ||
+            entry->pmk_len != sizeof(p->keys.pmk) || os_get_reltime(&now) ||
+            entry->expiration <= now.sec) {
+            return WPA_INVALID_PMKID;
+        }
+        memcpy(p->keys.pmk, entry->pmk, sizeof(p->keys.pmk));
+        memcpy(p->keys.pmkid, entry->pmkid, sizeof(p->keys.pmkid));
+    }
+    p->sae = true;
+    wpa_auth_add_sae_pmkid(p->sm, p->keys.pmkid);
+    return WPA_IE_OK;
+}
+
+uint16_t ap_auth_prepare(ap_auth_t *a, unsigned aid, const uint8_t mac[6], unsigned channel,
+                         const ap_auth_request_t *request)
 {
     peer_t *p = peer(a, aid);
     const uint8_t *rsn = request->rsn, *mdie = request->mdie;
@@ -422,23 +457,24 @@ bool ap_auth_prepare(ap_auth_t *a, unsigned aid, const uint8_t mac[6], unsigned 
     if (!p || !rsn || rsn[0] != WLAN_EID_RSN || (sae && request->fast) ||
         (ext && (!ext[1] || ext[1] != 1 + (ext[2] & 15))) ||
         (sae && request->h2e && (!ext || !(ext[2] & BIT(WLAN_RSNX_CAPAB_SAE_H2E))))) {
-        return false;
+        return WLAN_STATUS_INVALID_ELEMENT;
     }
     if (request->fast) {
         if (!p->pending || p->failed || memcmp(mac, p->mac, 6)) {
-            return false;
+            return WLAN_STATUS_INVALID_ELEMENT;
         }
     } else if (!init_peer(a, p, aid, mac)) {
-        return false;
+        return WLAN_STATUS_UNSPECIFIED_FAILURE;
     }
     struct wpa_state_machine *sm = request->fast ? p->pending : p->sm;
     wpa_auth_set_auth_alg(sm, sae ? WLAN_AUTH_SAE : request->fast ? WLAN_AUTH_FT : WLAN_AUTH_OPEN);
-    if (wpa_validate_wpa_ie(a->wpa, sm, 2407 + 5 * channel, rsn, 2u + rsn[1],
-                            ext, ext ? 2u + ext[1] : 0,
-                            mdie ? mdie + 2 : NULL, mdie ? mdie[1] : 0,
-                            NULL, 0, NULL, false) != WPA_IE_OK ||
-        (wpa_auth_sta_key_mgmt(sm) == WPA_KEY_MGMT_SAE) != sae ||
-        (sae && !wpa_auth_uses_mfp(sm)) ||
+    enum wpa_validate_result result = wpa_validate_wpa_ie(
+        a->wpa, sm, 2407 + 5 * channel, rsn, 2u + rsn[1], ext, ext ? 2u + ext[1] : 0,
+        mdie ? mdie + 2 : NULL, mdie ? mdie[1] : 0, NULL, 0, NULL, false);
+    if (result == WPA_IE_OK && !request->fast) {
+        result = select_sae(p, request->sae);
+    }
+    if (result != WPA_IE_OK ||
         (request->fast && (wpa_auth_sta_key_mgmt(sm) != WPA_KEY_MGMT_FT_PSK ||
                            wpa_ft_validate_reassoc(sm, request->ies, request->len) != WLAN_STATUS_SUCCESS))) {
         if (request->fast) {
@@ -446,7 +482,7 @@ bool ap_auth_prepare(ap_auth_t *a, unsigned aid, const uint8_t mac[6], unsigned 
         } else {
             ap_auth_drop(a, aid);
         }
-        return false;
+        return result == WPA_INVALID_PMKID ? WLAN_STATUS_INVALID_PMKID : WLAN_STATUS_INVALID_ELEMENT;
     }
     if (request->fast) {
         p->pending = NULL;
@@ -456,13 +492,8 @@ bool ap_auth_prepare(ap_auth_t *a, unsigned aid, const uint8_t mac[6], unsigned 
         p->aid = aid;
         memcpy(p->mac, mac, 6);
     }
-    if (sae) {
-        p->sae = true;
-        memcpy(p->sae_pmk, request->sae->pmk, sizeof(p->sae_pmk));
-        wpa_auth_add_sae_pmkid(sm, request->sae->pmkid);
-    }
     p->validated = true;
-    return true;
+    return WLAN_STATUS_SUCCESS;
 }
 
 bool ap_auth_assoc_ies(ap_auth_t *a, unsigned aid, const uint8_t *request, size_t len,
@@ -515,10 +546,42 @@ void ap_auth_input(ap_auth_t *a, unsigned aid, const uint8_t *message, size_t le
     }
 }
 
+static void remember_sae(ap_auth_t *a, peer_t *p)
+{
+    // Bound hostap's per-BSS cache to one entry per possible client.
+    // Replace an existing address in place. Resumption never extends
+    // the original one-hour lifetime or reuses any traffic keys.
+    unsigned i = 0;
+    while (i < WMAC_AP_CLIENTS && memcmp(a->cached[i], p->mac, 6)) {
+        ++i;
+    }
+    if (i == WMAC_AP_CLIENTS) {
+        i = a->evict;
+        a->evict = (i + 1) % WMAC_AP_CLIENTS;
+        if (!is_zero_ether_addr(a->cached[i])) {
+            wpa_auth_pmksa_remove(a->wpa, a->cached[i]);
+        }
+    }
+    memcpy(a->cached[i], p->mac, 6);
+    wpa_auth_pmksa_add2(a->wpa, p->mac, p->keys.pmk, sizeof(p->keys.pmk),
+                        p->keys.pmkid, 3600, WPA_KEY_MGMT_SAE, NULL, false);
+    p->cache_after_join = false;
+}
+
 bool ap_auth_ready(ap_auth_t *a, unsigned aid)
 {
     peer_t *p = peer(a, aid);
-    return p && p->authorized && !p->failed && p->ptk.alg == WPA_ALG_CCMP;
+    bool ready = p && p->authorized && !p->failed && p->ptk.alg == WPA_ALG_CCMP;
+    if (ready && p->cache_after_join) {
+        remember_sae(a, p);
+    }
+    return ready;
+}
+
+bool ap_auth_uses_sae(ap_auth_t *a, unsigned aid)
+{
+    peer_t *p = peer(a, aid);
+    return p && p->validated && p->sae;
 }
 
 bool ap_auth_uses_ft(ap_auth_t *a, unsigned aid)

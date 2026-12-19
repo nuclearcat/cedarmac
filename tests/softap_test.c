@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include "utils/os.h"
 
 static const uint8_t phone[] = {2, 1, 2, 3, 4, 5};
 static uint8_t uplink[STA_MAX_TX], downlink[STA_MAX_TX];
@@ -544,6 +545,8 @@ static void ofdm(void)
     puts("PASS  SoftAP 6 Mbps management and group traffic, 11g and HT20 fallback without 11b");
 }
 
+static uint8_t sae_pmkid[16];
+
 static void handshake_at(softap_t *ap, station_t *s, bool correct, int64_t us)
 {
     unsigned before = online;
@@ -553,6 +556,13 @@ static void handshake_at(softap_t *ap, station_t *s, bool correct, int64_t us)
         assert(n > 36 && downlink[0] == FC_DATA && downlink[1] == FROM_DS);
         assert(!meta.aid && !meta.rates.rate[0]);
         assert(downlink[30] == 0x88 && downlink[31] == 0x8e);
+        if (!turn && personal_uses_sae(s->security)) {
+            // Message 1 carries the SAE PMKID in its key data element.
+            const uint8_t kde[] = {221, 20, 0, 0x0f, 0xac, 4};
+            const uint8_t *id = downlink + n - STA_FCS - sizeof(sae_pmkid);
+            assert(!memcmp(id - sizeof(kde), kde, sizeof(kde)));
+            memcpy(sae_pmkid, id, sizeof(sae_pmkid));
+        }
         assert(sta_receive(s, downlink, n, us / 1000) == (turn ? STA_CONNECTED : STA_IDLE));
         assert(up > 36 && uplink[0] == FC_DATA && uplink[1] == TO_DS);
         assert(online == before);
@@ -847,6 +857,70 @@ static void sae_client(softap_t *ap, station_t *s, bool h2e, bool mismatch)
     exchange(ap, s, 6000);
 }
 
+static unsigned advance_sec;
+int __real_os_get_reltime(struct os_reltime *t);
+int __wrap_os_get_reltime(struct os_reltime *t)
+{
+    int status = __real_os_get_reltime(t);
+    t->sec += advance_sec;
+    return status;
+}
+
+// A returning client uses Open System authentication, then requests
+// the established SAE session in its association frame.
+static unsigned resume_status(softap_t *ap, const station_t *original, const uint8_t *id,
+                              bool other)
+{
+    station_t s = *original;
+    s.mac[5] += other;
+    uint8_t *body = dot11_start(&s, uplink, FC_AUTH, 0, s.bssid);
+    memcpy(body, (uint8_t[]){0, 0, 1, 0, 0, 0}, 6);
+    softap_receive(ap, uplink, dot11_end(uplink, body + 6), 0, 8000);
+    assert(next(ap, 8000) && downlink[0] == FC_AUTH && !le16(downlink + HEADER + 4));
+    s.phase = STA_ASSOCIATING;
+    size_t len = sta_request(&s, uplink);
+    assert(len > HEADER + 4 + STA_FCS && len + 20 <= sizeof(uplink));
+    if (id) {
+        ie_reader_t tags = {uplink + HEADER + 4, len - HEADER - 4 - STA_FCS};
+        const uint8_t *tag;
+        while ((tag = ie_next(&tags)) && tag[0] != 48) {}
+        // One pairwise cipher and AKM, zero IDs, then the group management cipher.
+        assert(tag && tag[1] == 26 && !le16(tag + 22));
+        uint8_t *rsn = uplink + (tag - uplink);
+        memmove(rsn + 40, rsn + 24, uplink + len - STA_FCS - (rsn + 24));
+        rsn[1] += 16;
+        put16(rsn + 22, 1);
+        memcpy(rsn + 24, id, 16);
+        len = dot11_end(uplink, uplink + len - STA_FCS + 16);
+    }
+    unsigned before = online;
+    softap_receive(ap, uplink, len, 0, 8100);
+    assert(next(ap, 8100) && downlink[0] == FC_ASSOC_RESP && online == before);
+    return le16(downlink + HEADER + 2);
+}
+
+static void sae_cache(softap_t *ap, station_t *sta, const softap_config_t *cfg)
+{
+    const uint8_t *id = sae_pmkid;
+    uint8_t other[16];
+    memcpy(other, id, sizeof(other));
+    other[0] ^= 1;
+    assert(resume_status(ap, sta, NULL, false) == 53);
+    assert(resume_status(ap, sta, other, false) == 53);
+    assert(resume_status(ap, sta, id, true) == 53);
+    advance_sec = 3600;
+    assert(resume_status(ap, sta, id, false) == 53); // Before hostap polls timers
+    advance_sec = 0;
+    assert(!resume_status(ap, sta, id, false));
+    // Even the matching client needs a new four-way handshake.
+    softap_client_t client;
+    assert(softap_client(ap, sta->aid, &client) && !client.online);
+    softap_t *restart = softap_create(cfg);
+    assert(restart && next(restart, 0) && downlink[0] == FC_BEACON);
+    assert(resume_status(restart, sta, id, false) == 53);
+    softap_destroy(restart);
+}
+
 static void sae_ap(void)
 {
     softap_config_t cfg = lab;
@@ -867,11 +941,13 @@ static void sae_ap(void)
             leave(ap, &sta, 7000);
             softap_client_t client;
             assert(!softap_client(ap, sta.aid, &client));
+            sae_cache(ap, &sta, &cfg);
         }
         sta_deinit(&sta);
         softap_destroy(ap);
     }
     puts("PASS  WPA3 SoftAP, SAE methods, exact retries, invalid credentials, PMF and protected traffic");
+    puts("PASS  SAE resumption checks PMKID, peer, expiration and AP lifetime before a new handshake");
 
     cfg.pwe = CEDAR_SAE_BOTH;
     cfg.pmf = CEDAR_PMF_OPTIONAL;

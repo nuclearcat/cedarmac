@@ -35,14 +35,16 @@ typedef struct {
     size_t len;
     bool fast;
 } ap_auth_request_t;
-bool ap_auth_prepare(ap_auth_t *auth, unsigned aid, const uint8_t mac[6], unsigned channel,
-                     const ap_auth_request_t *request);
+// IEEE 802.11 association status. A stale SAE session requires a fresh exchange.
+uint16_t ap_auth_prepare(ap_auth_t *auth, unsigned aid, const uint8_t mac[6], unsigned channel,
+                         const ap_auth_request_t *request);
 bool ap_auth_assoc_ies(ap_auth_t *auth, unsigned aid, const uint8_t *request, size_t len,
                        bool reassoc, uint8_t *out, size_t *used);
 bool ap_auth_start(ap_auth_t *auth, unsigned aid);
 void ap_auth_input(ap_auth_t *auth, unsigned aid, const uint8_t *message, size_t len);
 bool ap_auth_ready(ap_auth_t *auth, unsigned aid);
 bool ap_auth_uses_ft(ap_auth_t *auth, unsigned aid);
+bool ap_auth_uses_sae(ap_auth_t *auth, unsigned aid);
 bool ap_auth_uses_pmf(ap_auth_t *auth, unsigned aid);
 size_t ap_auth_protect_mgmt(ap_auth_t *auth, unsigned aid, uint8_t *frame, size_t len,
                             size_t capacity);

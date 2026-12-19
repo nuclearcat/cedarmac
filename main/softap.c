@@ -888,7 +888,9 @@ static void authenticate(softap_t *ap, const uint8_t *f, size_t len, int64_t now
     if (fast && (len == HEADER + 6 || len > STA_MAX_TX)) {
         return;
     }
-    unsigned status = ap->sae_only || (algorithm && !fast) ? 13 : 0;
+    // Cached SAE starts with Open System authentication. Association
+    // still requires a matching PMKID and a new four-way handshake.
+    unsigned status = algorithm && !fast ? 13 : 0;
     client_t *c = find(ap, f + TA);
     if (!status) {
         if (!fast && c && c->associated && !(f[1] & RETRY) &&
@@ -994,9 +996,10 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
             init_client(c, aid, f + TA);
         }
         clear_exchange(c);
-        if (ap->auth && !ap_auth_prepare(ap->auth, c->aid, c->mac, ap->channel, &request)) {
-            status = 40;
-        } else if (c->associated) {
+        if (ap->auth) {
+            status = ap_auth_prepare(ap->auth, c->aid, c->mac, ap->channel, &request);
+        }
+        if (!status && c->associated) {
             // A returning station can still have an active entry. Retire
             // its old queues only after hostap accepted the new request.
             uint8_t aid = c->aid;
