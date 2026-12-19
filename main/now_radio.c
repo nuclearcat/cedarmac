@@ -5,30 +5,46 @@
 #include "esp_random.h"
 #include "rx_info.h"
 #include "tx_dma.h"
+#include "wifi_rate.h"
+#include <string.h>
 
 static DMA_ATTR tx_dma_t tx;
 static DMA_ATTR uint8_t frame[NOW_MAX_WIRE + TX_TAILROOM];
 static now_tx_t current;
 static unsigned attempt;
+#ifdef CONFIG_CEDARMAC_IDF_API
+static bool raw, system_sequence;
+_Static_assert(IDF_RAW_MAX + 4 <= NOW_MAX_WIRE, "Raw frame exceeds shared TX buffer");
+#endif
 
 static void complete(bool sent)
 {
-    // DMA no longer owns the reusable frame. Drop the plaintext before
-    // notifying the application, including after a failed launch.
+    bool peer = true;
+#ifdef CONFIG_CEDARMAC_IDF_API
+    if (raw) {
+        raw = peer = false;
+        idf_tx_complete(current.iface, current.rate, frame, current.len - 4, sent);
+    }
+#endif
+    // DMA no longer owns the reusable frame. Raw callbacks borrow the
+    // frame above. ESP-NOW callbacks never receive the plaintext buffer.
     volatile uint8_t *bytes = frame;
     for (unsigned i = 0; i < sizeof(frame); ++i) {
         bytes[i] = 0;
     }
-    now_complete(sent);
+    if (peer) {
+        now_complete(sent);
+    }
 }
 
 static bool launch(void)
 {
-    unsigned rate = current.rate;
-    if (rate >= WIFI_PHY_RATE_MCS0_SGI) {
-        rate = TX_HT + 8 + rate - WIFI_PHY_RATE_MCS0_SGI;
+    tx_frame_t send = {.payload = frame, .len = current.len, .rate = wifi_rate_hardware(current.rate)};
+#ifdef CONFIG_CEDARMAC_IDF_API
+    if (raw) {
+        return tx_dma_raw(ESP32_WMAC, &tx, &send, current.iface, system_sequence, attempt, esp_random());
     }
-    tx_frame_t send = {.payload = frame, .len = current.len, .rate = rate};
+#endif
     return tx_dma_now(ESP32_WMAC, &tx, &send, current.iface,
                       current.key_slot, attempt, esp_random());
 }
@@ -36,6 +52,51 @@ static bool launch(void)
 bool now_radio_idle(void)
 {
     return !tx.busy[TXQ_NOW];
+}
+
+#ifdef CONFIG_CEDARMAC_IDF_API
+esp_err_t now_radio_raw(const idf_tx_t *request, tx_sequences_t *seq)
+{
+    if (!seq || !now_radio_idle()) {
+        return ESP_ERR_WIFI_STATE;
+    }
+    const idf_frame_t *p = &request->frame;
+    if (!p->bytes || p->len < 24 || p->len > IDF_RAW_MAX) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    memcpy(frame, p->bytes, p->len);
+    memset(frame + p->len, 0, 4 + TX_TAILROOM);
+    current = (now_tx_t){.iface = request->role, .rate = request->rate, .len = p->len + 4};
+    tx.seq.legacy = seq->legacy;
+    attempt = 0;
+    system_sequence = p->system_sequence;
+    raw = true;
+    if (!launch()) {
+        raw = false;
+        memset(frame, 0, sizeof(frame));
+        return ESP_FAIL;
+    }
+    seq->legacy = tx.seq.legacy;
+    return ESP_OK;
+}
+
+void now_radio_closed(void)
+{
+    if (raw) {
+        tx.busy[TXQ_NOW] = false;
+        complete(false);
+    }
+}
+#endif
+
+static bool retry_allowed(void)
+{
+#ifdef CONFIG_CEDARMAC_IDF_API
+    if (raw) {
+        return true;
+    }
+#endif
+    return now_can_retry();
 }
 
 void now_radio_service(tx_sequences_t *station, tx_sequences_t *ap)
@@ -47,7 +108,7 @@ void now_radio_service(tx_sequences_t *station, tx_sequences_t *ap)
         unsigned limit = frame[4] & 1 ? 0 : TX_RETRY_LIMIT;
         tx_result_t r = tx_result(status.pmd, status.timeout || status.collision,
                                   attempt, limit, 0, 0);
-        if (r == TX_RETRY && now_can_retry()) {
+        if (r == TX_RETRY && retry_allowed()) {
             ++attempt;
             if (launch()) {
                 return;

@@ -128,7 +128,7 @@ country=(main/idf_country.c "$tmp/domains.o")
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/idf_stats_test.c main/idf_stats.c -o "$tmp/idf_stats"
 "$tmp/idf_stats"
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_HT=1 -DCONFIG_CEDARMAC_MODEM_SLEEP=1 \
-    tests/idf_driver_test.c main/{idf_driver,idf_scan,idf_profile,idf_vendor,idf_btm}.c "${station[@]}" "${country[@]}" \
+    tests/idf_driver_test.c main/{idf_driver,idf_scan,idf_profile,idf_vendor,idf_btm,idf_tx}.c "${station[@]}" "${country[@]}" \
     "$tmp"/{scan_auth.o,profile_key.o,sha1-pbkdf2.o,cedarmac_wpa.a} -Wl,--gc-sections -o "$tmp/idf_driver"
 "$tmp/idf_driver"
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_APSTA=1 \

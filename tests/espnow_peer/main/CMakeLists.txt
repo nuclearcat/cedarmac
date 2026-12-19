@@ -1,4 +1,6 @@
-if(CEDARMAC_PEER_WIFI_TEST)
+if(CEDARMAC_PEER_RADIO_TEST)
+    set(peer "../../radio_api.c")
+elseif(CEDARMAC_PEER_WIFI_TEST)
     set(peer "../../wifi_pair.c")
 else()
     set(peer "peer.c" "endpoint.c")

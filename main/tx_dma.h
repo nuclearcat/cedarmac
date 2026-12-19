@@ -53,6 +53,9 @@ bool tx_dma_pair(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_frame_t *
 tx_events_t tx_dma_events(wmac_t *mac);
 tx_events_t tx_dma_ap_events(wmac_t *mac);
 #ifdef CONFIG_CEDARMAC_ESPNOW
+// The radio task arbitrates slot 3 between ESP-NOW and plain 802.11 frames.
+bool tx_dma_raw(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *frame, unsigned iface,
+                bool system_sequence, unsigned attempt, uint32_t random);
 bool tx_dma_now(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *frame, unsigned iface,
                 unsigned key_slot, unsigned attempt, uint32_t random);
 tx_events_t tx_dma_now_events(wmac_t *mac);

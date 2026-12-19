@@ -148,7 +148,7 @@ static cedarmac_ps_t effective_policy(void)
     }
 #endif
 #ifdef CONFIG_CEDARMAC_IDF_API
-    if (idf_ap() || idf.scanning || idf.wake_locks) {
+    if (idf_ap() || idf.scanning || idf.wake_locks || idf.transmitting) {
         return CEDARMAC_PS_NONE;
     }
     return idf.ps == WIFI_PS_MAX_MODEM ? CEDARMAC_PS_MAX_MODEM :
@@ -1156,7 +1156,7 @@ static void roam_service(int64_t now)
 {
     bool available = !sta.shared_channel;
 #ifdef CONFIG_CEDARMAC_IDF_API
-    available &= !idf.scanning && idf.connected;
+    available &= !idf.scanning && !idf.transmitting && idf.connected;
 #endif
 #ifdef CONFIG_CEDARMAC_ESPNOW
     available &= !now_active();
@@ -1487,7 +1487,21 @@ net_port_t *idf_sta_port(void)
 
 bool idf_now_busy(void)
 {
-    return now_active();
+    return now_active() || idf.transmitting;
+}
+
+esp_err_t idf_radio_send(const idf_tx_t *request)
+{
+    if (sta_tx_paused(&sta, now_ms()) || sta.roam.phase || sta.reassociating) {
+        return ESP_ERR_WIFI_STATE;
+    }
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+    if (link_up) {
+        ps_activity(&ps, esp_timer_get_time());
+    }
+#endif
+    tx_sequences_t *seq = request->role == WIFI_IF_AP ? softap_radio_sequences() : &tx.seq;
+    return now_radio_raw(request, seq);
 }
 
 bool idf_now_detach(void)
@@ -1665,6 +1679,7 @@ esp_err_t idf_radio_stop(void)
     now_keys(ESP32_WMAC);
     release_roles();
     esp_err_t result = esp32_radio_close(mac_interrupt);
+    now_radio_closed();
     mac_interrupt = NULL;
     return result;
 }

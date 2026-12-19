@@ -504,7 +504,7 @@ void softap_radio_service(void)
     int64_t now = esp_timer_get_time();
     softap_tick(ap, now);
 #ifdef CONFIG_CEDARMAC_IDF_API
-    if (idf.ap_target && softap_switch_due(ap, idf.ap_target,
+    if (idf.ap_target && !idf.transmitting && softap_switch_due(ap, idf.ap_target,
                                           idf.profiles[WIFI_IF_AP].config.ap.csa_count, now)) {
         if (tx.busy[TXQ_AP] || !now_radio_idle()) {
             return;

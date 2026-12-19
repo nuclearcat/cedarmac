@@ -1,6 +1,6 @@
 # Using ESP-IDF applications with CedarMAC
 
-The optional compatibility layer provides **76 of 89 functions** declared in
+The optional compatibility layer provides **80 of 89 functions** declared in
 [ESP-IDF v6.1.1's Wi-Fi header](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html)
 for the original ESP32 with the configuration below. It supports switching
 between station, SoftAP, APSTA and null mode at runtime. Applications use
@@ -287,6 +287,31 @@ The limit applies to both interfaces and survives stop/start in RAM.
 Restoring defaults or reinitializing clears the request. Output depends
 on the board, rate and calibration. A PHY readback is not an RF measurement.
 
+### Raw 802.11 transmission
+
+Use `esp_wifi_80211_tx(ifx, frame, length, true)` after starting Wi-Fi.
+Supply a 24–1,500 byte frame without the FCS and use the interface's
+own transmitter address. CedarMAC copies the bytes before returning.
+One transmission can be outstanding. Wait for completion before
+submitting another or changing channels.
+
+- Accepted frames are beacons, probe requests and responses, action
+  frames and non-QoS data. Use unprotected, unfragmented frames.
+  The driver checks discovery channel fields and the BSSID of beacons
+  and probe responses. Connected data must use the correct DS flags
+  and peer address.
+- Use system sequencing while connected or serving clients. On an idle
+  interface, pass `false` to keep the supplied sequence number.
+- Before starting, set a rate per interface with `esp_wifi_config_80211_tx_rate`
+  or pass the mode and rate to `esp_wifi_config_80211_tx`. Supported rates
+  are 11b/g and HT20 MCS 0–7 with either guard interval, subject to
+  protocol and 11b settings. The default is 1 Mbps, or 6 Mbps with 11b off.
+- Register a short callback with `esp_wifi_register_80211_tx_cb`. The
+  frame and addresses are valid only during the callback. Keep the
+  original length. As on the [reference ESP32](#two-board-radio-test),
+  `data_len` holds the low eight bits of the body length after the
+  24-byte header. Broadcast success confirms transmission only.
+
 ### Radio and events
 
 - A station following its AP's [channel switch](scan.md#channel-switches)
@@ -416,6 +441,7 @@ functions in the installed `esp_rrm.h` and `esp_wnm.h` independently.
 | Band and channel | `esp_wifi_set_band`, `esp_wifi_get_band`, `esp_wifi_set_band_mode`, `esp_wifi_get_band_mode`, `esp_wifi_set_channel`, `esp_wifi_get_channel`, `esp_wifi_get_home_channel`, `esp_wifi_get_tsf_time` |
 | [Country](#country-settings) | `esp_wifi_set_country`, `esp_wifi_get_country`, `esp_wifi_set_country_code`, `esp_wifi_get_country_code` |
 | [Transmit power](#transmit-power) | `esp_wifi_set_max_tx_power`, `esp_wifi_get_max_tx_power` |
+| [Raw frames](#raw-80211-transmission) | `esp_wifi_80211_tx`, `esp_wifi_register_80211_tx_cb`, `esp_wifi_config_80211_tx`, `esp_wifi_config_80211_tx_rate` |
 | Protocols, rates and width | `esp_wifi_set_protocol`, `esp_wifi_get_protocol`, `esp_wifi_set_protocols`, `esp_wifi_get_protocols`, `esp_wifi_config_11b_rate`, `esp_wifi_set_bandwidth`, `esp_wifi_get_bandwidth`, `esp_wifi_set_bandwidths`, `esp_wifi_get_bandwidths` |
 | Event filters | `esp_wifi_set_event_mask`, `esp_wifi_get_event_mask` |
 | [Diagnostics and compatibility](#diagnostics) | `esp_wifi_statis_dump`, `esp_wifi_clear_fast_connect` (SDK no-op) |
@@ -428,12 +454,12 @@ functions in the installed `esp_rrm.h` and `esp_wnm.h` independently.
 
 ## Remaining gaps
 
-These 13 declarations are missing from the tested ESP32 build.
+These 9 declarations are missing from the tested ESP32 build.
 
 | Area | Missing functions |
 | --- | --- |
 | Carrier sense | `esp_wifi_set_dynamic_cs` |
-| Frame transmission | `esp_wifi_80211_tx`, `esp_wifi_register_80211_tx_cb`, `esp_wifi_config_80211_tx`, `esp_wifi_config_80211_tx_rate`, `esp_wifi_action_tx_req` |
+| Frame transmission | `esp_wifi_action_tx_req` |
 | Connectionless operation | `esp_wifi_connectionless_module_set_wake_interval`, `esp_wifi_remain_on_channel` |
 | Fine timing measurement | `esp_wifi_ftm_initiate_session`, `esp_wifi_ftm_end_session`, `esp_wifi_ftm_get_report`, `esp_wifi_ftm_resp_set_offset` |
 | Protected management frames | `esp_wifi_disable_pmf_config` |
@@ -442,6 +468,31 @@ Calling an unavailable function causes a link error. Unsupported
 settings on available functions can return `ESP_ERR_NOT_SUPPORTED`.
 Flash-backed profiles, required protected management frames, WPA3 and
 enterprise authentication remain outside the supported subset.
+
+## Two-board radio test
+
+The [test firmware](../tests/radio_api.c) exchanges fixed payloads
+between two original ESP32s without network credentials. Check both
+USB ports first. Flashing replaces both applications.
+
+```sh
+idf.py -B build-radio -D SDKCONFIG="$PWD/sdkconfig.radio" \
+    -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.api.defaults" \
+    -D CEDARMAC_IDF_APP="$PWD/tests/radio_api.c" \
+    -p /dev/ttyUSB0 -b 115200 flash
+idf.py -C tests/espnow_peer -B "$PWD/build-radio-stock" \
+    -D SDKCONFIG="$PWD/sdkconfig.radio-stock" \
+    -D SDKCONFIG_DEFAULTS="$PWD/tests/espnow_peer/sdkconfig.defaults" \
+    -D CEDARMAC_PEER_RADIO_TEST=ON -p /dev/ttyUSB1 -b 115200 flash
+python tests/radio_pair.py --cedar /dev/ttyUSB0 --reference /dev/ttyUSB1
+```
+
+The [runner](../tests/radio_pair.py) compares the callback against
+the other board's received bytes, rate, channel and sequence number.
+It checks 32-byte unicast actions, 1,500-byte broadcast actions and
+256-byte data frames at 1 Mbps, 6 Mbps, MCS2 long GI and MCS3 short GI.
+The ESP-IDF v6.1.1 reference uses the rate-only setter. Its full
+configuration call returned `ESP_FAIL` in the two modes tested.
 
 ## Two-board Wi-Fi test
 

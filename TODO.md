@@ -76,7 +76,7 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 - [x] [ESP-IDF `esp_wifi_*` compatibility layer](docs/api.md) for station, SoftAP, APSTA and null mode
 - [x] [Country settings and 802.11d](docs/api.md#country-settings)
 - [x] [Transmit power control](docs/api.md#transmit-power)
-- [ ] Raw 802.11 transmission, rates and completion callback
+- [x] [Raw 802.11 transmission, rates and completion callback](docs/api.md#raw-80211-transmission)
 - [ ] Remain on channel and action frame requests
 - [ ] [Remaining ESP-IDF functions and behavior differences](docs/api.md#remaining-gaps)
 
@@ -345,7 +345,7 @@ and combined mode. Two ESP32 boards verified clear broadcast,
 clear and protected unicast, key changes and 802.11b/g/n rates against ESP-IDF.
 [CSI reporting](docs/csi.md) supports the ESP-IDF configuration,
 enable and callback functions and the ESP32 first-word indicator.
-The [ESP-IDF application layer](docs/api.md) defines 76 of 89 public
+The [ESP-IDF application layer](docs/api.md) defines 80 of 89 public
 `esp_wifi.h` functions in the tested configuration. This includes the
 SDK's no-op fast-connect cleanup call. The same test
 application on two M5StickC boards verified both APSTA links and a

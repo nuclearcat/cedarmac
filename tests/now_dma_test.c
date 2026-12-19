@@ -62,9 +62,35 @@ static void transmit(unsigned iface, unsigned slot)
     }
 }
 
+static void raw(void)
+{
+    memset(frame, 0, sizeof(frame));
+    frame[0] = 0xd0;
+    frame[4] = 2;
+    frame[22] = 0x70;
+    frame[23] = 0x25;
+    tx_frame_t packet = {frame, 1504, 11};
+    tx.seq.legacy = 4095;
+    assert(tx_dma_raw(&mac, &tx, &packet, 0, false, 0, 1));
+    assert(tx.seq.legacy == 4095 && frame[22] == 0x70 && frame[23] == 0x25);
+    assert(REG(0x1258 - 60 * 3) == (1504 | (11 << 12)));
+    assert(!tx_dma_raw(&mac, &tx, &packet, 0, false, 0, 1));
+    finish(true);
+    assert(tx_dma_raw(&mac, &tx, &packet, 0, false, 1, 1));
+    assert(frame[22] == 0x70 && frame[23] == 0x25 && frame[1] == 8);
+    finish(false);
+    assert(tx_dma_raw(&mac, &tx, &packet, WMAC_AP_INTERFACE, true, 0, 1));
+    assert(!tx.seq.legacy && frame[22] == 0xf0 && frame[23] == 0xff && !frame[1]);
+    finish(false);
+    frame[1] = 0x40;
+    assert(!tx_dma_raw(&mac, &tx, &packet, 0, true, 0, 1));
+    puts("PASS  Raw DMA sequence ownership, retry, wrap and shared transmit slot");
+}
+
 int main(void)
 {
     wmac_configure(&mac);
+    raw();
     assert(wmac_set_key(&mac, 4, peer, WMAC_CCMP, key, NULL));
     if (WMAC_AP_INTERFACE) {
         assert(wmac_set_ap_key(&mac, 7, local, key));

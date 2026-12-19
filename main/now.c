@@ -3,6 +3,7 @@
 // the hardware, and no application callback runs with the table locked.
 #include "now.h"
 #include "now_key.h"
+#include "wifi_rate.h"
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -487,13 +488,7 @@ esp_err_t esp_now_set_peer_rate_config(const uint8_t *addr, esp_now_rate_config_
     if (!addr || !cfg) {
         return result(ESP_ERR_ESPNOW_ARG);
     }
-    unsigned rate = cfg->rate;
-    bool valid = (cfg->phymode == WIFI_PHY_MODE_11B && rate <= 7 && rate != 4) ||
-                 (cfg->phymode == WIFI_PHY_MODE_11G && rate >= 8 && rate <= 15) ||
-                 (cfg->phymode == WIFI_PHY_MODE_HT20 &&
-                  ((rate >= WIFI_PHY_RATE_MCS0_LGI && rate <= WIFI_PHY_RATE_MCS7_LGI) ||
-                   (rate >= WIFI_PHY_RATE_MCS0_SGI && rate <= WIFI_PHY_RATE_MCS7_SGI)));
-    if (!valid || cfg->dcm || cfg->ersu) {
+    if (!wifi_rate_valid(cfg)) {
         return result(ESP_ERR_ESPNOW_ARG);
     }
     peer_t *p = find(addr);

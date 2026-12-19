@@ -2,6 +2,7 @@
 // The ESP-IDF entry points submit synchronous commands. Exactly one
 // radio task owns the driver state, PHY, key table and network roles.
 #include "idf_driver.h"
+#include "wifi_rate.h"
 #include "cedarmac.h"
 #include "esp_event.h"
 #include "esp_log.h"
@@ -573,6 +574,29 @@ esp_err_t esp_wifi_set_max_tx_power(int8_t power)
 esp_err_t esp_wifi_get_max_tx_power(int8_t *power)
 {
     return get(IDF_GET_POWER, power);
+}
+
+esp_err_t esp_wifi_config_80211_tx(wifi_interface_t role, wifi_tx_rate_config_t *config)
+{
+    return config ? submit((idf_command_t){.op = IDF_RAW_RATE, .role = role, .input = config}) :
+                    ESP_ERR_INVALID_ARG;
+}
+
+esp_err_t esp_wifi_config_80211_tx_rate(wifi_interface_t role, wifi_phy_rate_t rate)
+{
+    wifi_tx_rate_config_t cfg = {.rate = rate, .phymode = wifi_rate_mode(rate)};
+    return esp_wifi_config_80211_tx(role, &cfg);
+}
+
+esp_err_t esp_wifi_register_80211_tx_cb(esp_wifi_80211_tx_done_cb_t cb)
+{
+    return submit((idf_command_t){.op = IDF_RAW_CALLBACK, .input = &cb});
+}
+
+esp_err_t esp_wifi_80211_tx(wifi_interface_t role, const void *buffer, int len, bool en_sys_seq)
+{
+    const idf_frame_t frame = {.bytes = buffer, .len = len, .system_sequence = en_sys_seq};
+    return submit((idf_command_t){.op = IDF_RAW_TX, .role = role, .input = &frame});
 }
 
 esp_err_t esp_wifi_set_channel(uint8_t primary, wifi_second_chan_t second)

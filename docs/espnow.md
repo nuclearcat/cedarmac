@@ -142,6 +142,7 @@ An independent per-session key wraps the peer table's LMKs in RAM.
 This does not defend against a reader of all device memory. The
 original ESP32 MAC handles CCMP and integrity checking. Key entries
 19–24 and transmit slot 3 are separate from station and AP traffic.
+ESP-NOW shares that slot with [raw 802.11 transmission](api.md#raw-80211-transmission).
 
 The driver checks protected packet numbers per peer and rejects
 unprotected messages from a peer configured for encryption.

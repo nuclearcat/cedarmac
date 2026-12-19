@@ -14,7 +14,7 @@ enum {
 };
 
 // Slots 0/2 are station control/data. AP traffic uses slot 0 alone,
-// slot 1 alongside a station. ESP-NOW has slot 3 to itself. Both
+// slot 1 alongside a station. ESP-NOW and raw TX share slot 3. Both
 // register arrays run downwards.
 static const unsigned slot[] = {
     [TXQ_CTRL] = 0, [TXQ_DATA] = 2,
@@ -182,6 +182,21 @@ tx_events_t tx_dma_ap_events(wmac_t *mac)
 }
 
 #ifdef CONFIG_CEDARMAC_ESPNOW
+bool tx_dma_raw(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f, unsigned iface,
+                bool system_sequence, unsigned attempt, uint32_t random)
+{
+    if (tx->busy[TXQ_NOW] || !valid(f) || iface > WMAC_AP_INTERFACE ||
+        (f->payload[1] & 0x40)) {
+        return false;
+    }
+    if (system_sequence || attempt) {
+        tx_sequence(f->payload, &tx->seq, attempt);
+    }
+    describe(&tx->head[TXQ_NOW], f, NULL, 0);
+    launch(mac, tx, TXQ_NOW, f, tx_access(NULL, attempt, random), false, f->len, 0, iface);
+    return true;
+}
+
 bool tx_dma_now(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f, unsigned iface,
                 unsigned key_slot, unsigned attempt, uint32_t random)
 {

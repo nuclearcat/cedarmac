@@ -3,6 +3,7 @@
 #include "idf_driver.h"
 #include "dot11.h"
 #include "radio_phy.h"
+#include "wifi_rate.h"
 #include <assert.h>
 #include <limits.h>
 #include <stdio.h>
@@ -23,6 +24,9 @@ int8_t radio_phy_power(void) { return phy_power; }
 static unsigned reason;
 static esp_err_t start_error, join_error, signal_result;
 static bool busy;
+static unsigned clients, callbacks;
+static idf_tx_t last_tx;
+static uint8_t sent[IDF_RAW_MAX];
 static station_t sta;
 static int64_t clock_us;
 int64_t idf_clock_us(void) { return clock_us; }
@@ -182,7 +186,21 @@ bool idf_now_detach(void) { return !busy; }
 esp_err_t idf_clients(wifi_sta_list_t *list, const uint8_t *mac, uint16_t *aid)
 {
     assert(idf_ap() && (list || (mac && aid)));
+    if (list) {
+        list->num = clients;
+    }
     return list ? ESP_OK : ESP_ERR_NOT_FOUND;
+}
+
+esp_err_t idf_radio_send(const idf_tx_t *t)
+{
+    if (busy) {
+        return ESP_ERR_WIFI_STATE;
+    }
+    last_tx = *t;
+    memcpy(sent, t->frame.bytes, t->frame.len);
+    last_tx.frame.bytes = sent;
+    return ESP_OK;
 }
 
 esp_err_t idf_disconnect_client(uint16_t aid)
@@ -732,6 +750,142 @@ static void country(void)
     puts("PASS  Associated AP may narrow automatic country, manual override and disconnect restore");
 }
 
+static void sent_callback(const esp_80211_tx_info_t *info)
+{
+    assert(info->data == sent && info->src_addr == sent + TA && info->des_addr == sent + RA);
+    assert(info->ifidx == last_tx.role && info->rate == last_tx.rate);
+    assert(info->data_len == (uint8_t)(last_tx.frame.len - HEADER));
+    assert(info->tx_status == (callbacks ? WIFI_SEND_FAIL : WIFI_SEND_SUCCESS));
+    ++callbacks;
+}
+
+static void finish_frame(bool acked)
+{
+    assert(idf.transmitting);
+    idf_tx_complete(last_tx.role, last_tx.rate, sent, last_tx.frame.len, acked);
+    assert(!idf.transmitting);
+}
+
+static void raw_frames(void)
+{
+    assert(call(IDF_INIT) == ESP_OK);
+    assert(call(IDF_RAW_TX) == ESP_ERR_WIFI_NOT_STARTED);
+    wifi_tx_rate_config_t rate = {.phymode = WIFI_PHY_MODE_11B, .rate = WIFI_PHY_RATE_6M};
+    assert(call(IDF_RAW_RATE, .input = &rate) == ESP_ERR_INVALID_ARG);
+    assert(call(IDF_RAW_RATE, .role = WIFI_IF_MAX, .input = &rate) == ESP_ERR_WIFI_IF);
+    rate.phymode = WIFI_PHY_MODE_11G;
+    assert(call(IDF_RAW_RATE, .input = &rate) == ESP_OK);
+    rate.phymode = WIFI_PHY_MODE_HT20;
+    rate.rate = WIFI_PHY_RATE_MCS7_SGI;
+    assert(call(IDF_RAW_RATE, .role = WIFI_IF_AP, .input = &rate) == ESP_OK);
+    assert(wifi_rate_hardware(rate.rate) == 31 && wifi_rate_mode(4) < 0);
+    rate.ersu = true;
+    assert(call(IDF_RAW_RATE, .input = &rate) == ESP_ERR_INVALID_ARG);
+    rate.ersu = false;
+    rate.dcm = true;
+    assert(call(IDF_RAW_RATE, .input = &rate) == ESP_ERR_INVALID_ARG);
+    assert(call(IDF_START) == ESP_OK);
+    assert(call(IDF_RAW_RATE, .input = &rate) == ESP_ERR_WIFI_NOT_STOPPED);
+    esp_wifi_80211_tx_done_cb_t cb = sent_callback;
+    assert(call(IDF_RAW_CALLBACK, .input = &cb) == ESP_OK);
+    uint8_t bytes[IDF_RAW_MAX + 1] = {0};
+    uint8_t *p = bytes + 1;
+    p[0] = FC_ACTION;
+    memcpy(p + TA, idf.mac[0], 6);
+    memcpy(p + RA, bssid, 6);
+    memset(p + ADDR3, 255, 6);
+    p[HEADER] = 127;
+    idf_frame_t f = {.bytes = p, .len = IDF_RAW_MAX};
+    assert(call(IDF_RAW_TX, .role = WIFI_IF_AP, .input = &f) == ESP_ERR_WIFI_IF);
+    assert(call(IDF_RAW_TX, .input = &f) == ESP_OK);
+    p[HEADER] = 42;
+    assert(sent[HEADER] == 127 && !last_tx.frame.system_sequence && last_tx.rate == WIFI_PHY_RATE_6M);
+    assert(call(IDF_RAW_TX, .input = &f) == ESP_ERR_WIFI_STATE);
+    assert(call(IDF_SCAN) == ESP_ERR_WIFI_STATE);
+    finish_frame(true);
+    for (int n = -1; n <= HEADER; ++n) {
+        f.len = n;
+        assert(call(IDF_RAW_TX, .input = &f) == ESP_ERR_INVALID_ARG);
+    }
+    f.len = IDF_RAW_MAX + 1;
+    assert(call(IDF_RAW_TX, .input = &f) == ESP_ERR_INVALID_ARG);
+    f.len = 28;
+    f.bytes = NULL;
+    assert(call(IDF_RAW_TX, .input = &f) == ESP_ERR_INVALID_ARG);
+    f.bytes = p;
+    for (unsigned flag = 1; flag <= 128; flag <<= 1) {
+        p[1] = flag;
+        assert(call(IDF_RAW_TX, .input = &f) == ESP_ERR_INVALID_ARG);
+    }
+    p[1] = 0;
+    p[TA + 1] ^= 1;
+    assert(call(IDF_RAW_TX, .input = &f) == ESP_ERR_INVALID_ARG);
+    p[TA + 1] ^= 1;
+    p[SEQUENCE] = 1;
+    assert(call(IDF_RAW_TX, .input = &f) == ESP_ERR_INVALID_ARG);
+    p[SEQUENCE] = 0;
+    f.system_sequence = true;
+    assert(call(IDF_RAW_TX, .input = &f) == ESP_OK);
+    finish_frame(false);
+    assert(callbacks == 2);
+    cb = NULL;
+    assert(call(IDF_RAW_CALLBACK, .input = &cb) == ESP_OK);
+    for (unsigned fc = 0; fc < 256; ++fc) {
+        p[0] = fc;
+        f.len = fc == FC_ACTION ? 28 : HEADER;
+        bool permitted = fc == FC_PROBE_REQ || fc == FC_ACTION || fc == FC_DATA;
+        assert(call(IDF_RAW_TX, .input = &f) == (permitted ? ESP_OK : ESP_ERR_INVALID_ARG));
+        if (permitted) {
+            finish_frame(true);
+        }
+    }
+    assert(callbacks == 2);
+    puts("PASS  Raw length and type boundaries, interface ownership, rates, callback and unregister");
+    p[0] = FC_DATA;
+    p[1] = TO_DS;
+    f.system_sequence = false;
+    assert(idf_tx_submit(WIFI_IF_STA, &f, bssid) == ESP_ERR_INVALID_ARG);
+    f.system_sequence = true;
+    assert(idf_tx_submit(WIFI_IF_STA, &f, bssid) == ESP_OK);
+    finish_frame(true);
+    p[1] = 0;
+    assert(idf_tx_submit(WIFI_IF_STA, &f, bssid) == ESP_ERR_INVALID_ARG);
+    assert(call(IDF_STOP) == ESP_OK && call(IDF_SET_MODE, .value = WIFI_MODE_AP) == ESP_OK);
+    wifi_config_t config = {.ap = {.ssid = "test", .channel = 6}};
+    idf_profile_t profile;
+    assert(idf_profile_prepare(WIFI_IF_AP, &config, &profile) == ESP_OK);
+    assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &profile,
+                .profile_generation = idf_profile_generation()) == ESP_OK);
+    assert(call(IDF_START) == ESP_OK);
+    memset(p, 0, 40);
+    p[0] = FC_BEACON;
+    memcpy(p + TA, idf.mac[1], 6);
+    memcpy(p + ADDR3, idf.mac[1], 6);
+    memset(p + RA, 255, 6);
+    memcpy(p + 36, (uint8_t[]){3, 1, 6}, 3);
+    f.len = 39;
+    assert(call(IDF_RAW_TX, .role = WIFI_IF_AP, .input = &f) == ESP_OK);
+    assert(last_tx.rate == WIFI_PHY_RATE_MCS7_SGI);
+    finish_frame(true);
+    p[0] = FC_PROBE_RESP;
+    assert(call(IDF_RAW_TX, .role = WIFI_IF_AP, .input = &f) == ESP_OK);
+    finish_frame(true);
+    p[38] = 1;
+    assert(call(IDF_RAW_TX, .role = WIFI_IF_AP, .input = &f) == ESP_ERR_INVALID_ARG);
+    f.len = 38;
+    assert(call(IDF_RAW_TX, .role = WIFI_IF_AP, .input = &f) == ESP_ERR_INVALID_ARG);
+    p[38] = 6;
+    f.len = 39;
+    clients = 1;
+    f.system_sequence = false;
+    assert(call(IDF_RAW_TX, .role = WIFI_IF_AP, .input = &f) == ESP_ERR_INVALID_ARG);
+    clients = 0;
+    assert(call(IDF_STOP) == ESP_OK && call(IDF_RESTORE) == ESP_OK);
+    assert(idf.tx_rate[1] == WIFI_PHY_RATE_MAX && !idf.tx_done);
+    assert(call(IDF_DEINIT) == ESP_OK);
+    puts("PASS  Connected raw sequence and DS checks, discovery IEs and AP rate isolation");
+}
+
 int main(void)
 {
     lifecycle();
@@ -741,4 +895,5 @@ int main(void)
     vendor_lifetime();
     transition_list();
     country();
+    raw_frames();
 }

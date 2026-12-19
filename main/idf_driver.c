@@ -145,6 +145,7 @@ static esp_err_t reset(void)
         idf.protocol[i] = LEGACY;
 #endif
         idf.width[i] = WIFI_BW20;
+        idf.tx_rate[i] = WIFI_PHY_RATE_MAX;
     }
     return idf_scan_defaults(NULL, &idf.times);
 }
@@ -181,7 +182,7 @@ static void end_scan(esp_err_t result)
 
 static esp_err_t begin_scan(const wifi_scan_config_t *input, void *waiter)
 {
-    if (idf.connecting || idf.scanning || idf.roaming) {
+    if (idf.connecting || idf.scanning || idf.roaming || idf.transmitting) {
         return ESP_ERR_WIFI_STATE;
     }
     idf_scan_plan_t plan;
@@ -788,6 +789,11 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
     case IDF_STOP: return stop();
     case IDF_SET_COUNTRY: case IDF_SET_COUNTRY_CODE:
         return set_country(cmd);
+    case IDF_RAW_RATE:
+        return idf_tx_config(cmd->role, cmd->input);
+    case IDF_RAW_CALLBACK:
+        idf.tx_done = *(const esp_wifi_80211_tx_done_cb_t *)cmd->input;
+        return ESP_OK;
     case IDF_GET_COUNTRY:
         *(wifi_country_t *)cmd->out = idf.country;
         return ESP_OK;
@@ -888,7 +894,8 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         return ESP_ERR_WIFI_NOT_STARTED;
     }
     switch (cmd->op) {
-    // The original ESP32 has one 2.4 GHz PHY.
+    case IDF_RAW_TX:
+        return idf_tx_submit(cmd->role, cmd->input, idf.connected ? association.ap.bssid : NULL);
     case IDF_SET_POWER:
         if (cmd->value < 8 || cmd->value > 84) {
             return ESP_ERR_INVALID_ARG;
@@ -899,6 +906,7 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
     case IDF_GET_POWER:
         *(int8_t *)cmd->out = radio_phy_power();
         return ESP_OK;
+    // The original ESP32 has one 2.4 GHz PHY.
     case IDF_SET_BAND: return cmd->value == WIFI_BAND_2G ? ESP_OK : ESP_ERR_INVALID_ARG;
     case IDF_SET_BAND_MODE: return cmd->value == WIFI_BAND_MODE_2G_ONLY ? ESP_OK : ESP_ERR_INVALID_ARG;
     case IDF_GET_BAND:
