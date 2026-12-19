@@ -244,6 +244,13 @@ A stale candidate, a missing reply ACK or a request to leave the
 network keeps the station on the original AP. The AP can still
 disconnect a station independently.
 
+In the [paired acceptance test](api.md#testing-an-accepted-transition-with-two-boards)
+the AP board briefly advertises its next BSSID on the same channel.
+The station confirmed that target and accepted both a reply to its
+query and an unsolicited request. The AP verified the target in the
+response before changing its address. Both moves used FT-PSK, kept
+one lease and passed ten pings after the move.
+
 ## 802.11r fast BSS transitions
 
 Enable `CONFIG_CEDARMAC_FAST_TRANSITION` on a standalone station or

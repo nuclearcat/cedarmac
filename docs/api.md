@@ -515,6 +515,39 @@ the next report before it disconnects. It also queries `WIFI_STATIS_PS`
 and compares the nap count, total PHY-off time, buffered deliveries
 and longest nap against that connection's report.
 
+### Testing an accepted transition with two boards
+
+The `ft-btm` case uses the ordinary CedarMAC pair build on the station
+and a [dedicated test build](../tests/transition_peer.c) on the AP.
+The second board advertises its future BSSID on channel 6 while it
+can still acknowledge the station's 802.11v response on the original
+BSSID. The test checks the chosen target before restarting the AP
+at that address. Only one BSSID serves clients at a time.
+
+Use the `cedarmac_pair_build` function above for the first board.
+Keep the linker options below specific to the second board's test
+directory. They let the fixture schedule beacons between regular AP
+transmissions. Enable the quiet option separately in each configuration
+when using an original M5StickC.
+
+```sh
+cedarmac_transition_peer_build() {
+    idf.py -B build-transition-peer -D SDKCONFIG="$PWD/sdkconfig.transition-peer" \
+        -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.api.defaults;sdkconfig.pair.defaults" \
+        -D CEDARMAC_IDF_APP="$PWD/tests/wifi_pair.c;$PWD/tests/transition_peer.c" \
+        -D CMAKE_EXE_LINKER_FLAGS="-Wl,--wrap=softap_create,--wrap=softap_destroy,--wrap=softap_next_tx" "$@"
+}
+cedarmac_pair_build -p /dev/ttyUSB0 -b 115200 flash
+cedarmac_transition_peer_build -p /dev/ttyUSB1 -b 115200 flash
+python tests/wifi_pair.py --case ft-btm
+```
+
+The station obtains neighbor reports, then handles a reply to its
+query in the first run and an unsolicited request in the second.
+There is no call to `cedarmac_roam()` in either move. Each run requires
+an FT handoff on both endpoints, one DHCP lease, probe replies across
+the move and five pings in each direction after it.
+
 ## ESP-NOW through the Wi-Fi API
 
 The [peer application](../tests/espnow_peer/main/peer.c) can also run
@@ -571,6 +604,15 @@ candidate. Both declined the missing target in the reply and in an
 unsolicited request after enabling maximum modem sleep. The CedarMAC
 station reported an eight-beacon nap and buffered delivery. The original
 WPA2 association stayed up and all ten pings passed in each case.
+
+The [two-board acceptance test](#testing-an-accepted-transition-with-two-boards)
+passed with a CedarMAC station and AP. In one run the move following
+the station's query needed a second FT authentication attempt. It
+returned 33 of 40 probes at 50 ms intervals with a 714.8 ms gap.
+The unsolicited move returned 39 of 40 with a 230.3 ms gap. Both
+measurements include the AP restart. In a repeat both moves returned
+33 of 40, with gaps of 743.0 and 755.4 ms. All four moves kept the
+lease and passed all ten post-move pings.
 
 The `ft-idf` case passed all 30 pings with the ESP-IDF station.
 The CedarMAC AP reported the initial FT-PSK association and both

@@ -11,6 +11,7 @@
 #define PAIR_BTM
 #endif
 #include "wifi_rate_check.h"
+#include "transition_peer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "ping/ping_sock.h"
@@ -30,6 +31,9 @@
 enum { LOCAL = 4, OTHER = 5 };
 static const uint8_t domain[2] = {0x63, 0x6d};
 static bool domain_ap;
+// Optional AP peer fixture, absent from the standard build.
+extern void pair_prepare_bss(bool enabled) __attribute__((weak));
+extern void pair_advertise_bss(void) __attribute__((weak));
 #else
 #define BOARD "idf"
 enum { LOCAL = 5, OTHER = 4 };
@@ -41,6 +45,7 @@ static EventGroupHandle_t events;
 static atomic_uint reason, joined, left, probes, replies, client_ip;
 static atomic_uint switches, old_channel, new_channel;
 static atomic_uint associations, leases;
+static atomic_uint neighbor_channel;
 static uint16_t joined_aid;
 static atomic_uint vendor_seen;
 static atomic_uint rates_b, rates_g, sent_b, sent_g, unexpected;
@@ -83,7 +88,7 @@ static void on_event(void *ctx, esp_event_base_t base, int32_t id, void *data)
         const uint8_t *p = e ? e->n_report : NULL;
         report_token = e ? UINT32_MAX : 0;
         if (e && e->report_len == 19 && p[0] && p[1] == 52 && p[2] == 16 &&
-            !memcmp(p + 3, neighbor_bssid, 6) && p[13] == 81 && p[14] == 11 &&
+            !memcmp(p + 3, neighbor_bssid, 6) && p[13] == 81 && p[14] == neighbor_channel &&
             p[15] == 7 && p[16] == 3 && p[17] == 1 && p[18] == 200) {
             report_token = p[0];
         }
@@ -174,15 +179,29 @@ static esp_err_t set_profiles(const char *line)
     if (strlen(line) != 57 || strspn(line + 1, "0123456789abcdef") != 56) {
         return ESP_ERR_INVALID_ARG;
     }
+    bool staged = line[0] == 'j';
+#ifdef CONFIG_CEDARMAC_IDF_API
+    if (staged && (!pair_prepare_bss || !pair_advertise_bss)) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+#else
+    if (staged) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+#endif
     mode = strchr("SOK8ti", line[0]) ? WIFI_MODE_STA :
            line[0] == 'B' ? WIFI_MODE_APSTA : WIFI_MODE_AP;
+    neighbor_channel = staged ? CHANNEL : 11;
     esp_err_t err = esp_wifi_set_mode(mode);
     wifi_config_t cfg = {0};
     if (err == ESP_OK && mode != WIFI_MODE_STA) {
         snprintf((char *)cfg.ap.ssid, sizeof(cfg.ap.ssid), "link-%u-%.8s", LOCAL, line + 1);
         memcpy(cfg.ap.password, line + (LOCAL == 4 ? 9 : 33), 24);
 #ifdef CONFIG_CEDARMAC_IDF_API
-        domain_ap = line[0] == 'f';
+        if (pair_prepare_bss) {
+            pair_prepare_bss(staged);
+        }
+        domain_ap = line[0] == 'f' || staged;
         if (line[0] == '0' || domain_ap) {
             // The dedicated roaming fixture restarts as the second AP
             // during a single dwell. Derive its key before either join.
@@ -399,23 +418,13 @@ static esp_err_t stop(void)
     return ESP_OK;
 }
 
-#if defined(PAIR_RRM) || defined(PAIR_BTM)
-// Both endpoints derive a second local address from the disposable
-// test AP. The network name, PMK and subnet stay the same.
-static void alternate(uint8_t mac[6])
-{
-    mac[0] |= 2;
-    mac[5] ^= 0x40;
-}
-#endif
-
 #ifdef PAIR_RRM
 static esp_err_t report_test(bool enabled)
 {
 #ifdef CONFIG_CEDARMAC_IDF_API
     if (mode == WIFI_MODE_AP) {
         cedarmac_neighbor_t entry = {
-            .operating_class = 81, .channel = 11, .phy_type = 7,
+            .operating_class = 81, .channel = neighbor_channel, .phy_type = 7,
             .has_preference = true, .preference = 200,
         };
         if (esp_wifi_get_mac(WIFI_IF_AP, entry.bssid) != ESP_OK) {
@@ -457,8 +466,8 @@ static esp_err_t transition_query(void)
     uint8_t *m = r.bssid;
     alternate(m);
     char list[80];
-    snprintf(list, sizeof(list), " neighbor=%02x:%02x:%02x:%02x:%02x:%02x,0x0000,81,11,7,0301c8",
-             m[0], m[1], m[2], m[3], m[4], m[5]);
+    snprintf(list, sizeof(list), " neighbor=%02x:%02x:%02x:%02x:%02x:%02x,0x0000,81,%u,7,0301c8",
+             m[0], m[1], m[2], m[3], m[4], m[5], (unsigned)neighbor_channel);
     return esp_wnm_send_bss_transition_mgmt_query(REASON_RSSI, list, 0) ? ESP_FAIL : ESP_OK;
 }
 #endif
@@ -502,7 +511,15 @@ static esp_err_t transition_result(bool query)
             if (query && (r.reason != REASON_RSSI || r.candidates != 1)) {
                 return ESP_ERR_INVALID_ARG;
             }
-            // Neither board is running the suggested second BSSID.
+            if (neighbor_channel == CHANNEL) {
+                uint8_t expected[6];
+                if (esp_wifi_get_mac(WIFI_IF_AP, expected) != ESP_OK) {
+                    return ESP_FAIL;
+                }
+                alternate(expected);
+                return !r.status && !memcmp(r.target, expected, 6) ? ESP_OK : ESP_ERR_INVALID_RESPONSE;
+            }
+            // Channel 11 intentionally has no matching BSS.
             return r.status == 7 ? ESP_OK : ESP_ERR_INVALID_RESPONSE;
         }
         vTaskDelay(pdMS_TO_TICKS(20));
@@ -609,6 +626,13 @@ static esp_err_t roam_test(char op)
         memcpy(target, info.bssid, sizeof(target));
         target_channel = op == '7' ? 11 : CHANNEL;
         lease = ip.ip.addr;
+    }
+    if (op == 'j') {
+        // Record the expected destination. Only the BTM request may
+        // trigger a move in this test.
+        alternate(target);
+        neighbor_channel = CHANNEL;
+        return ESP_OK;
     }
     if (op == '3' || op == '7') {
         alternate(target);
@@ -752,7 +776,7 @@ static esp_err_t command(const char *line)
         disable_b = line[1] - '0';
         return ESP_OK;
     }
-    if (line[0] && line[1] && strchr("SHABOK80fti", line[0])) {
+    if (line[0] && line[1] && strchr("SHABOK80ftij", line[0])) {
         return start(line);
     }
     if (!strcmp(line, "Z")) {
@@ -777,6 +801,13 @@ static esp_err_t command(const char *line)
 #endif
 #ifdef CONFIG_CEDARMAC_IDF_API
     case 'b': return cedarmac_ap_set_btm(true);
+    case 'j': return roam_test('j');
+    case 'd':
+        if (mode != WIFI_MODE_AP || !pair_advertise_bss || neighbor_channel != CHANNEL) {
+            return ESP_ERR_INVALID_STATE;
+        }
+        pair_advertise_bss();
+        return ESP_OK;
     case 'u': return check_ft(CEDARMAC_FT_INITIAL);
     case 'h': return check_ft(CEDARMAC_FT_HANDOFF);
     case 'o': return check_ft(CEDARMAC_FT_NONE);

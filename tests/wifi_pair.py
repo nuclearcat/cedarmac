@@ -282,6 +282,35 @@ def roam(ap, station, cross_channel, ft=False):
     station.command("+")
     start = time.monotonic()
     station.command("7" if cross_channel else "3")
+    finish_move(ap, station, start, cross_channel, ft)
+
+
+def assisted_transition(ap, station, query):
+    # Only the AP needs the separate test image with a staged BSSID.
+    auth = profiles()
+    ap.command("j", auth)
+    ap.command("k")
+    ap.command("b")
+    station.command("t", auth)
+    station.command("C")
+    ap.command("L")
+    for board in (station, ap):
+        board.command("u")
+    station.command("j")  # Remember the expected BSSID and original lease.
+    station.command("k")
+    station.command("U")
+    ap.command("d")  # Begin advertising the next BSSID on this channel.
+    station.command("+")
+    start = time.monotonic()
+    if query:
+        station.command("v")
+    ap.command("r" if query else "a")
+    print(f"PASS  802.11k reports and 802.11v acceptance of the advertised target "
+          f"({'station query' if query else 'unsolicited request'})", flush=True)
+    finish_move(ap, station, start, False, True)
+
+
+def finish_move(ap, station, start, cross_channel, ft):
     ap.command("9" if cross_channel else "4")
     station.command("5")
     elapsed = time.monotonic() - start
@@ -460,6 +489,9 @@ def run(cedar, reference, case):
             roam(reference, cedar, True, ft=case == "ft")
         if case in ("ft-idf", "ft-stress"):
             reference_ft(cedar, reference, stress=case == "ft-stress")
+        if case == "ft-btm":
+            assisted_transition(reference, cedar, query=True)
+            assisted_transition(reference, cedar, query=False)
         if case == "rrm":
             reports(reference, cedar)
         if case == "rrm-idf":
@@ -498,7 +530,7 @@ def main():
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
                                            "stats", "ofdm", "strongest", "csa", "csa-cedar",
                                            "roam", "rrm", "rrm-idf", "btm", "btm-idf",
-                                           "ft", "ft-idf", "ft-stress", "all"),
+                                           "ft", "ft-idf", "ft-stress", "ft-btm", "all"),
                         default="all")
     args = parser.parse_args()
     if Path(args.cedar).resolve() == Path(args.reference).resolve():
@@ -507,7 +539,7 @@ def main():
         def board(port, name):
             return Board(stack.enter_context(serial.Serial(port, 115200, timeout=0.25,
                                                             exclusive=True)), name)
-        peer = "cedar" if args.case in ("csa-cedar", "roam", "rrm", "btm", "ft") else "idf"
+        peer = "cedar" if args.case in ("csa-cedar", "roam", "rrm", "btm", "ft", "ft-btm") else "idf"
         run(board(args.cedar, "cedar"), board(args.reference, peer), args.case)
 
 

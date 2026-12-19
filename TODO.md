@@ -294,8 +294,10 @@ the gap between replies across a move and checks the original lease.
 the station channel hints. A SoftAP can publish a list for its clients.
 
 The station and SoftAP support [802.11v transition management](docs/api.md#bss-transition-management).
-The host tests verify a successful move. Both CedarMAC and ESP-IDF
-stations declined an unavailable target on hardware and kept their link.
+Both CedarMAC and ESP-IDF stations declined an unavailable target on
+hardware and kept their link. A CedarMAC station also accepted
+[solicited and unsolicited moves](docs/api.md#testing-an-accepted-transition-with-two-boards)
+to the AP board's next BSSID. Host tests exercise two simultaneous APs.
 
 The station and SoftAP support [802.11r over-the-air FT-PSK](docs/scan.md#80211r-fast-bss-transitions)
 with WPA2-CCMP. Two M5StickCs verified handoffs on the same channel
