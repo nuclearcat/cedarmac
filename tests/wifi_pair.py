@@ -225,12 +225,14 @@ def transitions(ap, station):
     ap.command("Q")
 
 
-def reference_ft(ap, station):
+def reference_ft(ap, station, stress=False):
     auth = profiles()
     ap.command("f", auth)
     station.command("i", auth)
-    for attempt, stage in enumerate(("initial join", "same AP FT reconnect", "new BSSID FT reconnect")):
-        if attempt == 2:
+    count = 25 if stress else 3
+    for attempt in range(count):
+        changed = attempt > 0 and attempt % 2 == 0
+        if changed:
             ap.command("4")
             time.sleep(0.15)
         station.command("C")
@@ -238,11 +240,17 @@ def reference_ft(ap, station):
         if (joined, left) != (attempt + 1, attempt):
             raise RuntimeError("unexpected FT client event counts")
         ap.command("h" if attempt else "u")
-        station.command("U")
-        ap.command("P")
+        # Mix rapid departures with longer visits spanning the group
+        # rekey timer. Check both directions and both types of reconnect.
+        traffic = not stress or attempt in (1, 8, 15, 24)
+        if traffic:
+            station.command("U")
+            ap.command("P")
         station.command("D")
         ap.command("E")
-        print(f"PASS  ESP-IDF station, FT-PSK {stage}, DHCP and ten pings", flush=True)
+        stage = "new BSSID" if changed else "same AP" if attempt else "initial join"
+        print(f"PASS  ESP-IDF station, FT-PSK {attempt + 1}/{count} {stage}, DHCP"
+              f"{' and ten pings' if traffic else ''}", flush=True)
     station.command("Q")
     ap.command("Q")
 
@@ -450,8 +458,8 @@ def run(cedar, reference, case):
         if case in ("roam", "ft"):
             roam(reference, cedar, False, ft=case == "ft")
             roam(reference, cedar, True, ft=case == "ft")
-        if case == "ft-idf":
-            reference_ft(cedar, reference)
+        if case in ("ft-idf", "ft-stress"):
+            reference_ft(cedar, reference, stress=case == "ft-stress")
         if case == "rrm":
             reports(reference, cedar)
         if case == "rrm-idf":
@@ -489,7 +497,8 @@ def main():
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
                                            "stats", "ofdm", "strongest", "csa", "csa-cedar",
-                                           "roam", "rrm", "rrm-idf", "btm", "btm-idf", "ft", "ft-idf", "all"),
+                                           "roam", "rrm", "rrm-idf", "btm", "btm-idf",
+                                           "ft", "ft-idf", "ft-stress", "all"),
                         default="all")
     args = parser.parse_args()
     if Path(args.cedar).resolve() == Path(args.reference).resolve():

@@ -441,6 +441,7 @@ python tests/wifi_pair.py --case csa
 python tests/wifi_pair.py --case rrm-idf
 python tests/wifi_pair.py --case btm-idf
 python tests/wifi_pair.py --case ft-idf
+python tests/wifi_pair.py --case ft-stress
 ```
 
 For the `csa` case, CedarMAC runs the AP and ESP-IDF runs the station.
@@ -489,6 +490,10 @@ station with `CONFIG_ESP_WIFI_11R_SUPPORT=y` in the reference build.
 The CedarMAC AP checks for an initial handshake, an FT reconnect
 to the same AP and an FT reconnect after a BSSID change. Each
 reference reconnect starts with an explicit disconnect.
+The longer `ft-stress` case checks 25 joins, alternating 12 immediate
+reconnects to the same BSSID with 12 changes of BSSID. It checks the
+negotiated method and DHCP on every join and ten pings on joins 2,
+9, 16 and 25. Each failed attempt stops the test.
 
 On an original M5StickC with DIO flash and no accessories, optionally
 enable `CONFIG_CEDARMAC_STICKC_QUIET` and
@@ -573,6 +578,13 @@ fast reconnects. The station disconnected and rejoined the same AP
 immediately, then rejoined after a BSSID change. The separate
 [CedarMAC handoff test](scan.md#80211r-fast-bss-transitions)
 checked that a move without an explicit disconnect kept the lease.
+
+In one repeat on `99cdb7a` the ESP-IDF station reported association
+failure (reason 203) after the BSSID change. Four repeats and the
+25-join stress test then passed on that build. With the retry handling
+in `a6698ff` the three-join test and two 25-join runs passed, including
+all 40 pings per long run. The cause of the single failure remains
+unconfirmed.
 
 The `stats` case checked the five individual masks, all groups,
 zero and an unknown bit before start, in each role and after stop.
