@@ -58,6 +58,11 @@ _Static_assert(RX_PREFIX + 4 + 26 + CEDARMAC_MAX_AMSDU + 16 + 3 <= RX_BUFFER_SIZ
                RX_BUFFER_SIZE <= 4095 && RX_BUFFER_SIZE % 4 == 0, "RX descriptor must fit one A-MSDU");
 _Static_assert(sizeof(TEST_SSID) > 1 && sizeof(TEST_SSID) <= STA_MAX_SSID + 1,
                "CedarMAC test SSID must be 1 to 32 bytes");
+#if defined(CONFIG_CEDARMAC_APSTA) && !defined(CONFIG_CEDARMAC_APSTA_FIXED) && \
+    !defined(CONFIG_CEDARMAC_SCAN_FALLBACK)
+_Static_assert(TEST_CHANNEL <= STA_SCAN_CHANNELS,
+               "Shared AP and station require channel 0..11, scan fallback or a fixed AP channel");
+#endif
 
 // DMA buffers and their descriptors must remain in internal, word-aligned RAM.
 static DMA_ATTR rx_queue_t rx_queue;
@@ -1040,14 +1045,9 @@ esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
     unsigned channel = TEST_CHANNEL;
 #ifdef CONFIG_CEDARMAC_APSTA_FIXED
     channel = softap_radio_channel();
-#elif defined(CONFIG_CEDARMAC_APSTA)
+#elif defined(CONFIG_CEDARMAC_APSTA) && defined(CONFIG_CEDARMAC_SCAN_FALLBACK)
     if (channel > STA_SCAN_CHANNELS) {
-#ifdef CONFIG_CEDARMAC_SCAN_FALLBACK
         channel = 0;
-#else
-        ESP_LOGE(CLIENT_TAG, "Shared AP and station require channel 1-11 or scan fallback");
-        return ESP_ERR_INVALID_ARG;
-#endif
     }
 #endif
     if (!sta_init(&sta, factory, TEST_SSID, channel)) {
