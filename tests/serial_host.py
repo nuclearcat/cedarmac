@@ -9,6 +9,7 @@ from softap_serial import Check
 from serial_lines import read_port
 from monitor_serial import verify as verify_counts
 from espnow_pair import Board, SIZES, pair
+from wifi_pair import Board as WifiBoard
 
 
 class Log:
@@ -360,3 +361,28 @@ with patch("espnow_pair.time.sleep"), patch("espnow_pair.time.monotonic",
     else:
         raise AssertionError("radio acknowledgment alone cannot confirm application delivery")
 print("PASS  ESP-NOW pair test binds fresh keys, checks data in both directions and hides identifiers")
+
+
+summary = ("cedarmac: PS status cycles 5, off 2980 ms of 5340 ms, buffered 1, local 2, "
+           "missed 0, failed 0, DTIM 1, policy max, listen 8, longest 808553 us")
+early = summary.replace("buffered 1", "buffered 0")
+station = WifiBoard(Log([early, summary, early]), "cedar")
+station.require_buffered_delivery()
+with patch("wifi_pair.time.monotonic", side_effect=[0, 1, 13]):
+    try:
+        station.require_buffered_delivery()
+    except RuntimeError as error:
+        assert "this connection" in str(error)
+    else:
+        raise AssertionError("sleep evidence reused after reconnect")
+for bad in (summary.replace("808553", "330000"), summary.replace("listen 8", "listen 3"),
+            summary.replace("max", "min"), summary.replace("cycles 5", "cycles 0"),
+            "WIRE READY cedar", "Guru Meditation"):
+    with patch("wifi_pair.time.monotonic", side_effect=[0, 1, 13]):
+        try:
+            WifiBoard(Log([bad]), "cedar").require_buffered_delivery()
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("invalid paired sleep report accepted")
+print("PASS  Wi-Fi pair test waits for buffered delivery and a full nap on each association")

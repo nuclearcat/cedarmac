@@ -244,6 +244,12 @@ identifiers. Keep any raw serial captures private. The runner resets both
 boards on exit. The firmware also stops Wi-Fi after 90 seconds of inactivity.
 There is no need to join a test AP from the laptop.
 
+The hidden reference AP uses 100 TU beacons. On each CedarMAC station
+connection the runner requires buffered delivery and at least one nap
+close to eight beacon periods (819.2 ms). The first power-save report
+can precede the downlink packets. In that case the runner waits for
+the next report before it disconnects.
+
 ## Hardware results
 
 Two M5StickC boards with ESP32-PICO-D4 chips and ESP-IDF v6.1.1 ran
@@ -263,13 +269,22 @@ occasionally returned no record. A connection attempt also reported
 not eliminate the issue. A subsequent series of 20 joins succeeded
 without that delay. The runner reports a miss immediately.
 
+With the firmware from `4e75563`, the hidden AP test recorded longest
+naps of 776 ms and 810 ms on the two connections. After reconnecting
+the station reported no buffered deliveries at 5.2 seconds and three
+at 15.3 seconds on the same association. Waiting for that second
+snapshot avoids ending the test before it can verify buffering.
+
 On the CedarMAC board the shutdown test at `8e2c3ab` completed 12 cycles.
 Each cycle cancelled a blocking scan from a separate task, stopped Wi-Fi
 from a scan-completion event, released ADC2 and deinitialized the driver.
 Each final snapshot showed eight tasks and 213,868 bytes free.
 The test uses an internal IDF lock API to check ADC2 ownership without
-taking any measurements. It also exercises a reset from a second task
-during password processing, using a synthetic profile with Wi-Fi stopped.
+taking any measurements. A later [regression test](../tests/idf_lifecycle.c)
+resets the driver from another task while it processes a synthetic
+password with Wi-Fi stopped. Before `fd1c93a` the previous profile could
+reappear after reset. The corrected driver left the profile empty and
+passed all 12 shutdown cycles again.
 
 A separate station test called `esp_wifi_connect()` from the start event,
 obtained three leases across reconnects and switched to maximum sleep.

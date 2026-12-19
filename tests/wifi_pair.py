@@ -7,34 +7,51 @@ import re
 import secrets
 import sys
 import time
+from serial_test import sleep_timing
 
 
 class Board:
     def __init__(self, port, name):
         self.port = port
         self.name = name
-        self.sleep = False
         self.ready = False
+
+    def read_line(self):
+        line = self.port.readline()
+        if any(fault in line for fault in (b"Guru Meditation", b"ESP_ERROR_CHECK failed",
+                b"assert failed", b"Rebooting...", b"abort() was called", b"DMA error flags",
+                b"watchdog got triggered", b"Brownout", b"CORRUPT HEAP")):
+            raise RuntimeError(f"{self.name} reported a firmware fault")
+        return line
 
     def wait(self, timeout=22):
         end = time.monotonic() + timeout
         while time.monotonic() < end:
-            line = self.port.readline()
-            if any(fault in line for fault in (b"Guru Meditation", b"ESP_ERROR_CHECK failed",
-                    b"assert failed", b"Rebooting...", b"abort() was called", b"DMA error flags",
-                    b"watchdog got triggered", b"Brownout", b"CORRUPT HEAP")):
-                raise RuntimeError(f"{self.name} reported a firmware fault")
-            if b"PS status" in line and b"policy max" in line:
-                m = re.search(rb"cycles (\d+), off (\d+) ms.*buffered (\d+).*longest (\d+) us", line)
-                if m and int(m[1]) > 0 and int(m[2]) > 0 and int(m[3]) > 0 and int(m[4]) > 300000:
-                    self.sleep = True
+            line = self.read_line()
             if b"WIRE " in line:
                 return line.partition(b"WIRE ")[2].strip()
         raise RuntimeError(f"{self.name} timed out")
 
+    def require_buffered_delivery(self):
+        # The first snapshot can precede the downlink burst. Stay on this
+        # association until the next ten-second report if necessary.
+        end = time.monotonic() + 12
+        while time.monotonic() < end:
+            line = self.read_line()
+            if b"WIRE " in line:
+                raise RuntimeError("unexpected command reply while checking modem sleep")
+            if b"PS status" not in line or b"policy max" not in line:
+                continue
+            m = re.search(rb"cycles (\d+), off (\d+) ms.*buffered (\d+)", line)
+            if m and all(int(n) for n in m.groups()):
+                # The reference AP has a 100 TU beacon period.
+                _, full = sleep_timing(line.decode(errors="replace"), 100 * 1024, "max", 8)
+                if full:
+                    return
+        raise RuntimeError("no buffered delivery with an eight-beacon nap on this connection")
+
     def boot(self):
         self.ready = False
-        self.sleep = False
         self.port.dtr = False
         self.port.rts = True
         time.sleep(0.14)
@@ -79,12 +96,12 @@ def single(ap, station, hidden=False):
         station.command("M")
         time.sleep(2)
         ap.command("P")
+        if station.name == "cedar":
+            station.require_buffered_delivery()
         station.command("D")
         ap.command("E")
         print(f"PASS  {station.name} station, {ap.name} {'hidden ' if hidden else ''}AP, "
               f"{'reconnect' if attempt else 'first join'}, DHCP, client AID and ping", flush=True)
-    if station.name == "cedar" and not station.sleep:
-        raise RuntimeError("no buffered delivery during maximum modem sleep")
     station.command("Q")
     ap.command("Q")
 
