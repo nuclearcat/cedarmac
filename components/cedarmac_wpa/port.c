@@ -44,6 +44,15 @@ int os_get_random(unsigned char *buf, size_t len)
 #endif
 }
 
+unsigned long os_random(void)
+{
+    unsigned long n;
+    if (os_get_random((uint8_t *)&n, sizeof(n))) {
+        abort();
+    }
+    return n;
+}
+
 static int64_t monotonic_us(void)
 {
 #ifdef ESP_PLATFORM

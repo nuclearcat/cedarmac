@@ -20,24 +20,33 @@ mapfile -t sources < "$base/sources.txt"
 (
     cd "$tmp"
     "$cc" "${flags[@]}" "${upstream[@]}" -c "${sources[@]/#/$src/}"
+    # Exercise the same SAE implementation as the ESP32. Keep only the
+    # elliptic curve and bignum interface from the host OpenSSL backend.
+    "$cc" "${flags[@]}" "${upstream[@]}" -Wno-deprecated-declarations \
+        -c "$src/crypto/crypto_openssl.c" -o openssl.full
+    objcopy --wildcard --keep-global-symbol='crypto_bignum_*' \
+        --keep-global-symbol='crypto_ec_*' openssl.full ec.o
     "$cc" "${flags[@]}" "${upstream[@]}" -Wall -Wextra -Wno-unused-parameter \
-        -c "$base"/{personal,protect,ccmp,pmf,port}.c
+        -c "$base"/{personal,protect,ccmp,pmf,sae_exchange,port}.c
     ar rcs cedarmac_wpa.a ./*.o
 )
+"$cc" "${flags[@]}" -Wall -Wextra tests/sae_test.c \
+    "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections -o "$tmp/sae_test"
+"$tmp/sae_test"
 "$cc" "${flags[@]}" -Wall -Wextra \
     -Itests -I"$lwip/src/include" -I"$lwip/contrib/ports/unix/port/include" \
     tests/client_test.c "${station[@]}" \
     "$lwip"/src/core/{def,init,inet_chksum,ip,mem,memp,netif,pbuf,raw,stats,udp}.c \
     "$lwip"/src/core/ipv4/{acd,dhcp,etharp,icmp,ip4,ip4_addr,ip4_frag}.c \
-    "$lwip"/src/netif/ethernet.c "$tmp/cedarmac_wpa.a" -Wl,--gc-sections -o "$tmp/client_test"
+    "$lwip"/src/netif/ethernet.c "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections -o "$tmp/client_test"
 "$tmp/client_test"
 
 "$cc" "${flags[@]}" -Wall -Wextra tests/join_test.c "${station[@]}" \
-    "$tmp/cedarmac_wpa.a" -Wl,--gc-sections -o "$tmp/join_test"
+    "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections -o "$tmp/join_test"
 "$tmp/join_test"
 
 "$cc" "${flags[@]}" -Wall -Wextra tests/roam_test.c "${station[@]}" \
-    "$tmp/cedarmac_wpa.a" -Wl,--gc-sections -o "$tmp/roam_test"
+    "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections -o "$tmp/roam_test"
 "$tmp/roam_test"
 
 authenticator=("$src"/ap/{wpa_auth,wpa_auth_ie,wpa_auth_ft,pmksa_cache_auth}.c
@@ -45,18 +54,18 @@ authenticator=("$src"/ap/{wpa_auth,wpa_auth_ie,wpa_auth_ft,pmksa_cache_auth}.c
 "$cc" "${flags[@]}" "${upstream[@]}" -DHOSTAPD -DCONFIG_NO_RADIUS \
     -I"$base" tests/softap_test.c main/softap.c main/wmm.c main/rx_dma.c "${station[@]}" \
     "$base/ap_auth.c" "${authenticator[@]}" \
-    "$tmp/cedarmac_wpa.a" -Wl,--gc-sections -o "$tmp/softap_test"
+    "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections -o "$tmp/softap_test"
 "$tmp/softap_test"
 
 "$cc" "${flags[@]}" "${upstream[@]}" -DHOSTAPD -DCONFIG_NO_RADIUS -DCONFIG_TESTING_OPTIONS \
     -I"$base" tests/personal_test.c "${station[@]}" \
     "${authenticator[@]}" \
-    "$tmp/cedarmac_wpa.a" -Wl,--gc-sections -o "$tmp/personal_test"
+    "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections -o "$tmp/personal_test"
 "$tmp/personal_test"
 
 "$cc" "${flags[@]}" "${upstream[@]}" -Wall -Wextra -Wno-unused-parameter \
     -I"$base" tests/aggregation_test.c "${station[@]}" \
-    "$tmp/cedarmac_wpa.a" -Wl,--gc-sections -o "$tmp/aggregation_test"
+    "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections -o "$tmp/aggregation_test"
 "$tmp/aggregation_test"
 
 "$cc" "${flags[@]}" -Wall -Wextra \
@@ -154,12 +163,12 @@ EOF
     "$cc" "${flags[@]}" "${upstream[@]}" -c "$base/scan_auth.c"
 )
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/idf_profile_test.c main/idf_profile.c \
-    "$tmp"/{profile_key.o,sha1-pbkdf2.o,cedarmac_wpa.a} -Wl,--gc-sections -o "$tmp/idf_profile"
+    "$tmp"/{profile_key.o,sha1-pbkdf2.o,cedarmac_wpa.a} -lcrypto -Wl,--gc-sections -o "$tmp/idf_profile"
 "$tmp/idf_profile"
 "$cc" "${flags[@]}" "${wifi[@]}" -c "$idf/esp_wifi/regulatory/esp_wifi_regulatory.c" -o "$tmp/domains.o"
 country=(main/idf_country.c "$tmp/domains.o")
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/idf_scan_test.c main/{idf_scan,idf_profile}.c "${country[@]}" \
-    "${station[@]}" "$tmp"/{scan_auth.o,cedarmac_wpa.a} -Wl,--gc-sections -o "$tmp/idf_scan"
+    "${station[@]}" "$tmp"/{scan_auth.o,cedarmac_wpa.a} -lcrypto -Wl,--gc-sections -o "$tmp/idf_scan"
 "$tmp/idf_scan"
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/idf_vendor_test.c \
     main/{idf_vendor,idf_profile,dot11}.c -Wl,--gc-sections -o "$tmp/idf_vendor"
@@ -170,12 +179,12 @@ country=(main/idf_country.c "$tmp/domains.o")
     -DCONFIG_CEDARMAC_HT40=1 -DCONFIG_CEDARMAC_IDF_API=1 \
     tests/idf_driver_test.c main/{idf_driver,idf_scan,idf_profile,idf_vendor,idf_btm,idf_tx,idf_offchannel}.c "${station[@]}" "${country[@]}" \
     main/{now,now_frame,now_window}.c "$hardware"/{wmac,keys}.c "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o} \
-    "$tmp"/{scan_auth.o,profile_key.o,sha1-pbkdf2.o,cedarmac_wpa.a} -pthread -Wl,--gc-sections -o "$tmp/idf_driver"
+    "$tmp"/{scan_auth.o,profile_key.o,sha1-pbkdf2.o,cedarmac_wpa.a} -pthread -lcrypto -Wl,--gc-sections -o "$tmp/idf_driver"
 "$tmp/idf_driver"
 for mode in APSTA NOW_ONLY; do
     "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra "-DCONFIG_CEDARMAC_${mode}=1" \
         tests/now_test.c main/{now,now_frame,now_window}.c "$hardware"/{wmac,keys}.c \
-        "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o,cedarmac_wpa.a} -pthread -Wl,--gc-sections -o "$tmp/now"
+        "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o,cedarmac_wpa.a} -pthread -lcrypto -Wl,--gc-sections -o "$tmp/now"
     "$tmp/now"
 done
 for mode in fixed modem dfs dfs-modem dfs-modem-light; do

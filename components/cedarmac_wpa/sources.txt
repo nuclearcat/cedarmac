@@ -4,6 +4,8 @@ rsn_supp/wpa_ie.c
 rsn_supp/pmksa_cache.c
 common/wpa_common.c
 common/ieee802_11_common.c
+common/dragonfly.c
+common/sae.c
 utils/common.c
 utils/wpabuf.c
 utils/crc32.c
@@ -22,3 +24,5 @@ crypto/sha1-prf.c
 crypto/sha256.c
 crypto/sha256-internal.c
 crypto/sha256-prf.c
+crypto/sha256-kdf.c
+crypto/dh_groups.c

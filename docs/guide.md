@@ -461,8 +461,8 @@ sleep it allows one extra listen interval for outstanding replies after
 the usual 800 ms wait. It reports late replies separately and never
 resends a probe.
 
-Run `./tests/run.sh` on Linux with a C compiler, zlib development headers
-and Python 3. The host tests
+Run `./tests/run.sh` on Linux with a C compiler, binutils, development
+headers for OpenSSL and zlib, and Python 3. The host tests
 use lwIP from `IDF_PATH` or `../esp-idf` for DHCP, ARP and ICMP. Another test
 runs the real hostapd authenticator and the station in memory, including
 wrong keys, missed key replies, the four-way handshake, key renewal,

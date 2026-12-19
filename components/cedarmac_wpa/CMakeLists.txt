@@ -1,4 +1,4 @@
-set(deps cedarmac_hw esp_timer esp_hw_support lwip)
+set(deps cedarmac_hw cedarmac_ecc esp_timer esp_hw_support lwip)
 if(CONFIG_CEDARMAC_MONITOR)
     idf_component_register()
     return()
@@ -39,7 +39,7 @@ endif()
 list(REMOVE_DUPLICATES sources)
 list(TRANSFORM sources PREPEND "${upstream}/")
 if(NOT CONFIG_CEDARMAC_NOW_ONLY)
-    list(APPEND role ccmp.c pmf.c)
+    list(APPEND role ccmp.c pmf.c sae_exchange.c)
 endif()
 idf_component_register(SRCS ${role} "port.c" ${sources}
                        INCLUDE_DIRS "include"

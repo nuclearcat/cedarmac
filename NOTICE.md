@@ -54,6 +54,9 @@ Wi-Fi stack on a second board for interoperability testing.
 - ESP-IDF and ESP32 PHY support © 2015–2026 Espressif Systems (Shanghai) CO LTD.
 - The API build compiles the [regulatory data](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/regulatory/esp_wifi_regulatory.c)
   from the installed SDK, © 2025–2026 Espressif Systems (Shanghai) CO LTD, Apache-2.0.
+- SAE uses ESP-IDF's [Mbed TLS adapters](https://github.com/espressif/esp-idf/tree/v6.1.1/components/wpa_supplicant/esp_supplicant/src/crypto)
+  `crypto_mbedtls-bignum.c`, `crypto_mbedtls-ec.c` and their headers,
+  © 2015–2026 Espressif Systems (Shanghai) CO LTD, Apache-2.0.
 - FreeRTOS Kernel and its Xtensa port include changes by Espressif.
 - [lwIP](https://savannah.nongnu.org/projects/lwip/) provides the TCP/IP stack.
 - The TLSF allocator © 2006–2016 Matthew Conte uses the
@@ -129,6 +132,8 @@ OF SUCH DAMAGE.
 The [Hostap project](https://w1.fi/) supplies the source-built WPA supplicant,
 hostapd authenticator and cryptographic routines. The build uses the
 [pinned release](tools/prepare_wpa.py) and [selected sources](components/cedarmac_wpa/sources.txt).
+The Linux tests use the hostap OpenSSL adapter with the system's
+[OpenSSL](https://openssl-library.org/) library for elliptic curve operations.
 The [FreeBSD test vectors](tests/vectors.h) retain their own notice and are
 used only in host tests.
 
