@@ -150,9 +150,22 @@ menu "CedarMAC Wi-Fi test"
         default n
         help
             After DHCP, let the AP buffer traffic while the Wi-Fi PHY
-            sleeps. Wake early for local transmissions.
+            sleeps. Wake early for local transmissions. While disconnected,
+            the PHY can also sleep between unsuccessful scans.
             The CPU keeps running. Incoming packets may be delayed by a
             listen interval. Leave disabled for latency-sensitive tests.
+
+    config CEDARMAC_DISCONNECTED_SLEEP
+        bool "Sleep between unsuccessful scans"
+        depends on CEDARMAC_MODEM_SLEEP
+        default y
+        help
+            Keep the first scan and the first reconnect attempt immediate.
+            After a full pass without a match or an unsuccessful join,
+            turn off the PHY for 1, 2, 4, then at most 8 seconds per retry.
+            Longer security hold times still apply. Continuous reception
+            cancels optional delays. Disable to scan continuously while
+            still allowing modem sleep after DHCP.
 
     choice CEDARMAC_SLEEP_POLICY
         prompt "Modem sleep policy"

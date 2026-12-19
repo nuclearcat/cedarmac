@@ -24,6 +24,8 @@ esp_err_t cedarmac_start(void);
 esp_err_t cedarmac_start_with_listen_interval(unsigned beacons);
 // Post an asynchronous policy change after startup, in task context.
 // Sleep requires CONFIG_CEDARMAC_MODEM_SLEEP. The interval stays fixed.
+// NONE also cancels optional delays between scans when disconnected
+// sleep is enabled. Security retry restrictions remain in force.
 esp_err_t cedarmac_set_power_save(cedarmac_ps_t policy);
 // Convenience switch. True selects the policy configured in menuconfig.
 esp_err_t cedarmac_set_modem_sleep(bool enabled);

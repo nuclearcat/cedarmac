@@ -77,6 +77,9 @@ static bool link_up;
 static uint8_t tuned_channel;
 static int64_t next_scan_log, scan_started_ms;
 static unsigned scan_probes;
+#ifdef CONFIG_CEDARMAC_DISCONNECTED_SLEEP
+static int64_t scan_wait_start_us, scan_off_us;
+#endif
 static int64_t next_protected_log;
 static int64_t next_dhcp_check;
 static unsigned rx_frames, rx_beacons, tx_frames, tx_failed;
@@ -520,6 +523,13 @@ static void handle_event(sta_event_t event)
         if (sta_probe(&sta, now_ms())) {
             ++scan_probes;
         }
+#ifdef CONFIG_CEDARMAC_DISCONNECTED_SLEEP
+        if (scan_wait_start_us) {
+            ESP_LOGI(CLIENT_TAG, "Scan wait, backoff %u ms, elapsed %" PRId64 " us, PHY off %" PRId64 " us",
+                     sta.scan_backoff_ms, esp_timer_get_time() - scan_wait_start_us, scan_off_us);
+            scan_wait_start_us = scan_off_us = 0;
+        }
+#endif
         if (now_ms() >= next_scan_log) {
             ESP_LOGI(CLIENT_TAG, "Listening for %s on channel %u, %s scan, probes %u, RX %u, beacons %u",
                      NETWORK_MODE, sta.channel, sta.scan_mode == STA_SCAN_DIRECTED ? "directed" :
@@ -770,10 +780,13 @@ static bool power_management(void)
     return action == PS_DOZE || (ps.mode != PS_ACTIVE && !pending);
 }
 
-static void modem_wait(uint32_t *cause)
+// Both sleep paths must close the same interrupt and DMA races. Return
+// only time spent with the PHY disabled, excluding setup and wakeup.
+static int64_t phy_wait(int64_t until, cedarmac_ps_t scheduled, uint32_t *cause)
 {
-    int64_t until = sleep_until;
-    sleep_until = 0;
+    if (scheduled == CEDARMAC_PS_NONE || tx.busy[TXQ_CTRL] || tx.busy[TXQ_DATA]) {
+        return 0;
+    }
     // No handler may touch the MAC while its shared PHY clock is gated.
     // Quiesce it first and look for work that raced the last queue check.
     ESP_ERROR_CHECK(esp_intr_disable(mac_interrupt));
@@ -781,12 +794,14 @@ static void modem_wait(uint32_t *cause)
         // A busy MAC can skip this nap without resetting the connection.
         esp32_radio_resume();
         ESP_ERROR_CHECK(esp_intr_enable(mac_interrupt));
-        ps_activity(&ps, esp_timer_get_time());
-        return;
+        if (link_up) {
+            ps_activity(&ps, esp_timer_get_time());
+        }
+        return 0;
     }
     const mac_desc_t *head = rx_queue.head;
     int64_t delay = until - esp_timer_get_time();
-    cedarmac_ps_t scheduled = ps.maximum ? CEDARMAC_PS_MAX_MODEM : CEDARMAC_PS_MIN_MODEM;
+    int64_t elapsed = 0;
     if (delay >= 4000 && atomic_load(&requested_policy) == scheduled && head && dma_idle(head) &&
         !(WMAC_REG(ESP32_WMAC, WMAC_IRQ_STATUS) & WMAC_IRQ_MASK) && !net_port_pending(&port) &&
         !xTaskNotifyWait(0, UINT32_MAX, cause, 0) &&
@@ -803,17 +818,79 @@ static void modem_wait(uint32_t *cause)
         esp_phy_enable(PHY_MODEM_WIFI);
         phy_wifi_enable_set(1);
         (void)esp_timer_stop(wake_timer);
-        off_us += on - off;
-        if (on - off > longest_us) {
-            longest_us = on - off;
+        elapsed = on - off;
+    }
+    esp32_radio_resume();
+    ESP_ERROR_CHECK(esp_intr_enable(mac_interrupt));
+    return elapsed;
+}
+
+static void modem_wait(uint32_t *cause)
+{
+    cedarmac_ps_t scheduled = ps.maximum ? CEDARMAC_PS_MAX_MODEM : CEDARMAC_PS_MIN_MODEM;
+    int64_t elapsed = phy_wait(sleep_until, scheduled, cause);
+    sleep_until = 0;
+    if (elapsed) {
+        off_us += elapsed;
+        if (elapsed > longest_us) {
+            longest_us = elapsed;
         }
         ++cycles;
         local_wakes += net_port_pending(&port);
     }
-    esp32_radio_resume();
-    ESP_ERROR_CHECK(esp_intr_enable(mac_interrupt));
+}
+
+#ifdef CONFIG_CEDARMAC_DISCONNECTED_SLEEP
+static void wait_between_scans(uint32_t *cause)
+{
+    if (!scan_wait_start_us) {
+        scan_wait_start_us = esp_timer_get_time();
+    }
+    // A packet racing link teardown belongs to the old association.
+    if (net_port_pending(&port)) {
+        net_port_flush(&port);
+    }
+    // A notification can interrupt the wait. Keep the original deadline
+    // and let the task service the event before trying the remaining time.
+    int64_t elapsed = phy_wait(sta.deadline_ms * 1000, atomic_load(&requested_policy), cause);
+    scan_off_us += elapsed;
+    if (!elapsed && !*cause && now_ms() < sta.deadline_ms &&
+        atomic_load(&requested_policy) != CEDARMAC_PS_NONE) {
+        // Avoid spinning on a busy MAC or a gap too short to gate the PHY.
+        xTaskNotifyWait(0, UINT32_MAX, cause, 1);
+    }
 }
 #endif
+#endif
+
+static uint32_t wait_for_work(void)
+{
+    uint32_t cause = 0;
+#ifdef CONFIG_CEDARMAC_DISCONNECTED_SLEEP
+    if (sta.phase == STA_SCAN_WAIT) {
+        wait_between_scans(&cause);
+        return cause;
+    }
+#endif
+    TickType_t wait = pdMS_TO_TICKS(sta.ba.window.queued ? 10 : 50);
+    if (sta.phase == STA_SCANNING) {
+        int64_t left = sta.deadline_ms - now_ms();
+        if (left < 50) {
+            wait = left > 0 ? pdMS_TO_TICKS(left - 1) + 1 : 0;
+        }
+    }
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+    if (sleep_until) {
+        modem_wait(&cause);
+        return cause;
+    }
+    if (ps.mode != PS_ACTIVE) {
+        wait = 1; // Check DTIM group delivery and missed beacon deadlines.
+    }
+#endif
+    xTaskNotifyWait(0, UINT32_MAX, &cause, wait);
+    return cause;
+}
 
 static void radio_task(void *arg)
 {
@@ -826,27 +903,14 @@ static void radio_task(void *arg)
     handle_event(sta_tick(&sta, now_ms()));
 
     for (;;) {
-        uint32_t cause = 0;
-        TickType_t wait = pdMS_TO_TICKS(sta.ba.window.queued ? 10 : 50);
-        if (sta.phase == STA_SCANNING && (!sta.channel || sta.probe_sent)) {
-            int64_t left = sta.deadline_ms - now_ms();
-            if (left < 50) {
-                wait = left > 0 ? pdMS_TO_TICKS(left - 1) + 1 : 0;
-            }
-        }
-#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
-        if (ps.mode != PS_ACTIVE) {
-            wait = 1; // Check DTIM group delivery and missed beacon deadlines.
-        }
-        if (sleep_until) {
-            modem_wait(&cause);
-        } else
-#endif
-        {
-            xTaskNotifyWait(0, UINT32_MAX, &cause, wait);
-        }
-        esp32_radio_handle_irq(cause);
+        esp32_radio_handle_irq(wait_for_work());
         finish_tx();
+#ifdef CONFIG_CEDARMAC_DISCONNECTED_SLEEP
+        bool scan_sleep = atomic_load(&requested_policy) != CEDARMAC_PS_NONE;
+        if (scan_sleep != sta.scan_sleep) {
+            sta_set_scan_sleep(&sta, scan_sleep);
+        }
+#endif
         drain_rx();
         int64_t now = now_ms();
         // A beacon can win the race with probe TX completion. Let that
