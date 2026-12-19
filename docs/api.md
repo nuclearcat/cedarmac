@@ -34,7 +34,8 @@ and RTC libraries.
 
 Select `CONFIG_CEDARMAC_IDF_API` or use the
 [API defaults](../sdkconfig.api.defaults). Pass an absolute path to
-a C or C++ file defining `app_main`. Use C linkage for `app_main` in C++.
+a C or C++ file defining `app_main`, or a quoted CMake list of source
+paths. Use C linkage for `app_main` in C++.
 Choose a separate build directory for each application because CMake
 caches `CEDARMAC_IDF_APP`. For example, this builds the
 [shutdown test](../tests/idf_lifecycle.c).
@@ -250,6 +251,33 @@ close to eight beacon periods (819.2 ms). The first power-save report
 can precede the downlink packets. In that case the runner waits for
 the next report before it disconnects.
 
+## ESP-NOW through the Wi-Fi API
+
+The [peer application](../tests/espnow_peer/main/peer.c) can also run
+on both boards. It starts an idle station on channel 6 using the public
+Wi-Fi API. It never attempts to join an AP. The CedarMAC side includes
+the [CSI checks](csi.md#two-board-test). Use separate build directories
+from the Wi-Fi test. Verify both ports before replacing either image.
+Skip the second flash command if the standard reference peer is already
+installed. Run these commands in Bash.
+
+```sh
+cedarmac_api_peer_build() {
+    local peer="$PWD/tests/espnow_peer/main"
+    idf.py -B build-api-peer -D SDKCONFIG="$PWD/sdkconfig.api-peer" \
+        -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.api.defaults" \
+        -D CEDARMAC_IDF_APP="$peer/peer.c;$peer/endpoint.c;$PWD/tests/csi_check.c" "$@"
+}
+cedarmac_api_peer_build build
+cedarmac_api_peer_build -p /dev/ttyUSB0 -b 115200 flash
+idf.py -C tests/espnow_peer -D CEDARMAC_PEER_WIFI_TEST=OFF -p /dev/ttyUSB1 -b 115200 flash
+python tests/espnow_pair.py --rounds 6 --rates --csi
+```
+
+The second board uses the [standard ESP-IDF peer](espnow.md#two-board-test)
+with `CEDARMAC_PEER_WIFI_TEST` off.
+The runner checks both roles before transferring any temporary keys.
+
 ## Hardware results
 
 Two M5StickC boards with ESP32-PICO-D4 chips and ESP-IDF v6.1.1 ran
@@ -289,5 +317,15 @@ passed all 12 shutdown cycles again.
 A separate station test called `esp_wifi_connect()` from the start event,
 obtained three leases across reconnects and switched to maximum sleep.
 With the enlarged ARP queue two runs received 369 and 370 replies out
-of 370 each, including ten spaced downlink packets. The example also
-built as C++ and with HT and modem sleep disabled.
+of 370 each, including ten spaced downlink packets. Another run without
+ARP diagnostics at `4e75563` received 370 replies. It finished six
+stop and deinit cycles with 213,568 bytes free each time. The example
+also built as C++ and with HT and modem sleep disabled.
+
+An ESP-NOW test through the API missed an acknowledgment for one
+1,000-byte clear message. The next two runs completed six and three
+rounds respectively. All 1,018 messages in those runs passed the byte
+checks, including 160 encrypted messages used to verify CSI.
+With the shared peer application above, one run missed an acknowledgment
+for a 249-byte encrypted payload at HT20 MCS0. Two repeats each passed
+all 626 delivery checks, including 80 with the CSI checks enabled.

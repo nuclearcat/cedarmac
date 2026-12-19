@@ -360,6 +360,22 @@ with patch("espnow_pair.time.sleep"), patch("espnow_pair.time.monotonic",
         assert "unexpected message" in str(error)
     else:
         raise AssertionError("radio acknowledgment alone cannot confirm application delivery")
+    first, second = Link("cedar", 1), Link("idf", 2)
+    first.other, second.other = second, first
+    left, right = Board(first, "cedar"), Board(second, "idf")
+
+    def miss_ack(token, size):
+        if first.rate == 2 and size == 249:
+            raise RuntimeError("missing acknowledgment")
+        Board.send(left, token, size)
+
+    with patch.object(left, "send", side_effect=miss_ack):
+        try:
+            pair(left, right, 1, rates=True)
+        except RuntimeError as error:
+            assert str(error) == "HT20 MCS0, cedar sending 249 bytes, missing acknowledgment"
+        else:
+            raise AssertionError("rate test accepted a missed acknowledgment")
 print("PASS  ESP-NOW pair test binds fresh keys, checks data in both directions and hides identifiers")
 
 

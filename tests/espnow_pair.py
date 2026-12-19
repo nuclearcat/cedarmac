@@ -143,7 +143,10 @@ def pair(cedar, reference, rounds, rates=False, csi=False):
                 tx.command(f"R{index}".encode())
                 for size in SIZES:
                     token = (token + 1) % 256
-                    tx.exchange(rx, token, size, index)
+                    try:
+                        tx.exchange(rx, token, size, index)
+                    except RuntimeError as error:
+                        raise RuntimeError(f"{name}, {tx.role} sending {size} bytes, {error}") from error
             print(f"PASS  {name}, {len(SIZES)} checked CCMP payloads in each direction", flush=True)
     if csi:
         check_csi(cedar, reference)

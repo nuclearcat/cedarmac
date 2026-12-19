@@ -3,8 +3,17 @@
 #include "esp_netif.h"
 #include "esp_wifi.h"
 #include "endpoint.h"
-#ifdef CONFIG_CEDARMAC_PEER_STICKC_QUIET
-#include "m5stickc.h"
+#if defined(CONFIG_CEDARMAC_PEER_STICKC_QUIET) || defined(CONFIG_CEDARMAC_STICKC_QUIET)
+#include "../../../main/m5stickc.h"
+#define QUIET_STICK
+#endif
+
+// Both builds use the same public Wi-Fi calls. The serial runner checks
+// the role before it supplies any temporary pairing information.
+#ifdef CONFIG_CEDARMAC_IDF_API
+#define ENDPOINT_ROLE "cedar"
+#else
+#define ENDPOINT_ROLE "idf"
 #endif
 
 static esp_err_t tune(uint8_t channel)
@@ -14,7 +23,7 @@ static esp_err_t tune(uint8_t channel)
 
 void app_main(void)
 {
-#ifdef CONFIG_CEDARMAC_PEER_STICKC_QUIET
+#ifdef QUIET_STICK
     ESP_ERROR_CHECK(stick_quiet(NULL));
 #endif
     ESP_ERROR_CHECK(esp_netif_init());
@@ -28,5 +37,5 @@ void app_main(void)
     ESP_ERROR_CHECK(tune(6));
     uint8_t local[6];
     ESP_ERROR_CHECK(esp_wifi_get_mac(WIFI_IF_STA, local));
-    now_test_endpoint("idf", local, 6, WIFI_IF_STA, tune);
+    now_test_endpoint(ENDPOINT_ROLE, local, 6, WIFI_IF_STA, tune);
 }
