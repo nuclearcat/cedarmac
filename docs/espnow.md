@@ -143,6 +143,22 @@ Unicast gets up to six retries. The last three wait at least 5, 10 and
 20 ms. Retries reuse the sequence number and protected frame. A channel
 change ends the retry sequence. Broadcast is sent once.
 
+## Scheduled receive windows
+
+[Stock ESP-IDF v6.1.1](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-driver/wifi-performance-and-power-save.html#connectionless-modules-power-saving)
+supports scheduled ESP-NOW reception in station mode. The shared
+`esp_wifi_connectionless_module_set_wake_interval()` sets the period.
+`esp_now_set_wake_window()` sets how long ESP-NOW listens each period.
+Both values are in milliseconds. For example, a 20 ms window in a
+100 ms interval allows periodic reception. Disconnected operation
+requires `CONFIG_ESP_WIFI_STA_DISCONNECTED_PM_ENABLE`. On the original
+ESP32, disable DFS if synchronizing windows to AP beacon timing.
+
+CedarMAC currently accepts only `esp_now_set_wake_window(UINT16_MAX)`
+after ESP-NOW initialization. It keeps the receiver awake until
+deinitialization, even with [automatic light sleep](sleep.md#automatic-light-sleep)
+enabled for the Wi-Fi station.
+
 ## Temporary channels
 
 Use the [Wi-Fi API](api.md#off-channel-requests) or standalone ESP-NOW.
