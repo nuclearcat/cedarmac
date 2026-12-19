@@ -33,6 +33,7 @@
 #ifdef CONFIG_CEDARMAC_IDF_API
 #include "../main/cedarmac.h"
 #include "ap_auth.h"
+#include "../main/dot11.h"
 #include "profile_key.h"
 #define BOARD "cedar"
 enum { LOCAL = 4, OTHER = 5 };
@@ -40,6 +41,20 @@ static const uint8_t domain[2] = {0x63, 0x6d};
 static bool domain_ap;
 static bool expect_sae;
 static atomic_bool verified_sae;
+enum { FULL_SAE = 1, CACHED_SAE = 2 };
+static atomic_uint auth_path;
+
+extern size_t __real_sta_request(const station_t *, uint8_t *);
+size_t __wrap_sta_request(const station_t *sta, uint8_t *frame)
+{
+    size_t n = __real_sta_request(sta, frame);
+    if (n >= HEADER + 6 && frame[0] == FC_AUTH && personal_uses_sae(sta->security)) {
+        // Count the algorithms sent, without retaining any frame contents.
+        auth_path |= le16(frame + HEADER) == 3 ? FULL_SAE : CACHED_SAE;
+    }
+    return n;
+}
+
 extern uint16_t __real_ap_auth_prepare(ap_auth_t *, unsigned, const uint8_t *, unsigned,
                                        const ap_auth_request_t *);
 
@@ -433,6 +448,9 @@ static esp_err_t scan(const char *country)
 
 static esp_err_t connect_station(void)
 {
+#ifdef CONFIG_CEDARMAC_IDF_API
+    auth_path = 0;
+#endif
     reason = 0;
     xEventGroupClearBits(events, GOT_IP | LOST);
     associated_auth = WIFI_AUTH_UNKNOWN;
@@ -1231,7 +1249,7 @@ static esp_err_t command(const char *line)
         disable_b = line[1] - '0';
         return ESP_OK;
     }
-    if (line[0] && line[1] && strchr("SHABOK80ftijGg1235679", line[0])) {
+    if (strlen(line) == 57 && strchr("SHABOK80ftijGg1235679", line[0])) {
         return start(line);
     }
     if (!strcmp(line, "Z")) {
@@ -1244,6 +1262,14 @@ static esp_err_t command(const char *line)
         };
         return esp_wifi_statis_dump(masks[line[1] - '0']);
     }
+#ifdef CONFIG_CEDARMAC_IDF_API
+    if (running && (!strcmp(line, "SAE") || !strcmp(line, "PMKSA") || !strcmp(line, "RENEW"))) {
+        unsigned expected = !strcmp(line, "SAE") ? FULL_SAE :
+                            !strcmp(line, "PMKSA") ? CACHED_SAE : FULL_SAE | CACHED_SAE;
+        return auth_path == expected && associated_auth == WIFI_AUTH_WPA3_PSK ?
+               ESP_OK : ESP_ERR_INVALID_RESPONSE;
+    }
+#endif
     if (!running || line[1]) {
         return ESP_ERR_INVALID_STATE;
     }

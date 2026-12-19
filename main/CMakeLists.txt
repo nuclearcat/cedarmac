@@ -55,6 +55,7 @@ if(CONFIG_CEDARMAC_IDF_API)
         # Observe PHY and authenticator calls only in the paired hardware test.
         idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=set_rx_sense" APPEND)
         idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=ap_auth_prepare" APPEND)
+        idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=sta_request" APPEND)
     endif()
     # The SDK stores ISO codes as fixed two-byte fields.
     set_source_files_properties("${country_data}" PROPERTIES

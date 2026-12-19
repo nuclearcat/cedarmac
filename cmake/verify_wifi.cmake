@@ -44,7 +44,9 @@ if(APSTA OR IDF_API)
 endif()
 if(IDF_API)
     list(APPEND required esp_wifi_init esp_wifi_start idf_dispatch
-                         idf_scan_record join_offer tx_dma_start wpa_sm_rx_eapol personal_decrypt)
+                         idf_scan_record join_offer tx_dma_start wpa_sm_rx_eapol personal_decrypt
+                         bip_verify ap_auth_prepare cedar_sae_start sae_check_confirm
+                         sae_derive_pt sae_prepare_commit_pt crypto_ec_init cedar_ec_release)
 elseif(SOFTAP)
     list(APPEND required cedarmac_softap_start)
 elseif(NOT MONITOR AND NOT NOW_ONLY)
