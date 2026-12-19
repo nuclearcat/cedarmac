@@ -4,6 +4,9 @@
 #include "esp_heap_caps.h"
 #include "esp_netif.h"
 #include "esp_now.h"
+#ifdef CONFIG_CEDARMAC_LIGHT_SLEEP
+#include "esp_pm.h"
+#endif
 #include "esp_private/adc_share_hw_ctrl.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
@@ -91,6 +94,13 @@ static void profile_reset(void)
 
 static void exercise(unsigned iteration)
 {
+#ifdef CONFIG_CEDARMAC_LIGHT_SLEEP
+    esp_pm_config_t before, current;
+    ESP_ERROR_CHECK(esp_pm_get_configuration(&before));
+    // Alternate between driver-enabled sleep and an existing app policy.
+    before.light_sleep_enable = iteration % 2;
+    ESP_ERROR_CHECK(esp_pm_configure(&before));
+#endif
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     wifi_country_t country;
     int8_t power;
@@ -117,6 +127,11 @@ static void exercise(unsigned iteration)
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_start());
     wait_for(STARTED);
+#ifdef CONFIG_CEDARMAC_LIGHT_SLEEP
+    ESP_ERROR_CHECK(esp_pm_get_configuration(&current));
+    check(current.light_sleep_enable && current.min_freq_mhz == before.min_freq_mhz &&
+          current.max_freq_mhz == before.max_freq_mhz);
+#endif
     uint8_t primary;
     wifi_second_chan_t secondary;
     ESP_ERROR_CHECK(esp_wifi_get_channel(&primary, &secondary));
@@ -168,6 +183,11 @@ static void exercise(unsigned iteration)
     scan.scan_time.passive = 150;
     ESP_ERROR_CHECK(esp_wifi_scan_start(&scan, false));
     wait_for(STOPPED);
+#ifdef CONFIG_CEDARMAC_LIGHT_SLEEP
+    ESP_ERROR_CHECK(esp_pm_get_configuration(&current));
+    check(current.light_sleep_enable == before.light_sleep_enable &&
+          current.min_freq_mhz == before.min_freq_mhz && current.max_freq_mhz == before.max_freq_mhz);
+#endif
     ESP_ERROR_CHECK(adc_lock_try_acquire(ADC_UNIT_2));
     ESP_ERROR_CHECK(adc_lock_release(ADC_UNIT_2));
     ESP_ERROR_CHECK(esp_wifi_deinit());
