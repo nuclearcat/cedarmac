@@ -137,6 +137,9 @@ python3 tests/benchmark_test.py "$tmp/benchmark_host"
     "$driver"/{traffic,wmm,tx_control}.c -o "$tmp/traffic_test"
 "$tmp/traffic_test"
 
+"$cc" "${flags[@]}" -Wall -Wextra tests/fragment_test.c "$driver"/fragment.c -o "$tmp/fragment_test"
+"$tmp/fragment_test"
+
 "$cc" "${flags[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_UAPSD=1 tests/power_save_test.c "$driver"/power_save.c -o "$tmp/power_save_test"
 "$tmp/power_save_test"
 "$cc" "${flags[@]}" -Wall -Wextra tests/now_window_test.c "$driver"/now_window.c -o "$tmp/now_window"
