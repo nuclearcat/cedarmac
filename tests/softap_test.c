@@ -1329,12 +1329,12 @@ static void ht_clients(void)
     queue_ip(ap, &b, 0);
     assert(next(ap, 8000) && meta.rates.rate[0] == 0x12);
     unicast_rate(ap, &legacy, 48);
-    assert(sta_start_tx_ba(&a, 12, 9));
+    assert(sta_start_tx_ba(&a, 0, 12, 9));
     softap_receive(ap, uplink, up, 0, 9000);
     up = 0;
     size_t n = next(ap, 9100);
     assert(n && downlink[0] == FC_ACTION && le16(downlink + 27) == 37);
-    assert(sta_receive(&a, downlink, n, 10) == STA_IDLE && a.tx_ba.state != BA_WAIT);
+    assert(sta_receive(&a, downlink, n, 10) == STA_IDLE && a.tx_ba[0].state != BA_WAIT);
     n = next(ap, SOFTAP_BEACON_US);
     assert(n && downlink[0] == FC_BEACON);
     ie_reader_t r = {downlink + 36, n - 36 - STA_FCS};

@@ -29,6 +29,7 @@ int main(void)
             unsigned n = tx_ampdu_complete(&a, TX_ACKED, (reported << 12) | 4064, 1u << 31, 2);
             assert(n == (tid == reported ? 2 : 0));
             assert(a.retry_mask == (tid == reported ? 2 : 7));
+            assert(a.confirmed_tids == (tid == reported ? 1u << tid : 0));
         }
     }
     assert(!tx_ba_acked(8, 0, 0x8000, 1, 0));

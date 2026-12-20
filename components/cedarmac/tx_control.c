@@ -316,6 +316,9 @@ unsigned tx_ampdu_complete(tx_ampdu_t *a, tx_result_t result, uint32_t info,
             a->retry_mask |= 1u << i;
         }
     }
+    if (count) {
+        a->confirmed_tids |= 1u << a->tid;
+    }
     a->acked += count;
     a->partial += count && count < a->count;
     a->missed += !count;

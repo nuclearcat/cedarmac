@@ -135,7 +135,7 @@ size_t sta_amsdu_pair(const station_t *s, const uint8_t *first, size_t a,
 #endif
     uint8_t tid = wmm_uplink(s->ht.edca, first, a);
     if (tid != wmm_uplink(s->ht.edca, second, b) ||
-        (!tid && (s->tx_ba.state == BA_ACTIVE || s->tx_ba.state == BA_WAIT))) {
+        (tid < STA_TX_TIDS && (s->tx_ba[tid].state == BA_ACTIVE || s->tx_ba[tid].state == BA_WAIT))) {
         return 0;
     }
     // Pad only between subframes. Stay within a single ordinary TX

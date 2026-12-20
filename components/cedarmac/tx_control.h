@@ -58,7 +58,7 @@ tx_result_t tx_result(uint32_t pmd, bool queue_error, unsigned attempt, unsigned
 bool tx_clear_key_reply(const uint8_t *frame, size_t len);
 typedef struct {
     bool in_flight, repeated;
-    uint8_t tid, count, retry_mask, misses;
+    uint8_t tid, count, retry_mask, misses, confirmed_tids;
     uint16_t first_seq;
     unsigned sent, members, acked, partial, missed;
 } tx_ampdu_t;

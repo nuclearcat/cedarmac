@@ -104,10 +104,19 @@ static void tx_pair(void)
     b[15] = 4 << 5; // different TID in the same category
     assert(!sta_amsdu_pair(&s, a, 50, b, 60, frame));
     a[15] = b[15] = 0;
-    s.tx_ba.state = BA_ACTIVE;
+    s.tx_ba[0].state = BA_ACTIVE;
     assert(!sta_amsdu_pair(&s, a, 50, b, 60, frame));
-    s.tx_ba.state = BA_STOPPED;
+    s.tx_ba[0].state = BA_STOPPED;
     assert(sta_amsdu_pair(&s, a, 50, b, 60, frame));
+#ifdef CONFIG_CEDARMAC_TX_BA_MULTI
+    s.tx_ba[5].state = BA_WAIT;
+    assert(sta_amsdu_pair(&s, a, 50, b, 60, frame));
+    a[15] = b[15] = 5 << 5;
+    assert(!sta_amsdu_pair(&s, a, 50, b, 60, frame));
+    s.tx_ba[5].state = BA_ACTIVE;
+    assert(!sta_amsdu_pair(&s, a, 50, b, 60, frame));
+    a[15] = b[15] = 0;
+#endif
     b[0] = 4;
     assert(!sta_amsdu_pair(&s, a, 50, b, 60, frame));
     b[0] = a[0] = 1;
@@ -493,17 +502,17 @@ static void transmit_block_ack(void)
     assert(sta_init(&sta, mac, "lab", 13));
     memcpy(sta.bssid, ap, 6);
     sta.submit = submit;
-    assert(!sta_start_tx_ba(&sta, 0, 1));
+    assert(!sta_start_tx_ba(&sta, 0, 0, 1));
     sta.phase = STA_ASSOCIATED;
     sta.deadline_ms = 10000;
-    assert(!sta_start_tx_ba(&sta, 0, 1));
+    assert(!sta_start_tx_ba(&sta, 0, 0, 1));
     sta.ht.mcs = 255;
     queue_free = false;
-    assert(!sta_start_tx_ba(&sta, 4095, 1) && sta.tx_ba.state == BA_IDLE);
+    assert(!sta_start_tx_ba(&sta, 0, 4095, 1) && sta.tx_ba[0].state == BA_IDLE);
     queue_free = true;
-    assert(sta_start_tx_ba(&sta, 4095, 1) && sta.tx_ba.state == BA_WAIT);
+    assert(sta_start_tx_ba(&sta, 0, 4095, 1) && sta.tx_ba[0].state == BA_WAIT);
     assert(!memcmp(response + 24, "\3\0\1\2\2\0\0\xf0\xff", 9));
-    assert(!sta_start_tx_ba(&sta, 4095, 2));
+    assert(!sta_start_tx_ba(&sta, 0, 4095, 2));
     uint8_t action[37] = {0xd0};
     memcpy(action + 4, mac, 6);
     memcpy(action + 10, ap, 6);
@@ -511,31 +520,31 @@ static void transmit_block_ack(void)
     memcpy(action + 24, "\3\1\1\0\0\2\x10\x64\0", 9);
     for (size_t len = 0; len < sizeof(action); ++len) {
         sta_receive(&sta, action, len, 2);
-        assert(sta.tx_ba.state == BA_WAIT);
+        assert(sta.tx_ba[0].state == BA_WAIT);
     }
     const unsigned mismatch[] = {4, 10, 16, 24, 26, 29};
     for (unsigned i = 0; i < sizeof(mismatch) / sizeof(*mismatch); ++i) {
         action[mismatch[i]] ^= 4;
         sta_receive(&sta, action, sizeof(action), 3);
         action[mismatch[i]] ^= 4;
-        assert(sta.tx_ba.state == BA_WAIT);
+        assert(sta.tx_ba[0].state == BA_WAIT);
     }
     station_t pending = sta;
     sta_receive(&sta, action, sizeof(action), 4);
-    assert(sta.tx_ba.state == BA_ACTIVE && sta.tx_ba.window == 8 && sta.tx_ba.timeout_tu == 100);
-    assert(!sta_start_tx_ba(&sta, 0, 5));
+    assert(sta.tx_ba[0].state == BA_ACTIVE && sta.tx_ba[0].window == 8 && sta.tx_ba[0].timeout_tu == 100);
+    assert(!sta_start_tx_ba(&sta, 0, 0, 5));
     station_t expire = sta;
     sta_tick(&expire, 106);
-    assert(expire.tx_ba.state == BA_ACTIVE);
+    assert(expire.tx_ba[0].state == BA_ACTIVE);
     sta_tick(&expire, 107);
-    assert(expire.tx_ba.state == BA_STOPPED && !expire.tx_ba.window);
+    assert(expire.tx_ba[0].state == BA_STOPPED && !expire.tx_ba[0].window);
     assert(!memcmp(response + 24, "\3\2\0\x08\x27\0", 6));
     action[27] = 37;
     sta_receive(&sta, action, sizeof(action), 5); // stale rejection
-    assert(sta.tx_ba.state == BA_ACTIVE);
+    assert(sta.tx_ba[0].state == BA_ACTIVE);
     station_t denied = pending;
     sta_receive(&denied, action, sizeof(action), 5);
-    assert(denied.tx_ba.state == BA_STOPPED && !sta_start_tx_ba(&denied, 0, 6));
+    assert(denied.tx_ba[0].state == BA_STOPPED && !sta_start_tx_ba(&denied, 0, 0, 6));
     action[27] = 0;
     action[30] = 0;
     for (unsigned param = 0; param < 256; ++param) {
@@ -543,37 +552,96 @@ static void transmit_block_ack(void)
         action[29] = param & 0xc3;
         sta_receive(&test, action, sizeof(action), 7);
         bool valid = (param & 2) && param >= 128;
-        assert(test.tx_ba.state == (valid ? BA_ACTIVE : BA_STOPPED));
-        assert(test.tx_ba.window == (valid ? param >> 6 : 0));
+        assert(test.tx_ba[0].state == (valid ? BA_ACTIVE : BA_STOPPED));
+        assert(test.tx_ba[0].window == (valid ? param >> 6 : 0));
     }
     sta_tick(&pending, 201);
-    assert(pending.tx_ba.state == BA_BACKOFF);
+    assert(pending.tx_ba[0].state == BA_BACKOFF);
     sta_receive(&pending, action, sizeof(action), 202);
-    assert(pending.tx_ba.state == BA_BACKOFF && !sta_start_tx_ba(&pending, 1, 500));
+    assert(pending.tx_ba[0].state == BA_BACKOFF && !sta_start_tx_ba(&pending, 0, 1, 500));
     sta_tick(&pending, 1201);
-    assert(sta_start_tx_ba(&pending, 1, 1201));
+    assert(sta_start_tx_ba(&pending, 0, 1, 1201));
     assert(response[26] == 2 && response[31] == 0x10 && !response[32]);
     sta_receive(&pending, action, sizeof(action), 1202); // stale dialog token
-    assert(pending.tx_ba.state == BA_WAIT);
+    assert(pending.tx_ba[0].state == BA_WAIT);
     sta_tick(&pending, 1401);
     sta_tick(&pending, 2401);
-    assert(sta_start_tx_ba(&pending, 2, 2401));
+    assert(sta_start_tx_ba(&pending, 0, 2, 2401));
     sta_tick(&pending, 2601);
     sta_tick(&pending, 3601);
-    assert(pending.tx_ba.state == BA_STOPPED && !sta_start_tx_ba(&pending, 3, 3601));
+    assert(pending.tx_ba[0].state == BA_STOPPED && !sta_start_tx_ba(&pending, 0, 3, 3601));
     action[25] = 2;
     action[27] = 8;
     sta_receive(&sta, action, 34, 8); // AP is the originator
-    assert(sta.tx_ba.state == BA_ACTIVE);
+    assert(sta.tx_ba[0].state == BA_ACTIVE);
     action[27] = 16;
     sta_receive(&sta, action, 34, 9); // different TID
-    assert(sta.tx_ba.state == BA_ACTIVE);
+    assert(sta.tx_ba[0].state == BA_ACTIVE);
     action[27] = 0;
     sta_receive(&sta, action, 34, 10);
-    assert(sta.tx_ba.state == BA_STOPPED && !sta.tx_ba.window);
+    assert(sta.tx_ba[0].state == BA_STOPPED && !sta.tx_ba[0].window);
     assert(sta_tick(&sta, sta.deadline_ms) == STA_DISCONNECTED);
-    assert(sta.tx_ba.state == BA_IDLE && sta.tx_ba.token == 1);
+    assert(sta.tx_ba[0].state == BA_IDLE && sta.tx_ba[0].token == 1);
     puts("PASS  TX Block ACK start, peer, token, policy, window, timeout, directional DELBA and reset");
+}
+
+static void transmit_priorities(void)
+{
+    station_t s;
+    assert(sta_init(&s, mac, "lab", 13));
+    memcpy(s.bssid, ap, 6);
+    s.submit = submit;
+    s.phase = STA_ASSOCIATED;
+    s.deadline_ms = 10000;
+    s.ht.mcs = 255;
+    queue_free = true;
+    uint8_t action[37] = {0xd0};
+    memcpy(action + 4, mac, 6);
+    memcpy(action + 10, ap, 6);
+    memcpy(action + 16, ap, 6);
+    action[24] = 3;
+    action[25] = 1;
+    assert(!sta_start_tx_ba(&s, STA_TX_TIDS, 0, 1));
+    assert(!sta_start_tx_ba(&s, 0, 4096, 1));
+    for (unsigned tid = 0; tid < STA_TX_TIDS; ++tid) {
+        unsigned seq = 4095 - tid;
+        unsigned window = 2 + tid % 7;
+        assert(sta_start_tx_ba(&s, tid, seq, 1));
+        assert(response[27] == (2 | (tid << 2)) && response[28] == 2);
+        assert(response[31] == (uint8_t)(seq << 4) && response[32] == seq >> 4);
+        assert(sta_tx_ba_waiting(&s) && !sta_start_tx_ba(&s, (tid + 1) % STA_TX_TIDS, 0, 1));
+        action[26] = response[26];
+        action[29] = (window << 6) | (tid << 2) | 2;
+        action[30] = window >> 2;
+        action[31] = tid == 1 ? 20 : 0;
+        action[29] ^= 32; // Same dialog token on an unsupported TID.
+        sta_receive(&s, action, sizeof(action), 2);
+        assert(sta_tx_ba_waiting(&s));
+        action[29] ^= 32;
+        sta_receive(&s, action, sizeof(action), 3);
+        assert(!sta_tx_ba_waiting(&s) && s.tx_ba[tid].window == window);
+        assert(sta_tx_ba_active(&s) == (1u << (tid + 1)) - 1);
+    }
+#ifdef CONFIG_CEDARMAC_TX_BA_MULTI
+    assert(sta_tx_ba_active(&s) == 255);
+    sta_tick(&s, 24);
+    assert(sta_tx_ba_active(&s) == 253 && response[27] == 0x18 && response[28] == 39);
+    action[25] = 2;
+    action[27] = 0x68;
+    sta_receive(&s, action, 34, 25); // The originator can only close RX.
+    assert(sta_tx_ba_active(&s) == 253);
+    action[27] = 0x60;
+    sta_receive(&s, action, 34, 26);
+    assert(sta_tx_ba_active(&s) == 189 && s.tx_ba[7].state == BA_ACTIVE);
+    sta_stop_tx_ba(&s, 7);
+    assert(sta_tx_ba_active(&s) == 61 && response[27] == 0x78 && response[28] == 37);
+    assert(sta_tick(&s, s.deadline_ms) == STA_DISCONNECTED && !sta_tx_ba_active(&s));
+    for (unsigned tid = 0; tid < STA_TX_TIDS; ++tid) {
+        assert(s.tx_ba[tid].state == BA_IDLE && s.tx_ba[tid].token == 1);
+    }
+    puts("PASS  Eight concurrent TX Block ACK agreements, individual deadlines, teardown and link reset");
+#endif
+    sta_deinit(&s);
 }
 
 int main(void)
@@ -583,4 +651,5 @@ int main(void)
     block_ack();
     receive_limit();
     transmit_block_ack();
+    transmit_priorities();
 }

@@ -89,7 +89,11 @@ authenticator=("$src"/ap/{wpa_auth,wpa_auth_ie,wpa_auth_ft,pmksa_cache_auth}.c
 "$tmp/personal_test"
 
 for window in 8 16 32; do
-    "$cc" "${flags[@]}" "${upstream[@]}" -Wall -Wextra -Wno-unused-parameter \
+    tx_agreements=()
+    if [[ $window != 8 ]]; then
+        tx_agreements=(-DCONFIG_CEDARMAC_TX_BA_MULTI=1)
+    fi
+    "$cc" "${tx_agreements[@]}" "${flags[@]}" "${upstream[@]}" -Wall -Wextra -Wno-unused-parameter \
         -DCONFIG_CEDARMAC_STA_WMM=1 -DCONFIG_CEDARMAC_TX_AMSDU=1 "$driver"/wmm.c \
         -DCONFIG_CEDARMAC_RX_BA_${window}=1 -I"$base" tests/aggregation_test.c \
         "$driver"/rx_dma.c "${station[@]}" "$tmp/cedarmac_wpa.a" -lcrypto \

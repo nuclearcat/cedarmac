@@ -97,12 +97,17 @@ typedef struct {
     int64_t last_ms;
 } sta_ba_t;
 
-// Outbound data uses TID 0. Its agreement is independent of the AP's
-// receive-side ADDBA request, even when both use the same TID.
+// Each outbound agreement is independent of the AP's receive-side
+// ADDBA request, even when both use the same TID.
+#ifdef CONFIG_CEDARMAC_TX_BA_MULTI
+enum { STA_TX_TIDS = 8 };
+#else
+enum { STA_TX_TIDS = 1 };
+#endif
 typedef enum { BA_IDLE, BA_WAIT, BA_BACKOFF, BA_ACTIVE, BA_STOPPED } sta_tx_ba_state_t;
 typedef struct {
     sta_tx_ba_state_t state;
-    uint8_t token, window, attempts;
+    uint8_t token, window, attempts, misses;
     uint16_t timeout_tu;
     int64_t last_ms;
 } sta_tx_ba_t;
@@ -189,7 +194,7 @@ typedef struct {
     void (*sync_clock)(uint64_t timestamp, int8_t rssi);
     sta_ba_config_t configure_ba;
     sta_ba_t ba;
-    sta_tx_ba_t tx_ba;
+    sta_tx_ba_t tx_ba[STA_TX_TIDS];
     sta_phase_t phase;
 } station_t;
 
@@ -246,9 +251,30 @@ sta_event_t sta_tick(station_t *sta, int64_t now_ms);
 // Call once after STA_TUNE, with RX ready on the new channel. If the
 // control queue is busy, keep listening for beacons for the full dwell.
 bool sta_probe(station_t *sta, int64_t now_ms);
-// Start when TID 0 is idle. Hold new data until the response or timeout.
-bool sta_start_tx_ba(station_t *sta, uint16_t next_seq, int64_t now_ms);
-void sta_stop_tx_ba(station_t *sta);
+// Start during an idle gap. Hold new data until the response or timeout.
+bool sta_start_tx_ba(station_t *sta, uint8_t tid, uint16_t next_seq, int64_t now_ms);
+void sta_stop_tx_ba(station_t *sta, uint8_t tid);
+
+static inline uint8_t sta_tx_ba_active(const station_t *sta)
+{
+    uint8_t active = 0;
+    for (unsigned tid = 0; tid < STA_TX_TIDS; ++tid) {
+        if (sta->tx_ba[tid].state == BA_ACTIVE) {
+            active |= 1u << tid;
+        }
+    }
+    return active;
+}
+
+static inline bool sta_tx_ba_waiting(const station_t *sta)
+{
+    for (unsigned tid = 0; tid < STA_TX_TIDS; ++tid) {
+        if (sta->tx_ba[tid].state == BA_WAIT) {
+            return true;
+        }
+    }
+    return false;
+}
 
 // RX and TX lengths include four FCS bytes. Hardware supplies the CRC.
 // STA_DATA means at least one frame was passed to the delivery callback.

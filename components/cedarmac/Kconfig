@@ -576,6 +576,16 @@ menu "CedarMAC Wi-Fi"
             Reserves space for two full-size frames.
             Disable to send individual MPDUs.
 
+    config CEDARMAC_TX_BA_MULTI
+        bool "Negotiate separate transmit Block ACK agreements per TID"
+        depends on CEDARMAC_TX_AMPDU && CEDARMAC_STA_WMM
+        default n
+        help
+            Negotiate each of the eight station priorities after its first
+            acknowledged HT transmission. Share one DMA queue and one set
+            of frame buffers. Each accepted priority has a separate window,
+            timeout and retry history. The receive agreement is unchanged.
+
     config CEDARMAC_RX_AMPDU
         bool "Receive A-MPDUs with immediate Block ACK"
         depends on CEDARMAC_HT
