@@ -134,6 +134,7 @@ static unsigned rx_protected, rx_delivered, rx_netif_drops;
 static unsigned tx_retries, tx_collisions, tx_timeouts, power_checks;
 static unsigned ht_acked, ht_rx, ht_missed, ht_rx_mcs, ht_tx_mcs;
 static unsigned rx_ampdu, rx_amsdu, rx_chains, rx_invalid;
+static uint8_t received_tids;
 #ifdef CONFIG_CEDARMAC_TX_AMSDU
 static unsigned tx_amsdu;
 #endif
@@ -236,9 +237,10 @@ static void prepare_rx(void)
 }
 
 #ifdef CONFIG_CEDARMAC_RX_AMPDU
-static bool configure_ba(const uint8_t *peer, uint8_t tid, uint16_t start)
+static bool configure_ba(unsigned slot, const uint8_t *peer, uint8_t tid, uint16_t start)
 {
-    return wmac_block_ack(ESP32_WMAC, 0, peer, tid, start);
+    _Static_assert((unsigned)STA_RX_AGREEMENTS <= WMAC_STA_BA_SLOTS, "Missing Block ACK slot");
+    return wmac_block_ack(ESP32_WMAC, slot, peer, tid, start);
 }
 #endif
 
@@ -648,6 +650,35 @@ static void queue_data(void)
     }
 }
 
+#if defined(CONFIG_CEDARMAC_BENCHMARK) || defined(CONFIG_CEDARMAC_IDF_API)
+typedef struct {
+    unsigned active, size, delayed, duplicate, skipped, no_memory;
+    unsigned skipped_bar, skipped_timeout;
+} rx_summary_t;
+
+static rx_summary_t rx_summary(void)
+{
+    rx_summary_t total = {0};
+    for (unsigned slot = 0; slot < STA_RX_AGREEMENTS; ++slot) {
+        const sta_ba_t *ba = &sta.ba[slot];
+        const rx_window_t *w = &ba->window;
+        if (w->size) {
+            total.active |= 1u << ba->tid;
+            if (w->size > total.size) {
+                total.size = w->size;
+            }
+        }
+        total.delayed += w->delayed;
+        total.duplicate += w->duplicate;
+        total.skipped += w->skipped;
+        total.no_memory += w->no_memory;
+        total.skipped_bar += w->skipped_bar;
+        total.skipped_timeout += w->skipped_timeout;
+    }
+    return total;
+}
+#endif
+
 #ifdef CONFIG_CEDARMAC_BENCHMARK
 // A periodic report takes about 37 ms on the 115200 baud console. Copy
 // values once on the radio task and let the lower priority event loop
@@ -721,7 +752,7 @@ static void maintain_phy(void)
     static unsigned noise_checks;
     ++noise_checks;
     if (now >= next_stats) {
-        const rx_window_t *w = &sta.ba.window;
+        rx_summary_t w = rx_summary();
         radio_report_t report = {
             .noise = noise_dbm, .checks = noise_checks, .power = power_checks,
             .rate = tx_tenths_mbps(data_rates.rate[0], tuned_secondary != 0),
@@ -731,8 +762,8 @@ static void maintain_phy(void)
             .waits = atomic_load_explicit(&port.waits, memory_order_relaxed),
             .ht = sta.ht.mcs != 0, .acked = ht_acked, .missed = ht_missed, .rx = ht_rx,
             .rx_mcs = ht_rx_mcs, .tx_mcs = ht_tx_mcs, .ampdu = rx_ampdu, .amsdu = rx_amsdu,
-            .window = w->size, .delayed = w->delayed, .duplicate = w->duplicate,
-            .skipped = w->skipped, .no_memory = w->no_memory, .chains = rx_chains,
+            .window = w.size, .delayed = w.delayed, .duplicate = w.duplicate,
+            .skipped = w.skipped, .no_memory = w.no_memory, .chains = rx_chains,
             .invalid = rx_invalid, .netif_drops = rx_netif_drops,
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
             .aggregate = aggregate,
@@ -955,6 +986,7 @@ static void handle_event(sta_event_t event)
         eligible_tids = 0;
 #endif
         rx_ampdu = rx_amsdu = rx_netif_drops = 0;
+        received_tids = 0;
 #ifdef CONFIG_CEDARMAC_TX_AMSDU
         tx_amsdu = 0;
 #endif
@@ -1041,8 +1073,13 @@ static void observe_data(const uint8_t *payload, rx_phy_t phy)
         ++rx_amsdu;
     }
     if (sta.ht.mcs && phy.ht && phy.mcs < 8 && !(payload[4] & 1)) {
-        if (phy.aggregate && !rx_ampdu++) {
-            ESP_LOGI(CLIENT_TAG, "RX A-MPDU member delivered at MCS%u", phy.mcs);
+        if (phy.aggregate) {
+            if (payload[0] == FC_QOS_DATA) {
+                received_tids |= 1u << (payload[data_address_end(payload)] & 15);
+            }
+            if (!rx_ampdu++) {
+                ESP_LOGI(CLIENT_TAG, "RX A-MPDU member delivered at MCS%u", phy.mcs);
+            }
         }
         ht_rx_mcs |= 1u << phy.mcs;
         if (!ht_rx++) {
@@ -1121,7 +1158,10 @@ static void receive_mpdu(rx_phy_t phy, const uint8_t *payload,
             ESP_LOGI(CLIENT_TAG, "First beacon after probe response");
         }
     }
-    unsigned window = sta.ba.window.size;
+    uint8_t windows[STA_RX_AGREEMENTS];
+    for (unsigned i = 0; i < STA_RX_AGREEMENTS; ++i) {
+        windows[i] = sta.ba[i].window.size;
+    }
     unsigned active = sta_tx_ba_active(&sta);
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
     uint32_t epoch = sta.tx_epoch;
@@ -1132,8 +1172,10 @@ static void receive_mpdu(rx_phy_t phy, const uint8_t *payload,
         ps_activity(&ps, esp_timer_get_time());
     }
 #endif
-    if (window != sta.ba.window.size) {
-        ESP_LOGI(CLIENT_TAG, "RX Block ACK TID %u, window %u", sta.ba.tid, sta.ba.window.size);
+    for (unsigned i = 0; i < STA_RX_AGREEMENTS; ++i) {
+        if (windows[i] != sta.ba[i].window.size) {
+            ESP_LOGI(CLIENT_TAG, "RX Block ACK TID %u, window %u", sta.ba[i].tid, sta.ba[i].window.size);
+        }
     }
     unsigned changed = active ^ sta_tx_ba_active(&sta);
     while (changed) {
@@ -1249,7 +1291,7 @@ static bool power_management(void)
         (void)esp_event_post(PS_REPORT, 0, &report, sizeof(report), 0);
         next_ps_log = now + 10000000;
     }
-    bool pending = net_port_pending(&port) || sta.ba.window.queued ||
+    bool pending = net_port_pending(&port) || sta_rx_pending(&sta) ||
                    sta_tx_ba_waiting(&sta) || tx.busy[TXQ_DATA];
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
     pending |= aggregate.retry_mask != 0;
@@ -1355,7 +1397,7 @@ static uint32_t wait_for_work(void)
         return cause;
     }
 #endif
-    TickType_t wait = pdMS_TO_TICKS(sta.ba.window.queued ? 10 : 50);
+    TickType_t wait = pdMS_TO_TICKS(sta_rx_pending(&sta) ? 10 : 50);
     if (sta.phase == STA_SCANNING || sta.csa.target) {
         int64_t left = (sta.csa.target ? sta.csa.due_ms : sta.deadline_ms) - now_ms();
         if (left < 50) {
@@ -1459,7 +1501,7 @@ static void roam_service(int64_t now)
     if (sta.roam.phase) {
         ready &= !tx.busy[TXQ_CTRL] && !tx.busy[TXQ_DATA];
         if (sta.roam.phase == ROAM_HOME) {
-            ready &= !sta.ba.window.queued && !sta_tx_ba_waiting(&sta);
+            ready &= !sta_rx_pending(&sta) && !sta_tx_ba_waiting(&sta);
         }
         sta.roam.cancel |= !available;
         handle_event(sta_roam_step(&sta, now, ready));
@@ -1480,7 +1522,7 @@ static void visit_service(void)
                     sta.btm.phase || sta.reassociating ||
                     sta.rrm.queued || sta.rrm.pending || sta.key_reply.frame;
     if (link_up) {
-        ready &= !sta.ba.window.queued && !sta_tx_ba_waiting(&sta);
+        ready &= !sta_rx_pending(&sta) && !sta_tx_ba_waiting(&sta);
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
         ps_activity(&ps, esp_timer_get_time());
         // Reassert PM=1 directly if the AP is already buffering. A
@@ -1986,15 +2028,18 @@ void idf_radio_stats(idf_stats_t *s)
         s->sta_nomem = atomic_load(&port.no_memory);
         s->netif_nomem = atomic_load(&port.input_no_memory);
         s->netif_drops = rx_netif_drops;
-        s->rx_skipped = sta.ba.window.skipped;
-        s->rx_skip_bar = sta.ba.window.skipped_bar;
-        s->rx_skip_timeout = sta.ba.window.skipped_timeout;
-        s->rx_nomem = sta.ba.window.no_memory;
+        rx_summary_t w = rx_summary();
+        s->rx_skipped = w.skipped;
+        s->rx_skip_bar = w.skipped_bar;
+        s->rx_skip_timeout = w.skipped_timeout;
+        s->rx_nomem = w.no_memory;
         s->rx_ampdu = rx_ampdu;
 #ifdef CONFIG_CEDARMAC_TX_AMSDU
         s->tx_amsdu = tx_amsdu;
 #endif
-        s->rx_ba_window = sta.ba.window.size;
+        s->rx_ba_window = w.size;
+        s->rx_ba_active = w.active;
+        s->rx_ba_received = received_tids;
         s->tx_acked = ht_acked;
         s->delivered = rx_delivered;
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
@@ -2148,6 +2193,7 @@ esp_err_t idf_radio_start(uint8_t first)
     rx_frames = rx_beacons = tx_frames = tx_failed = 0;
     rx_protected = rx_delivered = rx_invalid = rx_chains = 0;
     rx_netif_drops = rx_ampdu = ht_acked = 0;
+    received_tids = 0;
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
     aggregate = (tx_ampdu_t){0};
     eligible_tids = 0;

@@ -146,24 +146,49 @@ static bool next_network(station_t *s)
     return false;
 }
 
+static sta_ba_t *rx_ba(station_t *sta, uint8_t tid, bool allocate)
+{
+    // Look for the existing TID even if a lower slot is now free. A
+    // retransmitted request must keep the same window and bitmap.
+    sta_ba_t *available = NULL;
+    for (unsigned i = 0; i < STA_RX_AGREEMENTS; ++i) {
+        sta_ba_t *ba = &sta->ba[i];
+        if (ba->window.size) {
+            if (ba->tid == tid) {
+                return ba;
+            }
+        } else if (!available) {
+            available = ba;
+        }
+    }
+    return allocate ? available : NULL;
+}
+
+static void stop_rx_ba(station_t *sta, sta_ba_t *ba)
+{
+    if (ba->window.size) {
+        sta->configure_ba(ba - sta->ba, NULL, ba->tid, 0);
+        rx_window_clear(&ba->window);
+    }
+}
+
 static void stop_ba(station_t *sta)
 {
-    if (sta->ba.window.size) {
-        sta->configure_ba(NULL, sta->ba.tid, 0);
-        rx_window_clear(&sta->ba.window);
+    for (unsigned i = 0; i < STA_RX_AGREEMENTS; ++i) {
+        stop_rx_ba(sta, &sta->ba[i]);
     }
 }
 
 // A live link can retire or replace its Block ACK agreement before
 // the gap timeout. Release buffered frames through the normal ordered
 // delivery path. Disconnect and deinit still discard the entire window.
-static void finish_rx_ba(station_t *sta, int64_t now)
+static void finish_rx_ba(station_t *sta, sta_ba_t *ba, int64_t now)
 {
-    rx_window_t *w = &sta->ba.window;
+    rx_window_t *w = &ba->window;
     if (w->queued) {
         rx_window_bar(w, w->head + w->size, now);
     }
-    stop_ba(sta);
+    stop_rx_ba(sta, ba);
 }
 
 static void delba(station_t *sta, uint8_t tid, bool initiator, uint8_t reason)
@@ -278,11 +303,14 @@ static void poll_agreements(station_t *sta, int64_t now)
     for (unsigned tid = 0; tid < STA_TX_TIDS; ++tid) {
         poll_tx_ba(sta, tid, now);
     }
-    sta_ba_t *ba = &sta->ba;
-    if (ba->window.size) {
+    for (unsigned i = 0; i < STA_RX_AGREEMENTS; ++i) {
+        sta_ba_t *ba = &sta->ba[i];
+        if (!ba->window.size) {
+            continue;
+        }
         rx_window_poll(&ba->window, now);
         if (ba->timeout_tu && now - ba->last_ms >= (ba->timeout_tu * 1024u + 999) / 1000u) {
-            finish_rx_ba(sta, now);
+            finish_rx_ba(sta, ba, now);
             delba(sta, ba->tid, false, 39);
         }
     }
@@ -1015,13 +1043,16 @@ static bool release_mpdu(void *ctx, const rx_mpdu_t *frame, int64_t now)
 
 static void block_ack(station_t *sta, const uint8_t *f, size_t len, int64_t now)
 {
-    sta_ba_t *ba = &sta->ba;
     if (f[25] == 2 && len >= HEADER + 6) {
         // Only the originator can end our receive agreement.
-        if (ba->window.size && (f[27] & 8) && f[27] >> 4 == ba->tid) {
-            finish_rx_ba(sta, now);
-        } else if (!(f[27] & 8)) { // AP as recipient
-            end_tx_ba(sta, f[27] >> 4, 0);
+        uint8_t tid = f[27] >> 4;
+        if (f[27] & 8) {
+            sta_ba_t *ba = rx_ba(sta, tid, false);
+            if (ba) {
+                finish_rx_ba(sta, ba, now);
+            }
+        } else {
+            end_tx_ba(sta, tid, 0);
         }
         return;
     }
@@ -1054,16 +1085,16 @@ static void block_ack(station_t *sta, const uint8_t *f, size_t len, int64_t now)
     uint16_t params = le16(f + 27), start = le16(f + 31) >> 4;
     uint8_t tid = (params >> 2) & 15;
     uint16_t timeout = le16(f + 29);
-    // One immediate, compressed Block ACK agreement. Repeat the response
-    // to a retried ADDBA without rewinding the sequence window.
+    // Repeat a response without rewinding the sequence window. Never
+    // evict a different priority to make room for a new request.
+    sta_ba_t *ba = rx_ba(sta, tid, true);
     bool accepted = false, created = false;
-    if (sta->configure_ba && (params & 2) && tid < 8 && !(f[31] & 15) &&
-        (!ba->window.size || ba->tid == tid)) {
+    if (ba && sta->configure_ba && (params & 2) && tid < 8 && !(f[31] & 15)) {
         if (ba->window.size && ba->token == f[26] && ba->start == start) {
             accepted = true;
         } else {
-            finish_rx_ba(sta, now);
-            if (sta->configure_ba(sta->bssid, tid, start)) {
+            finish_rx_ba(sta, ba, now);
+            if (sta->configure_ba(ba - sta->ba, sta->bssid, tid, start)) {
                 *ba = (sta_ba_t){.tid = tid, .token = f[26], .start = start,
                                  .timeout_tu = timeout, .last_ms = now};
                 rx_window_start(&ba->window, start, params >> 6, release_mpdu, sta);
@@ -1086,20 +1117,20 @@ static void block_ack(station_t *sta, const uint8_t *f, size_t len, int64_t now)
     reply[29] = result;
     reply[30] = result >> 8;
     if (!dot11_submit_action(sta, reply, sizeof(reply)) && created) {
-        stop_ba(sta);
+        stop_rx_ba(sta, ba);
     }
 }
 
 static void handle_bar(station_t *s, const uint8_t *f, size_t len, int64_t now)
 {
-    sta_ba_t *ba = &s->ba;
-    if (!ba->window.size || len != 20 || (f[1] & (TO_DS | FROM_DS | PROTECTED)) ||
+    if (len != 20 || (f[1] & (TO_DS | FROM_DS | PROTECTED)) ||
         !same(f + RA, s->mac) || !same(f + TA, s->bssid)) {
         return;
     }
     // Accept only a single-TID compressed Block ACK request.
     uint16_t control = le16(f + 16), start = le16(f + 18);
-    if ((control & 0xfffe) == ((ba->tid << 12) | 4) && !(start & 15)) {
+    sta_ba_t *ba = rx_ba(s, control >> 12, false);
+    if (ba && (control & 0x0ffe) == 4 && !(start & 15)) {
         ba->last_ms = now;
         rx_window_bar(&ba->window, start >> 4, now);
     }
@@ -1122,11 +1153,9 @@ static sta_event_t handle_data(station_t *s, const uint8_t *f, size_t len,
     rx_mpdu_t frame = {
         .bytes = f, .epoch = s->tx_epoch, .len = len, .stripped = stripped, .phy = phy,
     };
-    sta_ba_t *ba = &s->ba;
-    bool reorder = ba->window.size && f[0] == FC_QOS_DATA && len >= end + 2 + 8 &&
-                   (f[end] & 15) == ba->tid &&
-                   same(f + RA, s->mac) && same(f + TA, s->bssid);
-    if (!reorder) {
+    sta_ba_t *ba = f[0] == FC_QOS_DATA && len >= end + 2 + 8 ?
+                   rx_ba(s, f[end] & 15, false) : NULL;
+    if (!ba || !same(f + RA, s->mac) || !same(f + TA, s->bssid)) {
         return deliver_frame(s, &frame, now);
     }
     // Authentication must precede queue insertion. Commit replay counters

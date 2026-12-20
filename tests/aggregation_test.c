@@ -251,9 +251,9 @@ static void observe(const uint8_t *frame, rx_phy_t phy)
     ++observed;
 }
 
-static bool configure(const uint8_t *peer, uint8_t tid, uint16_t start)
+static bool configure(unsigned slot, const uint8_t *peer, uint8_t tid, uint16_t start)
 {
-    assert(tid == 5);
+    assert(slot == 0 && tid == 5);
     if (!peer) {
         ++stops;
         return true;
@@ -279,7 +279,7 @@ static void receive(sta_ethernet_t packet)
 }
 
 // Simulate hardware-verified CCMP with eight bytes of MIC stripped.
-static sta_event_t data(station_t *sta, int64_t now, unsigned seq, uint8_t pn)
+static sta_event_t priority_data(station_t *sta, int64_t now, unsigned seq, uint8_t pn, uint8_t tid)
 {
     uint8_t frame[26 + 8 + 9 + STA_FCS] = {0x88, 0x42};
     memcpy(frame + 4, mac, 6);
@@ -287,13 +287,18 @@ static sta_event_t data(station_t *sta, int64_t now, unsigned seq, uint8_t pn)
     memcpy(frame + 16, ap, 6);
     frame[22] = seq << 4;
     frame[23] = seq >> 4;
-    frame[24] = 5;
+    frame[24] = tid;
     frame[26] = pn;
     frame[29] = 0x20;
     memcpy(frame + 34, snap, 8);
     frame[42] = pn;
     rx_phy_t phy = {.ht = true, .aggregate = true, .mcs = pn & 7, .wide = pn & 1, .short_gi = pn & 2};
     return sta_receive_hw(sta, frame, sizeof(frame), now, 8, phy);
+}
+
+static sta_event_t data(station_t *sta, int64_t now, unsigned seq, uint8_t pn)
+{
+    return priority_data(sta, now, seq, pn, 5);
 }
 
 static void block_ack(void)
@@ -330,37 +335,37 @@ static void block_ack(void)
     assert(starts == 1 && !stops && response[27] == 37);
     radio_ready = true;
     sta_receive(&sta, action, sizeof(action), 0);
-    assert(starts == 2 && stops == 1 && !sta.ba.window.size); // submit failed
+    assert(starts == 2 && stops == 1 && !sta.ba[0].window.size); // submit failed
     queue_free = true;
     sta_receive(&sta, action, sizeof(action), 1);
     assert(starts == 3 && stops == 1);
     assert(!memcmp(response + 24, "\3\1\x55\0\0\x16\2\xf4\1", 9));
-    assert(sta.ba.window.size == 8 && sta.ba.window.head == 4094);
+    assert(sta.ba[0].window.size == 8 && sta.ba[0].window.head == 4094);
 
     assert(data(&sta, 2, 0, 3) == STA_IDLE);
     assert(data(&sta, 3, 0, 3) == STA_IDLE);
-    assert(sta.ba.window.queued == 1 && !security.ptk.rx_pn[5]);
+    assert(sta.ba[0].window.queued == 1 && !security.ptk.rx_pn[5]);
     assert(data(&sta, 4, 4094, 1) == STA_DATA);
     sta_receive(&sta, action, sizeof(action), 5); // repeated request
-    assert(starts == 3 && sta.ba.window.head == 4095 && sta.ba.window.queued == 1);
+    assert(starts == 3 && sta.ba[0].window.head == 4095 && sta.ba[0].window.queued == 1);
     assert(data(&sta, 6, 4095, 2) == STA_DATA);
     assert(count == 3 && !memcmp(packets, "\1\2\3", 3) && security.ptk.rx_pn[5] == 3);
     assert(observed == 3);
     assert(data(&sta, 7, 4095, 4) == STA_IDLE); // old sequence
     assert(data(&sta, 8, 1000, 3) == STA_IDLE); // stale PN cannot move the window
-    assert(sta.ba.window.head == 1 && sta.ba.window.duplicate == 2);
+    assert(sta.ba[0].window.head == 1 && sta.ba[0].window.duplicate == 2);
     uint8_t corrupt[64] = {0x88, 0x42, [23] = 42, [24] = 5, [26] = 48, [29] = 0x20};
     memcpy(corrupt + 4, mac, 6);
     memcpy(corrupt + 10, ap, 6);
     assert(sta_receive(&sta, corrupt, sizeof(corrupt), 9) == STA_IDLE);
-    assert(sta.ba.window.head == 1 && security.ptk.rx_pn[5] == 3);
+    assert(sta.ba[0].window.head == 1 && security.ptk.rx_pn[5] == 3);
     assert(data(&sta, 10, 3, 6) == STA_IDLE);
     assert(data(&sta, 20, 2, 5) == STA_IDLE);
     int64_t now = 10 + RX_GAP_MS;
     sta_tick(&sta, now - 1);
     assert(count == 3);
     sta_tick(&sta, now);
-    assert(count == 5 && packets[3] == 5 && packets[4] == 6 && sta.ba.window.skipped == 1);
+    assert(count == 5 && packets[3] == 5 && packets[4] == 6 && sta.ba[0].window.skipped == 1);
     assert(observed == 5);
     assert(data(&sta, ++now, 6, 9) == STA_IDLE);
     uint8_t bar[24] = {0x84, [16] = 4, [17] = 0x40, [18] = 0x60};
@@ -370,62 +375,62 @@ static void block_ack(void)
     assert(count == 5); // different TID
     bar[17] = 0x50;
     sta_receive(&sta, bar, sizeof(bar), ++now);
-    assert(count == 6 && packets[5] == 9 && sta.ba.window.head == 7);
+    assert(count == 6 && packets[5] == 9 && sta.ba[0].window.head == 7);
     assert(data(&sta, ++now, 10, 13) == STA_IDLE);
     ++sta.tx_epoch; // do not deliver old DMA copies across a key change
     assert(data(&sta, ++now, 22, 25) == STA_IDLE);
-    assert(count == 6 && sta.ba.window.head == 15 && sta.ba.window.queued == 1);
-    assert(sta.ba.window.skipped == 10 && security.ptk.rx_pn[5] == 9);
+    assert(count == 6 && sta.ba[0].window.head == 15 && sta.ba[0].window.queued == 1);
+    assert(sta.ba[0].window.skipped == 10 && security.ptk.rx_pn[5] == 9);
     sta_tick(&sta, now + 511);
-    assert(count == 7 && packets[6] == 25 && sta.ba.window.size);
+    assert(count == 7 && packets[6] == 25 && sta.ba[0].window.size);
     now += 512;
     sta_tick(&sta, now);
-    assert(!sta.ba.window.size && response[25] == 2 && response[28] == 39 && stops == 2);
+    assert(!sta.ba[0].window.size && response[25] == 2 && response[28] == 39 && stops == 2);
     action[27] = 0xd6;
     action[28] = 0;
     sta_receive(&sta, action, sizeof(action), ++now);
-    assert(sta.ba.window.size == 3);
+    assert(sta.ba[0].window.size == 3);
     action[25] = 2;
     action[27] = 0x50;
     sta_receive(&sta, action, 34, ++now);
-    assert(sta.ba.window.size); // recipient DELBA
+    assert(sta.ba[0].window.size); // recipient DELBA
     action[27] |= 8;
     sta_receive(&sta, action, 34, ++now);
-    assert(!sta.ba.window.size && stops == 3);
+    assert(!sta.ba[0].window.size && stops == 3);
     action[25] = 0;
     action[27] = 0x16;
     sta_receive(&sta, action, sizeof(action), ++now);
-    assert(data(&sta, ++now, 0, 30) == STA_IDLE && sta.ba.window.queued == 1);
+    assert(data(&sta, ++now, 0, 30) == STA_IDLE && sta.ba[0].window.queued == 1);
 
     // A retry on a busy channel may arrive well after 30 ms. Do not
     // advance the replay counter past it, even across the sequence wrap.
     now += 50;
     sta_tick(&sta, now);
-    assert(count == 7 && sta.ba.window.queued == 1 && security.ptk.rx_pn[5] == 25);
+    assert(count == 7 && sta.ba[0].window.queued == 1 && security.ptk.rx_pn[5] == 25);
     assert(data(&sta, ++now, 4094, 28) == STA_DATA);
     assert(data(&sta, ++now, 4095, 29) == STA_DATA);
     assert(count == 10 && packets[7] == 28 && packets[8] == 29 && packets[9] == 30);
-    assert(!sta.ba.window.skipped && !sta.ba.window.queued && security.ptk.rx_pn[5] == 30);
+    assert(!sta.ba[0].window.skipped && !sta.ba[0].window.queued && security.ptk.rx_pn[5] == 30);
     assert(data(&sta, ++now, 1, 29) == STA_IDLE && count == 10);
 
     // A new request replaces the agreement. Its 16 TU inactivity
     // timeout expires before the normal gap timer.
-    assert(data(&sta, ++now, 2, 32) == STA_IDLE && sta.ba.window.queued == 1);
+    assert(data(&sta, ++now, 2, 32) == STA_IDLE && sta.ba[0].window.queued == 1);
     ++action[26];
     action[29] = 16;
     action[30] = 0;
     sta_receive(&sta, action, sizeof(action), ++now);
     assert(count == 11 && packets[10] == 32 && stops == 4);
-    assert(data(&sta, ++now, 0, 35) == STA_IDLE && sta.ba.window.queued == 1);
+    assert(data(&sta, ++now, 0, 35) == STA_IDLE && sta.ba[0].window.queued == 1);
     sta_tick(&sta, now + 16);
-    assert(count == 11 && sta.ba.window.size);
+    assert(count == 11 && sta.ba[0].window.size);
     now += 17;
     sta_tick(&sta, now);
-    assert(count == 12 && packets[11] == 35 && !sta.ba.window.size && stops == 5);
+    assert(count == 12 && packets[11] == 35 && !sta.ba[0].window.size && stops == 5);
 
     // A driver shutdown must still discard buffered packets.
     sta_receive(&sta, action, sizeof(action), ++now);
-    assert(data(&sta, ++now, 0, 38) == STA_IDLE && sta.ba.window.queued == 1);
+    assert(data(&sta, ++now, 0, 38) == STA_IDLE && sta.ba[0].window.queued == 1);
     sta.security = NULL;
     sta_deinit(&sta);
     assert(stops == 6 && count == 12);
@@ -456,7 +461,7 @@ static void receive_limit(void)
     memcpy(action + 16, ap, 6);
     memcpy(action + 24, "\3\0\x55\x17\x10\0\0\xe0\xff", 9);
     sta_receive(&sta, action, sizeof(action), 0);
-    rx_window_t *w = &sta.ba.window;
+    rx_window_t *w = &sta.ba[0].window;
     unsigned params = response[29] | (response[30] << 8);
     assert(!response[27] && !response[28] && params == (0x16 | (RX_WINDOW << 6)));
     assert(w->size == RX_WINDOW && w->head == 4094);
@@ -495,6 +500,94 @@ static void receive_limit(void)
     assert(!w->queued && count == RX_WINDOW + 2);
     printf("PASS  %u-frame RX agreement, full reorder, wrap, gap, BAR and cleanup\n", RX_WINDOW);
 }
+
+#ifdef CONFIG_CEDARMAC_RX_BA_MULTI
+static uint8_t slots[2];
+
+static bool configure_pair(unsigned slot, const uint8_t *peer, uint8_t tid, uint16_t start)
+{
+    assert(slot < 2);
+    if (peer) {
+        assert(!slots[slot] && !memcmp(peer, ap, 6) && start == 4094);
+        slots[slot] = tid + 1;
+    } else {
+        assert(slots[slot] == tid + 1);
+        slots[slot] = 0;
+    }
+    return true;
+}
+
+static void receive_priorities(void)
+{
+    station_t s;
+    count = 0;
+    queue_free = true;
+    assert(sta_init(&s, mac, "lab", 6));
+    memcpy(s.bssid, ap, 6);
+    s.phase = STA_ASSOCIATED;
+    s.deadline_ms = 10000;
+    s.ht.mcs = 255;
+    s.submit = submit;
+    s.deliver = receive;
+    s.configure_ba = configure_pair;
+    personal_t security = {.ptk.alg = WPA_ALG_CCMP};
+    s.security = &security;
+
+    uint8_t action[37] = {0xd0, [24] = 3, [26] = 1, [27] = 2, [28] = 2,
+                          [29] = 20, [31] = 0xe0, [32] = 0xff};
+    memcpy(action + 4, mac, 6);
+    memcpy(action + 10, ap, 6);
+    memcpy(action + 16, ap, 6);
+    sta_receive(&s, action, sizeof(action), 1);
+    assert(!response[27] && slots[0] == 1 && !slots[1]);
+    action[27] = (5 << 2) | 2;
+    action[29] = 0;
+    sta_receive(&s, action, sizeof(action), 2);
+    assert(!response[27] && slots[0] == 1 && slots[1] == 6);
+    action[27] = (1 << 2) | 2;
+    sta_receive(&s, action, sizeof(action), 3);
+    assert(response[27] == 37 && slots[0] == 1 && slots[1] == 6);
+
+    // The same SSN in different priority queues belongs to different
+    // reorder windows. Only the first TID times out.
+    assert(priority_data(&s, 4, 4095, 2, 0) == STA_IDLE);
+    assert(priority_data(&s, 5, 4095, 5, 5) == STA_IDLE && sta_rx_pending(&s));
+    assert(priority_data(&s, 6, 4094, 1, 0) == STA_DATA);
+    assert(count == 2 && packets[0] == 1 && packets[1] == 2 && sta_rx_pending(&s));
+    assert(security.ptk.rx_pn[0] == 2 && security.ptk.rx_pn[5] == 0);
+    sta_tick(&s, 27);
+    assert(!slots[0] && slots[1] == 6 && s.ba[1].window.queued == 1);
+
+    // A duplicate request must find slot 1 even after slot 0 was freed.
+    action[27] = (5 << 2) | 2;
+    sta_receive(&s, action, sizeof(action), 28);
+    assert(!slots[0] && !response[27] && s.ba[1].window.queued == 1);
+    action[27] = (1 << 2) | 2;
+    queue_free = false;
+    sta_receive(&s, action, sizeof(action), 29);
+    assert(!slots[0] && slots[1] == 6 && s.ba[1].window.queued == 1);
+    queue_free = true;
+    sta_receive(&s, action, sizeof(action), 30);
+    assert(slots[0] == 2 && slots[1] == 6);
+    assert(priority_data(&s, 31, 0, 9, 1) == STA_IDLE);
+    uint8_t bar[24] = {0x84, [16] = 4, [17] = 0x50, [18] = 0xf0, [19] = 0xff};
+    memcpy(bar + 4, mac, 6);
+    memcpy(bar + 10, ap, 6);
+    sta_receive(&s, bar, sizeof(bar), 32);
+    assert(count == 3 && packets[2] == 5 && s.ba[0].window.queued == 1);
+    assert(!s.ba[1].window.queued && security.ptk.rx_pn[5] == 5);
+    action[25] = 2;
+    action[27] = 0x18;
+    sta_receive(&s, action, 34, 33);
+    assert(count == 4 && packets[3] == 9 && !sta_rx_pending(&s));
+    assert(!slots[0] && slots[1] == 6);
+    assert(priority_data(&s, 34, 1, 7, 5) == STA_IDLE && sta_rx_pending(&s));
+    s.security = NULL;
+    sta_deinit(&s);
+    assert(!slots[0] && !slots[1] && !sta_rx_pending(&s) && count == 4);
+    puts("PASS  Two RX agreements keep separate reorder queues through timeout, reuse, BAR and DELBA");
+}
+#endif
 
 static void transmit_block_ack(void)
 {
@@ -650,6 +743,9 @@ int main(void)
     tx_pair();
     block_ack();
     receive_limit();
+#ifdef CONFIG_CEDARMAC_RX_BA_MULTI
+    receive_priorities();
+#endif
     transmit_block_ack();
     transmit_priorities();
 }

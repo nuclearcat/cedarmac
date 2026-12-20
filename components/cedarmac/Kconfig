@@ -591,8 +591,19 @@ menu "CedarMAC Wi-Fi"
         depends on CEDARMAC_HT
         default y
         help
-            Allow one receive agreement at a time. Disable to decline
-            ADDBA requests.
+            Allow the station to negotiate a receive window. Disable to
+            decline ADDBA requests.
+
+    config CEDARMAC_RX_BA_MULTI
+        bool "Use both station receive Block ACK slots"
+        depends on CEDARMAC_RX_AMPDU
+        default n
+        help
+            Allow two simultaneous receive agreements on different TIDs.
+            Each has a reorder window of the configured size. Enabling
+            this doubles the window metadata and potential heap use for
+            out-of-order frames. Decline further requests until a slot
+            becomes available.
 
     choice CEDARMAC_RX_BA_LIMIT
         prompt "Maximum station receive Block ACK window"

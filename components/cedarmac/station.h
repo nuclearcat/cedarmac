@@ -79,8 +79,13 @@ typedef struct {
 typedef void (*sta_deliver_t)(sta_ethernet_t packet);
 // Called once per accepted MPDU, including delayed releases and A-MSDUs.
 typedef void (*sta_observe_t)(const uint8_t *frame, rx_phy_t phy);
-// A NULL peer clears the hardware's receive Block ACK agreement.
-typedef bool (*sta_ba_config_t)(const uint8_t *peer, uint8_t tid, uint16_t start);
+// A NULL peer clears just the selected receive Block ACK slot.
+typedef bool (*sta_ba_config_t)(unsigned slot, const uint8_t *peer, uint8_t tid, uint16_t start);
+#ifdef CONFIG_CEDARMAC_RX_BA_MULTI
+enum { STA_RX_AGREEMENTS = 2 };
+#else
+enum { STA_RX_AGREEMENTS = 1 };
+#endif
 
 // Only delivered for a validated beacon from the current AP. A zero
 // period means the TIM is missing or cannot be used to schedule sleep.
@@ -193,7 +198,7 @@ typedef struct {
     void (*on_beacon)(sta_tim_t tim);
     void (*sync_clock)(uint64_t timestamp, int8_t rssi);
     sta_ba_config_t configure_ba;
-    sta_ba_t ba;
+    sta_ba_t ba[STA_RX_AGREEMENTS];
     sta_tx_ba_t tx_ba[STA_TX_TIDS];
     sta_phase_t phase;
 } station_t;
@@ -254,6 +259,16 @@ bool sta_probe(station_t *sta, int64_t now_ms);
 // Start during an idle gap. Hold new data until the response or timeout.
 bool sta_start_tx_ba(station_t *sta, uint8_t tid, uint16_t next_seq, int64_t now_ms);
 void sta_stop_tx_ba(station_t *sta, uint8_t tid);
+
+static inline bool sta_rx_pending(const station_t *sta)
+{
+    for (unsigned i = 0; i < STA_RX_AGREEMENTS; ++i) {
+        if (sta->ba[i].window.queued) {
+            return true;
+        }
+    }
+    return false;
+}
 
 static inline uint8_t sta_tx_ba_active(const station_t *sta)
 {
