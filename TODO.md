@@ -2,9 +2,54 @@
 
 ## Progress checklist
 
-Check off each item here after [verification](#verification-for-each-change).
-See the [proposed implementation order](#proposed-implementation-order)
-and [community wishes](#implementing-community-wishes) for priorities and test plans.
+Check off each item after [verification](#verification-for-each-change).
+Keep the numbers stable so discussions can refer to this list. The
+[earlier milestones](#power-and-connection-milestones) and
+[community wishes](#implementing-community-wishes) have detailed test plans.
+
+### 🔴 P0 — Production readiness
+
+- [ ] **1.** Flash-backed Wi-Fi configuration with opt-in NVS persistence, RAM selection and factory reset of CedarMAC settings.
+- [ ] **2.** Resolve [unicast loss during HT20 bursts with maximum modem sleep](docs/sleep.md#packet-loss-after-joining).
+- [ ] **3.** Complete the [14 open Wi-Fi verification checks](docs/cve-status.md#more-evidence-needed) and update [security status](SECURITY.md).
+- [ ] **4.** Close [ESP-IDF behavior gaps](docs/api.md#remaining-gaps) in supported options, event order, parameters and error returns.
+- [ ] **5.** Verify [SoftAP reliability](docs/softap.md) with multiple physical clients, sleeping clients, group rekey after departure and all slots occupied.
+
+### 🟠 P1 — Applications and compatibility
+
+- [ ] **6.** Package the [Arduino library and WiFiMulti integration](https://github.com/nuclearcat/cedarmac/issues/13). Test visible and hidden networks, one-pass discovery and reconnects.
+- [ ] **7.** Wi-Fi and Bluetooth/BLE coexistence.
+- [ ] **8.** Deep sleep with fast reconnection and a fallback scan after channel changes.
+- [ ] **9.** Manual light sleep with station restart on wake.
+- [ ] **10.** WPA2/WPA3-Enterprise with 802.1X/EAP.
+- [ ] **11.** Enhanced Open with Opportunistic Wireless Encryption (OWE).
+- [ ] **12.** Configurable SoftAP beacon interval, DTIM period and group rekey interval.
+- [ ] **13.** Station connection retry count and security-based AP selection.
+
+### 🟡 P2 — MAC, power saving and roaming
+
+- [ ] **14.** Multiple simultaneous Block ACK agreements per direction.
+- [ ] **15.** A-MPDU receive windows larger than eight frames.
+- [ ] **16.** A-MSDU transmission.
+- [ ] **17.** Separate WMM queues and station priorities for voice, video, best effort and background traffic.
+- [ ] **18.** WMM unscheduled automatic power save delivery (U-APSD).
+- [ ] **19.** SoftAP HT40 and A-MPDU support.
+- [ ] **20.** WPA3 fast roaming with FT-SAE.
+- [ ] **21.** 802.11k link and beacon measurements and Multi-Band Operation (MBO).
+- [ ] **22.** 802.11 fragmentation and reassembly.
+
+### 🟢 P3 — Bridges, ad-hoc networking and proposals
+
+- [ ] **23.** Validate the [four-address Ethernet bridge (WDS)](docs/wds.md) on hardware with a compatible AP and two wired clients.
+- [ ] **24.** Optional APSTA routing and NAT with default interface isolation preserved.
+- [ ] **25.** Verify [IBSS interoperability with Linux](docs/ibss.md#volunteer-hardware-check) in both startup orders.
+
+The following proposals still need a feasibility check on the original ESP32.
+
+- [ ] **26.** Multiple virtual SoftAP networks with separate SSIDs.
+- [ ] **27.** Per-client bandwidth limits and airtime fairness.
+- [ ] **28.** Optional multicast-to-unicast conversion.
+- [ ] **29.** Smaller builds with individually selectable protocol features. Measure flash, DRAM, IRAM and heap against [station-only builds](docs/integration.md#station-only-build).
 
 ### ⚡ [Power saving](#power-management)
 
@@ -16,9 +61,6 @@ and [community wishes](#implementing-community-wishes) for priorities and test p
 - [x] Sleep between unsuccessful scans with bounded reconnect backoff
 - [x] Dynamic frequency scaling (DFS)
 - [x] [Automatic light sleep while connected](docs/sleep.md#automatic-light-sleep)
-- [ ] Manual light sleep with station restart on wake
-- [ ] Deep sleep with fast reconnection
-- [ ] WMM unscheduled automatic power save delivery (U-APSD)
 - [x] [Scheduled ESP-NOW wake windows](docs/espnow.md#scheduled-receive-windows)
 
 ### 🔐 [Security](#station-security)
@@ -28,8 +70,6 @@ and [community wishes](#implementing-community-wishes) for priorities and test p
 - [x] Pairwise and group keys, group key renewal and replay checks
 - [x] [Optional and required Protected Management Frames (PMF, 802.11w)](docs/api.md#protected-management-frames)
 - [x] [WPA3-Personal with SAE](docs/api.md#wpa3-personal)
-- [ ] WPA2/WPA3-Enterprise with 802.1X/EAP
-- [ ] Enhanced Open with Opportunistic Wireless Encryption (OWE)
 - [x] [SAE PMKSA caching across reconnects](docs/api.md#sae-session-caching)
 
 ### 📡 [Scanning and connections](#connection-management)
@@ -57,12 +97,6 @@ and [community wishes](#implementing-community-wishes) for priorities and test p
 - [x] A-MPDU reception with an eight-frame reorder window
 - [x] Optional A-MPDU transmission on TID 0 with selective retries
 - [x] Up to eight queued frames per A-MPDU within the negotiated window
-- [ ] A-MSDU transmission
-- [ ] A-MPDU receive windows larger than eight frames
-- [ ] Multiple simultaneous Block ACK agreements per direction
-- [ ] WMM queues for voice, video and background traffic
-- [ ] 802.11 fragmentation and reassembly
-- [ ] Wi-Fi and Bluetooth coexistence
 
 ### 🧩 [Modes and APIs](#operating-modes-and-apis)
 
@@ -83,14 +117,16 @@ and [community wishes](#implementing-community-wishes) for priorities and test p
 - [x] [Raw 802.11 transmission, rates and completion callback](docs/api.md#raw-80211-transmission)
 - [x] [Remain on channel and action frame requests](docs/api.md#off-channel-requests)
 - [x] [All 89 public ESP32 Wi-Fi functions](docs/api.md#api-inventory), including FTM compatibility calls
-- [ ] [Remaining ESP-IDF options and behavior differences](docs/api.md#remaining-gaps)
 
 ### 🧪 Hardware validation
 
+- [ ] Exercise all SoftAP slots together, including a sleeping client and group rekey (item 5).
 - [ ] Validate TKIP on the ESP32
 - [x] Test discovery, reconnect and modem sleep with a physical hidden AP
-- [ ] Test SoftAP with multiple clients, sleeping clients, group rekey and all slots occupied
-- [ ] [Investigate unicast packet loss during HT20 bursts with maximum modem sleep](docs/sleep.md#packet-loss-after-joining)
+- [ ] Test simultaneous encrypted ESP-NOW peers.
+- [ ] Verify [SoftAP isolation](docs/softap.md#client-isolation) with two physical clients under both policies.
+- [ ] Verify [HT40 and STBC CSI](docs/csi.md) with an independent receiver.
+- [ ] Repeat [ESP-NOW recovery](docs/espnow.md#recovering-a-coordinator) when a gateway rejoins an AP on another channel.
 - [ ] Measure broadcast and multicast loss when maximum modem sleep skips DTIMs
 
 ### 🔋 [Deferred power measurements](#power-measurements-to-collect)
@@ -102,7 +138,7 @@ and [community wishes](#implementing-community-wishes) for priorities and test p
 
 ---
 
-## Proposed implementation order
+## Power and connection milestones
 
 CedarMAC supports a station, a standalone [SoftAP](docs/softap.md)
 and [both roles on one channel](docs/softap.md#simultaneous-station-and-ap).
@@ -118,7 +154,7 @@ Effort estimates are relative. Keep changes small enough to test and
 commit independently. Compare each new power mode with the reference
 driver on the same board before tuning it.
 
-| Priority | Feature | Effort | How to verify it |
+| Milestone | Feature | Effort | How to verify it |
 | --- | --- | --- | --- |
 | 1 | [Maximum modem sleep and configurable listen interval](docs/sleep.md#hardware-comparison) (done) | Low | Verified association fields on the host and wake times above and below the DTIM period on the board. |
 | 2 | [Disconnected-state sleep and reconnect backoff](docs/sleep.md#disconnected-hardware-comparison) (done) | Low | Verified the PHY-off intervals, then simulated AP loss at the receiver and confirmed WPA2, DHCP and gateway replies on recovery. |
