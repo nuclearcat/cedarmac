@@ -213,6 +213,18 @@ menu "CedarMAC Wi-Fi"
             raw TX and off-channel queues. Wi-Fi calls for unavailable
             features return errors. ESP-NOW entry points are omitted.
 
+    config CEDARMAC_IDF_AP_START_EVENTS
+        bool "Match ESP-IDF SoftAP startup channel notifications"
+        depends on CEDARMAC_IDF_API && !CEDARMAC_STA_ONLY && CEDARMAC_HT
+        default n
+        help
+            On an AP-only 802.11n start at 20 MHz, report the intermediate
+            secondary channel and then the final channel before AP_START,
+            as observed on ESP-IDF v6.1.1. This can add two callbacks on a
+            same-channel restart. Only report a permitted channel pair.
+            This changes event delivery only. It never tunes the radio to
+            40 MHz or changes the channel getters, beacons or APSTA events.
+
     config CEDARMAC_STA_NO_FT
         bool "Omit 802.11r fast transition support"
         depends on CEDARMAC_STA_ONLY

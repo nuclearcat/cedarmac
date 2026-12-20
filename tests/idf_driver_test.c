@@ -788,6 +788,48 @@ static void channel_history(void)
     puts("PASS  Home channel events retain history across reinit and restore without retuning to the old channel");
 }
 
+#ifdef CONFIG_CEDARMAC_IDF_AP_START_EVENTS
+static void ap_start_events(void)
+{
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_AP) == ESP_OK);
+    const struct {
+        uint8_t primary;
+        wifi_second_chan_t candidate;
+    } cases[] = {
+        {6, WIFI_SECOND_CHAN_ABOVE}, {6, WIFI_SECOND_CHAN_ABOVE},
+        {11, WIFI_SECOND_CHAN_BELOW}, {6, WIFI_SECOND_CHAN_BELOW},
+        {1, WIFI_SECOND_CHAN_ABOVE}, {6, WIFI_SECOND_CHAN_ABOVE},
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
+        wifi_config_t cfg = {.ap = {.ssid = "ap", .channel = cases[i].primary}};
+        idf_profile_t profile;
+        assert(idf_profile_prepare(WIFI_IF_AP, &cfg, &profile) == ESP_OK);
+        assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &profile,
+                    .profile_generation = idf_profile_generation()) == ESP_OK);
+        idf_profile_clear(&profile);
+        role_count = 0;
+        trace_roles = true;
+        assert(call(IDF_START) == ESP_OK);
+        trace_roles = false;
+        assert(role_count == 3 && role_events[0] == WIFI_EVENT_HOME_CHANNEL_CHANGE &&
+               role_events[1] == WIFI_EVENT_HOME_CHANNEL_CHANGE && role_events[2] == WIFI_EVENT_AP_START);
+        assert(last_home.old_chan == cases[i].primary && last_home.old_snd == cases[i].candidate);
+        assert(last_home.new_chan == cases[i].primary && last_home.new_snd == WIFI_SECOND_CHAN_NONE);
+        assert(!idf.ap_secondary && idf.width[WIFI_IF_AP] == WIFI_BW20);
+        assert(call(IDF_STOP) == ESP_OK);
+    }
+
+    // A single permitted primary has no secondary to announce.
+    wifi_country_t one = {.cc = "US", .schan = 6, .nchan = 1, .policy = WIFI_COUNTRY_POLICY_MANUAL};
+    assert(call(IDF_SET_COUNTRY, .input = &one) == ESP_OK);
+    unsigned changes = events[WIFI_EVENT_HOME_CHANNEL_CHANGE];
+    assert(call(IDF_START) == ESP_OK && !idf.ap_secondary);
+    assert(events[WIFI_EVENT_HOME_CHANNEL_CHANGE] == changes && call(IDF_STOP) == ESP_OK);
+    assert(call(IDF_RESTORE) == ESP_OK);
+    puts("PASS  Optional SoftAP startup notifications preserve HT20 and respect the channel plan");
+}
+#endif
+
 static void protection(void)
 {
     assert(call(IDF_DISABLE_PMF, .role = WIFI_IF_MAX) == ESP_ERR_WIFI_IF);
@@ -2488,6 +2530,9 @@ int main(void)
     lifecycle();
     switch_roles();
     channel_history();
+#ifdef CONFIG_CEDARMAC_IDF_AP_START_EVENTS
+    ap_start_events();
+#endif
     protection();
     reset_during_config();
     scanning();

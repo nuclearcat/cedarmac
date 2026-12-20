@@ -18,7 +18,7 @@ are ranked by their impact on application code.
 
 | Rank | Difference | Next step |
 | ---: | --- | --- |
-| 1 | **20 MHz SoftAP events.** Stock sends extra channel changes on start and restart. Both drivers end on channel 6. | Verify the transient secondary channel on hardware. Use `WIFI_EVENT_AP_START` to detect startup. |
+| 1 | **20 MHz SoftAP events.** The [optional notifications](#softap-startup-notifications) match stock on start and restart in the emulator. | Verify the event sequence on hardware. Use `WIFI_EVENT_AP_START` to detect startup. |
 | 2 | **Full rate setter while running.** Stock returns success with no observable rate change. CedarMAC returns `ESP_ERR_WIFI_NOT_STOPPED`. | Compare the received rate on hardware. Use the rate-only setter for live changes. |
 | 3 | **Initial mode.** With SoftAP support, stock reports AP and CedarMAC reports STA. Station-only builds agree. | Check applications that omit `esp_wifi_set_mode()` before considering an opt-in AP default. |
 | 4 | **Default bandwidth.** Stock reports 40 MHz and CedarMAC 20 MHz. This explains ten readings and five event stages. | Check fallback across role and country changes. Keep APSTA at 20 MHz and respect the [HT40 options](ht.md#association-and-fallback). |
@@ -99,13 +99,29 @@ With the **default width**, the AP's secondary channel differs in
 `softap`, `dual`, `stop_scanning`, `add_ap` and `null_mode`. A later
 event can carry this difference in its old channel.
 
+### SoftAP startup notifications
+
 With **20 MHz selected explicitly**, stock briefly reports a secondary
 channel above channel 6, then clears it before `AP_START`. CedarMAC reports
 the move directly to channel 6 with no secondary channel. On restart,
 stock repeats the two changes while CedarMAC stays on channel 6. In
 `ap20`, `ap20_restart` and `dual20`, both drivers return the same final
-pair from `esp_wifi_get_home_channel()`. The callbacks alone cannot tell
-us whether the radio briefly used 40 MHz.
+pair from `esp_wifi_get_home_channel()`.
+
+Enable `CONFIG_CEDARMAC_IDF_AP_START_EVENTS=y` for applications that rely
+on the extra callbacks. It defaults off. On an AP-only 802.11n start at 20 MHz,
+CedarMAC reports a candidate secondary channel, then clears it before
+`WIFI_EVENT_AP_START`. It remembers the preferred direction across stops
+and skips the candidate if the current channel plan permits no pair.
+On channel 6 the sequence matched stock on both start and restart.
+With a narrower channel plan the reported direction can differ. CedarMAC
+also skips this intermediate event in b/g-only mode. APSTA and 40 MHz
+startup keep their usual events.
+
+This option changes event delivery only. In a separate emulator check,
+both `esp_wifi_get_channel()` and `esp_wifi_get_home_channel()` already
+returned the final 20 MHz channel inside the first stock callback. The
+callbacks do not establish whether the radio briefly used 40 MHz.
 
 ## Return codes and settings
 

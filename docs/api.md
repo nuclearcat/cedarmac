@@ -1167,8 +1167,9 @@ in APSTA. The station stop event precedes the AP stop event. A successful
 home channel change reports the previous and new channel. This history
 survives Wi-Fi deinitialization and restore within one boot. CedarMAC skips
 the event on a same-channel restart and during temporary scan visits.
-Wait for `WIFI_EVENT_AP_START` to detect SoftAP startup. The [number of channel
-events](idf-behavior.md#events-an-application-can-observe) can differ.
+Wait for `WIFI_EVENT_AP_START` to detect SoftAP startup. Applications
+that rely on ESP-IDF's intermediate SoftAP channel events can enable
+[`CONFIG_CEDARMAC_IDF_AP_START_EVENTS`](idf-behavior.md#softap-startup-notifications).
 
 ## Two-board radio test
 

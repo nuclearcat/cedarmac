@@ -805,6 +805,32 @@ static esp_err_t ap_channel(uint8_t *home)
 }
 #endif
 
+static wifi_second_chan_t start_event_secondary(void)
+{
+    wifi_second_chan_t second = ap_second();
+#ifdef CONFIG_CEDARMAC_IDF_AP_START_EVENTS
+    // The stock AP reports a candidate pair before the final 20 MHz
+    // channel. Even its first callback can already read the final pair.
+    // Keep this preference separate from the radio and beacon settings.
+    if (idf.mode == WIFI_MODE_AP && (idf.protocol[WIFI_IF_AP] & WIFI_PROTOCOL_11N) &&
+        idf_country_ht40(&idf.country)) {
+        if (second == WIFI_SECOND_CHAN_NONE) {
+            bool above = sta_in_channels(idf.channels, idf.home + 4);
+            bool below = idf.home > 4 && sta_in_channels(idf.channels, idf.home - 4);
+            if (above && (!below || !idf.ap_prefer_below)) {
+                second = WIFI_SECOND_CHAN_ABOVE;
+            } else if (below) {
+                second = WIFI_SECOND_CHAN_BELOW;
+            }
+        }
+        if (second != WIFI_SECOND_CHAN_NONE) {
+            idf.ap_prefer_below = second == WIFI_SECOND_CHAN_BELOW;
+        }
+    }
+#endif
+    return second;
+}
+
 static esp_err_t start(void)
 {
     if (idf.started) {
@@ -846,7 +872,7 @@ static esp_err_t start(void)
         return err;
     }
     idf.started = true;
-    announce_home(first, ap_second());
+    announce_home(first, start_event_secondary());
     if (idf_station()) {
         idf_event(WIFI_EVENT_STA_START, NULL, 0);
     }

@@ -30,7 +30,7 @@ Keep the numbers stable so discussions can refer to this list. The
   The functional tests for item 22 leave the security checks open.
 - [ ] **4.** Resolve or document the [ESP-IDF v6.1.1 differences in priority order](docs/idf-behavior.md#priorities).
   Recheck the [saved comparison](tests/idf_behavior/esp32.txt) after each change.
-  - [ ] Verify the extra channel events on 20 MHz SoftAP start and restart.
+  - [ ] Verify the [optional SoftAP startup events](docs/idf-behavior.md#softap-startup-notifications) on hardware.
   - [ ] Check the full rate setter on hardware. Stock reports success while running but its completion rate stayed unchanged in the emulator.
   - [ ] Check apps that omit mode selection in builds with SoftAP support.
   - [ ] Check bandwidth defaults and fallback across role and country changes.
@@ -38,6 +38,7 @@ Keep the numbers stable so discussions can refer to this list. The
   - [x] Match both bandwidth setters' errors on inactive interfaces.
   - [x] Keep home-channel event history across deinit and restore within one boot.
   - [x] Apply live rate-only changes to subsequent submissions and preserve pending completions.
+  - [x] Reproduce the 20 MHz SoftAP startup and restart callbacks without changing the radio width.
 - [x] **5.** [SoftAP reliability with two physical clients](docs/softap.md#two-client-test), both configured slots occupied, sleep delivery, group rekey and slot reuse.
 
 ### 🟠 P1 — Applications and compatibility
