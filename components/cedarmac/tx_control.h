@@ -40,10 +40,9 @@ void tx_legacy_feedback(tx_feedback_t *f, uint16_t supported, tx_rates_t *rates,
 uint8_t tx_feedback(tx_feedback_t *f, uint8_t mask, uint8_t current,
                     unsigned retries, bool acked);
 uint32_t tx_plcp0_flags(uint8_t code, bool unicast);
-// Decode the ESP32 compressed Block ACK registers for a TID 0 MPDU.
-bool tx_ba_acked(uint16_t seq, uint32_t info, uint32_t low, uint32_t high);
-// One immediate Block ACK agreement on TID 0. The pending mask has
-// one bit for each possible member of an outgoing aggregate.
+// Match the ESP32 compressed Block ACK to one TID and sequence.
+bool tx_ba_acked(uint8_t tid, uint16_t seq, uint32_t info, uint32_t low, uint32_t high);
+// The pending mask has one bit per member of the in-flight aggregate.
 enum { TX_BA_LIMIT = 8, TX_AMPDU_SLOW_DOWN = 3, TX_AMPDU_STOP = 8 };
 typedef struct {
     uint32_t prefix; // ESP32 metadata, replaced by a delimiter on air
@@ -59,7 +58,7 @@ tx_result_t tx_result(uint32_t pmd, bool queue_error, unsigned attempt, unsigned
 bool tx_clear_key_reply(const uint8_t *frame, size_t len);
 typedef struct {
     bool in_flight, repeated;
-    uint8_t count, retry_mask, misses;
+    uint8_t tid, count, retry_mask, misses;
     uint16_t first_seq;
     unsigned sent, members, acked, partial, missed;
 } tx_ampdu_t;

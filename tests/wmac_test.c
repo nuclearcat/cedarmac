@@ -456,6 +456,27 @@ static void aggregate(void)
     assert(!d);
     puts("PASS  HT retry reuses all original sequence and packet numbers across wrap");
 
+    assert(tx_dma_finish(&r, &tx, TXQ_DATA, (tx_events_t){.errors = 4}, &c));
+    link.edca[WMM_VOICE] = (wmm_edca_t){.aifsn = 2, .cw_min = 2, .cw_max = 3};
+    frames[0].payload[24] = 6;
+    frames[1].payload[24] = 7; // Same AC, distinct TIDs.
+    assert(!tx_dma_aggregate(&r, &tx, tail, frames, 2, &link, false, 7));
+    frames[1].payload[24] = 0x86;
+    assert(!tx_dma_aggregate(&r, &tx, tail, frames, 2, &link, false, 7));
+    frames[0].payload[24] = frames[1].payload[24] = 8;
+    assert(!tx_dma_aggregate(&r, &tx, tail, frames, 2, &link, false, 7));
+    assert(!tx.seq.qos[6] && !tx.seq.qos[7] && !tx.busy[TXQ_DATA]);
+    tx.seq.qos[6] = 4095;
+    frames[0].payload[24] = frames[1].payload[24] = 6;
+    assert(tx_dma_aggregate(&r, &tx, tail, frames, 2, &link, false, 7));
+    assert(tx.seq.qos[6] == 1 && tx.seq.qos[0] == 5 && !tx.seq.qos[7]);
+    assert((REG(0xd0c) & 0x0f3fffffu) == tx_ac_access(&link, WMM_VOICE, 0, 7));
+    assert(tx_dma_finish(&r, &tx, TXQ_DATA, (tx_events_t){.errors = 4}, &c));
+    assert(tx_dma_aggregate(&r, &tx, tail, frames, 2, &link, true, 7));
+    assert(tx.seq.qos[6] == 1 && tx.seq.qos[0] == 5);
+    assert((REG(0xd0c) & 0x0f3fffffu) == tx_ac_access(&link, WMM_VOICE, 1, 7));
+    puts("PASS  One TID per A-MPDU with separate sequence space and negotiated AC on retry");
+
     // Test the two independent limits before fetching a new packet.
     p = (tx_packing_t){0};
     tx_frame_t full = {.len = MAX_FRAME, .rate = 31};

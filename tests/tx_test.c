@@ -11,15 +11,28 @@ int main(void)
             unsigned seq = (start + offset) & 4095;
             uint32_t low = offset < 32 ? 1u << offset : 0;
             uint32_t high = offset >= 32 ? 1u << (offset - 32) : 0;
-            assert(tx_ba_acked(seq, start, low, high));
-            assert(!tx_ba_acked(seq, start | 0x1000, low, high));
-            assert(!tx_ba_acked((seq + 1) & 4095, start, low, high));
-            assert(!tx_ba_acked((seq - 1) & 4095, start, low, high));
+            assert(tx_ba_acked(0, seq, start, low, high));
+            assert(!tx_ba_acked(0, seq, start | 0x1000, low, high));
+            assert(!tx_ba_acked(0, (seq + 1) & 4095, start, low, high));
+            assert(!tx_ba_acked(0, (seq - 1) & 4095, start, low, high));
         }
-        assert(!tx_ba_acked((start + 64) & 4095, start, UINT32_MAX, UINT32_MAX));
-        assert(!tx_ba_acked((start - 1) & 4095, start, UINT32_MAX, UINT32_MAX));
+        assert(!tx_ba_acked(0, (start + 64) & 4095, start, UINT32_MAX, UINT32_MAX));
+        assert(!tx_ba_acked(0, (start - 1) & 4095, start, UINT32_MAX, UINT32_MAX));
     }
     puts("PASS  Compressed Block ACK bitmap across all 4096 starting sequences and both words");
+
+    // A completion for the same SSN on a different TID acknowledges
+    // nothing, even when the two priorities share an access category.
+    for (unsigned tid = 0; tid < 8; ++tid) {
+        for (unsigned reported = 0; reported < 16; ++reported) {
+            tx_ampdu_t a = {.count = 3, .first_seq = 4095, .tid = tid};
+            unsigned n = tx_ampdu_complete(&a, TX_ACKED, (reported << 12) | 4064, 1u << 31, 2);
+            assert(n == (tid == reported ? 2 : 0));
+            assert(a.retry_mask == (tid == reported ? 2 : 7));
+        }
+    }
+    assert(!tx_ba_acked(8, 0, 0x8000, 1, 0));
+    puts("PASS  A-MPDU completion requires the matching TID across sequence and bitmap wrap");
 
     // Cover every selective retry mask. Cross both the sequence and
     // the hardware bitmap word boundary in the same aggregate.

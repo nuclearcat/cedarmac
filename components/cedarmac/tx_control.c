@@ -286,12 +286,12 @@ uint32_t tx_plcp0_flags(uint8_t code, bool unicast)
     return (code >= TX_HT ? 0x00200000u : 0x00600000u) | (unicast ? 1u << 24 : 0);
 }
 
-bool tx_ba_acked(uint16_t seq, uint32_t info, uint32_t low, uint32_t high)
+bool tx_ba_acked(uint8_t tid, uint16_t seq, uint32_t info, uint32_t low, uint32_t high)
 {
     // The bitmap starts at the peer's SSN, which may precede the burst.
     // Ignore mismatched TIDs and never infer receipt outside its 64 bits.
     unsigned offset = (seq - info) & 0xfff;
-    if ((info & 0xf000) || offset >= 64) {
+    if (tid >= 8 || ((info >> 12) & 15) != tid || offset >= 64) {
         return false;
     }
     return (offset < 32 ? low : high) & (1u << (offset & 31));
@@ -310,7 +310,7 @@ unsigned tx_ampdu_complete(tx_ampdu_t *a, tx_result_t result, uint32_t info,
     // a previous exchange. Only trust it for a successful completion.
     unsigned count = 0;
     for (unsigned i = 0; i < a->count; ++i) {
-        if (result == TX_ACKED && tx_ba_acked(a->first_seq + i, info, low, high)) {
+        if (result == TX_ACKED && tx_ba_acked(a->tid, a->first_seq + i, info, low, high)) {
             ++count;
         } else {
             a->retry_mask |= 1u << i;

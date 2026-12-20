@@ -185,16 +185,24 @@ bool tx_dma_aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_fram
         return false;
     }
     uint32_t prefix[TX_BA_LIMIT];
-    unsigned first = tx->seq.qos[0] - (retry ? count : 0);
+    uint8_t tid = 0;
     unsigned length = 0;
     for (unsigned i = 0; i < count; ++i) {
         const tx_frame_t *f = &frames[i];
         if (!valid(f) || f->rate != frames[0].rate || f->payload[0] != 0x88 ||
-            (f->payload[data_address_end(f->payload)] & 0x8f) ||
             ((f->payload[1] ^ frames[0].payload[1]) & 0x40)) {
             return false;
         }
-        unsigned seq = (first + i) & 0xfff;
+        // All members share one WMM sequence space. Never nest an
+        // A-MSDU in this aggregate or mix TIDs, even in the same AC.
+        uint8_t qos = f->payload[data_address_end(f->payload)];
+        if (!i) {
+            tid = qos & 7;
+        }
+        if ((qos & 0x8f) != tid) {
+            return false;
+        }
+        unsigned seq = (tx->seq.qos[tid] + i - (retry ? count : 0)) & 0xfff;
         if (retry && (f->payload[22] != (uint8_t)(seq << 4) || f->payload[23] != seq >> 4)) {
             return false;
         }
@@ -211,8 +219,9 @@ bool tx_dma_aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_fram
         mac_desc_t *d = i ? &tail[i - 1] : &tx->head[TXQ_DATA];
         describe(d, &frames[i], i + 1 == count ? NULL : &tail[i], prefix[i]);
     }
-    launch(mac, tx, TXQ_DATA, frames, tx_access(link, retry, random), link->secondary != 0,
-           length, WMAC_PAIRWISE_SLOT, 0, false);
+    uint32_t access = tx_ac_access(link, wmm_class(tid), retry, random);
+    launch(mac, tx, TXQ_DATA, frames, access, link->secondary != 0, length,
+           WMAC_PAIRWISE_SLOT, 0, false);
     return true;
 }
 
