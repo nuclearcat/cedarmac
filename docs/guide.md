@@ -39,10 +39,12 @@ faster association or to use channel 12 or 13 where permitted. Flashing writes
 the bootloader, partition table and application. Exit the monitor with
 **Ctrl+]**.
 
-Use **115200 baud** with the tested M5 Serial Converter. At 1,000,000
-and 921,600 baud the bootloader transfer stalled and a separate UART
-test found corrupted bytes in both directions. At 115200 baud the
-partition read and both UART tests passed.
+On the original **M5StickC**, use `-b 1500000` for faster flashing.
+Both test boards with the M5 Serial Converter passed flash readback
+and write verification at that rate. Keep the serial monitor at
+115200 baud. If flashing fails, try `-b 750000` or `-b 115200` from
+[M5Stack's list of recommended rates](https://m5stack.oss-cn-shenzhen.aliyuncs.com/resource/docs/static/pdf/static/en/core/m5stickc.pdf#page=7).
+Earlier tests at 921600 and 1000000 baud stalled during flashing.
 
 If the AP changes channel automatically, enable **Scan channels 1 through 11
 if the configured channel is quiet** in **Component config → CedarMAC Wi-Fi**. The station
