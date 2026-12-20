@@ -211,6 +211,17 @@ menu "CedarMAC Wi-Fi"
             that set ft_enabled. Standard WPA2 and WPA3 associations and
             roaming without a fast transition are still available.
 
+    config CEDARMAC_STA_NO_SAE
+        bool "Omit WPA3-Personal (SAE) exchanges"
+        depends on CEDARMAC_STA_ONLY
+        default n
+        help
+            For stations deployed on dedicated WPA2 networks. Omit SAE
+            and its elliptic curve operations. Scanning still recognizes
+            SAE. The station rejects WPA3 profiles, explicit SAE settings
+            and networks advertising SAE, including transition networks.
+            Only enable this if the station will never need those networks.
+
     config CEDARMAC_RX_BUFFERS
         int "Station receive DMA buffers"
         depends on CEDARMAC_STA_ONLY

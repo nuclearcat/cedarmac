@@ -54,6 +54,15 @@ the 802.11r supplicant. A configuration with `sta.ft_enabled` then
 returns `ESP_ERR_NOT_SUPPORTED`. Use an ordinary association on networks
 that also advertise a supported non-FT authentication method.
 
+For a dedicated WPA2 network, `CONFIG_CEDARMAC_STA_NO_SAE=y`
+omits the WPA3-Personal exchange. This switch is independent of
+`CONFIG_CEDARMAC_STA_NO_FT`. With SAE omitted, WPA3 thresholds and
+explicit SAE password derivation settings return `ESP_ERR_NOT_SUPPORTED`.
+Scans still identify WPA3. The station skips APs that advertise SAE,
+including WPA2/WPA3 transition networks, even with a WPA2 minimum.
+Both switches default off. Build an application and its prebuilt
+driver with matching settings.
+
 You can still enable [link quality](api.md#live-link-quality),
 [multi-SSID scanning](api.md#multi-ssid-scans) and
 [joining from a scan](api.md#connect-from-a-scan-result). The DHCP client

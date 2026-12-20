@@ -222,21 +222,32 @@ EOF
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/idf_profile_test.c "$driver"/idf_profile.c \
     "$tmp"/{profile_key.o,sha1-pbkdf2.o,cedarmac_wpa.a} -lcrypto -Wl,--gc-sections -o "$tmp/idf_profile"
 "$tmp/idf_profile"
-compact=(-DCONFIG_CEDARMAC_STA_ONLY=1 -DCONFIG_CEDARMAC_STA_NO_FT=1)
-(
-    mkdir "$tmp/compact"
-    cd "$tmp/compact"
-    selected=()
+# Recompile the supplicant with its actual feature set and no omitted
+# objects available at link time. The SAE-free variants also omit libcrypto.
+for variant in noft nosae compact; do
+    dir="$tmp/$variant"
+    mkdir "$dir"
+    features=(-DCONFIG_CEDARMAC_STA_ONLY=1 -UCONFIG_CEDARMAC_WDS)
+    selected=("$base"/{personal,protect,ccmp,pmf,port,scan_auth}.c)
+    backend=()
+    if [[ $variant != nosae ]]; then features+=(-DCONFIG_CEDARMAC_STA_NO_FT=1); fi
+    if [[ $variant != noft ]]; then
+        features+=(-DCONFIG_CEDARMAC_STA_NO_SAE=1)
+    else
+        selected+=("$base/sae_exchange.c")
+        backend=("$tmp/ec.o" -lcrypto)
+    fi
     for file in "${sources[@]}"; do
-        if [[ $file != rsn_supp/wpa_ft.c ]]; then selected+=("$src/$file"); fi
+        if [[ $variant != nosae && $file == rsn_supp/wpa_ft.c ]]; then continue; fi
+        if [[ $variant != noft && ( $file == common/sae.c || $file == common/dragonfly.c ) ]]; then continue; fi
+        selected+=("$src/$file")
     done
-    "$cc" "${flags[@]}" "${compact[@]}" "${upstream[@]}" -c "${selected[@]}" \
-        "$base"/{personal,protect,ccmp,pmf,sae_exchange,port}.c
-)
-"$cc" "${flags[@]}" "${compact[@]}" "${wifi[@]}" -Wall -Wextra tests/compact_test.c \
-    "$driver"/idf_profile.c "$tmp"/compact/*.o "$tmp"/{profile_key.o,sha1-pbkdf2.o,ec.o} \
-    -lcrypto -Wl,--gc-sections -o "$tmp/compact_test"
-"$tmp/compact_test"
+    (cd "$dir" && "$cc" "${flags[@]}" "${features[@]}" "${upstream[@]}" -c "${selected[@]}")
+    "$cc" "${flags[@]}" "${features[@]}" "${wifi[@]}" -Wall -Wextra tests/compact_test.c \
+        "$driver"/idf_profile.c "$dir"/*.o "$tmp"/{profile_key.o,sha1-pbkdf2.o} \
+        "${backend[@]}" -Wl,--gc-sections -o "$dir/test"
+    "$dir/test"
+done
 "$cc" "${flags[@]}" "${wifi[@]}" -c "$idf/esp_wifi/regulatory/esp_wifi_regulatory.c" -o "$tmp/domains.o"
 country=("$driver"/idf_country.c "$tmp/domains.o")
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/idf_scan_test.c "$driver"/{idf_scan,idf_profile}.c "${country[@]}" \

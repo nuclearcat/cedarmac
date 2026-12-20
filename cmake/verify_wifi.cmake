@@ -17,6 +17,9 @@ if(STA_ONLY)
     if(NO_FT)
         list(APPEND unused wpa_ft_prepare_auth_request wpa_sm_has_ft_keys wpa_ft_process_response)
     endif()
+    if(NO_SAE)
+        list(APPEND unused cedar_sae_start sae_check_confirm sae_derive_pt sae_prepare_commit_pt)
+    endif()
     list(JOIN unused "|" excluded)
     file(STRINGS "${MAP}" unexpected REGEX "^ +0x[0-9a-fA-F]+ +(${excluded})$")
     if(unexpected)
@@ -77,8 +80,11 @@ if(IDF_API)
     endif()
     list(APPEND required esp_wifi_init idf_dispatch
                          idf_scan_record join_offer tx_dma_start wpa_sm_rx_eapol personal_decrypt
-                         bip_verify cedar_sae_start sae_check_confirm
-                         sae_derive_pt sae_prepare_commit_pt crypto_ec_init cedar_ec_release)
+                         bip_verify)
+    if(NOT NO_SAE)
+        list(APPEND required cedar_sae_start sae_check_confirm
+                             sae_derive_pt sae_prepare_commit_pt crypto_ec_init cedar_ec_release)
+    endif()
     if(NOT STA_ONLY)
         list(APPEND required ap_auth_prepare)
     endif()

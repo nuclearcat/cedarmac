@@ -27,9 +27,10 @@ case "$profile" in
         ;;
 esac
 case "$base" in
-    sta4-noft-os)
+    sta4-noft-os|sta4-nosae-os|sta4-compact-os)
+        if [[ $base != sta4-nosae-os ]]; then settings+=(CONFIG_CEDARMAC_STA_NO_FT=y); fi
+        if [[ $base != sta4-noft-os ]]; then settings+=(CONFIG_CEDARMAC_STA_NO_SAE=y); fi
         base=sta4-os
-        settings+=(CONFIG_CEDARMAC_STA_NO_FT=y)
         ;;
 esac
 case "$base" in

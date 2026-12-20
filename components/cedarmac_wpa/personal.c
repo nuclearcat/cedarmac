@@ -3,6 +3,15 @@
 #include "private.h"
 #include "common/ieee802_11_defs.h"
 
+// Keep hostap's CONFIG_SAE for its RSN parser, even without the SAE
+// exchange. This lets scans report WPA3 and prevents silently selecting
+// a PSK on an SAE transition network in a reduced build.
+#ifdef CONFIG_CEDARMAC_STA_NO_SAE
+enum { SAE_ENABLED = 0 };
+#else
+enum { SAE_ENABLED = 1 };
+#endif
+
 static void set_state(void *arg, enum wpa_states state)
 {
     ((personal_t *)arg)->state = state;
@@ -152,7 +161,7 @@ personal_t *personal_create(personal_mode_t mode, const uint8_t pmk[32], bool al
     }
 #endif
     if (!send || (unsigned)mode > PERSONAL_WPA3 ||
-        (mode == PERSONAL_WPA3 && allow_ft) || (mode != PERSONAL_WPA3 && !pmk)) {
+        (mode == PERSONAL_WPA3 && (!SAE_ENABLED || allow_ft)) || (mode != PERSONAL_WPA3 && !pmk)) {
         return NULL;
     }
     personal_t *p = calloc(1, sizeof(*p));
@@ -180,7 +189,9 @@ void personal_reset(personal_t *p)
         wmac_clear_keys(ESP32_WMAC);
     }
 #endif
-    cedar_sae_destroy(p->exchange);
+    if (SAE_ENABLED) {
+        cedar_sae_destroy(p->exchange);
+    }
     wpa_sm_deinit(p->sm);
     // Retain the configured network and TKIP countermeasure times only.
     forced_memzero(&p->sm, sizeof(*p) - offsetof(personal_t, sm));
@@ -218,7 +229,7 @@ void cedar_pmksa_clear(cedar_pmksa_t *session)
 bool personal_set_sae(personal_t *p, cedar_sae_pwe_t pwe, const uint8_t *password, size_t len,
                       cedar_pmksa_t *session)
 {
-    if (!p || p->sm || !p->pmf_policy || !pwe || (unsigned)pwe > CEDAR_SAE_BOTH ||
+    if (!SAE_ENABLED || !p || p->sm || !p->pmf_policy || !pwe || (unsigned)pwe > CEDAR_SAE_BOTH ||
         !password || !len || len > sizeof(p->password)) {
         return false;
     }
@@ -290,6 +301,9 @@ static bool check_suites(const personal_t *p, personal_mode_t mode, cedar_pmf_t 
         return false;
     }
 #endif
+    if (!SAE_ENABLED && wpa_key_mgmt_sae(parsed->key_mgmt)) {
+        return false;
+    }
     bool pmf = can_protect(policy, parsed);
     if ((policy == CEDAR_PMF_REQUIRED ||
          (rsn && (parsed->capabilities & WPA_CAPABILITY_MFPR))) && !pmf) {
@@ -438,7 +452,7 @@ static void resume_sae(personal_t *p, const uint8_t mac[6], const uint8_t *ssid,
 
 void personal_save_sae(personal_t *p, const uint8_t mac[6], const uint8_t *ssid, size_t len)
 {
-    if (!p || !p->sae || !p->session || p->session->expires || !personal_ready(p)) {
+    if (!SAE_ENABLED || !p || !p->sae || !p->session || p->session->expires || !personal_ready(p)) {
         return;
     }
     cedar_pmksa_t *s = p->session;
@@ -464,7 +478,7 @@ static bool association_ies(personal_t *p)
     if (wpa_sm_set_assoc_wpa_ie_default(p->sm, p->assoc_ie, &p->ie_len)) {
         return false;
     }
-    if (p->sae) {
+    if (SAE_ENABLED && p->sae) {
         // The Personal-only hostap build has no 802.1X cache. Generate
         // the same PMKID-bearing RSNE for association and EAPOL-Key 2/4.
         if (p->resume_until &&
@@ -486,7 +500,7 @@ static bool association_ies(personal_t *p)
 
 bool personal_retry_sae(personal_t *p, const uint8_t mac[6], const uint8_t *ssid, size_t len)
 {
-    if (!p || !p->resume_until || !p->sm || p->exchange || personal_has_ptk(p)) {
+    if (!SAE_ENABLED || !p || !p->resume_until || !p->sm || p->exchange || personal_has_ptk(p)) {
         return false;
     }
     // The AP may have rebooted. Rebuild both association and EAPOL IEs
@@ -530,7 +544,7 @@ bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t ma
         return false;
     }
     memcpy(p->ap, ap, 6);
-    p->sae = p->pwe && (parsed.key_mgmt & WPA_KEY_MGMT_SAE);
+    p->sae = SAE_ENABLED && p->pwe && (parsed.key_mgmt & WPA_KEY_MGMT_SAE);
     p->h2e = p->sae && (p->pwe & CEDAR_SAE_H2E) && advertises_h2e(ies);
     p->ft = !p->sae && ft_suites(p, ies, &parsed);
     p->pmf = can_protect(p->pmf_policy, &parsed);
@@ -560,12 +574,14 @@ bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t ma
         personal_reset(p);
         return false;
     }
-    resume_sae(p, mac, ssid, ssid_len);
+    if (SAE_ENABLED) {
+        resume_sae(p, mac, ssid, ssid_len);
+    }
     if (!association_ies(p)) {
         personal_reset(p);
         return false;
     }
-    if (p->sae && !p->resume_until) {
+    if (SAE_ENABLED && p->sae && !p->resume_until) {
         p->exchange = cedar_sae_start(mac, ap, ssid, ssid_len, p->password, p->password_len, p->h2e);
         if (!p->exchange) {
             personal_reset(p);
@@ -598,12 +614,12 @@ unsigned personal_sae_sequence(const personal_t *p)
 
 size_t personal_sae_request(const personal_t *p, uint8_t *body, size_t capacity)
 {
-    return p ? cedar_sae_write(p->exchange, personal_sae_sequence(p), body, capacity) : 0;
+    return SAE_ENABLED && p ? cedar_sae_write(p->exchange, personal_sae_sequence(p), body, capacity) : 0;
 }
 
 bool personal_sae_response(personal_t *p, unsigned status, const uint8_t *payload, size_t len)
 {
-    if (!p || !p->exchange) {
+    if (!SAE_ENABLED || !p || !p->exchange) {
         return false;
     }
     if (!p->confirming) {
@@ -646,7 +662,7 @@ bool personal_associated(personal_t *p, const uint8_t *ies, size_t len)
     if (p->exchange) {
         return false;
     }
-    if (p->resume_until) {
+    if (SAE_ENABLED && p->resume_until) {
         struct os_reltime now;
         if (os_get_reltime(&now) || now.sec >= p->resume_until) {
             return false;
