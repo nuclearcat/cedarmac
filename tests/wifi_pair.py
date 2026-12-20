@@ -1158,7 +1158,7 @@ def burst_snapshot(station):
     return {key: value for group in stats.values() for key, value in group.items()}
 
 
-def priorities(ap, station):
+def priorities(ap, station, pair=False):
     auth = profiles()
     ap.command("A", auth)
     station.command("T", auth)
@@ -1168,15 +1168,19 @@ def priorities(ap, station):
     station.command("M0")
     station.command("U")
     before = burst_snapshot(station)
+    op = "TD" if pair else "TW"
     for _ in range(4):
-        ap.port.write(b"TW\n")
+        ap.port.write(op.encode() + b"\n")
         time.sleep(0.15)
-        station.port.write(b"TW\n")
-        for board in (station, ap):
+        if pair:
+            station.command(op)
+        else:
+            station.port.write(b"TW\n")
+        for board in ((ap,) if pair else (station, ap)):
             mask = re.fullmatch(rb"PRIORITY (\d+)", board.wait())
             if not mask or int(mask[1]) != 255:
                 raise RuntimeError(f"Missing priority at {board.name}, mask {mask and mask[1]}")
-            board.result("TW")
+            board.result(op)
     after = burst_snapshot(station)
     if after["sta_drops"] != before["sta_drops"] or after["ht_acked"] <= before["ht_acked"]:
         raise RuntimeError("Priority traffic needs HT confirmations and no handoff drops")
@@ -1185,7 +1189,13 @@ def priorities(ap, station):
     ap.command("E")
     station.command("Q")
     ap.command("Q")
-    print("PASS  32 station datagrams on eight QoS TIDs delivered to the ESP-IDF AP", flush=True)
+    if pair:
+        pairs = after["tx_amsdu"] - before["tx_amsdu"]
+        if not 0 < pairs <= 16:
+            raise RuntimeError(f"Expected paired station traffic, saw {pairs} A-MSDUs")
+        print(f"PASS  32 datagrams on TID 5, {pairs} A-MSDUs delivered to the ESP-IDF AP", flush=True)
+    else:
+        print("PASS  32 station datagrams on eight QoS TIDs delivered to the ESP-IDF AP", flush=True)
 
 
 def ht_bursts(ap, station, rx_window=None):
@@ -1347,8 +1357,8 @@ def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=N
             timer_reconnect(reference, cedar)
         if case == "ap-timing":
             ap_timing(cedar, reference)
-        if case == "wmm":
-            priorities(reference, cedar)
+        if case in ("wmm", "amsdu"):
+            priorities(reference, cedar, case == "amsdu")
         if case == "ht-burst":
             ht_bursts(reference, cedar, rx_window)
         if case == "stats":
@@ -1384,7 +1394,7 @@ def main():
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor", "live-roles",
-                                           "stats", "quality", "peer-stats", "ht-burst", "wmm", "ap-timing", "key-split", "ibss",
+                                           "stats", "quality", "peer-stats", "ht-burst", "wmm", "amsdu", "ap-timing", "key-split", "ibss",
                                            "multi-scan", "scan-connect", "ofdm", "strongest", "security-sort",
                                            "timer", "timer-idf", "country", "power", "carrier", "pmf",
                                            "wpa3", "wpa3-station", "wpa3-ap", "wpa3-cache", "wpa3-stress", "offchannel",

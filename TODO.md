@@ -30,7 +30,7 @@ Keep the numbers stable so discussions can refer to this list. The
 
 - [ ] **14.** Multiple simultaneous Block ACK agreements per direction.
 - [x] **15.** [A-MPDU receive windows of 8, 16 or 32 frames](docs/ht.md#receive-window-size).
-- [ ] **16.** A-MSDU transmission.
+- [x] **16.** [Paired A-MSDU transmission](docs/ht.md#transmit-a-msdus) on the station.
 - [x] **17.** [Separate WMM queues and station priorities](docs/ht.md#station-priorities) for voice, video, best effort and background traffic.
 - [ ] **18.** WMM unscheduled automatic power save delivery (U-APSD).
 - [ ] **19.** SoftAP HT40 and A-MPDU support.
@@ -94,6 +94,7 @@ The following proposals still need a feasibility check on the original ESP32.
 - [x] 802.11b/g/n with HT20, optional HT40 and short guard intervals
 - [x] Automatic rate adaptation and legacy fallback
 - [x] A-MSDU reception and validation
+- [x] Optional A-MSDU transmission for two queued packets
 - [x] A-MPDU reception with a configurable reorder window
 - [x] Optional A-MPDU transmission on TID 0 with selective retries
 - [x] Up to eight queued frames per A-MPDU within the negotiated window
@@ -497,7 +498,6 @@ validates each A-MSDU before delivering its subframes. The station can
 [aggregate up to eight queued frames](docs/ht.md#transmit-path) on TID 0
 and retry missing members individually.
 
-- Add A-MSDU transmission.
 - Support multiple simultaneous Block ACK agreements per direction.
   The current driver supports one RX and one TX agreement concurrently.
 - Implement 802.11 fragmentation and reassembly.

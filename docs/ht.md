@@ -224,6 +224,19 @@ on a TID with an active TX agreement. The station never places an
 A-MSDU inside an A-MPDU. The `tx_amsdu` statistic counts original
 submissions, excluding retries.
 
+Run the [paired test](api.md#two-board-wi-fi-test) with
+`python tests/wifi_pair.py --case amsdu`. It sends four bursts of eight
+numbered UDP packets on TID 5. The ESP-IDF AP checks the payload IDs
+in each burst. The host also requires a positive change in
+`tx_amsdu`, HT acknowledgements and no handoff drops.
+
+With the driver in `ad84c9d`, two M5StickC Plus2 boards, ESP-IDF
+v6.1.1, DFS on the station and burst defaults on the reference AP,
+two runs with TX A-MPDU disabled returned 64/64 datagrams. The station
+submitted 11 and 12 pairs. Two runs with both transmit modes enabled
+returned 64/64 with 12 and 11 pairs. The same build also passed the
+[480-request sleep test](sleep.md#paired-ht20-burst-test).
+
 ### Transmit A-MPDUs
 
 An optional, independent ADDBA exchange requests immediate Block ACKs for
