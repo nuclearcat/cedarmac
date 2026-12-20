@@ -63,9 +63,10 @@ void wmac_monitor(wmac_t *r, bool enabled, uint32_t control_types)
     WMAC_REG(r, RX_POLICY + 12) = enabled ? 0xf0e0 : 0x700f;
 }
 
-static bool block_ack(wmac_t *r, unsigned slot, const uint8_t *peer, uint8_t tid, uint16_t start)
+static bool block_ack(wmac_t *r, unsigned iface, unsigned slot, const uint8_t *peer,
+                      uint8_t tid, uint16_t start)
 {
-    if (peer && (tid > 15 || start > 4095)) {
+    if (iface > 1 || (peer && (tid > 15 || start > 4095))) {
         return false;
     }
     // ESP-IDF v6.1.1 uses 0x250 and 0x230 for the station and
@@ -77,7 +78,9 @@ static bool block_ack(wmac_t *r, unsigned slot, const uint8_t *peer, uint8_t tid
     WMAC_REG(r, base + BA_HIGH) = 0;
     if (peer) {
         WMAC_REG(r, base + BA_PEER_LO) = mac_lo(peer);
-        WMAC_REG(r, base + BA_PEER_HI) = mac_hi(peer);
+        // Match the receiver filter bank. A wrong bank delivers the
+        // data but the radio never sends the corresponding Block ACK.
+        WMAC_REG(r, base + BA_PEER_HI) = mac_hi(peer) | (iface << 16);
         // The on-chip responder uses a 64-bit bitmap, independently of
         // the number of frames buffered by our software reorder window.
         WMAC_REG(r, base + BA_WINDOW) = (64u << 13) | start;
@@ -91,12 +94,14 @@ static bool block_ack(wmac_t *r, unsigned slot, const uint8_t *peer, uint8_t tid
 
 bool wmac_block_ack(wmac_t *r, unsigned slot, const uint8_t *peer, uint8_t tid, uint16_t start)
 {
-    return slot < WMAC_STA_BA_SLOTS && block_ack(r, slot, peer, tid, start);
+    return slot < WMAC_STA_BA_SLOTS && block_ack(r, 0, slot, peer, tid, start);
 }
 
-bool wmac_ap_block_ack(wmac_t *r, unsigned slot, const uint8_t *peer, uint8_t tid, uint16_t start)
+bool wmac_ap_block_ack(wmac_t *r, unsigned iface, unsigned slot, const uint8_t *peer,
+                       uint8_t tid, uint16_t start)
 {
-    return slot < WMAC_AP_BA_SLOTS && block_ack(r, WMAC_STA_BA_SLOTS + slot, peer, tid, start);
+    return slot < WMAC_AP_BA_SLOTS &&
+           block_ack(r, iface, WMAC_STA_BA_SLOTS + slot, peer, tid, start);
 }
 
 // The caller has already reset the Wi-Fi peripheral and stopped RX.
