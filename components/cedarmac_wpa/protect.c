@@ -123,9 +123,17 @@ size_t personal_encrypt(personal_t *p, uint8_t *f, size_t len, size_t capacity)
     }
     size_t hdr = data_header_size(f);
     bool four = hdr > 26;
-    if (len < hdr + 8 || len > hdr + MAX_LLC || capacity < len + extra ||
+    uint8_t flags = f[1];
+    size_t min_body = 8;
+#ifdef CONFIG_CEDARMAC_FRAGMENT_TX
+    if (!tkip && !four && !(f[4] & 1)) {
+        flags &= ~4; // More Fragments, authenticated by CCMP.
+        min_body = data_min_body(f);
+    }
+#endif
+    if (len < hdr + min_body || len > hdr + MAX_LLC || capacity < len + extra ||
         (f[0] == 0x88 && (tkip || (f[hdr - 2] & 0x80))) ||
-        (four ? f[1] != 3 || tkip || (f[4] & 1) : (f[1] != 1 && f[1] != 2)) ||
+        (four ? flags != 3 || tkip || (f[4] & 1) : (flags != 1 && flags != 2)) ||
         (!tkip && key->alg != WPA_ALG_CCMP) ||
         key->tx_pn >= PN_MAX || p->failed) {
         return 0;

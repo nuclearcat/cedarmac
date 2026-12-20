@@ -220,6 +220,16 @@ static void single(void)
     assert(tx_dma_start(&r, &tx, TXQ_DATA, &data, &link, 0, UINT32_MAX));
     assert(REG(0xd0c) == 0x0300f3ff && tx.seq.qos[5] == 1);
     puts("PASS  Station voice access, bounded retry contention and best-effort fallback");
+#ifdef CONFIG_CEDARMAC_FRAGMENT_TX
+    tx.busy[TXQ_DATA] = false;
+    packet[22] = 1; // Same sequence, next fragment.
+    assert(tx_dma_start(&r, &tx, TXQ_DATA, &data, &link, 0, 9));
+    assert(tx.seq.qos[5] == 1 && packet[22] == 1 && !(packet[1] & 8));
+    tx.busy[TXQ_DATA] = false;
+    assert(tx_dma_start(&r, &tx, TXQ_DATA, &data, &link, 1, 9));
+    assert(tx.seq.qos[5] == 1 && packet[22] == 1 && (packet[1] & 8));
+    puts("PASS  DMA preserves the sequence number and fragment index through a retry");
+#endif
 }
 
 static void broadcast_probe(void)
@@ -284,6 +294,14 @@ static void ap_keys(void)
         assert(wmac_set_ap_key(&r, i, bytes + 4, tk));
         assert(wmac_ap_key_enabled(&r, i) && tx_dma_ap(&r, &tx, &frame, i, false, 0, 0));
         assert(REG(0x1258) == (i << 17 | 60) && (REG(0xd20) & (1u << 24)));
+#ifdef CONFIG_CEDARMAC_FRAGMENT_TX
+        tx.busy[TXQ_AP] = false;
+        bytes[22] = 2;
+        frame.len = 45; // 24-byte header, CCMP, one payload byte, FCS.
+        assert(tx_dma_ap(&r, &tx, &frame, i, false, 0, 0));
+        assert(tx.seq.legacy == 1 && bytes[22] == 2);
+        bytes[22] = 0;
+#endif
         tx.busy[TXQ_AP] = false;
         bytes[0] = 0xc0;
         bytes[1] = 0x40;

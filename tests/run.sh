@@ -14,7 +14,8 @@ src=$(python3 tools/prepare_wpa.py)
 cc=${CC:-cc}
 read -ra extra <<< "${CFLAGS:-}"
 flags=(-std=gnu17 -g -ffunction-sections -fdata-sections -fno-strict-aliasing
-       -DCONFIG_CEDARMAC_WDS=1 -DCONFIG_CEDARMAC_FRAGMENT=1 -DCONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA=1
+       -DCONFIG_CEDARMAC_WDS=1 -DCONFIG_CEDARMAC_FRAGMENT=1 -DCONFIG_CEDARMAC_FRAGMENT_TX=1
+       -DCONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA=1
        -DCONFIG_ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP=1 "${extra[@]}"
        -I"$base/include" -I"$hardware/include" -I"$PWD/main" -I"$driver" -I"$driver/include")
 upstream=(-include "$base/config.h" -I"$src" -I"$src/utils")

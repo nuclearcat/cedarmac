@@ -74,10 +74,10 @@ size_t ccmp_encrypt(struct cipher_buffer *work, struct temporal_key *key, unsign
                     uint8_t *f, size_t hdr, size_t len, size_t capacity)
 {
     if (key->alg != WPA_ALG_CCMP || key_id > 3 || key->tx_pn >= UINT64_C(0xffffffffffff) ||
-        len < 24 || hdr != data_header_size(f) || len < hdr + 2 || len > hdr + MAX_LLC ||
+        len < 24 || hdr != data_header_size(f) || len > hdr + MAX_LLC ||
         len + 16 > capacity || (f[1] & 0x40) ||
-        ((f[0] & 0x0c) == 0 ? hdr != 24 || key_id || (f[4] & 1) || !robust_header(f)
-                            : len < hdr + 8)) {
+        ((f[0] & 0x0c) == 0 ? hdr != 24 || len < hdr + 2 || key_id || (f[4] & 1) || !robust_header(f)
+                            : len < hdr + data_min_body(f))) {
         return 0;
     }
     uint64_t pn = ++key->tx_pn;

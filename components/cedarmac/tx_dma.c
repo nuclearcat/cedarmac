@@ -104,13 +104,27 @@ static void launch(wmac_t *r, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *f,
     WMAC_REG(r, command) = pointer | ack | start_bits;
 }
 
+// The first MPDU owns a sequence number. New fragments keep it and
+// retries only set the Retry bit, including on the final fragment.
+static bool continuation(const uint8_t *f)
+{
+#ifdef CONFIG_CEDARMAC_FRAGMENT_TX
+    return (f[0] == 8 || f[0] == 0x88) && (f[22] & 15);
+#else
+    (void)f;
+    return false;
+#endif
+}
+
 bool tx_dma_start(wmac_t *mac, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *frame,
                   const ht_link_t *link, unsigned attempt, uint32_t random)
 {
     if ((unsigned)q > TXQ_DATA || tx->busy[q] || !valid(frame)) {
         return false;
     }
-    tx_sequence(frame->payload, &tx->seq, attempt);
+    if (attempt || q != TXQ_DATA || !continuation(frame->payload)) {
+        tx_sequence(frame->payload, &tx->seq, attempt);
+    }
     describe(&tx->head[q], frame, NULL, 0);
     wmm_ac_t ac = WMM_BEST_EFFORT;
     if (q == TXQ_DATA && frame->payload[0] == 0x88) {
@@ -145,7 +159,7 @@ static bool ap_valid(wmac_t *mac, const tx_frame_t *f, unsigned key_slot)
             if (group || (f->payload[1] & 3) || f->len < hdr + 22 || f->payload[hdr + 3] != 0x20) {
                 return false;
             }
-        } else if ((!qos && f->payload[0] != 8) || f->len < hdr + 28 ||
+        } else if ((!qos && f->payload[0] != 8) || f->len < hdr + 20 + data_min_body(f->payload) ||
                    !wmac_ap_key_enabled(mac, key_slot) || group != (key_slot < WMAC_GROUP_KEYS) ||
                    (f->payload[hdr + 3] >> 6) != (group ? key_slot : 0)) {
             return false;
@@ -163,7 +177,7 @@ bool tx_dma_ap(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f,
     bool qos = f->payload[0] == 0x88;
     // Unicast QoS sequence numbers belong to the recipient and TID.
     // softap_next_tx assigned one before encryption. Only mark retries.
-    if (!qos || attempt) {
+    if (attempt || (!qos && !continuation(f->payload))) {
         tx_sequence(f->payload, &tx->seq, attempt);
     }
     uint32_t access = qos ? wmm_access(f->payload[24] & 7, attempt, random)
