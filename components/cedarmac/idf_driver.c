@@ -745,6 +745,26 @@ static esp_err_t key_split(const idf_command_t *cmd)
 }
 #endif
 
+#ifndef CONFIG_CEDARMAC_STA_ONLY
+static esp_err_t ap_channel(uint8_t *home)
+{
+    const idf_profile_t *ap = &idf.profiles[WIFI_IF_AP];
+    if (!ap->ssid[0]) {
+        return ESP_ERR_WIFI_SSID;
+    }
+#ifdef CONFIG_CEDARMAC_KEY_SPLIT
+    if (!fits(ap, wmac_ap_capacity())) {
+        return ESP_ERR_INVALID_ARG;
+    }
+#endif
+    if (!sta_in_channels(idf.channels, ap->config.ap.channel)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    *home = ap->config.ap.channel;
+    return ESP_OK;
+}
+#endif
+
 static esp_err_t start(void)
 {
     if (idf.started) {
@@ -752,19 +772,10 @@ static esp_err_t start(void)
     }
 #ifndef CONFIG_CEDARMAC_STA_ONLY
     if (idf_ap()) {
-        const idf_profile_t *ap = &idf.profiles[WIFI_IF_AP];
-        if (!ap->ssid[0]) {
-            return ESP_ERR_WIFI_SSID;
+        esp_err_t err = ap_channel(&idf.home);
+        if (err != ESP_OK) {
+            return err;
         }
-#ifdef CONFIG_CEDARMAC_KEY_SPLIT
-        if (!fits(ap, wmac_ap_capacity())) {
-            return ESP_ERR_INVALID_ARG;
-        }
-#endif
-        if (!sta_in_channels(idf.channels, ap->config.ap.channel)) {
-            return ESP_ERR_INVALID_ARG;
-        }
-        idf.home = ap->config.ap.channel;
     }
 #endif
     // Channel selection by the application is scoped to one start.
@@ -884,6 +895,89 @@ static esp_err_t stop(void)
     }
     return result;
 }
+
+#ifndef CONFIG_CEDARMAC_STA_ONLY
+static esp_err_t change_running_mode(const idf_command_t *cmd)
+{
+    wifi_mode_t previous = idf.mode, next = cmd->value;
+    bool add_ap = !idf_ap() && mode_ap(next);
+    bool drop_ap = idf_ap() && !mode_ap(next);
+    bool add_sta = !idf_station() && mode_sta(next);
+    bool drop_sta = idf_station() && !mode_sta(next);
+    // Null mode has no interface wake timer. Starting or stopping it
+    // still requires a full radio start or stop.
+    if (previous == WIFI_MODE_NULL || next == WIFI_MODE_NULL) {
+        return ESP_ERR_WIFI_NOT_STOPPED;
+    }
+    if (idf.scanning || idf.connecting || idf.connected || idf.roaming ||
+        idf.wake_locks || idf.ap_target || channel_reserved()) {
+        return ESP_ERR_WIFI_STATE;
+    }
+    uint8_t home = idf.home;
+    if (add_ap) {
+        esp_err_t err = ap_channel(&home);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+    if (drop_ap) {
+        wifi_sta_list_t clients;
+        if (idf_clients(&clients, NULL, NULL) != ESP_OK || clients.num) {
+            return ESP_ERR_WIFI_STATE;
+        }
+    }
+    if (!idf_now_detach()) {
+        return ESP_ERR_WIFI_STATE;
+    }
+    // The worker cannot service frames between staging and committing.
+    // Retain existing ports, keys and timers until all fallible work,
+    // including optional NVS persistence, has succeeded.
+    esp_err_t err = idf_radio_stage_mode(next, home);
+    bool moved = false;
+    if (err == ESP_OK && home != idf.home) {
+        err = idf_radio_tune(home);
+        moved = err == ESP_OK;
+    }
+    if (err == ESP_OK) {
+        err = idf_nvs_write(cmd);
+    }
+    if (err != ESP_OK) {
+        bool failed = moved && idf_radio_tune(idf.home) != ESP_OK;
+        idf_radio_finish_mode(next, false);
+        if (failed) {
+            stop(); // The old channel is no longer usable.
+        }
+        return err;
+    }
+    idf.mode = next;
+    idf.home = idf.current = home;
+    if (idf_ap()) {
+        idf.width[WIFI_IF_STA] = WIFI_BW20;
+        idf.dynamic_cs = false;
+        idf_carrier_reset();
+    }
+    if (drop_sta) {
+        cedar_pmksa_clear(&idf.profiles[WIFI_IF_STA].session);
+        idf_scan_clear(&survey.records);
+    }
+    idf_radio_finish_mode(previous, true);
+    if (drop_sta) {
+        idf_event(WIFI_EVENT_STA_STOP, NULL, 0);
+    }
+    if (drop_ap) {
+        idf_event(WIFI_EVENT_AP_STOP, NULL, 0);
+    }
+    announce_home(WIFI_SECOND_CHAN_NONE);
+    if (add_sta) {
+        idf_event(WIFI_EVENT_STA_START, NULL, 0);
+    }
+    if (add_ap) {
+        idf_event(WIFI_EVENT_AP_START, NULL, 0);
+        idf_ap_netif_start();
+    }
+    return ESP_OK;
+}
+#endif
 
 static esp_err_t configure(idf_command_t *cmd)
 {
@@ -1398,14 +1492,14 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
 #ifdef CONFIG_CEDARMAC_STA_ONLY
         return cmd->value == WIFI_MODE_STA ? idf_nvs_write(cmd) : ESP_ERR_WIFI_MODE;
 #else
-        if (idf.started && idf.mode != (wifi_mode_t)cmd->value) {
-            return ESP_ERR_WIFI_NOT_STOPPED;
-        }
 #ifdef CONFIG_CEDARMAC_WDS
         if (idf.wds.count && cmd->value != WIFI_MODE_STA) {
             return ESP_ERR_WIFI_MODE;
         }
 #endif
+        if (idf.started && idf.mode != (wifi_mode_t)cmd->value) {
+            return change_running_mode(cmd);
+        }
         if (idf_nvs_write(cmd) != ESP_OK) {
             return ESP_ERR_WIFI_NVS;
         }

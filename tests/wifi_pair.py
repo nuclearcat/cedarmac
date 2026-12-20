@@ -190,6 +190,44 @@ def single(ap, station, hidden=False, strongest=False):
     ap.command("Q")
 
 
+def live_roles(cedar, reference):
+    auth = profiles()
+    # Configure both profiles before the live station start.
+    cedar.command("A", auth)
+    cedar.command("Q")
+    cedar.command("S", auth)
+    cedar.command("RB")
+    reference.command("S", auth)
+    reference.command("C")
+    cedar.command("L")
+    reference.command("U")
+    first = reference.measure(b"TI", b"HOST")
+    reference.result("TI")
+    for op in ("RA", "RX", "RB", "RA"):
+        joined, left, _, _ = cedar.command(op)
+        current = reference.measure(b"TI", b"HOST")
+        reference.result("TI")
+        if (joined, left, current) != (1, 0, first):
+            raise RuntimeError("A retained AP lost its client or lease during mode change")
+        reference.command("U")
+        cedar.command("P")
+    reference.command("D")
+    cedar.command("E")
+    reference.command("Q")
+    cedar.command("RS")
+    # Reuse the station port on the same start after removing the AP.
+    reference.command("A", auth)
+    cedar.command("C")
+    reference.command("L")
+    cedar.command("U")
+    cedar.command("D")
+    reference.command("E")
+    cedar.command("Q")
+    reference.command("Q")
+    print("PASS  Live mode events, AP client retained, busy removal refused, STA reuse, DHCP and pings",
+          flush=True)
+
+
 def security_selection(ap, station, interface):
     from wifi_lab import wireless_ap
 
@@ -1237,6 +1275,8 @@ def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=N
             single(cedar, reference, True)
         if case in ("all", "hidden"):
             single(reference, cedar, True)
+        if case == "live-roles":
+            live_roles(cedar, reference)
         if case == "security-sort":
             security_selection(reference, cedar, wifi_device)
         if case == "strongest":
@@ -1308,7 +1348,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
-    parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
+    parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor", "live-roles",
                                            "stats", "quality", "peer-stats", "ht-burst", "ap-timing", "key-split", "ibss",
                                            "multi-scan", "scan-connect", "ofdm", "strongest", "security-sort",
                                            "timer", "timer-idf", "country", "power", "carrier", "pmf",

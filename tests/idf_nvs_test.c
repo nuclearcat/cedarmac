@@ -170,6 +170,17 @@ void idf_nvs_test(void)
     assert(!strcmp(idf.profiles[0].ssid, "station") && !memcmp(idf.country.cc, "DE", 2));
     puts("PASS  RAM-to-flash changes isolate temporary credentials and invalidate outstanding submissions");
 
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_STA) == ESP_OK);
+    assert(call(IDF_START) == ESP_OK && idf.home == 1);
+    for (fail = OPEN; fail <= COMMIT; ++fail) {
+        assert(call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == ESP_ERR_WIFI_NVS);
+        assert(!active && idf.started && idf.mode == WIFI_MODE_STA && idf.home == 1 && idf.current == 1);
+    }
+    fail = OK;
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == ESP_OK && idf.home == 11);
+    assert(call(IDF_STOP) == ESP_OK);
+    puts("PASS  NVS failure preserves the running station and restores the original channel");
+
     for (fail = OPEN; fail <= COMMIT; ++fail) {
         assert(configure(WIFI_IF_STA, &temp) == ESP_ERR_WIFI_NVS);
         assert(call(IDF_SET_MODE, .value = WIFI_MODE_STA) == ESP_ERR_WIFI_NVS);

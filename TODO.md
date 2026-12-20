@@ -553,11 +553,14 @@ stations also kept a WPA2 association through a 400 ms channel visit.
 - [x] Compare the stock ESP32 driver and CedarMAC in the [same test
   application](tests/idf_behavior). Record [return codes, output fields
   and ordered events](tests/idf_behavior/esp32.txt) for ESP-IDF v6.1.1.
-- [ ] Resolve the [behavior differences](docs/idf-behavior.md) in lifecycle
-  errors, station and AP stop events, channel changes, overlapping scans
-  and live mode changes. Track profile options under items 12 and 13.
-  Recheck the event sequences on hardware. Keep the [link check](cmake/verify_wifi.cmake)
-  that excludes stock Wi-Fi MAC and supplicant archives.
+- [x] Check lifecycle errors, ordered stop events, channel changes,
+  overlapping scans and [running role changes](docs/api.md#changing-roles-while-running).
+  Recheck the [comparison](docs/idf-behavior.md) on five emulator boots
+  per driver and test live role changes on two boards.
+- [ ] Track the remaining default mode, bandwidth, APSTA start and
+  rate configuration differences under item 4. Keep the
+  [link check](cmake/verify_wifi.cmake) that excludes stock Wi-Fi MAC
+  and supplicant archives.
 
 ## Verification for each change
 

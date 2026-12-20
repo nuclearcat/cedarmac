@@ -2,12 +2,13 @@
 
 The [same application](../tests/idf_behavior/main/app.c) ran against ESP-IDF
 v6.1.1 and CedarMAC in [ESP Emulator 1.6.0](https://github.com/espressif/esp-emulator/releases/tag/v1.6.0).
-Each driver reproduced its results across two fresh boots. This is an
-emulator comparison. Physical radio behavior and timing still need verification.
+Each driver reproduced its results across five fresh boots. These counts
+describe the emulator. The [live mode test](api.md#changing-roles-while-running)
+also checks event order and traffic on hardware.
 
 **For portable applications**, select the mode explicitly before start,
-keep a single owner for scan results and stop Wi-Fi before
-changing roles. Wait for both APSTA stop events before freeing shared
+keep a single owner for scan results and disconnect before changing
+the station role. Wait for both APSTA stop events before freeing shared
 resources. Use the station IP event to begin IPv4 traffic.
 
 ## Results
@@ -18,16 +19,16 @@ stock result first. A second result after `|` shows a difference.
 | Observation | Count |
 | --- | ---: |
 | Calls made on both drivers | 319 |
-| Same return and selected outputs | 302 |
-| Different return codes | 3 |
-| Same return code, different outputs | 14 |
+| Same return and selected outputs | 306 |
+| Different return codes | 1 |
+| Same return code, different outputs | 12 |
 | Stages with events on either driver | 22 |
-| Same event sequence and selected fields | 15 |
-| Same event order, different fields | 2 |
-| Different events or counts | 5 |
+| Same event sequence and selected fields | 17 |
+| Same event order, different fields | 4 |
+| Different events or counts | 1 |
 
 The application exercised 89 Wi-Fi functions on CedarMAC and 88 on stock.
-Of the 88 shared functions, 5 differed in at least one case. Several
+Of the 88 shared functions, 4 differed in at least one case. Several
 calls exercise the same function in different states. Matching an error
 code alone says little about a feature's working behavior.
 
@@ -59,14 +60,17 @@ gives channel, authentication mode, association ID and SSID length.
 | Stop while connected | STA_DISCONNECTED → STA_STOP → NETIF_DOWN | Same |
 | Start SoftAP on channel 6 | HOME_CHANNEL_CHANGE → AP_START → NETIF_UP | Same order, different secondary channel |
 | Stop APSTA | STA_STOP → AP_STOP | Same |
+| Add an AP to the idle station | HOME_CHANNEL_CHANGE → AP_START | Same order, different secondary channel |
+| Remove the station from APSTA | STA_STOP | Same |
+| Replace the AP with a station | AP_STOP → STA_START | Same |
 
 Both drivers reported reason 8 on local disconnect. Both started the
 station before the AP in APSTA. The reference started on the station
 channel and then changed to the AP's primary and secondary. CedarMAC
 tuned the shared primary once and reported no secondary. The first
-station start after APSTA also reflected that difference. Changing mode
-on a running station and the later null-mode start generated additional
-events on stock.
+station start after APSTA and the later null-mode start also reflected
+the secondary-channel difference. Only the APSTA start stage differed
+in the number of events.
 
 ## Return codes and settings
 
@@ -74,7 +78,7 @@ events on stock.
 | --- | --- | --- |
 | Initialize a second time | ESP_ERR_INVALID_STATE | Same |
 | Set mode to WIFI_MODE_MAX | ESP_ERR_INVALID_ARG | Same |
-| Running STA → APSTA → AP | Both changes succeed | Both return ESP_ERR_WIFI_NOT_STOPPED, STA stays active |
+| Running STA → APSTA → AP | Both changes succeed | Same on an idle station with an AP profile |
 | Read band, band mode or channel before start | ESP_OK | Same |
 | Read the inactive interface's protocol, bandwidth or profile | ESP_OK | Same, different default bandwidth |
 | Set valid scan defaults before start | ESP_ERR_WIFI_NOT_STARTED | Same |

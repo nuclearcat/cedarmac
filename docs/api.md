@@ -72,7 +72,8 @@ idf.py -B build-life -D SDKCONFIG="$PWD/sdkconfig.life" \
    `IP_EVENT_STA_GOT_IP` for IPv4 traffic. The application decides when
    to retry after `WIFI_EVENT_STA_DISCONNECTED`.
 5. Disconnect before replacing a station profile. Stop Wi-Fi before
-   changing the AP profile, interface addresses or mode. Release all
+   changing the AP profile or interface addresses. See the conditions
+   for [live mode changes](#changing-roles-while-running). Release all
    wake locks and deinitialize ESP-NOW before `esp_wifi_stop()`. A stop
    cancels outstanding scans and ends active connections. You can start
    again with the same profiles or call `esp_wifi_restore()` while stopped
@@ -83,6 +84,31 @@ idf.py -B build-life -D SDKCONFIG="$PWD/sdkconfig.life" \
    application event handlers before freeing their context.
 
 ## Behavior and limits
+
+### Changing roles while running
+
+With both roles built, `esp_wifi_set_mode()` can switch a running radio
+between STA, APSTA and AP. Configure the AP profile first, for example
+by selecting APSTA and setting both profiles before starting in STA
+mode. Adding the AP moves the idle station to the AP channel at HT20.
+When removing the AP the station stays on that channel until another
+operation retunes it.
+
+- Stop before entering or leaving null mode. Use a disconnected
+  station. Finish any scan, join, channel switch or temporary channel
+  visit, release wake locks and deinitialize ESP-NOW first.
+- An AP can retain its clients and DHCP server while an idle station
+  is added or removed. Removing an AP with associated clients returns
+  `ESP_ERR_WIFI_STATE`. Use an explicit stop to close all links.
+- Only the roles that leave or enter send their stop or start events.
+  The worker reserves new interfaces before saving the mode in NVS.
+  On failure it releases the extra resources and restores the old
+  channel. If that retune fails too, it stops Wi-Fi.
+
+Run [the two-board test](#two-board-wi-fi-test) with `--case live-roles`.
+It checks event order at each change, an ESP-IDF station's original
+association and lease, pings in both directions, refusal to remove a
+busy AP and a final station join on the same radio start.
 
 ### Network profiles
 

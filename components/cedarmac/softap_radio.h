@@ -12,6 +12,7 @@ esp_err_t softap_radio_start(uint8_t channel);
 void softap_radio_receive(rx_phy_t phy, const uint8_t *frame, size_t len, size_t stripped);
 void softap_radio_service(void);
 #ifdef CONFIG_CEDARMAC_IDF_API
+bool softap_radio_idle(void);
 void softap_radio_stop(void);
 void softap_radio_inactive(uint16_t seconds);
 #endif

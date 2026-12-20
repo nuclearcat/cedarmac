@@ -122,9 +122,19 @@ static inline bool idf_event_enabled(wifi_event_t id)
            (id != WIFI_EVENT_AP_PROBEREQRECVED || !(idf.event_mask & WIFI_EVENT_MASK_AP_PROBEREQRECVED));
 }
 
+static inline bool mode_sta(wifi_mode_t mode)
+{
+    return mode == WIFI_MODE_STA || mode == WIFI_MODE_APSTA;
+}
+
+static inline bool mode_ap(wifi_mode_t mode)
+{
+    return mode == WIFI_MODE_AP || mode == WIFI_MODE_APSTA;
+}
+
 static inline bool idf_station(void)
 {
-    return idf.mode == WIFI_MODE_STA || idf.mode == WIFI_MODE_APSTA;
+    return mode_sta(idf.mode);
 }
 
 static inline bool idf_ap(void)
@@ -132,7 +142,7 @@ static inline bool idf_ap(void)
 #ifdef CONFIG_CEDARMAC_STA_ONLY
     return false;
 #else
-    return idf.mode == WIFI_MODE_AP || idf.mode == WIFI_MODE_APSTA;
+    return mode_ap(idf.mode);
 #endif
 }
 
@@ -182,6 +192,10 @@ void idf_radio_leave(void);
 esp_err_t idf_radio_tune(uint8_t channel);
 esp_err_t idf_radio_country(const wifi_country_t *country);
 void idf_ap_country(void);
+// Reserve added roles before changing the live configuration. Always
+// finish a reservation with idf.mode set to the roles we intend to keep.
+esp_err_t idf_radio_stage_mode(wifi_mode_t next, uint8_t home);
+void idf_radio_finish_mode(wifi_mode_t other, bool applied);
 void idf_ap_netif_start(void);
 bool idf_probe(const uint8_t *frame, size_t len);
 esp_err_t idf_clients(wifi_sta_list_t *list, const uint8_t *mac, uint16_t *aid);

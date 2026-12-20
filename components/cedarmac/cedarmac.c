@@ -1945,6 +1945,71 @@ void idf_radio_stats(idf_stats_t *s)
 #endif
 }
 
+static void start_station_port(void)
+{
+    port.worker = xTaskGetCurrentTaskHandle();
+    esp_netif_action_start(port.iface, NULL, 0, NULL);
+}
+
+static void release_station_port(void)
+{
+    if (port.worker) {
+        esp_netif_action_stop(port.iface, NULL, 0, NULL);
+    }
+    idf_release_port(NET_PORT_STA);
+}
+
+static void attach_peers(void)
+{
+#ifdef CONFIG_CEDARMAC_ESPNOW
+    if (idf_station() || idf_ap()) {
+        now_attach(idf_station() ? idf.mac[WIFI_IF_STA] : NULL,
+                   idf_ap() ? idf.mac[WIFI_IF_AP] : NULL, notify_radio);
+        now_home(idf.home, idf_station(), idf_ap());
+        if (idf_station() && idf.wake_interval) {
+            ESP_ERROR_CHECK(now_set_interval(idf.wake_interval));
+        }
+    }
+#endif
+}
+
+#ifdef WITH_SOFTAP
+esp_err_t idf_radio_stage_mode(wifi_mode_t next, uint8_t home)
+{
+    if (tx.busy[TXQ_CTRL] || tx.busy[TXQ_DATA] ||
+        (idf_ap() && !mode_ap(next) && !softap_radio_idle())) {
+        return ESP_ERR_WIFI_STATE;
+    }
+    if (!idf_station() && mode_sta(next)) {
+        return idf_open_port(NET_PORT_STA);
+    }
+    if (!idf_ap() && mode_ap(next)) {
+        esp_err_t err = softap_radio_prepare();
+        return err == ESP_OK ? softap_radio_start(home) : err;
+    }
+    return ESP_OK;
+}
+
+void idf_radio_finish_mode(wifi_mode_t other, bool applied)
+{
+    // idf.mode is the final set of roles, even if staging or NVS failed.
+    // Release only the unused side. Retained ports never see a stop.
+    if (mode_ap(other) && !idf_ap()) {
+        softap_radio_stop();
+    }
+    if (mode_sta(other) && !idf_station()) {
+        release_station_port();
+    }
+    if (applied && mode_sta(other) != idf_station()) {
+        wmac_filter(ESP32_WMAC, idf_station() ? idf.mac[WIFI_IF_STA] : NULL, NULL);
+        if (idf_station()) {
+            start_station_port();
+        }
+    }
+    attach_peers();
+}
+#endif
+
 static void release_roles(void)
 {
 #ifdef WITH_SOFTAP
@@ -1960,10 +2025,7 @@ static void release_roles(void)
     }
 #endif
     if (idf_station()) {
-        if (port.worker) {
-            esp_netif_action_stop(port.iface, NULL, 0, NULL);
-        }
-        idf_release_port(NET_PORT_STA);
+        release_station_port();
     }
 }
 
@@ -2026,8 +2088,7 @@ esp_err_t idf_radio_start(void)
         return err;
     }
     if (idf_station()) {
-        port.worker = xTaskGetCurrentTaskHandle();
-        esp_netif_action_start(port.iface, NULL, 0, NULL);
+        start_station_port();
     }
 #ifdef WITH_SOFTAP
     if (idf_ap()) {
@@ -2054,16 +2115,7 @@ esp_err_t idf_radio_start(void)
         return ESP_OK;
     }
 #endif
-#ifdef CONFIG_CEDARMAC_ESPNOW
-    if (idf_station() || idf_ap()) {
-        now_attach(idf_station() ? idf.mac[WIFI_IF_STA] : NULL,
-                   idf_ap() ? idf.mac[WIFI_IF_AP] : NULL, notify_radio);
-        now_home(idf.home, idf_station(), idf_ap());
-        if (idf_station() && idf.wake_interval) {
-            ESP_ERROR_CHECK(now_set_interval(idf.wake_interval));
-        }
-    }
-#endif
+    attach_peers();
     return ESP_OK;
 }
 

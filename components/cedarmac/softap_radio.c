@@ -284,6 +284,7 @@ static void pump(int64_t now)
 
 #ifdef CONFIG_CEDARMAC_IDF_API
 static softap_config_t profile;
+static bool netif_started;
 
 static void probe_event(const uint8_t mac[6])
 {
@@ -404,6 +405,23 @@ void idf_ap_stats(idf_stats_t *s)
     s->tx_busy += tx.busy[TXQ_AP];
 }
 
+bool softap_radio_idle(void)
+{
+    // A beacon may still own the DMA slot when the stop command
+    // arrives. Reap its completion before releasing the AP buffers.
+    int64_t until = esp_timer_get_time() + 20000;
+    while (tx.busy[TXQ_AP]) {
+        complete();
+        if (tx.busy[TXQ_AP]) {
+            if (esp_timer_get_time() >= until) {
+                return false;
+            }
+            vTaskDelay(1);
+        }
+    }
+    return true;
+}
+
 void softap_radio_stop(void)
 {
     if (beacon_alarm) {
@@ -412,7 +430,10 @@ void softap_radio_stop(void)
         beacon_alarm = NULL;
     }
     if (ap) {
-        esp_netif_action_stop(port.iface, NULL, 0, NULL);
+        if (netif_started) {
+            esp_netif_action_stop(port.iface, NULL, 0, NULL);
+            netif_started = false;
+        }
         softap_destroy(ap);
         ap = NULL;
         wmac_clear_ap_keys(ESP32_WMAC);
@@ -525,6 +546,7 @@ static esp_err_t start_netif(void)
 // Match the SDK's AP_START before NETIF_UP ordering.
 void idf_ap_netif_start(void)
 {
+    netif_started = true;
     ESP_ERROR_CHECK_WITHOUT_ABORT(start_netif());
 }
 #endif

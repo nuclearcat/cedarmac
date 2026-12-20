@@ -11,6 +11,11 @@
 #include <string.h>
 
 static unsigned events[WIFI_EVENT_MAX], probes, starts, stops, signals, leaves;
+static bool trace_roles;
+static wifi_event_t role_events[12];
+static size_t role_count;
+static wifi_mode_t staged;
+static esp_err_t stage_error;
 static uint8_t channel, failed_channel;
 static wifi_second_chan_t tuned_second;
 static bool country_error;
@@ -62,6 +67,10 @@ void idf_event(wifi_event_t event, const void *p, size_t n)
 {
     assert((unsigned)event < WIFI_EVENT_MAX);
     ++events[event];
+    if (trace_roles) {
+        assert(role_count < sizeof(role_events) / sizeof(*role_events));
+        role_events[role_count++] = event;
+    }
     if (event == WIFI_EVENT_ROC_DONE) {
         assert(n == sizeof(roc));
         memcpy(&roc, p, n);
@@ -106,6 +115,20 @@ esp_err_t idf_radio_start(void)
     ++starts;
     channel = idf.home;
     return start_error;
+}
+
+esp_err_t idf_radio_stage_mode(wifi_mode_t next, uint8_t home)
+{
+    assert(!staged && idf.started && idf.mode != next && home);
+    staged = next;
+    return stage_error;
+}
+
+void idf_radio_finish_mode(wifi_mode_t other, bool applied)
+{
+    assert(idf.started && idf.current == channel && idf.home == channel);
+    assert(other != idf.mode && staged == (applied ? idf.mode : other));
+    staged = WIFI_MODE_NULL;
 }
 
 esp_err_t idf_radio_stop(void)
@@ -563,6 +586,64 @@ static void lifecycle(void)
     assert(!idf.disable_11b[WIFI_IF_STA] && !idf.disable_11b[WIFI_IF_AP]);
     puts("PASS  Independent station and SoftAP 11b rate settings across stop, restart and restore");
     puts("PASS  ESP-IDF role selection, failed start, wake locks, shutdown and RAM reset");
+}
+
+static void switch_roles(void)
+{
+    assert(!idf.started && idf.mode == WIFI_MODE_STA);
+    assert(call(IDF_START) == ESP_OK);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == ESP_ERR_WIFI_SSID);
+    assert(idf.started && idf.mode == WIFI_MODE_STA && call(IDF_STOP) == ESP_OK);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == ESP_OK);
+    wifi_config_t ap = {.ap = {.ssid = "ap", .channel = 6}};
+    idf_profile_t p;
+    assert(idf_profile_prepare(WIFI_IF_AP, &ap, &p) == ESP_OK);
+    assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &p,
+                .profile_generation = idf_profile_generation()) == ESP_OK);
+    idf_profile_clear(&p);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_STA) == ESP_OK);
+    assert(call(IDF_START) == ESP_OK && channel == 1);
+    unsigned initial = starts;
+    trace_roles = true;
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_NULL) == ESP_ERR_WIFI_NOT_STOPPED);
+    busy = true;
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == ESP_ERR_WIFI_STATE);
+    busy = false;
+    idf.scanning = true;
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == ESP_ERR_WIFI_STATE);
+    idf.scanning = false;
+    idf.connected = true;
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_AP) == ESP_ERR_WIFI_STATE);
+    idf.connected = false;
+    stage_error = ESP_ERR_NO_MEM;
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == stage_error && !staged);
+    stage_error = ESP_OK;
+    failed_channel = 6;
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_AP) == ESP_ERR_TIMEOUT && !staged);
+    failed_channel = 0;
+    assert(!role_count && idf.mode == WIFI_MODE_STA && idf.started && channel == 1);
+
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == ESP_OK && channel == 6);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == ESP_OK && role_count == 2);
+    clients = 1;
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_AP) == ESP_OK && !idf_station());
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_STA) == ESP_ERR_WIFI_STATE && role_count == 3);
+    clients = 0;
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_STA) == ESP_OK && channel == 6);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_AP) == ESP_OK && idf_ap());
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == ESP_OK && idf_station());
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_STA) == ESP_OK && !idf_ap());
+    trace_roles = false;
+    const wifi_event_t expected[] = {
+        WIFI_EVENT_HOME_CHANNEL_CHANGE, WIFI_EVENT_AP_START, WIFI_EVENT_STA_STOP,
+        WIFI_EVENT_AP_STOP, WIFI_EVENT_STA_START, WIFI_EVENT_STA_STOP, WIFI_EVENT_AP_START,
+        WIFI_EVENT_STA_START, WIFI_EVENT_AP_STOP,
+    };
+    assert(role_count == sizeof(expected) / sizeof(*expected));
+    assert(!memcmp(expected, role_events, sizeof(expected)));
+    assert(!staged && starts == initial && idf.started && call(IDF_STOP) == ESP_OK);
+    assert(call(IDF_RESTORE) == ESP_OK);
+    puts("PASS  Live STA/APSTA/AP roles, event order, busy guards and failed allocation or tune");
 }
 
 static void protection(void)
@@ -2231,6 +2312,7 @@ static void scan_connect(void)
 int main(void)
 {
     lifecycle();
+    switch_roles();
     protection();
     reset_during_config();
     scanning();

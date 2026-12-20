@@ -166,8 +166,34 @@ static void wipe(void *ptr, size_t len)
     }
 }
 
+#ifdef CONFIG_CEDARMAC_IDF_API
+ESP_EVENT_DEFINE_BASE(PAIR_BARRIER);
+enum { ROLE_SYNC = 4096 };
+static atomic_uint role_order;
+
+static void role_event(esp_event_base_t base, int32_t id)
+{
+    if (base == PAIR_BARRIER) {
+        xEventGroupSetBits(events, ROLE_SYNC);
+    } else if (base == WIFI_EVENT) {
+        unsigned digit = id == WIFI_EVENT_STA_START ? 1 : id == WIFI_EVENT_STA_STOP ? 2 :
+                         id == WIFI_EVENT_AP_START ? 3 : id == WIFI_EVENT_AP_STOP ? 4 :
+                         id == WIFI_EVENT_HOME_CHANNEL_CHANGE ? 5 : 0;
+        if (digit) {
+            role_order = role_order * 10 + digit;
+        }
+    }
+}
+#endif
+
 static void on_event(void *ctx, esp_event_base_t base, int32_t id, void *data)
 {
+#ifdef CONFIG_CEDARMAC_IDF_API
+    role_event(base, id);
+    if (base == PAIR_BARRIER) {
+        return;
+    }
+#endif
     if (base == IP_EVENT) {
         if (id == IP_EVENT_STA_GOT_IP && ((ip_event_got_ip_t *)data)->esp_netif == station) {
             ++leases;
@@ -1606,8 +1632,54 @@ done:
     return result;
 }
 
+#ifdef CONFIG_CEDARMAC_IDF_API
+static bool sync_events(void)
+{
+    return esp_event_post(PAIR_BARRIER, 0, NULL, 0, pdMS_TO_TICKS(1000)) == ESP_OK &&
+           wait_for(ROLE_SYNC, 2000);
+}
+
+static esp_err_t change_roles(char op)
+{
+    if (!sync_events()) {
+        return ESP_ERR_TIMEOUT;
+    }
+    role_order = 0;
+    wifi_mode_t next = op == 'B' ? WIFI_MODE_APSTA : op == 'A' ? WIFI_MODE_AP : WIFI_MODE_STA;
+    bool blocked = op == 'X';
+    esp_err_t err = esp_wifi_set_mode(next);
+    if (err != (blocked ? ESP_ERR_WIFI_STATE : ESP_OK)) {
+        return err == ESP_OK ? ESP_FAIL : err;
+    }
+    wifi_mode_t actual;
+    uint8_t channel;
+    wifi_second_chan_t secondary;
+    if (!sync_events() || esp_wifi_get_mode(&actual) != ESP_OK ||
+        actual != (blocked ? mode : next) || esp_wifi_get_channel(&channel, &secondary) != ESP_OK ||
+        channel != CHANNEL || secondary != WIFI_SECOND_CHAN_NONE) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    // STA -> APSTA tunes before AP_START. Keeping a role must emit
+    // neither a stop nor a new start for that role.
+    unsigned expected = blocked ? 0 : op == 'A' ? 2 : op == 'S' ? 41 :
+                        mode == WIFI_MODE_AP ? 1 : 53;
+    if (role_order != expected) {
+        printf("Pair role events %u expected %u\n", role_order, expected);
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    mode = actual;
+    xEventGroupClearBits(events, STOPPED);
+    return ESP_OK;
+}
+#endif
+
 static esp_err_t command(const char *line)
 {
+#ifdef CONFIG_CEDARMAC_IDF_API
+    if (running && line[0] == 'R' && line[1] && !line[2] && strchr("BASX", line[1])) {
+        return change_roles(line[1]);
+    }
+#endif
     if (running && mode == WIFI_MODE_STA) {
 #ifdef CONFIG_CEDARMAC_SCAN_CONNECT
         if (!strcmp(line, "SR")) {
@@ -1762,7 +1834,8 @@ static esp_err_t command(const char *line)
     }
     if (running && !strcmp(line, "TI") && mode == WIFI_MODE_STA) {
         esp_netif_ip_info_t ip;
-        if (esp_netif_get_ip_info(station, &ip) != ESP_OK ||
+        if (associations != 1 || leases != 1 || reason ||
+            esp_netif_get_ip_info(station, &ip) != ESP_OK ||
             ip.gw.addr != ESP_IP4TOADDR(192, 168, 4, 1)) {
             return ESP_ERR_INVALID_STATE;
         }
@@ -1935,6 +2008,9 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_netif_dhcps_start(ap));
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, ESP_EVENT_ANY_ID, on_event, NULL));
+#ifdef CONFIG_CEDARMAC_IDF_API
+    ESP_ERROR_CHECK(esp_event_handler_register(PAIR_BARRIER, 0, on_event, NULL));
+#endif
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     cfg.nvs_enable = false;
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));

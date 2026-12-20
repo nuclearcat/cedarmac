@@ -328,19 +328,19 @@ EVENT stop_scanning HOME 6,1,1,0 > STA_START > SCAN_DONE 1,0 > STA_STOP | HOME 6
 switch.mode esp_wifi_set_mode ESP_OK(0)
 switch.start esp_wifi_start ESP_OK(0)
 EVENT switch STA_START
-add_ap.dual esp_wifi_set_mode ESP_OK(0) | ESP_ERR_WIFI_NOT_STOPPED(12291)
-add_ap.mode esp_wifi_get_mode ESP_OK(0) 3 | ESP_OK(0) 1
-EVENT add_ap HOME 1,0,6,1 > AP_START | -
-drop_sta.ap esp_wifi_set_mode ESP_OK(0) | ESP_ERR_WIFI_NOT_STOPPED(12291)
-drop_sta.mode esp_wifi_get_mode ESP_OK(0) 2 | ESP_OK(0) 1
-EVENT drop_sta STA_STOP | -
+add_ap.dual esp_wifi_set_mode ESP_OK(0)
+add_ap.mode esp_wifi_get_mode ESP_OK(0) 3
+EVENT add_ap HOME 1,0,6,1 > AP_START | HOME 1,0,6,0 > AP_START
+drop_sta.ap esp_wifi_set_mode ESP_OK(0)
+drop_sta.mode esp_wifi_get_mode ESP_OK(0) 2
+EVENT drop_sta STA_STOP
 revert.sta esp_wifi_set_mode ESP_OK(0)
 revert.mode esp_wifi_get_mode ESP_OK(0) 1
-EVENT revert AP_STOP > STA_START | -
+EVENT revert AP_STOP > STA_START
 switch_stop.stop esp_wifi_stop ESP_OK(0)
 EVENT switch_stop STA_STOP
 null_mode.mode esp_wifi_set_mode ESP_OK(0)
 null_mode.start esp_wifi_start ESP_OK(0)
 null_mode.stop esp_wifi_stop ESP_OK(0)
-EVENT null_mode HOME 6,1,1,0 | -
+EVENT null_mode HOME 6,1,1,0 | HOME 6,0,1,0
 shutdown.deinit esp_wifi_deinit ESP_OK(0)
