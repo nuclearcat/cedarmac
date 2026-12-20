@@ -104,6 +104,7 @@ on the original ESP32 with ESP-IDF v6.1.1. Notes under each feature describe Ced
 | [802.11b/g/n](docs/ht.md)<br>*Station and [SoftAP](docs/softap.md#ht40) HT20/HT40* | ✅ | ✅ |
 | [A-MPDU / A-MSDU](docs/ht.md#receive-path)<br>*Station supports up to [eight TX](docs/ht.md#multiple-transmit-agreements) and [two RX](docs/ht.md#two-receive-agreements) Block ACK agreements, plus [paired A-MSDU TX](docs/ht.md#transmit-a-msdus)* | 🟡 | ✅ |
 | [Active, passive and hidden scans](docs/scan.md)<br>*Optional directed probes* | ✅ | ✅ |
+| [SmartConfig](docs/smartconfig.md)<br>*ESPTouch v1 and v2, optional mode 2 encryption. AirKiss and live phone verification pending.* | 🟡 | ✅ |
 | [Roaming](docs/scan.md#roaming)<br>*802.11k neighbors and [measurements](docs/scan.md#80211k-measurements), 11v BTM, 11r FT-PSK and FT-SAE, [2.4 GHz MBO](docs/api.md#multi-band-operation)* | 🟡 | ✅ |
 | Open, WPA and WPA2-Personal<br>*Legacy WPA on station only* | ✅ | ✅ |
 | [WPA3-Personal](docs/api.md#wpa3-personal)<br>*Station and SoftAP, SAE group 19, WPA2/WPA3 transition mode* | ✅ | ✅ |
@@ -126,8 +127,8 @@ on the original ESP32 with ESP-IDF v6.1.1. Notes under each feature describe Ced
 | [Wi-Fi API](docs/api.md#api-inventory)<br>*89 of 89 `esp_wifi.h` functions, [some options differ](docs/api.md#remaining-gaps)* | 🟡 | ✅ |
 | [Flash-backed profiles](docs/api.md#flash-storage)<br>*Opt in with `CONFIG_CEDARMAC_NVS=y`. Restart and reset verified in QEMU and on [two M5StickC Plus2 boards](docs/api.md#test-with-a-disposable-partition).* | ✅ | ✅ |
 
-**ESP-MESH, SmartConfig and WAPI** remain on the [TODO list](TODO.md#feasibility-studies).
-We’re studying whether CedarMAC can support each on the original ESP32.
+**ESP-MESH and WAPI** remain on the [TODO list](TODO.md#feasibility-studies).
+We’re studying whether CedarMAC can support them on the original ESP32.
 
 Two M5StickCs verified [live link quality](docs/api.md#live-link-quality),
 [multi-SSID scans](docs/api.md#multi-ssid-scans) and

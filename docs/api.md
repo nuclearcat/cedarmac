@@ -11,6 +11,10 @@ For applications that only join a network, the
 [station-only build](integration.md#station-only-build) keeps the
 `esp_wifi.h` entry points and removes the other roles and ESP-NOW.
 
+The full build can also enable [SmartConfig](smartconfig.md) with
+`CONFIG_CEDARMAC_SMARTCONFIG=y`. This adds all seven functions in
+`esp_smartconfig.h` for ESPTouch v1 and v2. AirKiss is unsupported.
+
 ## Try a passive scan
 
 Start in the project root with ESP-IDF activated. Check the serial port

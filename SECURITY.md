@@ -46,6 +46,12 @@ this review. It stores configured credentials in the default NVS partition.
 Use [NVS encryption](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/storage/nvs_encryption.html)
 to protect them at rest.
 
+Optional [SmartConfig](docs/smartconfig.md) also postdates this review.
+Use a short, user-initiated setup window. ESPTouch v1 and plain v2 expose
+the Wi-Fi settings to nearby receivers. For encrypted v2 use a device-specific
+setup key and a phone app that generates a fresh IV. CedarMAC rejects the
+legacy fixed-IV mode covered by [CVE-2024-53845](https://github.com/espressif/esp-idf/security/advisories/GHSA-wm57-466g-mhrr).
+
 The optional [Bluetooth test builds](docs/integration.md#bluetooth-le)
 also postdate the review. They enable the ESP-IDF controller and host
 stack. The register's Bluetooth exclusions apply to the three original

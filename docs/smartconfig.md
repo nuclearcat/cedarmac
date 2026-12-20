@@ -1,0 +1,103 @@
+# SmartConfig on ESP32
+
+Use a phone on the target 2.4 GHz network to provision a disconnected
+station. CedarMAC implements [ESP-IDF’s SmartConfig API](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_smartconfig.html)
+in C. The feature is off by default. It adds no dependency on
+`libsmartconfig.a`.
+
+| Phone mode | CedarMAC |
+| --- | --- |
+| ESPTouch v1 | Supported for IPv4 |
+| ESPTouch v2 | Plain or encrypted with mode 2, up to 64 bytes of reserved data |
+| Encrypted v2 with a fixed IV | Rejected |
+| AirKiss and combined ESPTouch/AirKiss | `ESP_ERR_NOT_SUPPORTED` |
+
+**Use a disposable test network for plaintext setup.** Nearby receivers
+can learn the settings sent by v1 and plain v2. For encrypted setup, use
+a device-specific key and a sender that generates a fresh IV. Keep setup
+brief and require a local user action to start it.
+
+## Try the example
+
+From the CedarMAC root with ESP-IDF v6.1.1 active, build the
+[RAM-only station example](../main/smartconfig_example.c).
+
+```sh
+idf.py -B build-smartconfig -D SDKCONFIG="$PWD/sdkconfig.smartconfig" \
+    -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.smartconfig.defaults" \
+    -D CEDARMAC_IDF_APP="$PWD/main/smartconfig_example.c" build
+```
+
+1. Flash the selected test board with `idf.py -B build-smartconfig -p PORT flash monitor`.
+2. Connect the phone to a 2.4 GHz test AP. Start **ESPTouch v1** in the
+   [Android app](https://github.com/EspressifApp/EsptouchForAndroid) within 90 seconds.
+3. Look for `Connected, IPv4 ready, replies sent` and check that the phone
+   reports the device. On failure the example stops Wi-Fi. Reset to retry.
+
+The example keeps the profile in RAM and logs progress only. Avoid printing
+the provisioning event, including in applications based on the stock SDK example.
+
+## Use in your application
+
+[Add CedarMAC to the project](integration.md#build-from-source), enable
+`CONFIG_CEDARMAC_SMARTCONFIG=y` in the full API build and include
+`esp_smartconfig.h`. IPv4 is required. Start Wi-Fi in STA or APSTA mode
+and register a handler for `SC_EVENT`. In APSTA mode, the phone’s AP
+must use the SoftAP’s home channel.
+
+For encrypted v2, select **mode 2** in the phone app. Pass the matching
+16 nonzero key bytes from your application’s secure storage.
+
+```c
+static esp_err_t begin_setup(char key[16])
+{
+    smartconfig_start_config_t cfg = SMARTCONFIG_START_CONFIG_DEFAULT();
+    cfg.esp_touch_v2_enable_crypt = true;
+    cfg.esp_touch_v2_key = key;
+    esp_err_t err = esp_smartconfig_set_type(SC_TYPE_ESPTOUCH_V2);
+    return err == ESP_OK ? esp_smartconfig_start(&cfg) : err;
+}
+```
+
+The driver copies the key during start. It rejects missing or short keys,
+plaintext fallback and the [legacy fixed-IV format](https://github.com/espressif/esp-idf/security/advisories/GHSA-wm57-466g-mhrr).
+The phone controls IV generation. The protocol does not authenticate the
+sender. Apply your own policy before joining or saving a profile.
+
+| Event | Application action |
+| --- | --- |
+| `SC_EVENT_SCAN_DONE` | The passive survey is complete. Keep the phone transmitting. |
+| `SC_EVENT_FOUND_CHANNEL` | Wait for the settings. The radio stays on this channel during reception. |
+| `SC_EVENT_GOT_SSID_PSWD` | Copy the bounded SSID, password and BSSID fields into `wifi_config_t`. Call `esp_wifi_set_config()` and `esp_wifi_connect()`. For v2, read reserved bytes with `esp_smartconfig_get_rvd_data()` before stopping. |
+| `SC_EVENT_SEND_ACK_DONE` | Call `esp_smartconfig_stop()`. This event confirms local sends. Check delivery on the phone. |
+
+CedarMAC releases the scan reservation before the app joins. Replies wait
+for association to the indicated BSSID and a station IPv4 address. V1 sends
+to the phone on the local subnet and broadcasts. V2 broadcasts on the port
+selected by the phone.
+
+Always stop on cancellation or failure. A second start requires a stop,
+even after success. `esp_esptouch_set_timeout()` accepts 15–255 seconds
+plus the SDK’s 45-second offset and restarts discovery. Use a separate
+application timer for a hard limit. Set `esp_smartconfig_fast_mode(true)`
+before starting to shorten channel dwell from 200 to 100 ms.
+
+## Verification
+
+Run the [host tests](../tests/esptouch_test.c) and the
+[emulator test](../tests/smartconfig/main/app.c) with
+[ESP Emulator 1.6.0](https://github.com/espressif/esp-emulator/releases/tag/v1.6.0).
+Neither command opens a serial port.
+
+```sh
+./tests/run.sh
+python tests/smartconfig/run.py --emu /path/to/esp-emu
+```
+
+The tests supply synthetic phone frames using packet sizes from
+[Espressif’s Android sender](https://github.com/EspressifApp/EsptouchForAndroid/tree/370face1de6f22bfd9fc70abfc9e31d13c228d56).
+The virtual ESP32 exercises v1 and encrypted v2 on each network.
+The open AP covers DHCP, event order and UDP replies. The WPA2 AP covers
+key installation and association. The emulator’s protected receive trailers
+differ from ESP32 DMA, so WPA2 DHCP and phone confirmation still need a
+[hardware test](../TODO.md#-hardware-validation).
