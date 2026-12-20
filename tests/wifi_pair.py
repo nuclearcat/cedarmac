@@ -1315,7 +1315,7 @@ def coexist(ap, station, link, bluetooth_first):
           f"{link.protocol if bluetooth_first else 'Wi-Fi'} started first", flush=True)
 
 
-def priorities(ap, station, pair=False):
+def priorities(ap, station, pair=False, multi=False):
     auth = profiles()
     ap.command("A", auth)
     station.command("T", auth)
@@ -1325,15 +1325,18 @@ def priorities(ap, station, pair=False):
     station.command("M0")
     station.command("U")
     before = burst_snapshot(station)
-    op = "TD" if pair else "TW"
-    for _ in range(4):
+    # Start with best effort, video and voice on the same association.
+    # Interleave a fourth priority after the first round. An AP can
+    # decline it without disturbing the other three.
+    operations = ["TB0", "TB5", "TB6", "TB1"] * 4 if multi else ["TD" if pair else "TW"] * 4
+    for op in operations:
         ap.port.write(op.encode() + b"\n")
         time.sleep(0.15)
-        if pair:
-            station.command(op)
-        else:
+        if op == "TW":
             station.port.write(b"TW\n")
-        for board in ((ap,) if pair else (station, ap)):
+        else:
+            station.command(op)
+        for board in ((station, ap) if op == "TW" else (ap,)):
             mask = re.fullmatch(rb"PRIORITY (\d+)", board.wait())
             if not mask or int(mask[1]) != 255:
                 raise RuntimeError(f"Missing priority at {board.name}, mask {mask and mask[1]}")
@@ -1346,7 +1349,15 @@ def priorities(ap, station, pair=False):
     ap.command("E")
     station.command("Q")
     ap.command("Q")
-    if pair:
+    if multi:
+        required = (1 << 0) | (1 << 5) | (1 << 6)
+        active = after["tx_ba_active"]
+        confirmed = after["tx_ba_confirmed"]
+        if active & confirmed & required != required:
+            raise RuntimeError(f"Missing Block ACKs on TID 0, 5 or 6, active {active:#04x}, confirmed {confirmed:#04x}")
+        print(f"PASS  128 datagrams with concurrent TX Block ACKs, active {active:#04x}, "
+              f"confirmed {confirmed:#04x}", flush=True)
+    elif pair:
         pairs = after["tx_amsdu"] - before["tx_amsdu"]
         if not 0 < pairs <= 16:
             raise RuntimeError(f"Expected paired station traffic, saw {pairs} A-MSDUs")
@@ -1535,8 +1546,8 @@ def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=N
         if case in ("ble", "ble-first", "classic", "classic-first", "classic-idf", "classic-first-idf"):
             link = CLASSIC if case.startswith("classic") else BLE
             coexist(reference, cedar, link, "-first" in case)
-        if case in ("wmm", "amsdu"):
-            priorities(reference, cedar, case == "amsdu")
+        if case in ("wmm", "amsdu", "multi-ba"):
+            priorities(reference, cedar, pair=case == "amsdu", multi=case == "multi-ba")
         if case in ("ht-burst", "ble-burst", "classic-burst"):
             link = {"ble-burst": BLE, "classic-burst": CLASSIC}.get(case)
             ht_bursts(reference, cedar, rx_window, link)
@@ -1573,7 +1584,7 @@ def main():
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor", "live-roles",
-                                           "stats", "quality", "peer-stats", "ht-burst", "wmm", "amsdu", "ap-limit", "ap-multicast", "ap-timing", "key-split", "ibss",
+                                           "stats", "quality", "peer-stats", "ht-burst", "wmm", "amsdu", "multi-ba", "ap-limit", "ap-multicast", "ap-timing", "key-split", "ibss",
                                            "multi-scan", "scan-connect", "ofdm", "strongest", "security-sort",
                                            "timer", "timer-idf", "ble", "ble-first", "ble-burst",
                                            "classic", "classic-first", "classic-burst", "classic-idf", "classic-first-idf",

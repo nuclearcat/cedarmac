@@ -18,7 +18,7 @@ ESP-IDF v6.1.1 reference build from those exercised on the board.
 | Feature | ESP-IDF reference | Earlier station |
 | --- | --- | --- |
 | 802.11n | HT20 and HT40 verified on the board | HT20 and optional HT40 verified, MCS 0–7, short or long guard interval |
-| A-MPDU | TX and RX enabled, Block ACK window settings of six in both directions | One agreement per direction, up to eight outstanding TX frames on TID 0 and up to 32 on RX. |
+| A-MPDU | TX and RX enabled, Block ACK window settings of six in both directions | Up to eight TX agreements with eight frames apiece, one RX agreement with up to 32 frames. |
 | Power saving | Modem sleep available, disabled for the comparison | [Optional modem sleep](sleep.md), disabled for the comparison |
 | Authentication | WPA2 tested. WPA3-SAE and Enterprise enabled in the reference configuration. | Open, WPA, WPA2 and [WPA3-Personal](api.md#wpa3-personal). HT on open, WPA2-CCMP and WPA3-CCMP links. |
 | Role | Station tested, SoftAP support enabled | Station only |
@@ -239,14 +239,14 @@ returned 64/64 with 12 and 11 pairs. The same build also passed the
 
 ### Transmit A-MPDUs
 
-An optional, independent ADDBA exchange requests immediate Block ACKs for
-TID 0. An explicit refusal keeps individual transmissions. An unanswered
+By default the station requests immediate Block ACKs for TID 0 when
+TX aggregation is enabled. An explicit refusal keeps individual transmissions. An unanswered
 request can be retried twice, with a fresh dialog token and current
 starting sequence.
 
 The [radio task](../components/cedarmac/cedarmac.c) sends the first frame
 immediately if nothing else is queued. It can pack up to eight queued
-frames into an A-MPDU on TID 0, bounded by the negotiated window. Two
+frames into an A-MPDU on one TID, bounded by its negotiated window. Two
 full-size frames fit in the same space as a longer burst of short TCP
 acknowledgments. Before taking another packet, the driver reserves room
 for a maximum-size frame and checks both the DMA buffer and the ESP32's
@@ -260,9 +260,39 @@ then retries only the missing members, in sequence order, before
 admitting new data. Each retry retains the original sequence and CCMP
 packet number. A key change cancels pending retries.
 
-Three consecutive bursts with no confirmed members reduce the rate.
-Eight close the agreement. The burst and member counters include
+Three consecutive bursts on a TID with no confirmed members reduce the rate.
+Eight close that agreement. The burst and member counters include
 repeated aggregates.
+
+### Multiple transmit agreements
+
+With station WMM and TX A-MPDU enabled, set
+`CONFIG_CEDARMAC_TX_BA_MULTI=y` to allow a separate agreement for
+each TID from 0 through 7. All use the same DMA buffers. The first
+successful HT frame on a TID makes it eligible for negotiation. The
+station submits one request at a time during idle gaps. New arrivals
+can wait up to 200 ms for a response. The peer can decline individual
+priorities or limit the number of simultaneous agreements. Each
+accepted TID has its own sequence space, window, timeout and missed
+Block ACK count.
+
+Use the [paired test](api.md#two-board-wi-fi-test) with the option on
+the station. Run `python tests/wifi_pair.py --case multi-ba`. The
+station sends four rounds of eight UDP datagrams each on TIDs 0, 5,
+6 and 1 in that order. The AP checks every payload ID. The runner
+also requires active agreements **and** confirmed aggregate members
+on TIDs 0, 5 and 6 during the same association.
+
+Two M5StickC Plus2 boards with ESP-IDF v6.1.1, the station in
+`5f64bc5` with DFS and AP relay compiled in, and the stock AP with
+[burst defaults](../tests/espnow_peer/sdkconfig.burst.defaults) passed
+three runs, 384 of 384 UDP datagrams. The AP accepted six-frame
+windows on TIDs 0, 5 and 6. TID 1 continued with individual frames.
+The same build returned all 480 [HT20 echoes](sleep.md#paired-ht20-burst-test).
+The [host tests](../tests/aggregation_test.c) exercise all eight
+agreements with separate expiry and teardown.
+
+### Transmit registers
 
 The following hardware details were checked against ESP-IDF v6.1.1
 (`051e4c4eb20`) on an ESP32-PICO-D4, using a separate reference build.
@@ -500,9 +530,8 @@ repeating a whole A-MPDU are unchanged.
 
 ## Scope
 
-This is a station experiment on one ESP32 revision and one live AP.
-The hardware tests used WPA2-Personal with CCMP. The open-network and
-A-MSDU receive paths have host coverage. The AP sent A-MPDUs in the
-tests. The station has one RX agreement and one TX agreement, no
-multi-stream operation and no background
+The station aggregation tests used WPA2-Personal with CCMP. The
+open-network and A-MSDU receive paths have host coverage. The AP
+sent A-MPDUs in the tests. The station supports one RX agreement,
+up to eight TX agreements, one spatial stream and no background
 20/40 MHz coexistence scans. Use HT20 unless testing a known channel pair.

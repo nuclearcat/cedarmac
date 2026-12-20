@@ -1617,7 +1617,7 @@ size_t __wrap_sta_encapsulate(const station_t *s, const uint8_t *eth, size_t len
 }
 #endif
 
-static esp_err_t priority_datagrams(bool sender, bool pair)
+static esp_err_t priority_datagrams(bool sender, int fixed_tid)
 {
     esp_netif_ip_info_t ip;
     if (esp_netif_get_ip_info(sender ? station : ap, &ip) != ESP_OK ||
@@ -1636,13 +1636,13 @@ static esp_err_t priority_datagrams(bool sender, bool pair)
         addr.sin_addr.s_addr = ip.gw.addr;
         for (uint8_t i = 0; i < 8; ++i) {
             uint8_t packet[] = {'a', 'c', '-', 't', 'x', i};
-            int tos = (pair ? 5 : i) << 5;
+            int tos = (fixed_tid < 0 ? i : fixed_tid) << 5;
             if (setsockopt(fd, IPPROTO_IP, IP_TOS, &tos, sizeof(tos)) ||
                 sendto(fd, packet, sizeof(packet), 0, (struct sockaddr *)&addr, sizeof(addr)) != sizeof(packet)) {
                 goto done;
             }
         }
-        if (!pair) {
+        if (fixed_tid < 0) {
             for (int i = 0; i < 100 && atomic_load(&tx_priorities) != 255; ++i) {
                 vTaskDelay(pdMS_TO_TICKS(10));
             }
@@ -2041,9 +2041,13 @@ static esp_err_t command(const char *line)
         return first_client_ip ? ping_host(true, first_client_ip) : ESP_ERR_INVALID_STATE;
     }
 #endif
-    if (running && (!strcmp(line, "TW") || !strcmp(line, "TD")) &&
-        (mode == WIFI_MODE_STA || mode == WIFI_MODE_AP)) {
-        return priority_datagrams(mode == WIFI_MODE_STA, line[1] == 'D');
+    if (running && (mode == WIFI_MODE_STA || mode == WIFI_MODE_AP)) {
+        if (!strcmp(line, "TW") || !strcmp(line, "TD")) {
+            return priority_datagrams(mode == WIFI_MODE_STA, line[1] == 'D' ? 5 : -1);
+        }
+        if (!strncmp(line, "TB", 2) && line[2] >= '0' && line[2] <= '7' && !line[3]) {
+            return priority_datagrams(mode == WIFI_MODE_STA, line[2] - '0');
+        }
     }
     if (running && (!strcmp(line, "TL0") || !strcmp(line, "TL1"))) {
         return downlink_limit(mode == WIFI_MODE_AP, line[2] == '1');
