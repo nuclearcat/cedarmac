@@ -37,7 +37,7 @@ the two boards at exit.
 | `sta10`, `sta6`, `sta4` | Station-only CedarMAC with the specified receive count, 4–10 |
 | `sta4-flash` | Four buffers and both CedarMAC RX/TX IRAM placement options off |
 | `stock-os`, `full-os`, `sta4-os` | Same station profiles optimized for size |
-| `stock-core1`, `full-core1`, `sta4-core1` | Performance builds with the socket reader on CPU 1 |
+| `stock-core1`, `full-core1`, `sta10-core1`, `sta4-core1` | Performance builds with the socket reader on CPU 1 |
 | `stock-os-core1`, `full-os-core1`, `sta4-os-core1` | Size builds with the socket reader on CPU 1 |
 | `full-os-rx`, `sta4-os-rx` | Size builds with just the CedarMAC RX functions in IRAM |
 

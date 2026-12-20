@@ -93,7 +93,8 @@ station-only. Removing roles saved 12,772 bytes of static DRAM.
 Reducing the DMA ring from ten buffers to four freed another 18,888
 bytes. The compiler placed the same amount of code in IRAM.
 
-All sizes are in bytes, using ESP-IDF v6.1.1 on the original ESP32
+All sizes are in bytes, using [CedarMAC 0d35414](https://github.com/nuclearcat/cedarmac/commit/0d35414a5a191502e3626efb19ee58fe6d4e17b7)
+and ESP-IDF v6.1.1 on the original ESP32
 with 4 MB DIO flash. Stock uses the example's default of SoftAP disabled.
 The second row shows the cost of enabling SoftAP in that same application.
 
@@ -176,37 +177,43 @@ flash cache.
 
 ## Station heap and throughput
 
-The four-buffer station freed **31,596 bytes of internal heap after
+With `-Os`, the four-buffer station freed **31,596 bytes of internal heap after
 DHCP** compared with full CedarMAC. Stock still had 7,448 more bytes
 free. The largest contiguous free block was 110,592 bytes in all
-three builds.
+seven builds.
 
 The [paired test](../tests/footprint/README.md) used the same two
 M5StickCs with ESP-IDF v6.1.1. The stock WPA2 AP sent to a 160 MHz
-station on channel 1 with HT20 and power saving off. Each row uses
-`-Os` with the station's socket reader on CPU 1. The application includes
+station on channel 1 with HT20 and power saving off. All stations ran
+the socket reader on CPU 1. The application includes
 socket buffers and instrumentation, so its sizes differ from the
 [station example](#compare-build-sizes).
 
-| Station | Free after DHCP | Minimum free through traffic | TCP Mbit/s | UDP missing / sent |
-| --- | ---: | ---: | ---: | ---: |
-| Stock ESP-IDF | 219,416 | 190,028 | 19.39 | 0 / 24,997 |
-| Full CedarMAC | 180,372 | 152,960 | 17.28 | 0 / 25,000 |
-| CedarMAC station, 4 buffers | 211,968 | 185,796 | 20.02 | 0 / 25,000 |
+| Compiler | Station | Free after DHCP | Minimum free through traffic | TCP Mbit/s | UDP missing / sent |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `-Os` | Stock ESP-IDF | 219,416 | 190,028 | 19.39 | 0 / 24,997 |
+| `-Os` | Full CedarMAC | 180,372 | 152,960 | 17.28 | 0 / 25,000 |
+| `-Os` | CedarMAC station, 4 buffers | 211,968 | 185,796 | 20.02 | 0 / 25,000 |
+| `-O2` | Stock ESP-IDF | 219,292 | 189,868 | 17.89 | 0 / 24,986 |
+| `-O2` | Full CedarMAC | 180,236 | 153,996 | 19.04 | 0 / 25,000 |
+| `-O2` | CedarMAC station, 10 buffers | 192,996 | 165,620 | 19.57 | 0 / 25,000 |
+| `-O2` | CedarMAC station, 4 buffers | 211,816 | 184,448 | 19.70 | 0 / 24,988 |
 
 Heap in bytes and TCP goodput are medians of five runs. The minimum
 includes startup, association and traffic. Each run required a reconnect
-and a second TCP exchange. TCP ranged from 17.63 to 20.00 Mbit/s for
+and a second TCP exchange. At `-Os`, TCP ranged from 17.63 to 20.00 Mbit/s for
 stock and from 18.67 to 20.62 for the four-buffer station. Those ranges
 overlap. Other APs and workloads can change the results.
 
-Median UDP offered load was 15.99–16.00 Mbit/s. The denominator excludes
-three sends the AP rejected during the stock station tests. All three
-stations received every datagram at the 8 Mbit/s target too.
+At `-O2`, reducing the ring from ten to four freed 18,820 bytes after
+DHCP. TCP ranges overlapped here too. Median UDP offered load was
+15.99–16.00 Mbit/s. Each denominator counts successful socket sends
+out of 25,000 attempts. All stations received every accepted datagram
+at the 8 Mbit/s target too.
 
 ### Where to run the receiver
 
-In this test, moving the four-buffer station's socket reader from
+At `-Os`, moving the four-buffer station's socket reader from
 CPU 0 to CPU 1 raised median TCP goodput from **10.44 to 20.02 Mbit/s**
 without increasing flash, static DRAM or IRAM. At the higher UDP rate,
 309 of 25,000 datagrams were missing on CPU 0 and none on CPU 1.
