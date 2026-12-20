@@ -87,32 +87,68 @@ ring with your expected traffic and worst-case CPU load.
 
 ## Compare build sizes
 
-Use [ESP-IDF’s station example](https://github.com/espressif/esp-idf/tree/v6.1.1/examples/wifi/getting_started/station)
-to compare the stock and CedarMAC builds with the same application settings.
-Activate an unpatched ESP-IDF v6.1.1 checkout. Run the following in a
-fresh directory next to the `cedarmac` checkout. The example uses placeholder
-network settings. Neither build needs to be flashed.
+With `-Os`, [ESP-IDF's unchanged station example](https://github.com/espressif/esp-idf/tree/v6.1.1/examples/wifi/getting_started/station)
+saved **72,224 bytes of flash** by switching from full CedarMAC to
+station-only. Removing roles saved 12,772 bytes of static DRAM.
+Reducing the DMA ring from ten buffers to four freed another 18,888
+bytes. The compiler placed the same amount of code in IRAM.
+
+All sizes are in bytes, using ESP-IDF v6.1.1 on the original ESP32
+with 4 MB DIO flash. Stock uses the example's default of SoftAP disabled.
+The second row shows the cost of enabling SoftAP in that same application.
+
+| Build at `-Os` | App image | Static DRAM | IRAM |
+| --- | ---: | ---: | ---: |
+| Stock ESP-IDF | 666,464 | 36,906 | 81,231 |
+| Stock ESP-IDF with SoftAP | 720,400 | 37,090 | 81,319 |
+| Full CedarMAC | 515,696 | 77,922 | 53,087 |
+| CedarMAC station, 10 buffers | 443,472 | 65,150 | 53,087 |
+| CedarMAC station, 4 buffers | 443,472 | 46,262 | 53,087 |
+
+Compared with stock, the four-buffer station used **33.5% less flash**
+and **34.6% less IRAM**, with **9,356 bytes more static DRAM**. Static DRAM
+includes DMA buffers reserved at link time. The drivers also allocate
+memory at startup and while connected. Measure free heap under load
+before deciding which build fits.
+
+<details>
+<summary>Default and performance builds</summary>
+
+| Optimization | Build | App image | Static DRAM | IRAM |
+| --- | --- | ---: | ---: | ---: |
+| `-Og` | Stock ESP-IDF | 717,824 | 37,431 | 87,647 |
+| `-Og` | Stock ESP-IDF with SoftAP | 776,064 | 37,615 | 87,735 |
+| `-Og` | Full CedarMAC | 590,608 | 78,443 | 59,411 |
+| `-Og` | CedarMAC station, 10 buffers | 506,672 | 65,671 | 59,411 |
+| `-Og` | CedarMAC station, 4 buffers | 506,656 | 46,783 | 59,411 |
+| `-O2` | Stock ESP-IDF | 699,648 | 37,067 | 84,591 |
+| `-O2` | Stock ESP-IDF with SoftAP | 756,144 | 37,251 | 84,679 |
+| `-O2` | Full CedarMAC | 575,216 | 78,071 | 70,883 |
+| `-O2` | CedarMAC station, 10 buffers | 487,232 | 65,299 | 70,023 |
+| `-O2` | CedarMAC station, 4 buffers | 487,248 | 46,411 | 70,047 |
+
+At `-O2`, [both IRAM options](#instruction-ram) default to on.
+The four-buffer build saved 836 bytes of IRAM over full CedarMAC.
+The smaller ring can change code generation slightly.
+
+</details>
+
+To reproduce, activate an unpatched ESP-IDF v6.1.1 checkout and run
+any of these commands from the CedarMAC root. Each needs a new output
+directory. No board or private network settings are needed.
 
 ```sh
-git -C "$IDF_PATH" archive HEAD:examples/wifi/getting_started/station | tar -x
-printf '%s\n' CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y CONFIG_ESPTOOLPY_FLASHMODE_DIO=y > sdkconfig
-idf.py build
-cp sdkconfig sdkconfig.cedar
-idf.py -B build-cedar -D SDKCONFIG="$PWD/sdkconfig.cedar" \
-    -D EXTRA_COMPONENT_DIRS=../cedarmac/components build
-wc -c build/wifi_station.bin build-cedar/wifi_station.bin
-idf.py size
-idf.py -B build-cedar size
+python tools/station_sizes.py build-size --optimization size
+python tools/station_sizes.py build-default
+python tools/station_sizes.py build-perf --optimization perf
 ```
 
-Use the `.bin` lengths for flash usage. The size tool’s image estimate
-can differ slightly because of padding. For exact RAM totals, run
-`python -m esp_idf_size --format json2` on each `wifi_station.map` file
-and read the `used` values for DRAM and IRAM.
-
-Static DRAM includes buffers that CedarMAC reserves at build time. Also
-check free heap after Wi-Fi starts in your own application. The drivers
-allocate different amounts of memory at runtime.
+The [script](../tools/station_sizes.py) exports the example from Git,
+checks the effective settings and linked Wi-Fi libraries, then measures
+`wifi_station.bin` including padding. The application image excludes
+the bootloader and partition table. The DRAM and IRAM columns use
+`esp_idf_size --format json2` on the matching link map. Optimization
+flags apply to code compiled from source. Vendor archives stay precompiled.
 
 ### Instruction RAM
 
