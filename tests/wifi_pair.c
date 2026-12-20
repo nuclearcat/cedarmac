@@ -55,11 +55,19 @@ static atomic_uint auth_path, ap_auth_path;
 // The normal station join calls sta_probe on every scan dwell, even a
 // passive one. A join from a selected scan result must not visit it.
 static atomic_uint join_dwells, first_dwell;
+static atomic_bool competing_offers;
+static atomic_int signal_difference;
 extern bool __real_sta_probe(station_t *, int64_t);
 bool __wrap_sta_probe(station_t *sta, int64_t now)
 {
     if (!join_dwells++) {
         first_dwell = sta->channel;
+    }
+    const sta_candidates_t *offers = &sta->candidates;
+    if (sta->sort_security && offers->confirming && offers->count == 2 &&
+        offers->list[0].rank > offers->list[1].rank && sta->retries_left == 2) {
+        signal_difference = offers->list[1].rssi - offers->list[0].rssi;
+        competing_offers = true;
     }
     return __real_sta_probe(sta, now);
 }
@@ -109,7 +117,7 @@ static atomic_uint associated_auth;
 static wifi_auth_mode_t expected_auth, expected_record;
 static atomic_uint neighbor_channel;
 static uint16_t joined_aid;
-enum { VISIT_DONE = 256 };
+enum { VISIT_DONE = 256, LINK_READY = 2048 };
 enum { WINDOW_START = 512, WINDOW_ECHO = 1024, WINDOW_COUNT = 6 };
 static uint8_t window_peer[6];
 static bool window_responder;
@@ -186,6 +194,7 @@ static void on_event(void *ctx, esp_event_base_t base, int32_t id, void *data)
     } else if (id == WIFI_EVENT_STA_CONNECTED) {
         associated_auth = ((wifi_event_sta_connected_t *)data)->authmode;
         ++associations;
+        xEventGroupSetBits(events, LINK_READY);
     } else if (id == WIFI_EVENT_CONNECTIONLESS_MODULE_WAKE_INTERVAL_START) {
         window_at = esp_timer_get_time();
         xEventGroupSetBits(events, WINDOW_START);
@@ -358,7 +367,7 @@ static esp_err_t set_profiles(const char *line)
         return ESP_ERR_NOT_SUPPORTED;
     }
 #endif
-    mode = strchr("SOK8tigd5679Tmp", line[0]) ? WIFI_MODE_STA :
+    mode = strchr("SOK8tigd5679TmpX", line[0]) ? WIFI_MODE_STA :
            line[0] == 'B' ? WIFI_MODE_APSTA : WIFI_MODE_AP;
     neighbor_channel = staged ? CHANNEL : 11;
     esp_err_t err = esp_wifi_set_mode(mode);
@@ -437,7 +446,8 @@ static esp_err_t set_profiles(const char *line)
         strict |= line[0] == '7';
 #endif
         cfg.sta.disable_wpa3_compatible_mode = line[0] == 'd';
-        expected_auth = strict || line[0] == '7' ? WIFI_AUTH_WPA3_PSK : WIFI_AUTH_WPA2_PSK;
+        bool ranked = line[0] == 'X';
+        expected_auth = strict || line[0] == '7' || ranked ? WIFI_AUTH_WPA3_PSK : WIFI_AUTH_WPA2_PSK;
         expected_record = line[0] == '7' || line[0] == '9' ?
                           WIFI_AUTH_WPA2_WPA3_PSK : expected_auth;
         cfg.sta.threshold.authmode = strict ? WIFI_AUTH_WPA3_PSK : WIFI_AUTH_WPA2_PSK;
@@ -445,8 +455,9 @@ static esp_err_t set_profiles(const char *line)
         cfg.sta.sae_pwe_h2e = line[0] == '5' ? WPA3_SAE_PWE_HUNT_AND_PECK :
                               strict || line[0] == '7' ? WPA3_SAE_PWE_HASH_TO_ELEMENT :
                               WPA3_SAE_PWE_BOTH;
-        cfg.sta.scan_method = line[0] == 'O' ? WIFI_ALL_CHANNEL_SCAN : WIFI_FAST_SCAN;
-        cfg.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+        cfg.sta.scan_method = line[0] == 'O' || ranked ? WIFI_ALL_CHANNEL_SCAN : WIFI_FAST_SCAN;
+        cfg.sta.sort_method = ranked ? WIFI_CONNECT_AP_BY_SECURITY : WIFI_CONNECT_AP_BY_SIGNAL;
+        cfg.sta.failure_retry_cnt = ranked ? 2 : 0;
         cfg.sta.channel = line[0] == 'p' ? wake_channel : CHANNEL;
         cfg.sta.listen_interval = line[0] == 'T' ? 10 : line[0] == 'm' ? 3 : 8;
         cfg.sta.ft_enabled = line[0] == 't' || line[0] == 'i';
@@ -680,13 +691,16 @@ static esp_err_t scan(const char *country, bool multiple, uint8_t *selected)
     return err;
 }
 
-static esp_err_t connect_on(const uint8_t *selected, uint8_t channel)
+static esp_err_t connect_on(const uint8_t *selected, uint8_t channel, bool dhcp)
 {
 #ifdef CONFIG_CEDARMAC_IDF_API
     auth_path = 0;
 #endif
+#ifdef CONFIG_CEDARMAC_SCAN_CONNECT
+    competing_offers = false;
+#endif
     reason = 0;
-    xEventGroupClearBits(events, GOT_IP | LOST);
+    xEventGroupClearBits(events, GOT_IP | LOST | LINK_READY);
     associated_auth = WIFI_AUTH_UNKNOWN;
 #ifdef CONFIG_CEDARMAC_SCAN_CONNECT
     unsigned before = join_dwells;
@@ -697,11 +711,12 @@ static esp_err_t connect_on(const uint8_t *selected, uint8_t channel)
     if (err != ESP_OK) {
         return err;
     }
-    EventBits_t bits = xEventGroupWaitBits(events, GOT_IP | LOST, pdTRUE, pdFALSE, pdMS_TO_TICKS(16000));
+    EventBits_t ready = dhcp ? GOT_IP : LINK_READY;
+    EventBits_t bits = xEventGroupWaitBits(events, ready | LOST, pdTRUE, pdFALSE, pdMS_TO_TICKS(16000));
     if (!bits && associated_auth != WIFI_AUTH_UNKNOWN) {
         return ESP_ERR_WIFI_CONN; // Associated, still waiting for DHCP.
     }
-    if ((bits & (GOT_IP | LOST)) != GOT_IP) {
+    if ((bits & (ready | LOST)) != ready) {
         return ESP_ERR_TIMEOUT;
     }
     wifi_ap_record_t r;
@@ -737,7 +752,7 @@ static esp_err_t connect_on(const uint8_t *selected, uint8_t channel)
 
 static esp_err_t connect_station(const uint8_t *selected)
 {
-    return connect_on(selected, CHANNEL);
+    return connect_on(selected, CHANNEL, true);
 }
 
 static esp_err_t timed_join(uint8_t channel)
@@ -747,7 +762,7 @@ static esp_err_t timed_join(uint8_t channel)
     join_dwells = first_dwell = 0;
 #endif
     int64_t start = esp_timer_get_time();
-    esp_err_t err = connect_on(NULL, channel);
+    esp_err_t err = connect_on(NULL, channel, true);
     int64_t elapsed = esp_timer_get_time() - start;
     if (err != ESP_OK) {
         return err;
@@ -1594,6 +1609,19 @@ done:
 static esp_err_t command(const char *line)
 {
     if (running && mode == WIFI_MODE_STA) {
+#ifdef CONFIG_CEDARMAC_SCAN_CONNECT
+        if (!strcmp(line, "SR")) {
+            // The Linux test AP is deliberately isolated and has no DHCP server.
+            return connect_on(NULL, CHANNEL, false);
+        }
+        if (!strcmp(line, "SX")) {
+            if (!competing_offers || associated_auth != WIFI_AUTH_WPA3_PSK) {
+                return ESP_ERR_NOT_FOUND;
+            }
+            printf("WIRE DIFFERENCE %d\n", signal_difference);
+            return ESP_OK;
+        }
+#endif
         if (!strcmp(line, "SL")) {
             xEventGroupClearBits(events, STOPPED);
             int64_t start = esp_timer_get_time();
@@ -1710,7 +1738,7 @@ static esp_err_t command(const char *line)
         disable_b = line[1] - '0';
         return ESP_OK;
     }
-    if (strlen(line) == 57 && strchr("STHABOK80ftijGgd12345679armop", line[0])) {
+    if (strlen(line) == 57 && strchr("STHABOK80ftijGgd12345679armopX", line[0])) {
         return start(line);
     }
     if (!strcmp(line, "Z")) {

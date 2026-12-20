@@ -190,6 +190,37 @@ def single(ap, station, hidden=False, strongest=False):
     ap.command("Q")
 
 
+def security_selection(ap, station, interface):
+    from wifi_lab import wireless_ap
+
+    gaps = []
+    for linux_sae in (False, True):
+        auth = profiles()
+        ap.command("A" if linux_sae else "2", auth)
+        station.command("X", auth)
+        station.command("s")
+        with wireless_ap(interface, b"link-5-" + auth[:8], auth[32:], sae=linux_sae):
+            time.sleep(0.5)  # Let the temporary AP start beaconing before the first dwell.
+            for attempt in range(2):
+                station.command("SR" if linux_sae else "C")
+                gap = station.measure(b"SX", b"DIFFERENCE")
+                station.result("SX")
+                gaps.append(gap)
+                if not linux_sae:
+                    ap.command("L")
+                    station.command("U")
+                station.command("D")
+                if not linux_sae:
+                    ap.command("E")
+                print(f"PASS  Join {attempt + 1}, both candidates, WPA3 selected, two retries configured, "
+                      f"WPA2 minus WPA3 signal {gap:+d} dB, "
+                      f"{'Linux AP without IP' if linux_sae else 'ESP32 AP, DHCP and five pings'}", flush=True)
+        station.command("Q")
+        ap.command("Q")
+    if max(gaps) <= 0:
+        raise RuntimeError("Need a louder WPA2 AP to distinguish security ranking from RSSI")
+
+
 def scan_join(ap, station, direct=False):
     auth = profiles()
     ap.command("H", auth)
@@ -1151,7 +1182,7 @@ def diagnostics(cedar, reference):
               flush=True)
 
 
-def run(cedar, reference, case, country_code=None):
+def run(cedar, reference, case, country_code=None, wifi_device=None):
     try:
         cedar.boot()
         reference.boot()
@@ -1202,6 +1233,8 @@ def run(cedar, reference, case, country_code=None):
             single(cedar, reference, True)
         if case in ("all", "hidden"):
             single(reference, cedar, True)
+        if case == "security-sort":
+            security_selection(reference, cedar, wifi_device)
         if case == "strongest":
             single(reference, cedar, hidden=True, strongest=True)
             single(cedar, reference, strongest=True)
@@ -1273,7 +1306,7 @@ def main():
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
                                            "stats", "quality", "peer-stats", "ht-burst", "ap-timing", "key-split", "ibss",
-                                           "multi-scan", "scan-connect", "ofdm", "strongest",
+                                           "multi-scan", "scan-connect", "ofdm", "strongest", "security-sort",
                                            "timer", "timer-idf", "country", "power", "carrier", "pmf",
                                            "wpa3", "wpa3-station", "wpa3-ap", "wpa3-cache", "wpa3-stress", "offchannel",
                                            "offchannel-repeat", "disconnect", "light-sleep", "light-sleep-idf",
@@ -1282,7 +1315,10 @@ def main():
                                            "ft", "ft-idf", "ft-stress", "ft-btm", "all"),
                         default="all")
     parser.add_argument("--country-code", help="local two-letter country for --case country")
+    parser.add_argument("--wifi-device", help="idle Linux NetworkManager Wi-Fi adapter for --case security-sort")
     args = parser.parse_args()
+    if args.case == "security-sort" and not args.wifi_device:
+        parser.error("specify --wifi-device for --case security-sort")
     if args.case == "country" and not re.fullmatch(r"[A-Z]{2}", args.country_code or ""):
         parser.error("specify your local two-letter --country-code for --case country")
     if Path(args.cedar).resolve() == Path(args.reference).resolve():
@@ -1294,7 +1330,7 @@ def main():
         paired = ("csa-cedar", "roam", "roam-busy", "roam-repeat", "rrm", "btm", "ft", "ft-btm", "ibss")
         peer = "cedar" if args.case in paired else "idf"
         first = "idf" if args.case in ("light-sleep-idf", "timer-idf") else "cedar"
-        run(board(args.cedar, first), board(args.reference, peer), args.case, args.country_code)
+        run(board(args.cedar, first), board(args.reference, peer), args.case, args.country_code, args.wifi_device)
 
 
 if __name__ == "__main__":

@@ -24,7 +24,7 @@ Keep the numbers stable so discussions can refer to this list. The
 - [ ] **10.** WPA2/WPA3-Enterprise with 802.1X/EAP.
 - [ ] **11.** Enhanced Open with Opportunistic Wireless Encryption (OWE).
 - [x] **12.** [Configurable SoftAP beacon interval, DTIM period and group rekey interval](docs/softap.md#ap-timing).
-- [ ] **13.** Station connection retry count and security-based AP selection.
+- [x] **13.** [Station connection retry count and security-based AP selection](docs/scan.md#candidate-retries).
 
 ### 🟡 P2 — MAC, power saving and roaming
 
@@ -460,7 +460,9 @@ light sleep both enabled and disabled, before association. In a separate
 run each build found the AP on 12 of 12 consecutive directed scans.
 
 Both station builds can [rank compatible APs by RSSI](docs/scan.md#signal-selection)
-and recheck the winner before authentication. The standalone build
+and recheck the winner before authentication. The API station can
+[prefer WPA3 and retry each candidate](docs/scan.md#candidate-retries).
+The standalone build
 supports [four saved networks](docs/scan.md#saved-networks).
 The application build keeps one profile per role in RAM and can
 [save both profiles in NVS](docs/api.md#flash-storage).

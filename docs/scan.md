@@ -123,12 +123,34 @@ releases the shortlist. Explicit joins from a saved scan result remain
 pinned to the caller's choice.
 
 The host [join tests](../tests/join_test.c) simulate competing APs,
-security changes, a missing winner, late replies and ties. With two
-boards, [the Wi-Fi test](api.md#two-board-wi-fi-test) exercises one
-physical AP at a time. In the `--case strongest` run, CedarMAC joined
+security changes, a missing winner, late replies and ties. They check
+zero, one and two extra attempts on each candidate after a rejection
+or timeout. In the [two-board test](api.md#two-board-wi-fi-test)
+with `--case strongest`, CedarMAC joined
 the reference hidden WPA2 AP twice, including DHCP, pings both ways
 and buffered traffic with maximum modem sleep. The ESP-IDF station also
 joined the visible CedarMAC AP twice using its all-channel scan.
+
+### Two APs sharing a name
+
+Use the same paired images and a spare, disconnected Linux Wi-Fi
+adapter supporting WPA2 and WPA3 AP mode on channel 6. The Python
+interpreter needs pyserial and dbus-python with permission to activate
+a NetworkManager connection. Run
+`python tests/wifi_pair.py --case security-sort --wifi-device wlan1`
+with the appropriate interface and serial ports. The boards and the
+temporary, unbridged Linux AP share a random profile. The Linux AP has
+IP disabled. The test releases its volatile profile after each trial.
+
+On two M5StickC Plus2 boards using ESP-IDF v6.1.1 and the station
+selection code from `4bdc4a9`, the station confirmed both candidates
+and selected WPA3 in all four joins. The stock ESP32 WPA3 AP was
+52 and 54 dB stronger than the Linux WPA2 AP. Both joins completed
+DHCP and five pings. After swapping the two APs' security modes the
+Linux WPA3 AP was 53 and 52 dB **weaker**. Both joins still completed
+SAE association. These last two checks end at the link layer. The
+radio test verifies the initial retry budget of two at confirmation.
+The host tests exercise exhaustion and fallback.
 
 ## Matching a response
 
