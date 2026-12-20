@@ -1622,7 +1622,8 @@ static esp_err_t priority_datagrams(bool downlink, int fixed_tid)
     bool sender = downlink ? mode == WIFI_MODE_AP : mode == WIFI_MODE_STA;
     esp_netif_ip_info_t ip;
     if (esp_netif_get_ip_info(mode == WIFI_MODE_STA ? station : ap, &ip) != ESP_OK ||
-        ip.gw.addr != ESP_IP4TOADDR(192, 168, 5, 1)) {
+        (ip.gw.addr != ESP_IP4TOADDR(192, 168, 5, 1) &&
+         ip.gw.addr != ESP_IP4TOADDR(192, 168, 4, 1))) {
         return ESP_ERR_INVALID_STATE;
     }
     int fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
@@ -1635,7 +1636,7 @@ static esp_err_t priority_datagrams(bool downlink, int fixed_tid)
 #ifdef CONFIG_CEDARMAC_STA_WMM
         atomic_store(&tx_priorities, 0);
 #else
-        if (!downlink) {
+        if (!downlink && fixed_tid < 0) {
             result = ESP_ERR_NOT_SUPPORTED;
             goto done;
         }
@@ -1673,7 +1674,7 @@ static esp_err_t priority_datagrams(bool downlink, int fixed_tid)
             socklen_t len = sizeof(addr);
             int n = recvfrom(fd, packet, sizeof(packet), 0, (struct sockaddr *)&addr, &len);
             if (n != 6 || memcmp(packet, "ac-tx", 5) || packet[5] >= 8 ||
-                (addr.sin_addr.s_addr & htonl(0xffffff00)) != ESP_IP4TOADDR(192, 168, 5, 0)) {
+                ((addr.sin_addr.s_addr ^ ip.gw.addr) & htonl(0xffffff00))) {
                 break;
             }
             seen |= 1u << packet[5];
@@ -2043,6 +2044,16 @@ static esp_err_t command(const char *line)
     }
 #endif
 #ifdef CONFIG_CEDARMAC_AP_STATS
+#ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
+    if (running && mode == WIFI_MODE_AP && !strcmp(line, "TBA")) {
+        cedarmac_ap_stats_t s;
+        esp_err_t err = cedarmac_ap_get_peer_stats(first_client_aid, &s);
+        if (err == ESP_OK) {
+            printf("WIRE APBA %u %u %u\n", s.rx_ba_active, s.rx_ba_received, (unsigned)s.rx_ampdu);
+        }
+        return err;
+    }
+#endif
     if (running && !strcmp(line, "TM")) {
         return member_snapshot();
     }

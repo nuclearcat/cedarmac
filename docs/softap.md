@@ -57,6 +57,7 @@ Open **Component config → CedarMAC Wi-Fi** in menuconfig. The supplied AP defa
 | `CONFIG_CEDARMAC_AP_CLIENTS` | 4 | Limit the AP to 1–4 simultaneous clients. |
 | `CONFIG_CEDARMAC_AP_WMM` | On | Offer Wi-Fi Multimedia (WMM) and use QoS data with clients that opt in. |
 | `CONFIG_CEDARMAC_AP_HT20` | On with WMM | Offer single-stream 802.11n on the primary 20 MHz channel. |
+| `CONFIG_CEDARMAC_AP_RX_AMPDU` | Off | [Receive aggregates](#receiving-a-mpdus) on up to three client and priority pairs. |
 | `CONFIG_CEDARMAC_AP_PAGE` | On | Serve one static page at the AP address on port 80. Disable it for a DHCP-only connectivity check. |
 | `CONFIG_CEDARMAC_AP_HIDDEN` | Off | Omit the name from beacons and respond only to probes for the exact name. |
 | `CONFIG_CEDARMAC_AP_OPEN` | Off | For isolated tests only. Anyone in range can join and traffic is unencrypted. |
@@ -395,9 +396,8 @@ and fall back to legacy rates. Non-HT clients can use the same network.
 The AP advertises mixed operation while they are associated.
 
 The AP accepts A-MSDUs and verifies each subframe's source and destination
-before passing data to lwIP. It uses individual ACKs and declines Block
-ACK requests. The station's HT40 and A-MPDU options do not apply to AP
-traffic.
+before passing data to lwIP. By default the AP uses individual ACKs
+and declines Block ACK requests. Both directions use HT20.
 
 Run the following check with an HT20-capable phone. It requires an
 acknowledged QoS frame, acknowledged HT20 transmission and delivered HT20
@@ -407,6 +407,46 @@ visits.
 ```sh
 python tests/softap_serial.py --require-ht --reconnect
 ```
+
+### Receiving A-MPDUs
+
+Enable `CONFIG_CEDARMAC_AP_RX_AMPDU=y` with WMM and HT to accept
+immediate Block ACK requests. Up to three agreements can coexist across
+all clients and priorities. Two clients can use the same TID. A fourth
+request is declined until a slot is free. The AP acknowledges individual
+frames on that priority. APSTA keeps the station's slots separate.
+
+The AP uses the [same reorder logic](ht.md#receive-path) and
+[window limit](ht.md#receive-window-size) as the station. The three
+windows together take 936 bytes of the AP allocation with eight frames
+per window or 3,240 bytes with 32. Only frames waiting behind gaps need
+extra heap copies. The AP verifies integrity before buffering and commits
+the packet number on release. Delayed releases preserve the client's latest
+sleep indication. Departure and reassociation discard held frames.
+
+On original ESP32 the ESP-IDF v6.1.1 AP used receive control offsets
+`0x210`, `0x1f0` and `0x1d0` from the WMAC base. Bit 16 of the upper
+peer address word selects the receiver bank. The API and APSTA use bank 1
+for the AP, and the standalone AP uses bank 0. In a two-board test with
+the wrong bank, the AP delivered the packets and the sender fell back to
+individual frames after missing the acknowledgements.
+
+Use the [paired application](api.md#two-board-wi-fi-test). The CedarMAC
+AP needs the option above and `CONFIG_CEDARMAC_AP_STATS=y`.
+
+| Test case for `python tests/wifi_pair.py --case` | Boards | Required TIDs |
+| --- | --- | --- |
+| `ap-ampdu-idf` | CedarMAC AP on `--cedar`, stock ESP-IDF station on `--reference` | 0, 5, 1 |
+| `ap-ampdu` | CedarMAC station with [multiple TX agreements](ht.md#multiple-transmit-agreements) on `--cedar`, CedarMAC AP on `--reference` | 0, 5, 6 |
+
+Each case sends four rounds of eight UDP datagrams on each of TIDs
+0, 5, 6 and 1. It checks all 128 payload IDs and the AP's active and
+delivered TID masks on one association. The CedarMAC station also checks
+the matching Block ACKs. Two M5StickC Plus2 boards running ESP-IDF
+v6.1.1 with eight-frame AP windows delivered all 384 datagrams over
+three runs per station driver. The stock station runs recorded 89, 90
+and 89 delivered aggregate members over their respective associations.
+The counters include other traffic on the association.
 
 ## AP timing
 

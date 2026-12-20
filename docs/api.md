@@ -981,6 +981,13 @@ shared across all clients of this AP. It advances on each new group
 key install and is zero on an open AP. Compare it across a departure
 or [periodic renewal](softap.md#two-client-test) without reading key data.
 
+With [SoftAP RX A-MPDU](softap.md#receiving-a-mpdus), `rx_ampdu` counts
+aggregate members delivered to Ethernet during this association.
+`rx_ba_active` marks the current receive agreements and `rx_ba_received`
+marks priorities with at least one delivered member. Bit *n* represents
+TID *n*. Closing one agreement clears its active bit and retains its
+delivery history until the client leaves.
+
 ### IPv4 startup traffic
 
 The API example increases `CONFIG_CEDARMAC_ARP_QUEUE_LEN` from 3 to

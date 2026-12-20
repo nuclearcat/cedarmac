@@ -1332,24 +1332,7 @@ def check_agreements(stats, both):
     return summary
 
 
-def priorities(ap, station, case):
-    auth = profiles()
-    ap.command("A", auth)
-    station.command("T", auth)
-    station.command("s")
-    station.command("C")
-    ap.command("L")
-    station.command("M0")
-    station.command("U")
-    before = burst_snapshot(station)
-    # Start with best effort, video and voice on the same association.
-    # Interleave a fourth priority after the first round. An AP can
-    # decline it without disturbing the other three.
-    multi = case in ("multi-ba", "multi-ba-both")
-    both = case == "multi-ba-both"
-    operations = ["TB0", "TB5", "TB6", "TB1"] if multi else ["TD" if case == "amsdu" else "TW"]
-    if both:
-        operations.extend(["TR0", "TR5", "TR6", "TR1"])
+def priority_train(ap, station, operations):
     for op in operations * 4:
         sender, receiver = (ap, station) if op.startswith("TR") else (station, ap)
         receiver.port.write(op.encode() + b"\n")
@@ -1363,17 +1346,61 @@ def priorities(ap, station, case):
             if not mask or int(mask[1]) != 255:
                 raise RuntimeError(f"Missing priority at {board.name}, mask {mask and mask[1]}")
             board.result(op)
-    after = burst_snapshot(station)
-    if (after["ht_acked"] <= before["ht_acked"] or
-            any(after[key] != before[key] for key in ("sta_drops", "netif_drops", "rx_nomem"))):
-        raise RuntimeError("Priority traffic needs HT confirmations and no handoff or reorder drops")
-    station.command("TK")
+
+
+def ap_agreements(ap, required):
+    ap.port.write(b"TBA\n")
+    report = re.fullmatch(rb"APBA (\d+) (\d+) (\d+)", ap.wait())
+    if not report:
+        raise RuntimeError("Missing SoftAP receive agreement statistics")
+    ap.result("TBA")
+    active, received, count = map(int, report.groups())
+    if active & received & required != required or not count:
+        raise RuntimeError(f"Expected AP receive mask {required:#04x}, got {active:#04x} active, "
+                           f"{received:#04x} delivered, {count} aggregate members")
+    return f"AP RX active {active:#04x}, delivered {received:#04x}, {count} members"
+
+
+def priorities(ap, station, case):
+    auth = profiles()
+    stock = case == "ap-ampdu-idf"
+    ap.command("A", auth)
+    profile = {"ap-ampdu-idf": "S", "ap-ampdu": "8"}.get(case, "T")
+    station.command(profile, auth)
+    if not stock:
+        station.command("s")
+    station.command("C")
+    ap.command("L")
+    station.command("M0")
+    station.command("U")
+    if not stock:
+        before = burst_snapshot(station)
+    # Start with best effort, video and voice on the same association.
+    # Interleave a fourth priority after the first round. An AP can
+    # decline it without disturbing the other three.
+    multi = case in ("multi-ba", "multi-ba-both", "ap-ampdu", "ap-ampdu-idf")
+    both = case == "multi-ba-both"
+    operations = ["TB0", "TB5", "TB6", "TB1"] if multi else ["TD" if case == "amsdu" else "TW"]
+    if both:
+        operations.extend(["TR0", "TR5", "TR6", "TR1"])
+    priority_train(ap, station, operations)
+    if stock:
+        summary = ap_agreements(ap, 0x23)
+    else:
+        after = burst_snapshot(station)
+        if (after["ht_acked"] <= before["ht_acked"] or
+                any(after[key] != before[key] for key in ("sta_drops", "netif_drops", "rx_nomem"))):
+            raise RuntimeError("Priority traffic needs HT confirmations and no handoff or reorder drops")
+        if multi:
+            summary = check_agreements(after, both)
+            if case == "ap-ampdu":
+                summary += ", " + ap_agreements(ap, 0x61)
+        station.command("TK")
     station.command("D")
     ap.command("E")
     station.command("Q")
     ap.command("Q")
     if multi:
-        summary = check_agreements(after, both)
         print(f"PASS  {32 * len(operations)} datagrams with concurrent Block ACKs, {summary}", flush=True)
     elif case == "amsdu":
         pairs = after["tx_amsdu"] - before["tx_amsdu"]
@@ -1564,8 +1591,10 @@ def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=N
         if case in ("ble", "ble-first", "classic", "classic-first", "classic-idf", "classic-first-idf"):
             link = CLASSIC if case.startswith("classic") else BLE
             coexist(reference, cedar, link, "-first" in case)
-        if case in ("wmm", "amsdu", "multi-ba", "multi-ba-both"):
+        if case in ("wmm", "amsdu", "multi-ba", "multi-ba-both", "ap-ampdu"):
             priorities(reference, cedar, case)
+        if case == "ap-ampdu-idf":
+            priorities(cedar, reference, case)
         if case in ("ht-burst", "ble-burst", "classic-burst"):
             link = {"ble-burst": BLE, "classic-burst": CLASSIC}.get(case)
             ht_bursts(reference, cedar, rx_window, link)
@@ -1602,7 +1631,9 @@ def main():
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor", "live-roles",
-                                           "stats", "quality", "peer-stats", "ht-burst", "wmm", "amsdu", "multi-ba", "multi-ba-both", "ap-limit", "ap-multicast", "ap-timing", "key-split", "ibss",
+                                           "stats", "quality", "peer-stats", "ht-burst", "wmm", "amsdu",
+                                           "multi-ba", "multi-ba-both", "ap-ampdu", "ap-ampdu-idf",
+                                           "ap-limit", "ap-multicast", "ap-timing", "key-split", "ibss",
                                            "multi-scan", "scan-connect", "ofdm", "strongest", "security-sort",
                                            "timer", "timer-idf", "ble", "ble-first", "ble-burst",
                                            "classic", "classic-first", "classic-burst", "classic-idf", "classic-first-idf",
@@ -1630,7 +1661,7 @@ def main():
         def board(port, name):
             return Board(stack.enter_context(serial.Serial(port, 115200, timeout=0.25,
                                                             exclusive=True)), name)
-        paired = ("csa-cedar", "roam", "roam-busy", "roam-repeat", "rrm", "btm", "ft", "ft-btm", "ibss")
+        paired = ("ap-ampdu", "csa-cedar", "roam", "roam-busy", "roam-repeat", "rrm", "btm", "ft", "ft-btm", "ibss")
         peer = "cedar" if args.case in paired else "idf"
         stock_pair = ("light-sleep-idf", "timer-idf", "classic-idf", "classic-first-idf")
         first = "idf" if args.case in stock_pair else "cedar"

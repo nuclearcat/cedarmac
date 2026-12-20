@@ -1442,6 +1442,9 @@ static void ba_clients(void)
     assert(!ba_request(ap, &a, 0, 0, 4000));
     assert(!ba_request(ap, &b, 0, 0, 5000));
     assert(!ba_request(ap, &a, 5, 10, 6000));
+    cedarmac_ap_stats_t stats;
+    assert(softap_peer_stats(ap, a.aid, &stats) && stats.rx_ba_active == 0x21);
+    assert(softap_peer_stats(ap, b.aid, &stats) && stats.rx_ba_active == 1 && !stats.rx_ampdu);
     assert(ba_set == 3 && !ba_clear && same(ba_slots[0].peer, a.mac));
     assert(same(ba_slots[1].peer, b.mac) && same(ba_slots[2].peer, a.mac));
     assert(ba_request(ap, &b, 5, 0, 7000) == 37);
@@ -1531,6 +1534,8 @@ static void ba_order(void)
     softap_receive(ap, uplink, up, 0, 19000);
     up = 0;
     assert(ba_delivered == 4 && ba_observed == 4 && ba_set == ba_clear);
+    assert(softap_peer_stats(ap, a.aid, &stats));
+    assert(!stats.rx_ba_active && stats.rx_ba_received == 1 && stats.rx_ampdu == 4);
     assert(!softap_receive_phy(ap, frame[4], n, 0, phy[4], 20000));
     sta_deinit(&a);
     softap_destroy(ap);

@@ -11,8 +11,8 @@ from monitor_serial import verify as verify_counts
 from espnow_pair import Board, SIZES, pair
 from espnow_checks import delivery as now_delivery, search as now_search
 from footprint.run import summary as footprint_summary, trial as footprint_trial
-from wifi_pair import (Board as WifiBoard, BLE, CLASSIC, check_agreements, check_sleep_steps, roam,
-                       scan_join, sleep_snapshot, window_timing)
+from wifi_pair import (Board as WifiBoard, BLE, CLASSIC, ap_agreements, check_agreements,
+                       check_sleep_steps, roam, scan_join, sleep_snapshot, window_timing)
 from wpa3_station import results as sae_results, send_profile
 
 
@@ -625,6 +625,20 @@ for name, mask in masks.items():
             else:
                 raise AssertionError(f"missing TID {tid} in {name} accepted")
 print("PASS  Concurrent Block ACK traffic needs active and confirmed TIDs in each direction")
+
+ap = Mock()
+for expected in (0x61, 0x23):
+    ap.wait.return_value = b"APBA %d %d 79" % (expected, expected)
+    assert "79 members" in ap_agreements(ap, expected)
+    for report in (b"APBA 0 0 0", b"APBA 255 255 0", b"APBA 255 1 79", b"APBA 1 255 79"):
+        ap.wait.return_value = report
+        try:
+            ap_agreements(ap, expected)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError(f"missing AP agreement accepted in {report}")
+print("PASS  SoftAP aggregation needs live agreements and delivery on the same three TIDs")
 
 for link in (BLE, CLASSIC):
     with patch("wifi_pair.time.sleep"):

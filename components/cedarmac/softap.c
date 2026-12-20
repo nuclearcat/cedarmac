@@ -424,6 +424,14 @@ bool softap_peer_stats(const softap_t *ap, unsigned aid, cedarmac_ap_stats_t *ou
     const client_t *c = &ap->clients[aid - 1];
     *out = c->stats;
     out->asleep = c->asleep;
+#ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
+    for (unsigned i = 0; i < WMAC_AP_BA_SLOTS; ++i) {
+        const rx_ba_t *ba = &ap->ba[i];
+        if (ba->window.size && ba->aid == aid) {
+            out->rx_ba_active |= 1u << ba->tid;
+        }
+    }
+#endif
     out->group_generation = ap_auth_group_generation(ap->auth);
     return true;
 }
@@ -1453,6 +1461,12 @@ static unsigned receive_data(softap_t *ap, client_t *c, const rx_mpdu_t *frame, 
         return 0;
     }
     c->rx_seq[stream] = seq;
+#if defined(CONFIG_CEDARMAC_AP_STATS) && defined(CONFIG_CEDARMAC_AP_RX_AMPDU)
+    if (frame->phy.aggregate) {
+        ++c->stats.rx_ampdu;
+        c->stats.rx_ba_received |= 1u << stream;
+    }
+#endif
     if (ap->observe) {
         ap->observe(c->aid, frame);
     }

@@ -154,8 +154,9 @@ routing and NAT enabled.
   bytes of metadata are common. Each member has a separate length and
   status word. The parser checks all boundaries against the actual DMA
   length before delivery and skips members with receive errors.
-* [Block ACK](../components/cedarmac_hw/wmac.c) uses one hardware receive slot
-  by default and optionally a second slot. [The station](../components/cedarmac/station.c)
+* [Block ACK](../components/cedarmac_hw/wmac.c) uses one station receive slot
+  by default and optionally a second slot. The [SoftAP receiver](softap.md#receiving-a-mpdus)
+  has three separate slots. [The station](../components/cedarmac/station.c)
   negotiates up to 32 outstanding MPDUs per TID. Its [reorder window](../components/cedarmac/rx_window.c)
   copies only frames received ahead of a gap, handles sequence wrap and
   advances when the sender moves the window or requests a Block ACK.

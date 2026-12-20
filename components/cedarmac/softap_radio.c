@@ -126,13 +126,7 @@ static void deliver(sta_ethernet_t eth)
 #ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
 static bool configure_ba(unsigned slot, const uint8_t *peer, uint8_t tid, uint16_t start)
 {
-    // The standalone AP is the sole user of receiver bank zero.
-#ifdef CONFIG_CEDARMAC_SOFTAP
-    const unsigned iface = 0;
-#else
-    const unsigned iface = 1;
-#endif
-    return wmac_ap_block_ack(ESP32_WMAC, iface, slot, peer, tid, start);
+    return wmac_ap_block_ack(ESP32_WMAC, WMAC_AP_INTERFACE, slot, peer, tid, start);
 }
 #endif
 
