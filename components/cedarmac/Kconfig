@@ -374,6 +374,18 @@ menu "CedarMAC Wi-Fi"
             local access. No administration interface or internet access.
     endif
 
+    config CEDARMAC_AP_HT40
+        bool "Allow 40 MHz channels on an 802.11n SoftAP"
+        depends on CEDARMAC_AP_HT20 || (CEDARMAC_IDF_API && !CEDARMAC_STA_ONLY && CEDARMAC_HT)
+        default n
+        help
+            In AP-only mode, permit esp_wifi_set_bandwidth(WIFI_IF_AP,
+            WIFI_BW40) before start. The standalone demo uses 40 MHz
+            immediately. The AP chooses a permitted secondary channel
+            and reverts to 20 MHz on a client coexistence request.
+            Use only on a clear channel pair. There is no automatic
+            survey for overlapping networks.
+
     config CEDARMAC_AP_TX_AMPDU
         bool "Send A-MPDUs to SoftAP clients"
         depends on CEDARMAC_AP_HT20 || (CEDARMAC_IDF_API && !CEDARMAC_STA_ONLY && CEDARMAC_HT)

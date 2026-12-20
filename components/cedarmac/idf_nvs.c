@@ -170,6 +170,12 @@ static esp_err_t load_settings(const settings_t *s)
         if (s->width[i] && s->width[i] != WIFI_BW20 && s->width[i] != WIFI_BW40) {
             return ESP_ERR_WIFI_NVS;
         }
+#ifdef CONFIG_CEDARMAC_AP_HT40
+        if (i == WIFI_IF_AP && s->width[i] == WIFI_BW40 && idf.mode == WIFI_MODE_AP &&
+            (idf.protocol[i] & WIFI_PROTOCOL_11N) && idf_country_ht40(&idf.configured)) {
+            idf.width[i] = WIFI_BW40;
+        }
+#endif
 #ifdef CONFIG_CEDARMAC_HT40
         if (i == WIFI_IF_STA && s->width[i] == WIFI_BW40 && idf.mode == WIFI_MODE_STA &&
             (idf.protocol[i] & WIFI_PROTOCOL_11N) && idf_country_ht40(&idf.configured)) {
@@ -224,6 +230,9 @@ static void update(settings_t *s, const idf_command_t *cmd)
         s->mode = cmd->value;
         if (s->mode == WIFI_MODE_AP || s->mode == WIFI_MODE_APSTA) {
             s->width[WIFI_IF_STA] = WIFI_BW20;
+        }
+        if (s->mode != WIFI_MODE_AP) {
+            s->width[WIFI_IF_AP] = WIFI_BW20;
         }
         break;
     case IDF_SET_PROTOCOL:

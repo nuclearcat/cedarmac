@@ -120,6 +120,12 @@ static void announce_home(uint8_t home, wifi_second_chan_t second)
     idf_event(WIFI_EVENT_HOME_CHANNEL_CHANGE, &event, sizeof(event));
 }
 
+static wifi_second_chan_t ap_second(void)
+{
+    return idf.ap_secondary == 1 ? WIFI_SECOND_CHAN_ABOVE :
+           idf.ap_secondary == 3 ? WIFI_SECOND_CHAN_BELOW : WIFI_SECOND_CHAN_NONE;
+}
+
 static esp_err_t apply_country(const wifi_country_t *local, bool save)
 {
     wifi_country_t c = idf_country_effective(local, idf.connected ? &association.ap.country : NULL);
@@ -129,8 +135,9 @@ static esp_err_t apply_country(const wifi_country_t *local, bool save)
         if (move && (idf.connected || idf_ap() || channel_reserved())) {
             return ESP_ERR_WIFI_STATE;
         }
-        if (idf.connected && association.ap.second != WIFI_SECOND_CHAN_NONE) {
-            int other = idf.home + (association.ap.second == WIFI_SECOND_CHAN_ABOVE ? 4 : -4);
+        wifi_second_chan_t second = idf.connected ? association.ap.second : ap_second();
+        if (second != WIFI_SECOND_CHAN_NONE) {
+            int other = idf.home + (second == WIFI_SECOND_CHAN_ABOVE ? 4 : -4);
             if (!sta_in_channels(channels, other) || !idf_country_ht40(&c)) {
                 return ESP_ERR_WIFI_STATE;
             }
@@ -590,6 +597,12 @@ void idf_switched(const station_t *sta)
 }
 
 #ifndef CONFIG_CEDARMAC_STA_ONLY
+void idf_ap_narrowed(void)
+{
+    idf.ap_secondary = 0;
+    announce_home(idf.home, WIFI_SECOND_CHAN_NONE);
+}
+
 void idf_ap_switched(bool tuned)
 {
     uint8_t channel = idf.ap_target;
@@ -776,6 +789,15 @@ static esp_err_t start(void)
         if (err != ESP_OK) {
             return err;
         }
+#ifdef CONFIG_CEDARMAC_AP_HT40
+        if (idf.width[WIFI_IF_AP] == WIFI_BW40) {
+            uint8_t offset = ht_secondary(idf.home, idf.channels);
+            if (!offset || !idf_country_ht40(&idf.country) || idf.mode != WIFI_MODE_AP) {
+                return ESP_ERR_NOT_SUPPORTED;
+            }
+            idf.ap_secondary = offset;
+        }
+#endif
     }
 #endif
     // Channel selection by the application is scoped to one start.
@@ -793,16 +815,17 @@ static esp_err_t start(void)
     uint8_t first = idf_station() && idf_ap() ? idf.country.schan : idf.home;
     esp_err_t err = idf_radio_start(first);
     if (err != ESP_OK) {
+        idf.ap_secondary = 0;
         return err;
     }
     idf.started = true;
-    announce_home(first, WIFI_SECOND_CHAN_NONE);
+    announce_home(first, ap_second());
     if (idf_station()) {
         idf_event(WIFI_EVENT_STA_START, NULL, 0);
     }
 #ifndef CONFIG_CEDARMAC_STA_ONLY
     if (idf_ap()) {
-        announce_home(idf.home, WIFI_SECOND_CHAN_NONE);
+        announce_home(idf.home, ap_second());
         idf_event(WIFI_EVENT_AP_START, NULL, 0);
         idf_ap_netif_start();
     }
@@ -892,7 +915,7 @@ static esp_err_t stop(void)
 #ifdef CONFIG_CEDARMAC_IBSS
     release_ibss();
 #endif
-    idf.ap_target = 0;
+    idf.ap_target = idf.ap_secondary = 0;
     idf_scan_clear(&survey.records);
     idf.started = false;
     if (idf_ap()) {
@@ -915,7 +938,7 @@ static esp_err_t change_running_mode(const idf_command_t *cmd)
         return ESP_ERR_WIFI_NOT_STOPPED;
     }
     if (idf.scanning || idf.connecting || idf.connected || idf.roaming ||
-        idf.wake_locks || idf.ap_target || channel_reserved()) {
+        idf.wake_locks || idf.ap_target || idf.width[WIFI_IF_AP] == WIFI_BW40 || channel_reserved()) {
         return ESP_ERR_WIFI_STATE;
     }
     uint8_t home = idf.home;
@@ -1115,6 +1138,10 @@ static esp_err_t configure(idf_command_t *cmd)
             return ESP_ERR_WIFI_STATE;
         }
         if (cmd->value != WIFI_BW20
+#ifdef CONFIG_CEDARMAC_AP_HT40
+            && !(cmd->value == WIFI_BW40 && idf.mode == WIFI_MODE_AP && idf.protocol[role] == HT &&
+                 idf_country_ht40(&idf.country))
+#endif
 #ifdef CONFIG_CEDARMAC_HT40
             && !(cmd->value == WIFI_BW40 && idf.mode == WIFI_MODE_STA && idf.protocol[role] == HT &&
                  idf_country_ht40(&idf.country))
@@ -1513,6 +1540,9 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         if (idf_ap()) {
             idf.width[WIFI_IF_STA] = WIFI_BW20;
         }
+        if (idf.mode != WIFI_MODE_AP) {
+            idf.width[WIFI_IF_AP] = WIFI_BW20;
+        }
         return ESP_OK;
 #endif
     case IDF_GET_MODE:
@@ -1795,7 +1825,7 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         if (!sta_in_channels(idf.channels, cmd->value) || cmd->value == idf.home) {
             return ESP_ERR_INVALID_ARG;
         }
-        if (idf.ap_target || channel_reserved()) {
+        if (idf.ap_secondary || idf.ap_target || channel_reserved()) {
             return ESP_ERR_WIFI_STATE;
         }
         idf.ap_target = cmd->value;
@@ -1822,7 +1852,7 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
     case IDF_GET_HOME:
         *(uint8_t *)cmd->out = cmd->op == IDF_GET_HOME ? idf.home : idf.current;
         *(wifi_second_chan_t *)cmd->extra = cmd->op == IDF_GET_CHANNEL && idf.current != idf.home ?
-            idf_visit_secondary() : idf.connected ? association.ap.second : WIFI_SECOND_CHAN_NONE;
+            idf_visit_secondary() : idf.connected ? association.ap.second : ap_second();
         return ESP_OK;
 #ifndef CONFIG_CEDARMAC_STA_ONLY
     case IDF_DISCONNECT_CLIENT:

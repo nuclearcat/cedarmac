@@ -154,7 +154,7 @@ static void observe(unsigned aid, const rx_mpdu_t *mpdu)
 #endif
     if (phy.ht && !reported[aid].ht_rx) {
         reported[aid].ht_rx = true;
-        ESP_LOGI(TAG, "Client %u HT20 RX delivered MCS%u", aid, phy.mcs);
+        ESP_LOGI(TAG, "Client %u HT%u RX delivered MCS%u", aid, phy.wide ? 40 : 20, phy.mcs);
     }
 #ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
     if (phy.aggregate) {
@@ -179,7 +179,7 @@ void softap_radio_receive(rx_phy_t phy, const uint8_t *f, size_t len, size_t str
         return;
     }
 #endif
-    if (phy.ht && (phy.wide || phy.mcs > 7)) {
+    if (phy.ht && ((phy.wide && !softap_secondary(ap)) || phy.mcs > 7)) {
         ++dropped;
         return;
     }
@@ -208,7 +208,7 @@ static void drain_rx(void)
             break;
         }
 #ifdef CONFIG_CEDARMAC_RX_INFO
-        rx_services_read(&bytes, &len, SOFTAP_CHANNEL, 0);
+        rx_services_read(&bytes, &len, SOFTAP_CHANNEL, softap_secondary(ap));
 #endif
         if (!rx_unpack(bytes, len, softap_radio_receive)) {
             ++dropped;
@@ -638,7 +638,7 @@ esp_err_t softap_radio_prepare(void)
         .channel = p->config.ap.channel, .max_clients = p->config.ap.max_connection,
         .beacon_interval = p->config.ap.beacon_interval, .dtim_period = p->config.ap.dtim_period,
         .gtk_rekey_interval = p->config.ap.gtk_rekey_interval,
-        .channels = idf.channels,
+        .channels = idf.channels, .secondary = idf.ap_secondary,
         .hidden = p->config.ap.ssid_hidden, .wmm = true,
         .ht20 = idf.protocol[WIFI_IF_AP] & WIFI_PROTOCOL_11N,
         .disable_11b = idf.disable_11b[WIFI_IF_AP],
@@ -742,6 +742,29 @@ void softap_radio_service(void)
     drain_net();
     int64_t now = esp_timer_get_time();
     softap_tick(ap, now);
+#ifdef CONFIG_CEDARMAC_AP_HT40
+    if (profile.secondary && !softap_secondary(ap)) {
+        if (tx.busy[TXQ_AP]
+#ifdef CONFIG_CEDARMAC_ESPNOW
+            || !now_radio_idle()
+#endif
+        ) {
+            return;
+        }
+#ifdef CONFIG_CEDARMAC_IDF_API
+        if (idf.transmitting || idf_radio_tune(profile.channel) != ESP_OK) {
+            return;
+        }
+        idf_ap_narrowed();
+#else
+        if (esp32_radio_tune(profile.channel, 0) != ESP_OK) {
+            return;
+        }
+#endif
+        profile.secondary = 0;
+        now = esp_timer_get_time();
+    }
+#endif
 #ifdef CONFIG_CEDARMAC_IDF_API
     if (idf.ap_target && !idf.transmitting && softap_switch_due(ap, idf.ap_target,
                                           idf.profiles[WIFI_IF_AP].config.ap.csa_count, now)) {
@@ -771,7 +794,10 @@ void softap_radio_service(void)
 static void radio(void *arg)
 {
     ESP_ERROR_CHECK(esp32_radio_init());
-    ESP_ERROR_CHECK(esp32_radio_tune(profile.channel, 0));
+#ifdef CONFIG_CEDARMAC_AP_HT40
+    profile.secondary = ht_secondary(profile.channel, STA_DEFAULT_CHANNELS);
+#endif
+    ESP_ERROR_CHECK(esp32_radio_tune(profile.channel, profile.secondary));
     rx_queue_init(&rx);
     WMAC_REG(ESP32_WMAC, WMAC_RX_BASE) = (uintptr_t)rx.head;
     intr_handle_t interrupt;

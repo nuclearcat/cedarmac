@@ -1268,6 +1268,7 @@ static void narrow_bss(softap_t *ap)
         return;
     }
     ap->secondary = 0;
+    ++ap->epoch; // In-flight pairs and retries still have the old PHY width.
     discard_old_channel_ies(ap);
     for (unsigned i = 0; i < ap->limit; ++i) {
         client_t *c = &ap->clients[i];

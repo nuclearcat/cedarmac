@@ -79,6 +79,7 @@ typedef struct {
     wifi_ps_type_t ps;
     uint32_t event_mask;
     uint8_t mac[2][6], protocol[2], home, current, ap_target;
+    uint8_t ap_secondary; // Active HT Operation offset (0, 1 or 3), independent of configured width.
     uint8_t announced_home;
     wifi_second_chan_t announced_second;
     wifi_bandwidth_t width[2];
@@ -165,6 +166,7 @@ void idf_neighbor_report(const uint8_t *report, size_t len);
 void idf_reassociating(const station_t *sta, const uint8_t *f, size_t len, int8_t rssi);
 void idf_switched(const station_t *sta);
 void idf_ap_switched(bool tuned);
+void idf_ap_narrowed(void);
 void idf_beacon(uint64_t timestamp, int8_t rssi);
 void idf_carrier_reset(void);
 void idf_disconnected(unsigned reason);

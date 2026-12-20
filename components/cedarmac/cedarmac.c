@@ -1886,7 +1886,7 @@ esp_err_t idf_radio_tune(uint8_t channel)
 #ifndef CONFIG_CEDARMAC_STA_ONLY
 esp_err_t idf_radio_visit(uint8_t channel, wifi_second_chan_t second, bool home)
 {
-    unsigned secondary = home ? (link_up ? sta.ht.secondary : 0) :
+    unsigned secondary = home ? (link_up ? sta.ht.secondary : idf.ap_secondary) :
                          second == WIFI_SECOND_CHAN_ABOVE ? 1 :
                          second == WIFI_SECOND_CHAN_BELOW ? 3 : 0;
     esp_err_t err = tune_channel(channel, secondary);
@@ -2202,7 +2202,7 @@ esp_err_t idf_radio_start(uint8_t first)
     sta = (station_t){.deadline_ms = INT64_MAX};
     err = idf_radio_country(&idf.country);
     if (err == ESP_OK) {
-        err = idf_radio_tune(first);
+        err = tune_channel(first, idf.ap_secondary);
     }
     if (err == ESP_OK && first != idf.home) {
         err = idf_radio_tune(idf.home);
