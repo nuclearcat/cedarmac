@@ -121,10 +121,9 @@ bool tx_dma_start(wmac_t *mac, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *fra
     return true;
 }
 
-bool tx_dma_ap(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f,
-               unsigned key_slot, unsigned attempt, uint32_t random)
+static bool ap_valid(wmac_t *mac, const tx_frame_t *f, unsigned key_slot)
 {
-    if (tx->busy[TXQ_AP] || !valid(f)) {
+    if (!valid(f)) {
         return false;
     }
     bool qos = f->payload[0] == 0x88;
@@ -145,6 +144,16 @@ bool tx_dma_ap(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f,
             return false;
         }
     }
+    return true;
+}
+
+bool tx_dma_ap(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f,
+               unsigned key_slot, unsigned attempt, uint32_t random)
+{
+    if (tx->busy[TXQ_AP] || !ap_valid(mac, f, key_slot)) {
+        return false;
+    }
+    bool qos = f->payload[0] == 0x88;
     // Unicast QoS sequence numbers belong to the recipient and TID.
     // softap_next_tx assigned one before encryption. Only mark retries.
     if (!qos || attempt) {
@@ -178,19 +187,25 @@ bool tx_dma_room(tx_packing_t *p, const tx_frame_t *last, const ht_link_t *link,
     return true;
 }
 
-bool tx_dma_aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_frame_t *frames,
-                      unsigned count, const ht_link_t *link, bool retry, uint32_t random)
+static bool aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_frame_t *frames,
+                      unsigned count, const ht_link_t *link, bool retry, uint32_t random,
+                      tx_queue_t queue, unsigned key_slot)
 {
-    if (!tail || !frames || !link || tx->busy[TXQ_DATA] || count < 2 || count > TX_BA_LIMIT) {
+    bool ap = queue == TXQ_AP;
+    if (!tail || !frames || !link || tx->busy[queue] || count < 2 || count > TX_BA_LIMIT) {
         return false;
     }
     uint32_t prefix[TX_BA_LIMIT];
+    uint16_t first = 0;
     uint8_t tid = 0;
     unsigned length = 0;
     for (unsigned i = 0; i < count; ++i) {
         const tx_frame_t *f = &frames[i];
-        if (!valid(f) || f->rate != frames[0].rate || f->payload[0] != 0x88 ||
-            ((f->payload[1] ^ frames[0].payload[1]) & 0x40)) {
+        if (!(ap ? ap_valid(mac, f, key_slot) : valid(f)) || f->rate != frames[0].rate ||
+            f->payload[0] != 0x88 || ((f->payload[1] ^ frames[0].payload[1]) & 0x40)) {
+            return false;
+        }
+        if (ap && ((f->payload[1] & 3) != 2 || memcmp(f->payload + 4, frames[0].payload + 4, 6))) {
             return false;
         }
         // All members share one WMM sequence space. Never nest an
@@ -198,12 +213,16 @@ bool tx_dma_aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_fram
         uint8_t qos = f->payload[data_address_end(f->payload)];
         if (!i) {
             tid = qos & 7;
+            // The AP assigns each recipient's sequence before encryption.
+            first = ap ? (f->payload[22] >> 4) | ((unsigned)f->payload[23] << 4)
+                       : tx->seq.qos[tid] - (retry ? count : 0);
         }
         if ((qos & 0x8f) != tid) {
             return false;
         }
-        unsigned seq = (tx->seq.qos[tid] + i - (retry ? count : 0)) & 0xfff;
-        if (retry && (f->payload[22] != (uint8_t)(seq << 4) || f->payload[23] != seq >> 4)) {
+        unsigned seq = (first + i) & 0xfff;
+        if ((ap || retry) &&
+            (f->payload[22] != (uint8_t)(seq << 4) || f->payload[23] != seq >> 4)) {
             return false;
         }
         tx_member_t member = tx_member_layout(f->len, seq, f->rate, link, i + 1 == count);
@@ -215,14 +234,29 @@ bool tx_dma_aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_fram
     }
     // Assign sequence numbers only after the entire chain is valid.
     for (unsigned i = 0; i < count; ++i) {
-        tx_sequence(frames[i].payload, &tx->seq, retry);
-        mac_desc_t *d = i ? &tail[i - 1] : &tx->head[TXQ_DATA];
+        if (!ap) {
+            tx_sequence(frames[i].payload, &tx->seq, retry);
+        }
+        mac_desc_t *d = i ? &tail[i - 1] : &tx->head[queue];
         describe(d, &frames[i], i + 1 == count ? NULL : &tail[i], prefix[i]);
     }
-    uint32_t access = tx_ac_access(link, wmm_class(tid), retry, random);
-    launch(mac, tx, TXQ_DATA, frames, access, link->secondary != 0, length,
-           WMAC_PAIRWISE_SLOT, 0, false);
+    uint32_t access = ap ? wmm_access(tid, retry, random)
+                         : tx_ac_access(link, wmm_class(tid), retry, random);
+    launch(mac, tx, queue, frames, access, link->secondary != 0, length,
+           ap ? wmac_ap_index(key_slot) : WMAC_PAIRWISE_SLOT, ap ? WMAC_AP_INTERFACE : 0, false);
     return true;
+}
+
+bool tx_dma_aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_frame_t *frames,
+                      unsigned count, const ht_link_t *link, bool retry, uint32_t random)
+{
+    return aggregate(mac, tx, tail, frames, count, link, retry, random, TXQ_DATA, 0);
+}
+
+bool tx_dma_ap_aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_frame_t *frames,
+                         unsigned count, const ht_link_t *link, unsigned key_slot, uint32_t random)
+{
+    return aggregate(mac, tx, tail, frames, count, link, false, random, TXQ_AP, key_slot);
 }
 
 static tx_events_t events(wmac_t *mac, uint32_t mask)

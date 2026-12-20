@@ -146,10 +146,59 @@ static void queues(void)
     puts("PASS  AP/STA separate TX slots, hardware key selection and completion ownership");
 }
 
+static void ap_aggregate(void)
+{
+    _Alignas(4) uint8_t storage[2][128] = {0};
+    tx_dma_t tx = {0};
+    mac_desc_t tail;
+    tx_frame_t members[2];
+    ht_link_t link = {.mcs = 0xff};
+    for (unsigned i = 0; i < 2; ++i) {
+        uint8_t *p = storage[i] + TX_DELIMITER;
+        p[0] = 0x88;
+        p[1] = 0x42;
+        memcpy(p + 4, peer, 6);
+        memcpy(p + 10, ap, 6);
+        p[22] = i ? 0 : 0xf0;
+        p[23] = i ? 0 : 0xff;
+        p[24] = 5;
+        p[29] = 0x20;
+        members[i] = (tx_frame_t){p, 64, 19};
+    }
+    uint8_t *second = members[1].payload;
+    assert(wmac_set_ap_key(&r, 4, peer, tk));
+    uint32_t sta_command = REG(0xd10);
+    for (unsigned i = 0; i < 4; ++i) {
+        unsigned field = (unsigned[]){5, 22, 24, 29}[i];
+        second[field] ^= field == 29 ? 0x40 : 1;
+        assert(!tx_dma_ap_aggregate(&r, &tx, &tail, members, 2, &link, 4, 0));
+        assert(!tx.busy[TXQ_AP]);
+        second[field] ^= field == 29 ? 0x40 : 1;
+    }
+    assert(!tx_dma_ap_aggregate(&r, &tx, &tail, members, 2, &link, 1, 0));
+    assert(tx_dma_ap_aggregate(&r, &tx, &tail, members, 2, &link, 4, 0));
+    assert(tx.busy[TXQ_AP] && !tx.busy[TXQ_DATA] && tx.head[TXQ_AP].next == &tail);
+    assert(tx.head[TXQ_AP].buffer == storage[0] && tail.buffer == storage[1]);
+    assert(REG(0x121c) == (136 | (19u << 12) | (5u << 17) | (1u << 23) | (1u << 25)));
+    assert(REG(0x1224) == 0x0f008803 && REG(0x122c) == tx_ht_duration(19, true));
+    assert(REG(0xd10) == sta_command && REG(0xd18) >> 20 == 0xc22);
+    assert(!tx.seq.qos[5] && members[0].payload[23] == 0xff && !second[22]);
+    assert(!tx_dma_ap_aggregate(&r, &tx, &tail, members, 2, &link, 4, 0));
+    REG(0xcc8) = 2;
+    REG(0xcc0) = 0;
+    REG(0x1248) = 0x5fff;
+    REG(0x123c) = 3;
+    tx_completion_t done;
+    assert(tx_dma_finish(&r, &tx, TXQ_AP, tx_dma_ap_events(&r), &done));
+    assert(done.ba_info == 0x5fff && done.ba_low == 3);
+    puts("PASS  SoftAP A-MPDU DMA keeps client, key, TID, sequence wrap and completion on the AP slot");
+}
+
 int main(void)
 {
     wmac_configure(&r);
     filters();
     keys();
     queues();
+    ap_aggregate();
 }
