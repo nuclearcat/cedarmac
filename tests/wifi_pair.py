@@ -1158,6 +1158,77 @@ def burst_snapshot(station):
     return {key: value for group in stats.values() for key, value in group.items()}
 
 
+def ble_status(board):
+    board.port.write(b"@R\n")
+    match = re.fullmatch(rb"BLE (\d+) (\d+) (\d+)", board.wait())
+    board.result("@R")
+    if not match or int(match[1]) != 1 or int(match[3]):
+        raise RuntimeError(f"{board.name} lost BLE connection or read, status {match and match.groups()}")
+    return int(match[2])
+
+
+def start_ble(peripheral, central):
+    suffix = secrets.token_hex(5).encode()
+    peripheral.command("@P", suffix)
+    central.command("@C", suffix)
+    ble_status(peripheral)
+    return ble_status(central)
+
+
+def ble_continues(peripheral, central):
+    # A pending GATT read or even connected=true may outlive a stalled
+    # controller until its supervision timeout. Require continued progress.
+    last = ble_status(central)
+    for _ in range(4):
+        time.sleep(1)
+        current = ble_status(central)
+        ble_status(peripheral)
+        if current - last < 3:
+            raise RuntimeError("BLE stalled after Wi-Fi shutdown")
+        last = current
+    return last
+
+
+def coexist(ap, station, ble_first):
+    def start_wifi():
+        auth = profiles()
+        ap.command("A", auth)
+        station.command("T", auth)
+        station.command("M0")
+        station.command("s")
+        station.command("C")
+        ap.command("L")
+
+    if ble_first:
+        first = start_ble(ap, station)
+        start_wifi()
+    else:
+        start_wifi()
+        first = start_ble(ap, station)
+
+    for trial in range(2):
+        before = ble_status(station)
+        station.command("U")
+        ap.command("P")
+        station.command("U")
+        station.command("TK")
+        after = ble_status(station)
+        ble_status(ap)
+        if after - before < 3:
+            raise RuntimeError("Too few BLE reads during Wi-Fi traffic")
+        print(f"Wi-Fi cycle {trial + 1}, {after - before} BLE reads during pings", flush=True)
+        station.command("D")
+        ap.command("E")
+        for board in ((station, ap) if not trial else (ap, station)):
+            board.command("Q")
+            last = ble_continues(ap, station)
+        if not trial:
+            start_wifi()
+
+    print(f"PASS  {last - first} BLE reads across two Wi-Fi cycles, "
+          f"{'BLE' if ble_first else 'Wi-Fi'} started first", flush=True)
+
+
 def priorities(ap, station, pair=False):
     auth = profiles()
     ap.command("A", auth)
@@ -1198,7 +1269,7 @@ def priorities(ap, station, pair=False):
         print("PASS  32 station datagrams on eight QoS TIDs delivered to the ESP-IDF AP", flush=True)
 
 
-def ht_bursts(ap, station, rx_window=None):
+def ht_bursts(ap, station, rx_window=None, ble=False):
     auth = profiles()
     ap.command("A", auth)
     station.command("T", auth)
@@ -1206,11 +1277,15 @@ def ht_bursts(ap, station, rx_window=None):
     station.command("C")
     ap.command("L")
     station.command("U")  # Prime both ARP tables and negotiate Block ACK.
+    if ble:
+        start_ble(station, ap)
     failures = []
     for policy in (0, 2, 2, 0):
         station.command("M" if policy else "M0")
         time.sleep(1.25)
         before = burst_snapshot(station)
+        if ble:
+            last = ble_status(ap)
         ap.port.write(b"PB\n")
         report = re.fullmatch(rb"BURST (\d+) (\d+)", ap.wait())
         if not report or int(report[1]) != 120:
@@ -1229,6 +1304,12 @@ def ht_bursts(ap, station, rx_window=None):
         print(f"HT20 {'max' if policy else 'off'} {count}/120, RX window {window}, AP waits {int(report[2])}, " +
               ", ".join(f"{k} {v}" for k, v in delta.items()) +
               f", peak wait {after['sta_wait_peak_us']} us", flush=True)
+        if ble:
+            current = ble_status(ap)
+            ble_status(station)
+            print(f"BLE reads during trial {current - last}", flush=True)
+            if current - last < 5:
+                raise RuntimeError("BLE stalled during HT traffic")
         if rx_window is not None and window != rx_window:
             raise RuntimeError(f"Negotiated RX window {window}, expected {rx_window}")
         if (count != 120 or not window or delta["rx_ampdu"] <= 0 or delta["tx_ba_acked"] <= 0 or
@@ -1240,6 +1321,8 @@ def ht_bursts(ap, station, rx_window=None):
     ap.command("E")
     station.command("Q")
     ap.command("Q")
+    if ble:
+        ble_continues(station, ap)
     if failures:
         raise RuntimeError(f"HT20 delivery, aggregation or sleep check failed in {failures}")
     print("PASS  480 unique mixed-size HT20 echoes with sleep off and maximum modem sleep", flush=True)
@@ -1357,10 +1440,12 @@ def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=N
             timer_reconnect(reference, cedar)
         if case == "ap-timing":
             ap_timing(cedar, reference)
+        if case in ("ble", "ble-first"):
+            coexist(reference, cedar, case == "ble-first")
         if case in ("wmm", "amsdu"):
             priorities(reference, cedar, case == "amsdu")
-        if case == "ht-burst":
-            ht_bursts(reference, cedar, rx_window)
+        if case in ("ht-burst", "ble-burst"):
+            ht_bursts(reference, cedar, rx_window, case == "ble-burst")
         if case == "stats":
             diagnostics(cedar, reference)
         if case == "quality":
@@ -1396,7 +1481,7 @@ def main():
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor", "live-roles",
                                            "stats", "quality", "peer-stats", "ht-burst", "wmm", "amsdu", "ap-timing", "key-split", "ibss",
                                            "multi-scan", "scan-connect", "ofdm", "strongest", "security-sort",
-                                           "timer", "timer-idf", "country", "power", "carrier", "pmf",
+                                           "timer", "timer-idf", "ble", "ble-first", "ble-burst", "country", "power", "carrier", "pmf",
                                            "wpa3", "wpa3-station", "wpa3-ap", "wpa3-cache", "wpa3-stress", "offchannel",
                                            "offchannel-repeat", "disconnect", "light-sleep", "light-sleep-idf",
                                            "wake", "wake-idf", "wake-light-sleep", "csa", "csa-cedar",

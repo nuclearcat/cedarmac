@@ -46,6 +46,11 @@ this review. It stores configured credentials in the default NVS partition.
 Use [NVS encryption](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/storage/nvs_encryption.html)
 to protect them at rest.
 
+The optional [Bluetooth test builds](docs/integration.md#bluetooth-le)
+also postdate the review. They enable the ESP-IDF controller and host
+stack. The register's Bluetooth exclusions apply to the three original
+Wi-Fi builds.
+
 ## Private reports
 
 Email [cedar32@nuclearcat.com](mailto:cedar32@nuclearcat.com) with the

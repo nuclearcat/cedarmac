@@ -11,7 +11,8 @@ from monitor_serial import verify as verify_counts
 from espnow_pair import Board, SIZES, pair
 from espnow_checks import delivery as now_delivery, search as now_search
 from footprint.run import summary as footprint_summary, trial as footprint_trial
-from wifi_pair import Board as WifiBoard, check_sleep_steps, roam, scan_join, sleep_snapshot, window_timing
+from wifi_pair import (Board as WifiBoard, ble_continues, check_sleep_steps, roam,
+                       scan_join, sleep_snapshot, window_timing)
 from wpa3_station import results as sae_results, send_profile
 
 
@@ -609,6 +610,23 @@ with redirect_stdout(StringIO()):
         else:
             raise AssertionError("application silence alone must not prove the radio slept")
 print("PASS  ESP-NOW windows require individual deadlines, in-window replies and missing ACKs during gaps")
+
+
+with patch("wifi_pair.time.sleep"):
+    ap, station = Mock(), Mock()
+    good = [b"BLE 1 %d 0" % value for value in (90, 98, 107, 116, 125)]
+    ap.wait.return_value = b"BLE 1 0 0"
+    station.wait.side_effect = good
+    assert ble_continues(ap, station) == 125
+    for bad in (b"BLE 1 98 0", b"BLE 1 107 1", b"BLE 0 107 0", b"BLE 107"):
+        station.wait.side_effect = [*good[:2], bad, *good[3:]]
+        try:
+            ble_continues(ap, station)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("invalid or stalled GATT link accepted")
+print("PASS  BLE requires continued valid reads after Wi-Fi stops")
 
 
 for direct in (False, True):

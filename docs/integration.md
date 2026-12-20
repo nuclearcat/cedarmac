@@ -243,6 +243,57 @@ on CPU 0, this reached 14.22 Mbit/s with no loss among 24,987 accepted
 high-rate datagrams. Test under your normal CPU load before shrinking
 the [receive ring](#receive-buffers).
 
+## Bluetooth LE
+
+On the original ESP32, Wi-Fi and Bluetooth share the radio. CedarMAC
+uses the ESP-IDF PHY and the hardware arbitration path. It does not
+implement the stock driver's [software coexistence scheduler](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/coexist.html).
+With a single active NimBLE connection, stopping Wi-Fi previously
+stalled GATT traffic and led to a supervision timeout. From `ba6f6a3`,
+the driver releases its Wi-Fi clock reference without leaving the
+MAC in reset. The PHY and power domain retain their own reference
+counts. Bluetooth is optional and the default builds leave it out.
+
+### Two-board BLE test
+
+Use the [paired Wi-Fi projects](api.md#two-board-wi-fi-test), fresh
+build directories and fresh sdkconfig paths. Add
+`-D CEDARMAC_PAIR_BLE=ON` to both build commands. Append the following
+files to the respective `SDKCONFIG_DEFAULTS` lists with absolute paths.
+
+- On the CedarMAC station use `sdkconfig.dfs.defaults` and
+  `tests/sdkconfig.ble.defaults`.
+- On the stock AP use `tests/espnow_peer/sdkconfig.burst.defaults`
+  and `tests/sdkconfig.ble.defaults`.
+
+The [BLE configuration](../tests/sdkconfig.ble.defaults) selects
+size optimization, places the controller and NimBLE host on CPU 1
+and disables bond persistence. After flashing both boards, run
+
+```sh
+for test in ble ble-first ble-burst
+do
+    python tests/wifi_pair.py --cedar /dev/ttyUSB0 --reference /dev/ttyUSB1 --case "$test" || break
+done
+```
+
+The [link test](../tests/ble_link.c) uses a fresh pair of random
+static addresses, directed advertising and identical GAP service
+tables. The central reads and verifies the peer's device name about
+ten times per second. In the first two cases the station is the
+central. The tests start Wi-Fi first or BLE first, exchange pings,
+stop and restart Wi-Fi, then reverse the shutdown order. Reads must
+keep advancing for four seconds after **each** Wi-Fi shutdown.
+In `ble-burst` the station is the BLE peripheral during the
+[HT20 test](sleep.md#paired-ht20-burst-test).
+
+Two M5StickC Plus2 boards with ESP-IDF v6.1.1 and station AP relay
+support compiled in completed both start orders and all 480 HT20
+echoes. The link remained connected without a failed GATT read.
+This covers one BLE connection at a modest request rate. It does
+not establish audio performance, sustained throughput, scan latency
+or support for Classic Bluetooth.
+
 ## Use a prebuilt library
 
 Extract `cedarmac-package.zip` and set `CEDAR` to the extracted directory.

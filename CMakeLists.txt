@@ -1,7 +1,12 @@
 cmake_minimum_required(VERSION 3.22)
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-idf_build_set_property(MINIMAL_BUILD ON)
+if(CEDARMAC_PAIR_BLE)
+    # Include Bluetooth before Kconfig evaluates the paired test defaults.
+    set(COMPONENTS main bt)
+else()
+    idf_build_set_property(MINIMAL_BUILD ON)
+endif()
 project(esp32-wifi-test)
 
 idf_build_get_property(firmware EXECUTABLE)

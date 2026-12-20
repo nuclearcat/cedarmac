@@ -19,6 +19,11 @@ endif()
 idf_component_register(SRCS ${role}
                        PRIV_REQUIRES cedarmac_hw cedarmac_wpa esp_event esp_netif esp_phy esp_pm
                                      esp_timer esp_wifi lwip nvs_flash esp_driver_i2c esp_driver_gpio)
+if(CEDARMAC_PAIR_BLE)
+    idf_component_optional_requires(PRIVATE bt)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE CEDARMAC_PAIR_BLE)
+    target_sources(${COMPONENT_LIB} PRIVATE "../tests/ble_link.c")
+endif()
 
 if(CONFIG_CEDARMAC_IDF_API)
     if("${CMAKE_CURRENT_LIST_DIR}/../tests/wifi_pair.c" IN_LIST CEDARMAC_IDF_APP

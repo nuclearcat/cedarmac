@@ -120,7 +120,7 @@ on the original ESP32 with ESP-IDF v6.1.1. Notes under each feature describe Ced
 | [Dynamic carrier sense](docs/api.md#dynamic-carrier-sense)<br>*Station sensitivity follows the AP beacon signal* | ✅ | ✅ |
 | [Raw 802.11 transmission](docs/api.md#raw-80211-transmission)<br>*Discovery, action and non-QoS data frames* | ✅ | ✅ |
 | [Off-channel requests](docs/api.md#off-channel-requests)<br>*Station visits up to 500 ms while connected, AP stays on its channel* | 🟡 | ✅ |
-| [Wi-Fi and Bluetooth coexistence](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/coexist.html) | ❌ | ✅ |
+| [Wi-Fi and Bluetooth coexistence](docs/integration.md#bluetooth-le)<br>*One NimBLE link during station traffic and Wi-Fi restart* | 🟡 | ✅ |
 | [FTM ranging](docs/api.md#fine-timing-measurement)<br>*Original ESP32, compatibility calls only* | ❌ | ❌ |
 | [Wi-Fi API](docs/api.md#api-inventory)<br>*89 of 89 `esp_wifi.h` functions, [some options differ](docs/api.md#remaining-gaps)* | 🟡 | ✅ |
 | [Flash-backed profiles](docs/api.md#flash-storage)<br>*Opt in with `CONFIG_CEDARMAC_NVS=y`. Tested in QEMU* | ✅ | ✅ |

@@ -15,6 +15,9 @@
 #endif
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#ifdef CEDARMAC_PAIR_BLE
+#include "ble_link.h"
+#endif
 #if defined(CONFIG_CEDARMAC_IDF_API) || defined(CONFIG_ESP_WIFI_WNM_SUPPORT)
 #include "esp_wnm.h"
 #define PAIR_BTM
@@ -1765,6 +1768,11 @@ static esp_err_t change_roles(char op)
 
 static esp_err_t command(const char *line)
 {
+#ifdef CEDARMAC_PAIR_BLE
+    if (line[0] == '@') {
+        return ble_link_command(line + 1);
+    }
+#endif
 #ifdef CONFIG_CEDARMAC_IDF_API
     if (running && mode == WIFI_MODE_STA && !strcmp(line, "TK")) {
         return associations == 1 && !reason && leases == 1 ? ESP_OK : ESP_ERR_INVALID_STATE;
