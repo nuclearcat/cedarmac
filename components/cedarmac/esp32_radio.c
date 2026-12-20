@@ -20,6 +20,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "hal/clk_gate_ll.h"
 #include "soc/interrupts.h"
 
 // IDF's PHY can optionally notify the MAC of a timer correction after
@@ -66,7 +67,14 @@ bool esp32_radio_pause(void)
 
 static void release_module(void)
 {
-    periph_module_disable(PERIPH_WIFI_MODULE);
+    // Match IDF's Wi-Fi-specific clock gate. The generic module disable
+    // leaves WIFIMAC_RST asserted, stalling an active ESP32 BLE link.
+    // wifi_module_disable() itself is built only with the stock driver.
+    PERIPH_RCC_RELEASE_ATOMIC(PERIPH_WIFI_MODULE, refs) {
+        if (!refs) {
+            periph_ll_wifi_module_disable_clk_set_rst();
+        }
+    }
     esp_wifi_bt_power_domain_off();
     ESP_ERROR_CHECK(adc2_wifi_release());
 }
@@ -78,7 +86,11 @@ esp_err_t esp32_radio_init(void)
         return result;
     }
     esp_wifi_bt_power_domain_on();
-    periph_module_enable(PERIPH_WIFI_MODULE);
+    PERIPH_RCC_ACQUIRE_ATOMIC(PERIPH_WIFI_MODULE, refs) {
+        if (!refs) {
+            periph_ll_wifi_module_enable_clk_clear_rst();
+        }
+    }
     result = radio_phy_open();
     if (result != ESP_OK) {
         release_module();
