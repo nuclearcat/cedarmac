@@ -156,17 +156,17 @@ the original requests and credit the people who raised them.
   Peer and packet overrides include zero retries. Deadlines include queue time.
   [CedarMAC #1](https://github.com/nuclearcat/cedarmac/issues/1) ·
   [ESP-IDF #9383](https://github.com/espressif/esp-idf/issues/9383)
-  - [ ] Send to a reachable peer, then turn it off and queue an update
-    with a short deadline behind another send. Check retry counts,
-    elapsed time and one final report per accepted unicast.
+  - [x] [Two M5StickCs](docs/espnow.md#retry-capacity-and-recovery-test)
+    verified live delivery, offline retries, queued expiry and one final
+    report per accepted unicast in six consecutive runs.
 
 - [x] **[Configurable ESP-NOW peer capacity](docs/espnow.md#peer-capacity).**
   Choose 1–256 entries independently of hardware keys. The guide lists
   static RAM and queue costs.
   [CedarMAC #2](https://github.com/nuclearcat/cedarmac/issues/2) ·
   [esp32-wifi-lib #23](https://github.com/espressif/esp32-wifi-lib/issues/23)
-  - [ ] Register at least 33 peers, send to an active peer above index
-    31, remove it and repeat after reusing its slot.
+  - [x] Verified encrypted delivery through the 33rd entry and after
+    removing and reusing it with fresh keys. Only one peer is active.
 
 - [x] **[ESP-NOW channel recovery](docs/espnow.md#recovering-a-coordinator).**
   A standalone sensor checks its home channel first and changes channel
@@ -174,15 +174,17 @@ the original requests and credit the people who raised them.
   [CedarMAC #3](https://github.com/nuclearcat/cedarmac/issues/3) ·
   [ESP-IDF #18997](https://github.com/espressif/esp-idf/issues/18997) ·
   [ESP-IDF #18661](https://github.com/espressif/esp-idf/issues/18661)
-  - [ ] Move the gateway's Wi-Fi connection to a new channel while its
-    sensor sleeps. Verify recovery, cancellation and a missing gateway.
+  - [x] Two boards verified cancellation, an offline gateway and recovery
+    after a gateway returned from channel 1 to 11 while its sensor slept.
+  - [ ] Repeat with a gateway that rejoins an AP on a different channel.
 
 - [x] **[Per-peer delivery counters](docs/api.md#per-peer-delivery-counters).**
   ESP-NOW and SoftAP snapshots can be enabled independently.
   [CedarMAC #4](https://github.com/nuclearcat/cedarmac/issues/4) ·
   [ESP-IDF #19269](https://github.com/espressif/esp-idf/issues/19269) ·
   [ESP-IDF #18882](https://github.com/espressif/esp-idf/issues/18882)
-  - [ ] Compare ESP-NOW counts with callbacks. Check buffering, TIM
+  - [x] ESP-NOW counts matched callbacks for live, offline and expired sends.
+  - [ ] Check buffering, TIM
     indications, PS-Polls and ACKs for a sleeping AP client. Reconnect
     and verify the new association's counters start fresh.
 

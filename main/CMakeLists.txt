@@ -37,6 +37,16 @@ if(CONFIG_CEDARMAC_STICKC_QUIET)
     target_sources(${COMPONENT_LIB} PRIVATE "m5stickc.c")
 endif()
 
+if(CEDARMAC_NOW_CHECKS)
+    if(NOT CONFIG_CEDARMAC_NOW_ONLY OR NOT CONFIG_CEDARMAC_ESPNOW_RECOVERY
+       OR NOT CONFIG_CEDARMAC_ESPNOW_STATS OR NOT CONFIG_CEDARMAC_ESPNOW_TX_POLICY
+       OR CONFIG_CEDARMAC_ESPNOW_MAX_PEERS LESS 33)
+        message(FATAL_ERROR "For ESP-NOW checks, add tests/espnow-checks.defaults to SDKCONFIG_DEFAULTS.")
+    endif()
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE CEDARMAC_NOW_CHECKS)
+    target_sources(${COMPONENT_LIB} PRIVATE "../tests/now_checks.c")
+endif()
+
 if(CONFIG_CEDARMAC_BENCHMARK)
     target_sources(${COMPONENT_LIB} PRIVATE "benchmark.c")
 endif()

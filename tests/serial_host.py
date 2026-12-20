@@ -9,6 +9,7 @@ from softap_serial import Check
 from serial_lines import read_port
 from monitor_serial import verify as verify_counts
 from espnow_pair import Board, SIZES, pair
+from espnow_checks import delivery as now_delivery, search as now_search
 from footprint.run import summary as footprint_summary, trial as footprint_trial
 from wifi_pair import Board as WifiBoard, check_sleep_steps, roam, scan_join, sleep_snapshot, window_timing
 from wpa3_station import results as sae_results, send_profile
@@ -416,6 +417,33 @@ for bad in ([], [sample, more], [start, sample, sample], [start, sample, start, 
     else:
         raise AssertionError("passive receiver check accepted invalid counts or network startup")
 print("PASS  Monitor serial check requires fresh counters with the default filter and no network startup")
+
+
+def check_now_reports():
+    offline = ["PAIR DELIVERY 1 1 0 501", "PAIR DELIVERY 1 7 6 37000",
+               "PAIR DELIVERY 2 0 0 36950", "PAIR COMMAND 0"]
+    with redirect_stdout(StringIO()):
+        now_delivery(Board(Console(offline), "cedar"), None, False)
+        now_search(Board(Console(["PAIR SEARCH 0 11", "PAIR COMMAND 0"]), "cedar"), b"S", 0, 11)
+    try:
+        now_delivery(Board(Console(offline), "cedar"), None, True)
+    except RuntimeError as exc:
+        assert "No ACK" in str(exc)
+    else:
+        raise AssertionError("Missed single-attempt ACK passed as an online delivery")
+    for index, bad in ((0, "1 1 1 501"), (1, "1 7 6 34000"), (2, "2 1 0 36950"),
+                       (2, "2 0 0 99"), (2, "not a report")):
+        lines = offline.copy()
+        lines[index] = "PAIR DELIVERY " + bad
+        try:
+            now_delivery(Board(Console(lines), "cedar"), None, False)
+        except RuntimeError:
+            continue
+        raise AssertionError("Invalid retry counts or queue expiry accepted")
+    print("PASS  ESP-NOW serial checks validate attempts, retry delays and expiry before DMA")
+
+
+check_now_reports()
 
 
 class Link:

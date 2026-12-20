@@ -86,6 +86,53 @@ custom value when passed `NULL` and continued exchanging messages with
 the custom identifier. The checker sets the standard value explicitly
 on that board.
 
+### Retry, capacity and recovery test
+
+Use two CedarMAC boards and the same USB precautions as above. The
+[runner](../tests/espnow_checks.py) uses channels 1, 6 and 11. The
+sensor registers 32 unused local addresses before its one encrypted
+peer. Only that last entry carries traffic. All keys are temporary.
+
+```sh
+cedarmac_now_checks() {
+    channel=$1
+    shift
+    dir="$PWD/build-now-check-$channel"
+    mkdir -p "$dir"
+    printf 'CONFIG_CEDARMAC_NOW_CHANNEL=%s\n' "$channel" > "$dir/channel.defaults"
+    idf.py -B "$dir" -D SDKCONFIG="$dir/sdkconfig" -D CEDARMAC_NOW_CHECKS=ON \
+        -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;tests/espnow-checks.defaults;$dir/channel.defaults" "$@"
+}
+cedarmac_now_checks 1 -p /dev/ttyUSB0 flash
+cedarmac_now_checks 11 -p /dev/ttyUSB1 flash
+python tests/espnow_checks.py --sensor /dev/ttyUSB0 --gateway /dev/ttyUSB1
+```
+
+On a supported M5StickC, enable `CONFIG_CEDARMAC_STICKC_QUIET` with
+`cedarmac_now_checks 1 menuconfig` or `cedarmac_now_checks 11 menuconfig`
+before flashing. The test requires the serial adapter's RTS line to hold
+the gateway in reset during the offline checks.
+
+Two M5StickCs passed six consecutive runs. The sensor exchanged encrypted
+messages through entry 33, removed it and reused it with fresh keys.
+It ignored an unconfirmed channel, cancelled a search and followed the
+gateway from channel 1 to 11 after a scheduled nap. Here the gateway
+returned from a temporary visit. Testing a gateway that changes channels
+by rejoining an infrastructure AP still requires another radio.
+
+| Gateway held in reset | Attempts | Median time to completion |
+| --- | ---: | ---: |
+| No retries | 1 | 1.17 ms |
+| Six retries | 7 | 60.5 ms |
+| 100 µs lifetime, queued behind the retries | 0 | 60.2 ms |
+
+The lifetime limits transmission. The driver reports expiry when the
+packet reaches the front of the queue. Each unicast recorded one ordinary
+callback and one detailed report. Both agreed with the per-peer counters.
+Before [the retry timer fix](https://github.com/nuclearcat/cedarmac/commit/a06b052),
+seven attempts took a median of 162.3 ms across four runs. The worker
+now wakes for each retry even when there is no other radio activity.
+
 ### Board results
 
 With `--wake`, both the standalone and Wi-Fi API builds passed the
@@ -232,7 +279,8 @@ the peer lock. The optional report follows the standard callback.
 With this option enabled, wait for all pending sends before deinitializing.
 
 The [host test](../tests/now_policy_test.c) drives the queue and DMA
-completion code with a simulated clock. Radio validation is pending.
+completion code with a simulated clock. The [two-board test](#retry-capacity-and-recovery-test)
+checks retry timing and expiry on hardware.
 
 ## Scheduled receive windows
 

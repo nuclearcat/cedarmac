@@ -264,6 +264,11 @@ static esp_err_t command(const char *s, test_tune_t tune)
     if (pending) {
         return ESP_ERR_INVALID_STATE;
     }
+#ifdef CEDARMAC_NOW_CHECKS
+    if (*s == 'Y' && s[1] && !s[2] && !group) {
+        return now_test_check(s[1], paired && encrypted ? peer : NULL, sent);
+    }
+#endif
     if (!group && *s == 'B') {
         return bind_peer(s + 1);
     }
