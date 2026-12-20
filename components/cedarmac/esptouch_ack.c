@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "esptouch_ack.h"
+#include "sdkconfig.h"
 #include "lwip/netif.h"
 #include "lwip/tcpip.h"
 #include "lwip/udp.h"
@@ -30,8 +31,14 @@ static bool transmit(struct udp_pcb *pcb, struct netif *sta, const ip_addr_t *ad
 static bool send_ack(struct netif *sta)
 {
     uint8_t data[11] = {request.token};
-    unsigned size = request.v2 ? 7 : 11;
-    u16_t port = 18266 + (request.v2 ? request.token * 10000 : 0);
+    bool v1 = request.type == SC_TYPE_ESPTOUCH;
+    unsigned size = v1 ? 11 : 7;
+    u16_t port = 18266 + (request.type == SC_TYPE_ESPTOUCH_V2 ? request.token * 10000 : 0);
+#ifdef CONFIG_CEDARMAC_AIRKISS
+    if (request.type == SC_TYPE_AIRKISS) {
+        port = 10000;
+    }
+#endif
     memcpy(data + 1, request.mac, 6);
     memcpy(data + 7, &netif_ip4_addr(sta)->addr, 4);
     struct udp_pcb *pcb = udp_new();
@@ -41,7 +48,7 @@ static bool send_ack(struct netif *sta)
     bool sent = false;
     ip_addr_t peer;
     IP_ADDR4(&peer, request.phone[0], request.phone[1], request.phone[2], request.phone[3]);
-    if (!request.v2 && ip4_addr_netcmp(ip_2_ip4(&peer), netif_ip4_addr(sta), netif_ip4_netmask(sta)) &&
+    if (v1 && ip4_addr_netcmp(ip_2_ip4(&peer), netif_ip4_addr(sta), netif_ip4_netmask(sta)) &&
         !ip4_addr_isany(ip_2_ip4(&peer)) && !ip4_addr_ismulticast(ip_2_ip4(&peer)) &&
         !ip4_addr_isbroadcast(ip_2_ip4(&peer), sta)) {
         sent = transmit(pcb, sta, &peer, port, data, size);

@@ -253,7 +253,7 @@ menu "CedarMAC Wi-Fi"
         select CEDARMAC_ESPNOW
 
     config CEDARMAC_SMARTCONFIG
-        bool "SmartConfig provisioning with ESPTouch"
+        bool "SmartConfig provisioning"
         depends on CEDARMAC_FULL_API && LWIP_IPV4
         default n
         help
@@ -263,6 +263,16 @@ menu "CedarMAC Wi-Fi"
             ESPTouch v1 sends Wi-Fi settings without encryption. For
             ESPTouch v2, the application can require a 16-byte setup key
             and a sender using mode 2 (a fresh IV for each setup).
+
+    config CEDARMAC_AIRKISS
+        bool "Include AirKiss in SmartConfig"
+        depends on CEDARMAC_SMARTCONFIG
+        default y
+        help
+            Build the AirKiss receiver for compatible phone apps. The
+            application must explicitly select the protocol before setup.
+            AirKiss sends settings without encryption. Disable this option
+            for an ESPTouch-only build.
 
     config CEDARMAC_SOFTAP
         bool "Run as a standalone Wi-Fi access point"

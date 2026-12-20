@@ -3,6 +3,9 @@
 #include "smartconfig.h"
 #include "esptouch_ack.h"
 #include "esptouch_vectors.h"
+#ifdef CONFIG_CEDARMAC_AIRKISS
+#include "airkiss_vectors.h"
+#endif
 #include "rx_dma.h"
 #include <assert.h>
 #include <stdio.h>
@@ -48,6 +51,7 @@ void sc_ack_cancel(void) { acks = 0; }
 
 bool sc_ack_poll(const sc_ack_t *ack)
 {
+    assert(ack->type == settings.type);
     assert(ack->token == settings.token && !memcmp(ack->phone, settings.cellphone_ip, 4));
     ++acks;
     return true;
@@ -63,7 +67,7 @@ static void receive(const uint16_t *p, size_t count, uint8_t channel, uint8_t er
 {
     uint8_t b[RX_PREFIX + 1200] = {0};
     uint8_t *word = b + RX_PREFIX;
-    memcpy(word + 4, (uint8_t[24]){8,1,0,0, 2,0,0,0,0,1, 2,0,0,0,0,2, 1,0,94,0,0,1}, 24);
+    memcpy(word + 4, (uint8_t[24]){8,1,0,0, 2,0,0,0,0,1, 2,0,0,0,0,2, 255,255,255,255,255,255}, 24);
     word[3] = error;
     for (size_t i = 0; i < count; ++i) {
         unsigned wire = p[i] + 64;
@@ -80,7 +84,9 @@ int main(void)
     assert(esp_esptouch_set_timeout(15) == ESP_OK);
     assert(esp_esptouch_set_timeout(255) == ESP_OK);
     assert(esp_esptouch_set_timeout(15) == ESP_OK);
+#ifndef CONFIG_CEDARMAC_AIRKISS
     assert(call(IDF_SC_TYPE, .value = SC_TYPE_AIRKISS) == ESP_ERR_NOT_SUPPORTED);
+#endif
     assert(call(IDF_SC_TYPE, .value = SC_TYPE_ESPTOUCH_AIRKISS) == ESP_ERR_NOT_SUPPORTED);
     assert(call(IDF_SC_TYPE, .value = -1) == ESP_ERR_INVALID_ARG);
     assert(call(IDF_SC_START, .input = &cfg) == ESP_ERR_WIFI_NOT_STARTED);
@@ -192,4 +198,32 @@ int main(void)
     assert(sc_stop() == ESP_OK);
     assert(call(IDF_SC_RESERVED, .out = extra, .value = 3) == ESP_FAIL);
     puts("PASS SmartConfig v2 setup key lifetime and bounded reserved data until stop");
+
+#ifdef CONFIG_CEDARMAC_AIRKISS
+    memset(posts, 0, sizeof(posts));
+    assert(call(IDF_SC_TYPE, .value = SC_TYPE_AIRKISS) == ESP_OK);
+    assert(call(IDF_SC_START, .input = &cfg) == ESP_ERR_INVALID_ARG);
+    cfg = (smartconfig_start_config_t)SMARTCONFIG_START_CONFIG_DEFAULT();
+    assert(call(IDF_SC_START, .input = &cfg) == ESP_OK);
+    for (int i = 0; i <= 3; ++i) {
+        tick(80000 + i * 120, NULL);
+    }
+    receive(air_psk, 4, 1, 0);
+    tick(80500, NULL);
+    assert(idf.current == 1 && !posts[SC_EVENT_FOUND_CHANNEL]);
+    receive(air_psk + 4, sizeof(air_psk) / sizeof(*air_psk) - 4, 1, 0);
+    tick(80501, NULL);
+    assert(posts[SC_EVENT_GOT_SSID_PSWD] == 1 && settings.type == SC_TYPE_AIRKISS);
+    assert(settings.token == 63 && !strcmp((char *)settings.ssid, "fixture"));
+    assert(!strcmp((char *)settings.password, "only-a-test"));
+    assert(call(IDF_SC_RESERVED, .out = extra, .value = 3) == ESP_FAIL);
+    tick(80600, (const uint8_t[6]){2,0,0,0,0,9});
+    assert(!acks);
+    for (unsigned i = 0; i < 31; ++i) {
+        tick(80700 + i * 100, settings.bssid);
+    }
+    assert(acks == 30 && posts[SC_EVENT_SEND_ACK_DONE] == 1);
+    assert(sc_stop() == ESP_OK);
+    puts("PASS SmartConfig AirKiss guide dwell, event delivery, AP-specific ACK and stop");
+#endif
 }

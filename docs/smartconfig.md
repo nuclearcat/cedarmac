@@ -10,10 +10,11 @@ in C. The feature is off by default. It adds no dependency on
 | ESPTouch v1 | Supported for IPv4 |
 | ESPTouch v2 | Plain or encrypted with mode 2, up to 64 bytes of reserved data |
 | Encrypted v2 with a fixed IV | Rejected |
-| AirKiss and combined ESPTouch/AirKiss | `ESP_ERR_NOT_SUPPORTED` |
+| AirKiss | IPv4 broadcast setup and confirmation |
+| Combined ESPTouch/AirKiss | `ESP_ERR_NOT_SUPPORTED` |
 
 **Use a disposable test network for plaintext setup.** Nearby receivers
-can learn the settings sent by v1 and plain v2. For encrypted setup, use
+can learn the settings sent by AirKiss, v1 and plain v2. For encrypted setup, use
 a device-specific key and a sender that generates a fresh IV. Keep setup
 brief and require a local user action to start it.
 
@@ -45,6 +46,11 @@ the provisioning event, including in applications based on the stock SDK example
 and register a handler for `SC_EVENT`. In APSTA mode, the phone’s AP
 must use the SoftAP’s home channel.
 
+For an AirKiss phone app, call `esp_smartconfig_set_type(SC_TYPE_AIRKISS)`
+before `esp_smartconfig_start()` with `SMARTCONFIG_START_CONFIG_DEFAULT()`.
+The default protocol is ESPTouch v1. Set `CONFIG_CEDARMAC_AIRKISS=n` to
+omit AirKiss and return `ESP_ERR_NOT_SUPPORTED` when selected.
+
 For encrypted v2, select **mode 2** in the phone app. Pass the matching
 16 nonzero key bytes from your application’s secure storage.
 
@@ -74,7 +80,9 @@ sender. Apply your own policy before joining or saving a profile.
 CedarMAC releases the scan reservation before the app joins. Replies wait
 for association to the indicated BSSID and a station IPv4 address. V1 sends
 to the phone on the local subnet and broadcasts. V2 broadcasts on the port
-selected by the phone.
+selected by the phone. AirKiss broadcasts the setup token and station MAC
+on UDP port 10000. The AP must allow broadcast traffic between clients.
+Account binding and cloud services are outside the SmartConfig API.
 
 Always stop on cancellation or failure. A second start requires a stop,
 even after success. `esp_esptouch_set_timeout()` accepts 15–255 seconds
@@ -95,8 +103,9 @@ python tests/smartconfig/run.py --emu /path/to/esp-emu
 ```
 
 The tests supply synthetic phone frames using packet sizes from
-[Espressif’s Android sender](https://github.com/EspressifApp/EsptouchForAndroid/tree/370face1de6f22bfd9fc70abfc9e31d13c228d56).
-The virtual ESP32 exercises v1 and encrypted v2 on each network.
+[Espressif’s Android sender](https://github.com/EspressifApp/EsptouchForAndroid/tree/370face1de6f22bfd9fc70abfc9e31d13c228d56)
+and [Tencent Cloud’s AirKiss sender](https://www.npmjs.com/package/qcloud-iotexplorer-appdev-plugin-wificonf-airkiss/v/3.0.118).
+The virtual ESP32 exercises AirKiss, v1 and encrypted v2 on each network.
 The open AP covers DHCP, event order and UDP replies. The WPA2 AP covers
 key installation and association. The emulator’s protected receive trailers
 differ from ESP32 DMA, so WPA2 DHCP and phone confirmation still need a

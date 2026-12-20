@@ -38,7 +38,11 @@ static void wipe(void *data, size_t n)
 
 const char *esp_smartconfig_get_version(void)
 {
+#ifdef CONFIG_CEDARMAC_AIRKISS
+    return "CedarMAC ESPTouch v1/v2 and AirKiss";
+#else
     return "CedarMAC ESPTouch v1/v2";
+#endif
 }
 
 esp_err_t esp_esptouch_set_timeout(uint8_t seconds)
@@ -143,7 +147,11 @@ esp_err_t sc_command(const idf_command_t *cmd)
         if ((unsigned)cmd->value > SC_TYPE_ESPTOUCH_V2) {
             return ESP_ERR_INVALID_ARG;
         }
-        if (cmd->value != SC_TYPE_ESPTOUCH && cmd->value != SC_TYPE_ESPTOUCH_V2) {
+        if (cmd->value == SC_TYPE_ESPTOUCH_AIRKISS
+#ifndef CONFIG_CEDARMAC_AIRKISS
+            || cmd->value == SC_TYPE_AIRKISS
+#endif
+        ) {
             return ESP_ERR_NOT_SUPPORTED;
         }
         protocol = cmd->value;
@@ -188,8 +196,8 @@ void sc_receive(const uint8_t *bytes, size_t len, uint8_t channel)
         }
         touch_result_t result = esptouch_rx(&s->touch, f, wire);
         if (result == TOUCH_HINT && !s->extended) {
-            // The Android v2 sender slows to 100 ms per packet. Allow its
-            // remaining three guide packets once per dwell, even in fast mode.
+            // Give a candidate preamble one bounded extension per dwell,
+            // including the v2 sender's slower 100 ms packet interval.
             s->extended = true;
             s->deadline = idf_clock_us() / 1000 + 400;
         } else if (result == TOUCH_LOCK || result == TOUCH_PROGRESS) {
@@ -277,8 +285,8 @@ void sc_tick(int64_t now, const uint8_t *connected_ap)
         release_radio();
         memcpy(s->bssid, e->bssid, 6);
         s->ack.token = e->token;
-        s->ack.v2 = e->type == SC_TYPE_ESPTOUCH_V2;
-        if (s->ack.v2) {
+        s->ack.type = e->type;
+        if (e->type == SC_TYPE_ESPTOUCH_V2) {
             memcpy(s->reserved, s->touch.v2.reserved, sizeof(s->reserved));
         }
         memcpy(s->ack.phone, e->cellphone_ip, 4);

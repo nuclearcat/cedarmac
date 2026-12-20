@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "esptouch.h"
 #include "esptouch_vectors.h"
+#ifdef CONFIG_CEDARMAC_AIRKISS
+#include "airkiss_vectors.h"
+#endif
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -116,8 +119,88 @@ static void v2(void)
     puts("PASS ESPTouch v2 encryption policy, incorrect test key and damaged block recovery");
 }
 
+#ifdef CONFIG_CEDARMAC_AIRKISS
+static void airkiss(void)
+{
+    uint8_t phone[24];
+    memcpy(phone, uplink, sizeof(phone));
+    memset(phone + 16, 0xff, 6);
+    esptouch_t s = {.type = SC_TYPE_AIRKISS};
+    assert(feed(&s, uplink, air_psk, COUNT(air_psk)) == TOUCH_IGNORE);
+    assert(!s.direction); // AirKiss requires a broadcast.
+    assert(feed(&s, phone, air_psk, 4) == TOUCH_HINT);
+    // An 802.11 retry of the last guide does not break the sequence.
+    phone[1] |= 8;
+    assert(feed(&s, phone, air_psk + 3, 1) == TOUCH_IGNORE);
+    phone[1] &= ~8;
+    assert(feed(&s, phone, air_psk + 4, 4) == TOUCH_LOCK);
+    assert(feed(&s, downlink, air_psk + 8, COUNT(air_psk) - 8) == TOUCH_IGNORE);
+    phone[15]++;
+    assert(feed(&s, phone, air_psk + 8, COUNT(air_psk) - 8) == TOUCH_IGNORE);
+    phone[15]--;
+    phone[9]++;
+    assert(feed(&s, phone, air_psk + 8, COUNT(air_psk) - 8) == TOUCH_IGNORE);
+    phone[9]--;
+    // Drop block zero. A damaged repeat must not complete setup.
+    feed(&s, phone, air_psk + 8, 12);
+    assert(feed(&s, phone, air_psk + 26, COUNT(air_psk) - 26) != TOUCH_COMPLETE);
+    uint16_t damaged[6];
+    memcpy(damaged, air_psk + 20, sizeof(damaged));
+    damaged[2] ^= 1;
+    assert(feed(&s, phone, damaged, COUNT(damaged)) != TOUCH_COMPLETE);
+    assert(!s.event.ssid[0] && !s.event.password[0]);
+    assert(feed(&s, phone, air_psk + 16, 10) == TOUCH_COMPLETE);
+    assert(s.event.type == SC_TYPE_AIRKISS && s.event.token == 63);
+    assert(s.event.bssid_set && !memcmp(s.event.bssid, phone + 4, 6));
+    assert(!strcmp((char *)s.event.ssid, "fixture"));
+    assert(!strcmp((char *)s.event.password, "only-a-test"));
+    puts("PASS AirKiss Tencent sender, retries, loss, direction, AP and phone binding");
+
+    s = (esptouch_t){.type = SC_TYPE_AIRKISS};
+    assert(feed(&s, downlink, air_open, COUNT(air_open)) == TOUCH_COMPLETE);
+    assert(!strcmp((char *)s.event.ssid, "fixture") && !s.event.password[0] && s.event.token == 255);
+    s = (esptouch_t){.type = SC_TYPE_AIRKISS};
+    assert(feed(&s, downlink, air_short, COUNT(air_short)) == TOUCH_COMPLETE);
+    assert(!strcmp((char *)s.event.ssid, "x") && !s.event.password[0] && s.event.token == 37);
+    s = (esptouch_t){.type = SC_TYPE_AIRKISS};
+    assert(feed(&s, downlink, air_utf8, COUNT(air_utf8)) == TOUCH_COMPLETE);
+    assert(!strcmp((char *)s.event.ssid, "cèdre.test") && s.event.token == 191);
+    s = (esptouch_t){.type = SC_TYPE_AIRKISS};
+    assert(feed(&s, downlink, air_max, COUNT(air_max)) == TOUCH_COMPLETE);
+    assert(s.event.token == 0);
+    for (unsigned i = 0; i < 64; ++i) {
+        assert(s.event.password[i] == "0123456789abcdef"[i % 16]);
+        assert(s.event.ssid[i % 32] == s.event.password[i]);
+    }
+    puts("PASS AirKiss open, UTF-8, short and full-size fields, zero and high tokens");
+
+    // Invalid total, SSID checksum, prefix checksum or block index.
+    for (unsigned i = 0; i < 4; ++i) {
+        uint16_t bad[COUNT(air_open)];
+        memcpy(bad, air_open, sizeof(bad));
+        if (i == 0) {
+            bad[12] = 6; // 104 bytes, beyond the largest layout.
+        } else if (i == 1) {
+            bad[15] ^= 1;
+        } else if (i == 2) {
+            bad[19] ^= 1;
+        } else {
+            bad[21] = 255;
+        }
+        s = (esptouch_t){.type = SC_TYPE_AIRKISS};
+        assert(feed(&s, downlink, bad, COUNT(bad)) != TOUCH_COMPLETE);
+        assert(!s.event.ssid[0] && !s.event.password[0]);
+        assert(feed(&s, downlink, air_open + 8, COUNT(air_open) - 8) == TOUCH_COMPLETE);
+    }
+    puts("PASS AirKiss control checks, block bounds and recovery after invalid data");
+}
+#endif
+
 int main(void)
 {
     v1();
     v2();
+#ifdef CONFIG_CEDARMAC_AIRKISS
+    airkiss();
+#endif
 }

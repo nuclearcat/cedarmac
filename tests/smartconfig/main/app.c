@@ -11,6 +11,7 @@
 #include "idf_driver.h"
 #include "rx_dma.h"
 #include "rx_services.h"
+#include "../../airkiss_vectors.h"
 #include <assert.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -63,8 +64,23 @@ static const uint16_t v2_psk[] = {
     977,
 };
 
+typedef struct {
+    const uint16_t *packets;
+    size_t count;
+    uint16_t port;
+    uint8_t token;
+} sender_t;
+
+#define SENDER(array, port, token) {array, sizeof(array) / sizeof(*array), port, token}
+static const sender_t senders[][2] = {
+    [SC_TYPE_ESPTOUCH] = {SENDER(v1_emu, 18266, 16), SENDER(v1_psk, 18266, 27)},
+    [SC_TYPE_ESPTOUCH_V2] = {SENDER(v2_emu, 38266, 2), SENDER(v2_psk, 38266, 2)},
+    [SC_TYPE_AIRKISS] = {SENDER(air_open, 10000, 255), SENDER(air_psk, 10000, 63)},
+};
+
 static bool secure;
-static atomic_bool inject, v2;
+static atomic_bool inject;
+static _Atomic smartconfig_type_t sender;
 static atomic_uint acks, direct;
 static unsigned step;
 static EventGroupHandle_t result;
@@ -85,15 +101,12 @@ void __wrap_idf_scan_tick(int64_t now)
         0x08, 1, 0, 0, 0x26,0x0a,0xc4,0,0,1, 2,0,0,0,0,2, 255,255,255,255,255,255,
     };
     memcpy(word + 4, header, sizeof(header));
-    const uint16_t *packets = secure ? (v2 ? v2_psk : v1_psk) : (v2 ? v2_emu : v1_emu);
-    size_t size = secure ? (v2 ? sizeof(v2_psk) : sizeof(v1_psk)) :
-                           (v2 ? sizeof(v2_emu) : sizeof(v1_emu));
-    size_t count = size / sizeof(*packets);
+    const sender_t *s = &senders[sender][secure];
     if (secure) {
         word[5] |= 0x40;
     }
-    for (unsigned i = 0; i < count; ++i) {
-        unsigned wire = packets[i] + (secure ? 80 : 64);
+    for (unsigned i = 0; i < s->count; ++i) {
+        unsigned wire = s->packets[i] + (secure ? 80 : 64);
         word[0] = wire;
         word[1] = wire >> 8;
         word[4 + 22] = i << 4;
@@ -109,16 +122,18 @@ err_t __real_udp_sendto_if(struct udp_pcb *, struct pbuf *, const ip_addr_t *, u
 err_t __wrap_udp_sendto_if(struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t *addr,
                            u16_t port, struct netif *net)
 {
-    if (port == 18266 || port == 38266) {
+    if (port == 18266 || port == 38266 || port == 10000) {
+        const sender_t *s = &senders[sender][secure];
+        bool v1 = sender == SC_TYPE_ESPTOUCH;
         const uint8_t *data = p->payload;
-        assert(port == (v2 ? 38266 : 18266) && p->len == (v2 ? 7 : 11));
-        assert(data[0] == (v2 ? 2 : 16) && !memcmp(data + 1, net->hwaddr, 6));
+        assert(port == s->port && p->len == (v1 ? 11 : 7));
+        assert(data[0] == s->token && !memcmp(data + 1, net->hwaddr, 6));
         assert(!ip4_addr_isany_val(*netif_ip4_addr(net)));
-        assert(v2 || !memcmp(data + 7, &netif_ip4_addr(net)->addr, 4));
+        assert(!v1 || !memcmp(data + 7, &netif_ip4_addr(net)->addr, 4));
         if (ip4_addr_isbroadcast(ip_2_ip4(addr), net)) {
             atomic_fetch_add(&acks, 1);
         } else {
-            assert(!v2 && ip4_addr_get_u32(ip_2_ip4(addr)) == PP_HTONL(0x0a000211));
+            assert(v1 && ip4_addr_get_u32(ip_2_ip4(addr)) == PP_HTONL(0x0a000211));
             atomic_fetch_add(&direct, 1);
         }
     }
@@ -144,8 +159,9 @@ static void observe(void *arg, esp_event_base_t base, int32_t id, void *data)
         atomic_store(&inject, true);
     } else if (id == SC_EVENT_GOT_SSID_PSWD) {
         const smartconfig_event_got_ssid_pswd_t *e = data;
-        assert(e->type == (v2 ? SC_TYPE_ESPTOUCH_V2 : SC_TYPE_ESPTOUCH) && e->bssid_set);
-        if (v2) {
+        assert(e->type == sender && e->bssid_set);
+        assert(e->token == senders[sender][secure].token);
+        if (sender == SC_TYPE_ESPTOUCH_V2) {
             uint8_t reserved[33];
             ESP_ERROR_CHECK(esp_smartconfig_get_rvd_data(reserved, sizeof(reserved)));
             assert(!memcmp(reserved, "paired", 7));
@@ -161,21 +177,21 @@ static void observe(void *arg, esp_event_base_t base, int32_t id, void *data)
         ESP_ERROR_CHECK(esp_wifi_connect());
     } else if (id == SC_EVENT_SEND_ACK_DONE) {
         assert(atomic_load(&acks) == 30);
-        assert(atomic_load(&direct) == (v2 ? 0 : 30));
+        assert(atomic_load(&direct) == (sender == SC_TYPE_ESPTOUCH ? 30 : 0));
         ESP_ERROR_CHECK(esp_smartconfig_stop());
         xEventGroupSetBits(result, ACKED);
     }
 }
 
-static void provision(bool encrypted)
+static void provision(smartconfig_type_t type)
 {
     step = 0;
-    v2 = encrypted;
+    sender = type;
     acks = 0;
     direct = 0;
     smartconfig_start_config_t cfg = SMARTCONFIG_START_CONFIG_DEFAULT();
-    ESP_ERROR_CHECK(esp_smartconfig_set_type(v2 ? SC_TYPE_ESPTOUCH_V2 : SC_TYPE_ESPTOUCH));
-    if (v2) {
+    ESP_ERROR_CHECK(esp_smartconfig_set_type(type));
+    if (type == SC_TYPE_ESPTOUCH_V2) {
         cfg.esp_touch_v2_enable_crypt = true;
         cfg.esp_touch_v2_key = "example-test-key";
     }
@@ -188,7 +204,7 @@ static void provision(bool encrypted)
     // covers DHCP and real lwIP ACK sends without modifying protected RX.
     EventBits_t expected = secure ? JOINED : JOINED | GOT_IP | ACKED;
     EventBits_t bits = xEventGroupWaitBits(result, expected, pdTRUE, pdTRUE, pdMS_TO_TICKS(18000));
-    printf("TEST v%u events=%u flags=%u broadcast=%u direct=%u\n", v2 ? 2 : 1, step,
+    printf("TEST type=%u events=%u flags=%u broadcast=%u direct=%u\n", type, step,
            (unsigned)bits, atomic_load(&acks), atomic_load(&direct));
     assert((bits & expected) == expected && step == (secure ? 3 : 4));
     ESP_ERROR_CHECK(esp_smartconfig_stop());
@@ -220,9 +236,11 @@ void app_main(void)
     assert(count == 1 && !memcmp(record.bssid, (uint8_t[]){0x26,0x0a,0xc4,0,0,1}, 6));
     secure = record.authmode == WIFI_AUTH_WPA2_PSK;
     assert(secure || record.authmode == WIFI_AUTH_OPEN);
-    provision(false);
+    provision(SC_TYPE_ESPTOUCH);
     ESP_ERROR_CHECK(esp_wifi_start());
-    provision(true);
+    provision(SC_TYPE_ESPTOUCH_V2);
+    ESP_ERROR_CHECK(esp_wifi_start());
+    provision(SC_TYPE_AIRKISS);
     ESP_ERROR_CHECK(esp_wifi_deinit());
     puts(secure ? "SMARTCONFIG WPA2 PASS" : "SMARTCONFIG OPEN PASS");
 }

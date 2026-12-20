@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// ESPTouch interoperability with Espressif's provisioning apps.
+// Shared SmartConfig receive path and ESPTouch v1.
 #include "esptouch.h"
 #include <string.h>
 
@@ -112,11 +112,18 @@ touch_result_t esptouch_rx(esptouch_t *s, const uint8_t *f, unsigned wire)
     const uint8_t *ap = f + (ds == 1 ? 4 : 10);
     const uint8_t *phone = f + (ds == 1 ? 10 : 16);
     static const uint8_t zero[6];
+    bool broadcast = !memcmp(group, "\xff\xff\xff\xff\xff\xff", 6);
     if (((phone[0] | ap[0]) & 1) || !memcmp(phone, ap, 6) ||
         !memcmp(phone, zero, 6) || !memcmp(ap, zero, 6) ||
-        (memcmp(group, "\xff\xff\xff\xff\xff\xff", 6) && memcmp(group, "\x01\0\x5e", 3))) {
+        (!broadcast && memcmp(group, "\x01\0\x5e", 3))) {
         return TOUCH_IGNORE;
     }
+#ifdef CONFIG_CEDARMAC_AIRKISS
+    bool air = s->type == SC_TYPE_AIRKISS;
+    if (air && !broadcast) {
+        return TOUCH_IGNORE;
+    }
+#endif
     touch_guide_t *g = &s->guides[ds - 1];
     uint16_t sequence = f[22] | (f[23] << 8);
     if (memcmp(phone, g->phone, 6) || memcmp(ap, g->ap, 6)) {
@@ -132,6 +139,16 @@ touch_result_t esptouch_rx(esptouch_t *s, const uint8_t *f, unsigned wire)
     g->sequence = sequence;
     bool v2 = s->type == SC_TYPE_ESPTOUCH_V2;
     if (!s->direction) {
+#ifdef CONFIG_CEDARMAC_AIRKISS
+        if (air) {
+            touch_result_t result = airkiss_guide(g, wire);
+            if (result == TOUCH_LOCK) {
+                s->direction = ds;
+                s->overhead = g->first - 1;
+            }
+            return result;
+        }
+#endif
         if (!guide(g, wire, v2)) {
             return v2 && g->matched == 1 ? TOUCH_HINT : TOUCH_IGNORE;
         }
@@ -140,7 +157,15 @@ touch_result_t esptouch_rx(esptouch_t *s, const uint8_t *f, unsigned wire)
         return TOUCH_LOCK;
     }
     unsigned length = wire - s->overhead;
-    touch_result_t result = v2 ? esptouch_v2(s, length, g) : v1_data(s, length, ap);
+    touch_result_t result;
+#ifdef CONFIG_CEDARMAC_AIRKISS
+    if (air) {
+        result = airkiss_data(s, length);
+    } else
+#endif
+    {
+        result = v2 ? esptouch_v2(s, length, g) : v1_data(s, length, ap);
+    }
     if (result == TOUCH_COMPLETE) {
         s->event.bssid_set = true;
         memcpy(s->event.bssid, ap, 6);

@@ -5,7 +5,7 @@
 
 typedef struct {
     uint8_t token, phone[4], mac[6];
-    bool v2;
+    smartconfig_type_t type;
 } sc_ack_t;
 
 // Queue at most one lwIP callback. Return true once for each successful

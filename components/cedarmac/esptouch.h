@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "sdkconfig.h"
 #include "esp_smartconfig.h"
 
 // Private state of a single, application-initiated provisioning session.
@@ -38,6 +39,17 @@ typedef struct {
     uint8_t data[TOUCH_V2_BYTES], reserved[TOUCH_RESERVED];
 } touch_v2_t;
 
+#ifdef CONFIG_CEDARMAC_AIRKISS
+typedef struct {
+    uint32_t present;
+    uint8_t data[64 + 1 + 32]; // Password, setup token and SSID.
+    uint8_t total, password, ssid_crc;
+    uint8_t field[4], next;
+    uint8_t block[5], check, pending;
+    bool ready;
+} airkiss_t;
+#endif
+
 typedef struct {
     touch_guide_t guides[2];
     uint8_t direction, overhead;
@@ -46,6 +58,9 @@ typedef struct {
     union {
         touch_v1_t v1;
         touch_v2_t v2;
+#ifdef CONFIG_CEDARMAC_AIRKISS
+        airkiss_t airkiss;
+#endif
     };
     smartconfig_event_got_ssid_pswd_t event;
 } esptouch_t;
@@ -55,7 +70,11 @@ typedef enum {
 } touch_result_t;
 
 // The caller supplies a validated MAC header and the original MPDU size.
-// Neither protocol uses the frame payload.
+// Provisioning never reads the frame payload.
 touch_result_t esptouch_rx(esptouch_t *s, const uint8_t *header, unsigned wire);
 uint8_t esptouch_crc(const uint8_t *data, unsigned n);
 touch_result_t esptouch_v2(esptouch_t *s, unsigned length, const touch_guide_t *g);
+#ifdef CONFIG_CEDARMAC_AIRKISS
+touch_result_t airkiss_guide(touch_guide_t *g, unsigned wire);
+touch_result_t airkiss_data(esptouch_t *s, unsigned length);
+#endif

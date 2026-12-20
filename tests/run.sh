@@ -163,12 +163,17 @@ wifi=(-DCONFIG_IDF_TARGET_ESP32=1 -DCONFIG_SOC_WIFI_ENABLED=1
       -I"$idf/esp_common/include" -I"$idf/esp_event/include"
       -I"$idf/esp_wifi/include" -I"$idf/esp_wifi/include/local")
 esptouch=("$driver"/{esptouch,esptouch_v2}.c "$tmp/cedarmac_wpa.a" -Wl,--gc-sections)
+airkiss=(-DCONFIG_CEDARMAC_AIRKISS=1 "$driver/airkiss.c")
 "$cc" "${flags[@]}" -Wall -Wextra "${wifi[@]}" tests/esptouch_test.c \
-    "${esptouch[@]}" -o "$tmp/esptouch_test"
+    "${airkiss[@]}" "${esptouch[@]}" -o "$tmp/esptouch_test"
 "$tmp/esptouch_test"
-"$cc" "${flags[@]}" -Wall -Wextra "${wifi[@]}" -DCONFIG_CEDARMAC_SMARTCONFIG=1 \
-    tests/smartconfig_test.c "$driver"/{smartconfig,rx_info}.c "${esptouch[@]}" -o "$tmp/smartconfig_test"
-"$tmp/smartconfig_test"
+for mode in full esptouch; do
+    if [[ $mode == esptouch ]]; then airkiss=(); fi
+    "$cc" "${flags[@]}" -Wall -Wextra "${wifi[@]}" -DCONFIG_CEDARMAC_SMARTCONFIG=1 \
+        tests/smartconfig_test.c "$driver"/{smartconfig,rx_info}.c \
+        "${airkiss[@]}" "${esptouch[@]}" -o "$tmp/smartconfig_test"
+    "$tmp/smartconfig_test"
+done
 mkdir "$tmp/sleep"
 cat > "$tmp/sleep/esp_sleep.h" <<'EOF'
 #pragma once
