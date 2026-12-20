@@ -43,6 +43,18 @@ static bool expect_sae;
 enum { FULL_SAE = 1, CACHED_SAE = 2, PSK_AUTH = 4 };
 static atomic_uint auth_path, ap_auth_path;
 
+#ifdef CONFIG_CEDARMAC_SCAN_CONNECT
+// The normal station join calls sta_probe on every scan dwell, even a
+// passive one. A join from a selected scan result must not visit it.
+static atomic_uint join_dwells;
+extern bool __real_sta_probe(station_t *, int64_t);
+bool __wrap_sta_probe(station_t *sta, int64_t now)
+{
+    ++join_dwells;
+    return __real_sta_probe(sta, now);
+}
+#endif
+
 extern size_t __real_sta_request(const station_t *, uint8_t *);
 size_t __wrap_sta_request(const station_t *sta, uint8_t *frame)
 {
@@ -464,7 +476,7 @@ static esp_err_t start(const char *line)
     return ESP_OK;
 }
 
-static esp_err_t scan(const char *country, bool multiple)
+static esp_err_t scan(const char *country, bool multiple, uint8_t *selected)
 {
     wifi_config_t cfg;
     esp_err_t err = esp_wifi_get_config(WIFI_IF_STA, &cfg);
@@ -503,13 +515,17 @@ static esp_err_t scan(const char *country, bool multiple)
         if (err == ESP_OK && country && memcmp(r.country.cc, country, 2)) {
             err = ESP_ERR_INVALID_RESPONSE;
         }
-        esp_wifi_clear_ap_list();
+        if (err == ESP_OK && selected) {
+            memcpy(selected, r.bssid, 6);
+        } else {
+            esp_wifi_clear_ap_list();
+        }
     }
     wipe(&cfg, sizeof(cfg));
     return err;
 }
 
-static esp_err_t connect_station(void)
+static esp_err_t connect_station(const uint8_t *selected)
 {
 #ifdef CONFIG_CEDARMAC_IDF_API
     auth_path = 0;
@@ -517,7 +533,12 @@ static esp_err_t connect_station(void)
     reason = 0;
     xEventGroupClearBits(events, GOT_IP | LOST);
     associated_auth = WIFI_AUTH_UNKNOWN;
-    esp_err_t err = esp_wifi_connect();
+#ifdef CONFIG_CEDARMAC_SCAN_CONNECT
+    unsigned before = join_dwells;
+    esp_err_t err = selected ? cedarmac_connect_scanned(selected, 3000) : esp_wifi_connect();
+#else
+    esp_err_t err = selected ? ESP_ERR_NOT_SUPPORTED : esp_wifi_connect();
+#endif
     if (err != ESP_OK) {
         return err;
     }
@@ -536,6 +557,11 @@ static esp_err_t connect_station(void)
     if (esp_wifi_sta_get_ap_info(&r) != ESP_OK || r.primary != CHANNEL) {
         return ESP_FAIL;
     }
+#ifdef CONFIG_CEDARMAC_SCAN_CONNECT
+    if (selected && (memcmp(r.bssid, selected, 6) || join_dwells != before)) {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+#endif
     if (r.authmode != expected_record || associated_auth != expected_auth) {
         printf("Pair security event %u, record %u, expected %u and %u\n",
                (unsigned)associated_auth, (unsigned)r.authmode, (unsigned)expected_auth,
@@ -1302,7 +1328,7 @@ static esp_err_t command(const char *line)
             return esp_wifi_set_country_code(line + 1, !strcmp(line + 1, "01"));
         }
         if (line[0] == 'p') {
-            return scan(line + 1, false);
+            return scan(line + 1, false, NULL);
         }
         char code[3];
         wifi_country_t info;
@@ -1341,8 +1367,19 @@ static esp_err_t command(const char *line)
     }
 #endif
     if (running && !strcmp(line, "FM")) {
-        return scan(NULL, true);
+        return scan(NULL, true, NULL);
     }
+#ifdef CONFIG_CEDARMAC_SCAN_CONNECT
+    if (running && !strcmp(line, "CC")) {
+        uint8_t selected[6];
+        esp_err_t err = scan(NULL, false, selected);
+        if (err == ESP_OK) {
+            err = connect_station(selected);
+        }
+        esp_wifi_clear_ap_list();
+        return err;
+    }
+#endif
     if (!running || line[1]) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -1393,14 +1430,14 @@ static esp_err_t command(const char *line)
         esp_err_t closed = esp_now_deinit();
         return err == ESP_OK ? closed : err;
     }
-    case 'F': return scan(NULL, false);
+    case 'F': return scan(NULL, false, NULL);
     case 's': {
         // The disconnect stress case needs at least two beacon periods
         // for discovery even when the probe response is lost.
         wifi_scan_default_params_t times = {.scan_time.active.max = 260};
         return esp_wifi_set_scan_parameters(&times);
     }
-    case 'C': return connect_station();
+    case 'C': return connect_station(NULL);
     case 'L': return client();
     case 'U': return ping(false);
     case 'P': return ping(true);

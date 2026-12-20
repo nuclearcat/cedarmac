@@ -190,19 +190,23 @@ def single(ap, station, hidden=False, strongest=False):
     ap.command("Q")
 
 
-def multi_scan(ap, station):
+def scan_join(ap, station, direct=False):
     auth = profiles()
     ap.command("H", auth)
     station.command("S", auth)
-    station.command("FM")
-    station.command("C")
+    if direct:
+        station.command("CC")
+    else:
+        station.command("FM")
+        station.command("C")
     ap.command("L")
     station.command("U")
     station.command("D")
     ap.command("E")
     station.command("Q")
     ap.command("Q")
-    print("PASS  Hidden AP last in a four-name scan, WPA2, DHCP and ping", flush=True)
+    check = "direct join with no additional scan" if direct else "last in a four-name scan"
+    print(f"PASS  Hidden AP {check}, WPA2, DHCP and ping", flush=True)
 
 
 def sleep_snapshot(board, step):
@@ -970,8 +974,8 @@ def run(cedar, reference, case, country_code=None):
             diagnostics(cedar, reference)
         if case == "quality":
             link_quality(cedar, reference)
-        if case == "multi-scan":
-            multi_scan(reference, cedar)
+        if case in ("multi-scan", "scan-connect"):
+            scan_join(reference, cedar, case == "scan-connect")
         if case == "ofdm":
             ofdm(cedar, reference)
             ofdm(reference, cedar)
@@ -993,7 +997,7 @@ def main():
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
-                                           "stats", "quality", "multi-scan", "ofdm", "strongest",
+                                           "stats", "quality", "multi-scan", "scan-connect", "ofdm", "strongest",
                                            "country", "power", "carrier", "pmf",
                                            "wpa3", "wpa3-station", "wpa3-ap", "wpa3-cache", "wpa3-stress", "offchannel",
                                            "offchannel-repeat", "disconnect", "light-sleep", "light-sleep-idf",

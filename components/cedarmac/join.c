@@ -175,7 +175,11 @@ static bool matches_name(const station_t *s, const uint8_t *name)
     }
     // A directed response must carry the real name. The caller verifies
     // the selected BSSID before accepting blank or zero-filled names.
-    return s->scan_mode == STA_SCAN_DIRECTED && s->joined_by_probe &&
+    bool directed = s->scan_mode == STA_SCAN_DIRECTED;
+#ifdef CONFIG_CEDARMAC_SCAN_CONNECT
+    directed |= s->directed_result;
+#endif
+    return directed && s->joined_by_probe &&
            name[1] <= STA_MAX_SSID && !memcmp(name + 2, (const uint8_t[STA_MAX_SSID]){0}, name[1]);
 }
 

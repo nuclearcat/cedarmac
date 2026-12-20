@@ -187,7 +187,7 @@ static bool parameters(size_t len, size_t start)
 }
 
 typedef enum { LEGACY_PEER, WMM_PEER, HT_PEER, HT_LONG_GI } peer_mode_t;
-enum { USE_RRM = 1, USE_BTM = 2, USE_FT = 4, REQUIRE_PMF = 8, DISABLE_PMF = 16 };
+enum { USE_RRM = 1, USE_BTM = 2, USE_FT = 4, REQUIRE_PMF = 8, DISABLE_PMF = 16, USE_SCAN = 32 };
 
 static void join_at(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now,
                     const uint8_t *pmk, peer_mode_t mode, uint8_t basic, unsigned options)
@@ -203,7 +203,7 @@ static void join_at(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now
     s->submit = send;
     s->deliver = delivery;
     s->on_beacon = beacon;
-    s->scan_mode = STA_SCAN_ACTIVE;
+    s->scan_mode = options & USE_SCAN ? STA_SCAN_DIRECTED : STA_SCAN_ACTIVE;
     if (pmk) {
         assert(sta_secure(s, PERSONAL_WPA2, pmk, send));
         if (options & (REQUIRE_PMF | DISABLE_PMF)) {
@@ -223,7 +223,21 @@ static void join_at(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now
     if (mode != LEGACY_PEER) {
         assert(parameters(n, HEADER + 12));
     }
-    assert(sta_receive(s, downlink, n, now / 1000) == STA_FOUND);
+#ifdef CONFIG_CEDARMAC_SCAN_CONNECT
+    if (options & USE_SCAN) {
+        // End the explicit scan and release its copy before authentication.
+        uint8_t *saved = malloc(n - STA_FCS);
+        assert(saved);
+        memcpy(saved, downlink, n - STA_FCS);
+        s->probe_sent = false;
+        s->deadline_ms = 0;
+        assert(sta_join_scanned(s, saved, n - STA_FCS, -48, now / 1000));
+        free(saved);
+    } else
+#endif
+    {
+        assert(sta_receive(s, downlink, n, now / 1000) == STA_FOUND);
+    }
     assert(s->rate == basic);
     for (int i = 0; i < 2; ++i) {
         assert(sta_tick(s, now / 1000) == STA_SEND_REQUEST);
@@ -1078,6 +1092,19 @@ static void ht_clients(void)
     softap_destroy(ap);
     personal_poll();
     puts("PASS  SoftAP WPA2 HT20 full-MTU protected QoS on uplink and downlink");
+#ifdef CONFIG_CEDARMAC_SCAN_CONNECT
+    cfg.hidden = true;
+    ap = softap_create(&cfg);
+    assert(ap);
+    join_at(ap, &a, phone, 1000, pmk, HT_PEER, TX_CCK_1, USE_SCAN);
+    handshake(ap, &a, true);
+    assert(a.ht.mcs && a.ht.short20 && a.joined_by_probe);
+    exchange(ap, &a, 7000);
+    sta_deinit(&a);
+    softap_destroy(ap);
+    personal_poll();
+    puts("PASS  Direct hidden-AP join completes WPA2 and protected HT20 traffic after freeing the result");
+#endif
 }
 
 static void leave(softap_t *ap, station_t *s, int64_t us)

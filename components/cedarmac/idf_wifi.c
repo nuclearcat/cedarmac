@@ -292,6 +292,15 @@ esp_err_t esp_wifi_start(void) { return run(IDF_START); }
 esp_err_t esp_wifi_stop(void) { return run(IDF_STOP); }
 esp_err_t esp_wifi_restore(void) { return run(IDF_RESTORE); }
 esp_err_t esp_wifi_connect(void) { return run(IDF_CONNECT); }
+#ifdef CONFIG_CEDARMAC_SCAN_CONNECT
+esp_err_t cedarmac_connect_scanned(const uint8_t bssid[6], uint32_t max_age_ms)
+{
+    if (!idf_unicast(bssid) || !max_age_ms || max_age_ms > IDF_SCAN_MAX_AGE_MS) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return submit((idf_command_t){.op = IDF_CONNECT, .input = bssid, .value = max_age_ms});
+}
+#endif
 esp_err_t esp_wifi_disconnect(void) { return run(IDF_DISCONNECT); }
 esp_err_t esp_wifi_set_mode(wifi_mode_t mode) { return set(IDF_SET_MODE, mode); }
 esp_err_t esp_wifi_get_mode(wifi_mode_t *mode) { return get(IDF_GET_MODE, mode); }

@@ -246,7 +246,7 @@ esp_err_t idf_ap_neighbors(const cedarmac_neighbor_t *entries, size_t count)
     return !count && !entries ? ESP_OK : ESP_ERR_INVALID_ARG;
 }
 
-esp_err_t idf_radio_join(void)
+esp_err_t idf_radio_join(const idf_seen_t *target)
 {
     assert(sta_init(&sta, idf.mac[0], idf.profiles[0].ssid, 6));
     sta.mobility.tune = visit;
@@ -254,7 +254,17 @@ esp_err_t idf_radio_join(void)
     sta.btm.enabled = idf.profiles[0].config.sta.btm_enabled;
     sta.rrm.report = idf_neighbor_report;
     sta.submit = idf_probe;
+    sta.channels = idf.channels;
+    sta.disable_11b = idf.disable_11b[WIFI_IF_STA];
     sta.strongest = idf.profiles[0].config.sta.scan_method == WIFI_ALL_CHANNEL_SCAN;
+    if (target && !join_error) {
+        sta.scan_mode = STA_SCAN_ACTIVE;
+        esp_err_t err = idf_prepare_join(&sta, target);
+        if (err != ESP_OK) {
+            sta_deinit(&sta);
+        }
+        return err;
+    }
     return join_error;
 }
 
@@ -597,7 +607,8 @@ static void scanning(void)
     assert(call(IDF_SCAN, .input = &c) == ESP_OK);
     assert(call(IDF_SET_TIMES) == ESP_ERR_INVALID_STATE);
     assert(call(IDF_SCAN) == ESP_ERR_WIFI_STATE && call(IDF_CONNECT) == ESP_ERR_WIFI_STATE);
-    idf_scan_tick(1000);
+    clock_us = 1000000; // RX and the dwell scheduler use the same clock.
+    idf_scan_tick(clock_us / 1000);
     assert(channel == 6 && probes == 1 && idf_scan_wait(1001) == 9);
     assert(!beacon(-40) && idf_scan_wait(1002) == 58);
     idf_scan_tick(1060);
@@ -1926,6 +1937,236 @@ static void ibss_commands(void)
 }
 #endif
 
+#ifdef CONFIG_CEDARMAC_SCAN_CONNECT
+static void scan_profile(const wifi_config_t *cfg)
+{
+    idf_profile_t p;
+    assert(idf_profile_prepare(WIFI_IF_STA, cfg, &p) == ESP_OK);
+    assert(call(IDF_SET_CONFIG, .input = &p, .profile_generation = idf_profile_generation()) == ESP_OK);
+    idf_profile_clear(&p);
+}
+
+static void start_visit(unsigned primary, bool active)
+{
+    wifi_scan_config_t plan = {.channel = primary, .scan_time = {.active.max = 25, .passive = 25},
+        .ssid = active ? (uint8_t *)"test" : NULL,
+        .scan_type = active ? WIFI_SCAN_TYPE_ACTIVE : WIFI_SCAN_TYPE_PASSIVE};
+    assert(call(IDF_SCAN, .input = &plan) == ESP_OK);
+    idf_scan_tick(clock_us / 1000);
+    assert(idf.scanning && channel == primary);
+}
+
+static void finish_visit(void)
+{
+    clock_us += 25000;
+    idf_scan_tick(clock_us / 1000);
+    assert(!idf.scanning && channel == idf.home);
+}
+
+static void observed(const uint8_t *peer, int8_t rssi, bool probe, bool secured, const char *name)
+{
+    uint8_t f[128] = {[32] = 100, [34] = secured ? 0x11 : 1};
+    f[0] = probe ? FC_PROBE_RESP : FC_BEACON;
+    if (probe) {
+        memcpy(f + RA, idf.mac[0], 6);
+    } else {
+        memset(f + RA, 255, 6);
+    }
+    memcpy(f + TA, peer, 6);
+    memcpy(f + ADDR3, peer, 6);
+    size_t len = strlen(name);
+    f[37] = len;
+    memcpy(f + 38, name, len);
+    memcpy(f + 38 + len, (uint8_t[]){1, 2, 0x82, 12, 3, 1, channel}, 7);
+    len += 45;
+    if (secured) {
+        const uint8_t rsn[] = {48,20,1,0,0,15,172,4,1,0,0,15,172,4,1,0,0,15,172,2,0,0};
+        memcpy(f + len, rsn, sizeof(rsn));
+        len += sizeof(rsn);
+    }
+    assert(!idf_receive(&sta, f, len, rssi));
+    memset(f, 0, sizeof(f));
+}
+
+static esp_err_t connect_seen(const uint8_t *peer, int age_ms)
+{
+    return call(IDF_CONNECT, .input = peer, .value = age_ms);
+}
+
+static void frame_limits(void)
+{
+    uint8_t f[IDF_SCAN_FRAME_MAX + 1] = {FC_BEACON, [32] = 100, [34] = 1};
+    memset(f + RA, 255, 6);
+    memcpy(f + TA, bssid, 6);
+    memcpy(f + ADDR3, bssid, 6);
+    const uint8_t tags[] = {0, 4, 't', 'e', 's', 't', 1, 2, 0x82, 12, 3, 1, 6};
+    memcpy(f + 36, tags, sizeof(tags));
+    const size_t basic = 36 + sizeof(tags);
+    start_visit(6, false);
+    assert(!idf_receive(&sta, f, basic - 3, -41)); // lacks a primary channel
+    finish_visit();
+    assert(connect_seen(bssid, 500) == ESP_ERR_NOT_FOUND);
+    start_visit(6, false);
+    clock_us += 25000;
+    assert(!idf_receive(&sta, f, basic, -45)); // no longer in the dwell
+    finish_visit();
+    assert(connect_seen(bssid, 500) == ESP_ERR_NOT_FOUND);
+    for (size_t limit = IDF_SCAN_FRAME_MAX; limit <= sizeof(f); ++limit) {
+        for (size_t i = basic; i < limit;) {
+            size_t bytes = limit - i > 257 ? 257 : limit - i;
+            f[i] = 200;
+            f[i + 1] = bytes - 2;
+            i += bytes;
+        }
+        start_visit(6, false);
+        assert(!idf_receive(&sta, f, limit, -42));
+        finish_visit();
+        wifi_ap_record_t r;
+        assert(call(IDF_RECORDS, .out = &r) == ESP_OK);
+        if (limit <= IDF_SCAN_FRAME_MAX) {
+            assert(connect_seen(bssid, 100) == ESP_OK && call(IDF_DISCONNECT) == ESP_OK);
+        } else {
+            assert(connect_seen(bssid, 100) == ESP_ERR_NOT_FOUND);
+        }
+    }
+    puts("PASS  Direct joins need a primary, an in-dwell sample and a complete bounded announcement");
+}
+
+static void scan_connect(void)
+{
+    clock_us = 2000000;
+    const uint8_t other[] = {2,9,4,5,6,7}, third[] = {2,9,4,5,6,8};
+    assert(call(IDF_INIT) == ESP_OK && call(IDF_START) == ESP_OK);
+    wifi_config_t open = {.sta = {.ssid = "test", .scan_method = WIFI_ALL_CHANNEL_SCAN}};
+    wifi_config_t secure = open;
+    memset(secure.sta.password, 'a', sizeof(secure.sta.password));
+    secure.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+    scan_profile(&open);
+    assert(connect_seen(bssid, 0) == ESP_ERR_INVALID_ARG);
+    assert(connect_seen(bssid, 30001) == ESP_ERR_INVALID_ARG);
+    assert(connect_seen((const uint8_t[6]){1}, 10) == ESP_ERR_INVALID_ARG);
+    assert(connect_seen(bssid, 1) == ESP_ERR_NOT_FOUND);
+    start_visit(6, false);
+    assert(!beacon(-39));
+    assert(connect_seen(bssid, 1000) == ESP_ERR_WIFI_STATE);
+    finish_visit();
+    wifi_ap_record_t record;
+    assert(call(IDF_RECORDS, .out = &record) == ESP_OK && record.rssi == -39);
+    memset(&record, 0, sizeof(record));
+    assert(connect_seen(other, 1000) == ESP_ERR_NOT_FOUND);
+    assert(connect_seen(bssid, 24) == ESP_ERR_NOT_FOUND);
+    unsigned before = probes, done = events[WIFI_EVENT_SCAN_DONE];
+    failed_channel = 6;
+    assert(connect_seen(bssid, 25) == ESP_ERR_TIMEOUT && !idf.connecting && idf.current == 1);
+    failed_channel = 0;
+    assert(connect_seen(bssid, 25) == ESP_OK && idf.connecting && !idf.scanning);
+    assert(channel == 6 && sta.phase == STA_AUTHENTICATING && !memcmp(sta.bssid, bssid, 6));
+    assert(sta_tick(&sta, clock_us / 1000) == STA_SEND_REQUEST);
+    uint8_t tx[STA_MAX_TX];
+    assert(sta_request(&sta, tx) > HEADER && tx[0] == FC_AUTH);
+    assert(probes == before && events[WIFI_EVENT_SCAN_DONE] == done);
+    assert(connect_seen(bssid, 2000) == ESP_ERR_WIFI_STATE);
+    assert(call(IDF_DISCONNECT) == ESP_OK && connect_seen(bssid, 2000) == ESP_ERR_NOT_FOUND);
+    puts("PASS  Selected BSSID starts authentication without another dwell, probe or scan event");
+
+    start_visit(6, true);
+    observed(bssid, -48, true, true, "test");
+    observed(bssid, -30, false, true, ""); // hidden beacon keeps the named response
+    finish_visit();
+    uint16_t count = 1;
+    assert(call(IDF_RECORDS, .out = &record, .extra = &count) == ESP_OK && count == 1);
+    assert(record.authmode == WIFI_AUTH_WPA2_PSK);
+    assert(connect_seen(bssid, 1000) == ESP_ERR_NOT_FOUND); // open profile
+    wifi_config_t bad = secure;
+    bad.sta.ssid[0] = 'x';
+    scan_profile(&bad);
+    assert(connect_seen(bssid, 1000) == ESP_ERR_NOT_FOUND);
+    bad = secure;
+    bad.sta.bssid_set = true;
+    memcpy(bad.sta.bssid, other, 6);
+    scan_profile(&bad);
+    assert(connect_seen(bssid, 1000) == ESP_ERR_NOT_FOUND);
+    bad = secure;
+    bad.sta.threshold.rssi = -47;
+    scan_profile(&bad);
+    assert(connect_seen(bssid, 1000) == ESP_ERR_NOT_FOUND);
+    bad = secure;
+    bad.sta.pmf_cfg.required = true;
+    scan_profile(&bad);
+    assert(connect_seen(bssid, 1000) == ESP_ERR_NOT_FOUND);
+    bad = secure;
+    bad.sta.password[12] = 0;
+    bad.sta.threshold.authmode = WIFI_AUTH_WPA3_PSK;
+    scan_profile(&bad);
+    assert(connect_seen(bssid, 1000) == ESP_ERR_NOT_FOUND);
+    scan_profile(&secure);
+    assert(connect_seen(bssid, 1000) == ESP_OK && sta.security && sta.joined_by_probe);
+    assert(sta.directed_result && sta.scan_mode == STA_SCAN_ACTIVE && sta.phase == STA_AUTHENTICATING);
+    assert(sta_tick(&sta, clock_us / 1000) == STA_SEND_REQUEST && probes == before + 1);
+    assert(call(IDF_DISCONNECT) == ESP_OK);
+    start_visit(6, false);
+    assert(!beacon(-34));
+    finish_visit();
+    assert(connect_seen(bssid, 1000) == ESP_ERR_NOT_FOUND);
+    puts("PASS  Hidden WPA2 result survives bulk fetch and enforces SSID, pin, RSSI, PMF and WPA3");
+
+    scan_profile(&open);
+    start_visit(6, false);
+    observed(bssid, -50, false, false, "test");
+    observed(other, -20, false, false, "test");
+    observed(third, -35, false, false, "test");
+    finish_visit();
+    assert(CONFIG_CEDARMAC_SCAN_CACHE_ENTRIES == 2 && connect_seen(bssid, 1000) == ESP_ERR_NOT_FOUND);
+    assert(connect_seen(third, 1000) == ESP_OK && call(IDF_DISCONNECT) == ESP_OK);
+    start_visit(6, true);
+    observed(bssid, -50, true, false, "test");
+    observed(bssid, -70, true, false, "moved");
+    finish_visit();
+    assert(connect_seen(bssid, 1000) == ESP_ERR_NOT_FOUND);
+    start_visit(6, false);
+    observed(bssid, -30, false, false, "test");
+    observed(bssid, -40, false, true, "test");
+    finish_visit();
+    assert(connect_seen(bssid, 1000) == ESP_ERR_NOT_FOUND);
+    start_visit(6, false);
+    observed(bssid, -30, false, false, "test");
+    observed(bssid, -65, false, false, "test");
+    finish_visit();
+    bad = open;
+    bad.sta.threshold.rssi = -55;
+    scan_profile(&bad);
+    assert(connect_seen(bssid, 1000) == ESP_ERR_NOT_FOUND); // latest RSSI
+    puts("PASS  Bounded scan cache evicts weaker APs and handles conflicting newer announcements");
+
+    scan_profile(&open);
+    assert(call(IDF_CLEAR) == ESP_OK && connect_seen(bssid, 1000) == ESP_ERR_NOT_FOUND);
+    frame_limits();
+    start_visit(6, false);
+    assert(!beacon(-40) && call(IDF_CANCEL) == ESP_OK);
+    assert(connect_seen(bssid, 500) == ESP_ERR_NOT_FOUND);
+    start_visit(13, false); // receive-only under the world profile
+    observed(bssid, -40, false, false, "test");
+    finish_visit();
+    assert(connect_seen(bssid, 500) == ESP_ERR_NOT_FOUND);
+    assert(call(IDF_SET_COUNTRY_CODE, .input = "DE") == ESP_OK);
+    assert(connect_seen(bssid, 500) == ESP_ERR_NOT_FOUND);
+    start_visit(6, false);
+    assert(!beacon(-40));
+    finish_visit();
+    clock_us += 30000000;
+    assert(connect_seen(bssid, 30000) == ESP_ERR_NOT_FOUND);
+    assert(!idf_join_tick(&sta, clock_us / 1000));
+    start_visit(6, false);
+    assert(!beacon(-40));
+    finish_visit();
+    assert(call(IDF_STOP) == ESP_OK && call(IDF_START) == ESP_OK);
+    assert(connect_seen(bssid, 500) == ESP_ERR_NOT_FOUND);
+    assert(call(IDF_CONNECT) == ESP_OK && sta_tick(&sta, clock_us / 1000) == STA_TUNE);
+    assert(call(IDF_STOP) == ESP_OK && call(IDF_DEINIT) == ESP_OK);
+    puts("PASS  Clear, cancel, country limits, expiry, stop and explicit ordinary scan fallback");
+}
+#endif
+
 int main(void)
 {
     lifecycle();
@@ -1951,5 +2192,8 @@ int main(void)
 #endif
 #ifdef CONFIG_CEDARMAC_KEY_SPLIT
     key_allocations();
+#endif
+#ifdef CONFIG_CEDARMAC_SCAN_CONNECT
+    scan_connect();
 #endif
 }

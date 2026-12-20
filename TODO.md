@@ -236,6 +236,14 @@ the original requests and credit the people who raised them.
   [ESP-IDF #15558](https://github.com/espressif/esp-idf/issues/15558)
   - [ ] Run the paired `--case multi-scan` check with the hidden AP last.
 
+- [x] **[Connect from a recent scan](docs/api.md#connect-from-a-scan-result).**
+  Select a BSSID and maximum age, then start normal authentication
+  without another discovery pass. Keep ordinary scans available as fallback.
+  [CedarMAC #11](https://github.com/nuclearcat/cedarmac/issues/11) ·
+  [ESP-IDF #9103](https://github.com/espressif/esp-idf/issues/9103)
+  - [ ] Run the paired `--case scan-connect` check for direct WPA2 connection
+    to the selected hidden AP without a second scan.
+
 ## Power management
 
 ### What the station does today

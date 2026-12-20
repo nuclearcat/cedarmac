@@ -320,6 +320,9 @@ static void retire_peer(station_t *s)
     s->beacon_interval_tu = 0;
     s->probe_sent = false;
     s->joined_by_probe = false;
+#ifdef CONFIG_CEDARMAC_SCAN_CONNECT
+    s->directed_result = false;
+#endif
     s->supported_rates = 0;
     s->rate = s->disable_11b ? TX_OFDM_6 : TX_CCK_1;
     memset(s->bssid, 0, sizeof(s->bssid));
@@ -787,6 +790,30 @@ static sta_event_t refresh_link(station_t *s, const join_offer_t *ap, int64_t no
     return STA_IDLE;
 }
 
+static sta_event_t select_offer(station_t *s, const join_offer_t *ap, bool probe, int8_t rssi, int64_t now)
+{
+    sta_event_t event = accept_offer(s, ap, now);
+    if (event == STA_FOUND) {
+        sta_roam_signal(s, rssi);
+        s->candidates = (sta_candidates_t){0};
+        s->joined_by_probe = probe;
+        s->probe_sent = false;
+    }
+    return event;
+}
+
+#ifdef CONFIG_CEDARMAC_SCAN_CONNECT
+// The caller chose one AP from an explicit scan. Require an advertised
+// primary and rerun the same checks and negotiation as a live offer.
+bool sta_join_scanned(station_t *s, const uint8_t *f, size_t len, int8_t rssi, int64_t now)
+{
+    join_offer_t ap;
+    return s->phase == STA_SCANNING && now >= s->retry_after_ms &&
+           join_offer(s, f, len, &ap) && ap.primary_known && join_compatible(s, &ap) &&
+           select_offer(s, &ap, f[0] == FC_PROBE_RESP, rssi, now) == STA_FOUND;
+}
+#endif
+
 static sta_event_t handle_offer(station_t *s, const uint8_t *f, size_t len, int64_t now, int8_t rssi)
 {
     bool scanning = s->phase == STA_SCANNING;
@@ -841,14 +868,7 @@ static sta_event_t handle_offer(station_t *s, const uint8_t *f, size_t len, int6
             return STA_IDLE;
         }
     }
-    sta_event_t event = accept_offer(s, &ap, now);
-    if (event == STA_FOUND) {
-        sta_roam_signal(s, rssi);
-        s->candidates = (sta_candidates_t){0};
-        s->joined_by_probe = probe;
-        s->probe_sent = false;
-    }
-    return event;
+    return select_offer(s, &ap, probe, rssi, now);
 }
 
 static sta_event_t handle_reply(station_t *s, const uint8_t *f, size_t len, int64_t now)

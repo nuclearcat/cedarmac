@@ -2,14 +2,14 @@
 """Exercise the serial milestones without a board or pyserial."""
 from contextlib import redirect_stdout
 from io import StringIO
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from serial_test import monitor
 from softap_serial import Check
 from serial_lines import read_port
 from monitor_serial import verify as verify_counts
 from espnow_pair import Board, SIZES, pair
-from wifi_pair import Board as WifiBoard, check_sleep_steps, roam, sleep_snapshot, window_timing
+from wifi_pair import Board as WifiBoard, check_sleep_steps, roam, scan_join, sleep_snapshot, window_timing
 from wpa3_station import results as sae_results, send_profile
 
 
@@ -541,6 +541,19 @@ with redirect_stdout(StringIO()):
         else:
             raise AssertionError("application silence alone must not prove the radio slept")
 print("PASS  ESP-NOW windows require individual deadlines, in-window replies and missing ACKs during gaps")
+
+
+for direct in (False, True):
+    ap, station = Mock(), Mock()
+    output = StringIO()
+    with redirect_stdout(output):
+        scan_join(ap, station, direct)
+    commands = ["CC"] if direct else ["FM", "C"]
+    assert [c.args[0] for c in station.command.call_args_list] == ["S", *commands, "U", "D", "Q"]
+    assert [c.args[0] for c in ap.command.call_args_list] == ["H", "L", "E", "Q"]
+    fixture = ap.command.call_args_list[0].args[1]
+    assert fixture == station.command.call_args_list[0].args[1] and fixture.decode() not in output.getvalue()
+print("PASS  Paired hidden-AP checks distinguish multi-name discovery from a direct scan join")
 
 
 summary = ("cedarmac: PS status cycles 5, off 2980 ms of 5340 ms, buffered 1, local 2, "

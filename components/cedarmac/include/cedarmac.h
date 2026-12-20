@@ -48,6 +48,12 @@ esp_err_t cedarmac_set_power_save(cedarmac_ps_t policy);
 esp_err_t cedarmac_set_modem_sleep(bool enabled);
 #else
 #include "neighbor.h"
+#ifdef CONFIG_CEDARMAC_SCAN_CONNECT
+// Start authentication using a driver-owned scan result, age 1..30000 ms.
+// A missing, expired or incompatible result returns ESP_ERR_NOT_FOUND.
+// No implicit rescan. esp_wifi_clear_ap_list() discards the saved frames.
+esp_err_t cedarmac_connect_scanned(const uint8_t bssid[6], uint32_t max_age_ms);
+#endif
 #ifdef CONFIG_CEDARMAC_MULTI_SCAN
 #include "cedarmac_scan.h"
 // Use esp_wifi_scan_get_ap_records() and esp_wifi_scan_stop() as usual.

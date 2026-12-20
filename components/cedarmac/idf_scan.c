@@ -254,10 +254,22 @@ void idf_scan_add(idf_scan_t *scan, const wifi_ap_record_t *r)
     list[i] = *r;
 }
 
-void idf_scan_clear(idf_scan_t *scan)
+// Consuming the public records must leave the application time to choose
+// one of them. Explicit clearing also discards any retained announcements.
+static void release_list(idf_scan_t *scan)
 {
     free(scan->list);
-    *scan = (idf_scan_t){0};
+    scan->list = NULL;
+    scan->count = 0;
+    scan->plan = (idf_scan_plan_t){0};
+}
+
+void idf_scan_clear(idf_scan_t *scan)
+{
+    release_list(scan);
+#ifdef CONFIG_CEDARMAC_SCAN_CONNECT
+    idf_scan_forget(scan);
+#endif
 }
 
 esp_err_t idf_scan_fetch(idf_scan_t *scan, wifi_ap_record_t *out, uint16_t *count)
@@ -272,7 +284,7 @@ esp_err_t idf_scan_fetch(idf_scan_t *scan, wifi_ap_record_t *out, uint16_t *coun
         if (*count) {
             memcpy(out, scan->list, *count * sizeof(*out));
         }
-        idf_scan_clear(scan);
+        release_list(scan);
         return ESP_OK;
     }
     if (!scan->count) {
@@ -282,7 +294,7 @@ esp_err_t idf_scan_fetch(idf_scan_t *scan, wifi_ap_record_t *out, uint16_t *coun
     if (--scan->count) {
         memmove(scan->list, scan->list + 1, scan->count * sizeof(*out));
     } else {
-        idf_scan_clear(scan);
+        release_list(scan);
     }
     return ESP_OK;
 }

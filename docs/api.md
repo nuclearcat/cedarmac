@@ -306,6 +306,53 @@ The [two-board test](#two-board-wi-fi-test) with `--case multi-scan`
 puts the hidden AP last, checks its scan record, then joins and pings it.
 The [standalone station](scan.md#saved-networks) can share one pass too.
 
+### Connect from a scan result
+
+With `CONFIG_CEDARMAC_SCAN_CONNECT` enabled, include `cedarmac.h` and
+choose a BSSID from a completed station scan. You can set the station
+profile before or after reading the results. For example, to allow a
+two-second-old result and fall back to discovery on a cache miss, use
+
+```c
+wifi_ap_record_t ap;
+esp_err_t err = esp_wifi_scan_get_ap_record(&ap);
+if (err == ESP_OK) {
+    err = cedarmac_connect_scanned(ap.bssid, 2000);
+    if (err == ESP_ERR_NOT_FOUND) {
+        err = esp_wifi_connect();
+    }
+}
+esp_wifi_clear_ap_list();
+```
+
+An accepted request starts normal authentication on the chosen channel.
+Wait for the usual connection and IP events. The AP can have moved or
+stopped responding since the scan. Call `esp_wifi_connect()` explicitly
+to try discovery again. For a live link use [roaming](#request-a-roam).
+
+- Age is measured from reception. Choose 1–30,000 ms. A non-unicast
+  address or an invalid age returns `ESP_ERR_INVALID_ARG`. An active
+  scan, join, connection or conflicting radio operation returns
+  `ESP_ERR_WIFI_STATE`.
+- The driver checks its own announcement against the current profile
+  including the SSID, BSSID pin, RSSI threshold, security, rates and
+  allowed channel. Unavailable, expired or incompatible entries return
+  `ESP_ERR_NOT_FOUND`. A hidden AP needs a named probe response. A
+  one-time directed scan does not enable directed probes while roaming.
+- `CONFIG_CEDARMAC_SCAN_CACHE_ENTRIES` covers the strongest results
+  (default 4, range 1–16). Each can retain up to 768 bytes of frame data
+  plus metadata on the heap. Oversized frames, missing channel information
+  or low memory can leave an AP visible but unavailable for direct joining.
+  Filter the scan by SSID or BSSID to narrow the set.
+- Reading one or all results keeps the retained frames. Clear them with
+  `esp_wifi_clear_ap_list()` **after** choosing an AP. Starting a new scan
+  or connection, changing country rules or stopping Wi-Fi also discards
+  them. The option defaults off.
+
+The [paired test](#two-board-wi-fi-test) with `--case scan-connect` scans
+for a hidden WPA2 AP, reads its record and checks the selected BSSID,
+zero extra join dwells, DHCP and ping.
+
 ### Request a roam
 
 Include [cedarmac.h](../components/cedarmac/include/cedarmac.h). In station mode use
@@ -852,6 +899,7 @@ python tests/wifi_pair.py --case vendor
 python tests/wifi_pair.py --case stats
 python tests/wifi_pair.py --case quality
 python tests/wifi_pair.py --case multi-scan
+python tests/wifi_pair.py --case scan-connect
 python tests/wifi_pair.py --case ofdm
 python tests/wifi_pair.py --case power
 python tests/wifi_pair.py --case carrier

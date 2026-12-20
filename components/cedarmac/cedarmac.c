@@ -2055,7 +2055,7 @@ bool idf_radio_btm(const idf_btm_query_t *query)
     return sta.btm.supported && (!query || sta_btm_query(&sta, query->reason, &query->candidates, now_ms()));
 }
 
-esp_err_t idf_radio_join(void)
+esp_err_t idf_radio_join(const idf_seen_t *target)
 {
     idf_profile_t *p = &idf.profiles[WIFI_IF_STA];
     const wifi_sta_config_t *c = &p->config.sta;
@@ -2098,19 +2098,18 @@ esp_err_t idf_radio_join(void)
     sta.scan_mode = STA_SCAN_ACTIVE;
 #endif
     sta_set_inactive(&sta, idf.inactive[WIFI_IF_STA]);
-    personal_mode_t mode = p->auth == WIFI_AUTH_WPA3_PSK ? PERSONAL_WPA3 :
-                           p->auth == WIFI_AUTH_WPA_PSK ? PERSONAL_WPA : PERSONAL_WPA2;
-    if (p->auth != WIFI_AUTH_OPEN &&
-        (!sta_secure(&sta, mode, p->pmk, submit_protocol) ||
-         !personal_set_pmf(sta.security, idf_profile_pmf(&c->pmf_cfg)) ||
-         (p->pwe && !personal_set_sae(sta.security, p->pwe, c->password,
-                                       strnlen((const char *)c->password, sizeof(c->password)),
-                                       &p->session)))) {
+    esp_err_t err = idf_prepare_join(&sta, target);
+    if (err != ESP_OK) {
         sta_deinit(&sta);
         sta.deadline_ms = INT64_MAX;
-        return ESP_ERR_NO_MEM;
+        return err;
     }
     resume_scan();
+#ifdef CONFIG_CEDARMAC_SCAN_CONNECT
+    if (target) {
+        handle_event(STA_FOUND);
+    }
+#endif
     return ESP_OK;
 }
 

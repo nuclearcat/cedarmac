@@ -123,6 +123,8 @@ on the original ESP32 with ESP-IDF v6.1.1. Notes under each feature describe Ced
 
 [Optional extensions](TODO.md#implementing-community-wishes) have host tests and need board verification.
 They include [live link quality](docs/api.md#live-link-quality),
+[multi-SSID scans](docs/api.md#multi-ssid-scans),
+[joining from scan results](docs/api.md#connect-from-a-scan-result),
 [ESP-NOW deadlines](docs/espnow.md#retry-limits-and-packet-deadlines),
 [four-address bridging](docs/wds.md) and [ad-hoc Wi-Fi](docs/ibss.md).
 

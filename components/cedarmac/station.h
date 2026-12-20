@@ -162,6 +162,9 @@ typedef struct {
     bool scan_sleep;
     uint16_t scan_backoff_ms;
     bool probe_sent, joined_by_probe, retrying_sae;
+#ifdef CONFIG_CEDARMAC_SCAN_CONNECT
+    bool directed_result;
+#endif
     bool scan_fallback, ht_enabled, allow_ht40, allow_sgi, disable_11b;
     ht_link_t ht; // AP offer while joining, confirmed settings after association
     int64_t legacy_until_ms, ht20_until_ms;
@@ -207,6 +210,9 @@ void sta_set_scan_sleep(station_t *sta, bool enabled);
 // Includes the final confirmation dwell for signal-ranked joins.
 bool sta_pass_complete(const station_t *sta, int64_t now_ms);
 bool sta_channel_allowed(const station_t *sta, uint8_t channel);
+#ifdef CONFIG_CEDARMAC_SCAN_CONNECT
+bool sta_join_scanned(station_t *sta, const uint8_t *frame, size_t len, int8_t rssi, int64_t now);
+#endif
 // Only after a fresh matching offer on the target channel, with TX idle.
 // As in join_offer, the frame excludes the FCS.
 sta_event_t sta_reassociate(station_t *sta, const uint8_t *frame, size_t len,

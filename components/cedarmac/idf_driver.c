@@ -132,6 +132,11 @@ static esp_err_t apply_country(const wifi_country_t *local)
         idf.current = idf.home = c.schan;
     }
     idf.configured = *local;
+#ifdef CONFIG_CEDARMAC_SCAN_CONNECT
+    if (idf.channels != channels || memcmp(idf.country.cc, c.cc, 2) || idf.country.policy != c.policy) {
+        idf_scan_forget(&survey.records);
+    }
+#endif
     idf.country = c;
     idf.channels = channels;
     idf.probe_channels = c.policy == WIFI_COUNTRY_POLICY_AUTO ? channels & STA_DEFAULT_CHANNELS : channels;
@@ -406,7 +411,11 @@ bool idf_receive(station_t *sta, const uint8_t *f, size_t n, int8_t rssi)
     if (idf.scanning && announcement) {
         wifi_ap_record_t r;
         bool current = true;
-#ifdef CONFIG_CEDARMAC_MULTI_SCAN
+#ifdef CONFIG_CEDARMAC_SCAN_CONNECT
+        int64_t received = idf_clock_us();
+        current = received / 1000 < survey.deadline &&
+                  (f[0] != FC_PROBE_RESP || survey.receiver.probe_sent);
+#elif defined(CONFIG_CEDARMAC_MULTI_SCAN)
         if (survey.records.plan.count) {
             current = idf_clock_us() / 1000 < survey.deadline &&
                       (f[0] != FC_PROBE_RESP || survey.receiver.probe_sent);
@@ -420,6 +429,9 @@ bool idf_receive(station_t *sta, const uint8_t *f, size_t n, int8_t rssi)
 #endif
             survey.deadline = survey.dwell_limit;
             idf_scan_add(&survey.records, &r);
+#ifdef CONFIG_CEDARMAC_SCAN_CONNECT
+            idf_scan_remember(&survey.records, &r, f, n, received);
+#endif
         }
     }
     if (idf.connected) {
@@ -616,6 +628,9 @@ void idf_disconnected(unsigned reason)
 
 bool idf_join_tick(const station_t *sta, int64_t now)
 {
+#ifdef CONFIG_CEDARMAC_SCAN_CONNECT
+    idf_scan_expire(&survey.records, now * 1000);
+#endif
     cedar_pmksa_t *session = &idf.profiles[WIFI_IF_STA].session;
     if (session->expires && now / 1000 >= session->expires) {
         cedar_pmksa_clear(session);
@@ -945,6 +960,47 @@ static esp_err_t configure(idf_command_t *cmd)
     }
 }
 
+// Both entry points create a new station session using the current profile.
+// The optional target supplies only the announcement normally received
+// during discovery. Authentication and association proceed on the radio.
+esp_err_t idf_prepare_join(station_t *sta, const idf_seen_t *target)
+{
+    idf_profile_t *p = &idf.profiles[WIFI_IF_STA];
+    const wifi_sta_config_t *c = &p->config.sta;
+    personal_mode_t mode = p->auth == WIFI_AUTH_WPA3_PSK ? PERSONAL_WPA3 :
+                           p->auth == WIFI_AUTH_WPA_PSK ? PERSONAL_WPA : PERSONAL_WPA2;
+    if (p->auth != WIFI_AUTH_OPEN &&
+        (!sta_secure(sta, mode, p->pmk, sta->submit) ||
+         !personal_set_pmf(sta->security, idf_profile_pmf(&c->pmf_cfg)) ||
+         (p->pwe && !personal_set_sae(sta->security, p->pwe, c->password,
+                                       strnlen((const char *)c->password, sizeof(c->password)),
+                                       &p->session)))) {
+        return ESP_ERR_NO_MEM;
+    }
+#ifdef CONFIG_CEDARMAC_SCAN_CONNECT
+    if (target) {
+        wifi_ap_record_t record;
+        sta->channel = target->channel;
+        if (!idf_scan_record(sta, target->frame, target->length, target->rssi, &record) ||
+            !sta_join_scanned(sta, target->frame, target->length, target->rssi, idf_clock_us() / 1000)) {
+            return ESP_ERR_NOT_FOUND;
+        }
+        esp_err_t err = idf_radio_tune(sta->channel);
+        if (err != ESP_OK) {
+            return err;
+        }
+        // A one-off directed scan permits blank beacons on this link.
+        // It does not opt the application into directed roaming probes.
+        sta->directed_result = target->directed && sta->joined_by_probe;
+        idf.current = sta->channel;
+        association.ap = record;
+    }
+#else
+    (void)target;
+#endif
+    return ESP_OK;
+}
+
 static esp_err_t station_command(idf_command_t *cmd)
 {
     if (!idf_station()) {
@@ -972,8 +1028,32 @@ static esp_err_t station_command(idf_command_t *cmd)
         if (!idf.profiles[WIFI_IF_STA].ssid[0]) {
             return ESP_ERR_WIFI_SSID;
         }
-        esp_err_t err = idf_radio_join();
+        const idf_seen_t *target = NULL;
+#ifdef CONFIG_CEDARMAC_SCAN_CONNECT
+        if (cmd->input) {
+            if (!idf_unicast(cmd->input) || cmd->value < 1 || cmd->value > IDF_SCAN_MAX_AGE_MS) {
+                return ESP_ERR_INVALID_ARG;
+            }
+            if (idf.ap_target) {
+                return ESP_ERR_WIFI_STATE;
+            }
+            const wifi_sta_config_t *c = &idf.profiles[WIFI_IF_STA].config.sta;
+            target = idf_scan_find(&survey.records, cmd->input, cmd->value, idf_clock_us());
+            if (!target || !sta_in_channels(idf.channels, target->channel) ||
+                (idf_ap() && target->channel != idf.home) ||
+                (c->bssid_set && !same(c->bssid, cmd->input)) ||
+                (c->threshold.rssi && target->rssi < c->threshold.rssi)) {
+                return ESP_ERR_NOT_FOUND;
+            }
+        }
+#endif
+        esp_err_t err = idf_radio_join(target);
         idf.connecting = err == ESP_OK;
+#ifdef CONFIG_CEDARMAC_SCAN_CONNECT
+        if (idf.connecting) {
+            idf_scan_forget(&survey.records);
+        }
+#endif
         return err;
     }
     case IDF_DISCONNECT:

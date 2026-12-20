@@ -150,7 +150,8 @@ esp_err_t idf_read_mac(wifi_interface_t role, uint8_t mac[6]);
 esp_err_t idf_radio_start(void);
 esp_err_t idf_radio_stop(void);
 void idf_radio_step(void);
-esp_err_t idf_radio_join(void);
+esp_err_t idf_radio_join(const idf_seen_t *target);
+esp_err_t idf_prepare_join(station_t *sta, const idf_seen_t *target);
 #ifdef CONFIG_CEDARMAC_WDS
 esp_err_t idf_wds_queue(const uint8_t *frame, size_t len);
 #endif

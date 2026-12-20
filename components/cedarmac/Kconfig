@@ -389,6 +389,25 @@ menu "CedarMAC Wi-Fi"
             those profiles. Directed probes reveal their configured names
             over the air. Passive scans transmit no names.
 
+    config CEDARMAC_SCAN_CONNECT
+        bool "Connect to an AP selected from a recent scan"
+        depends on CEDARMAC_IDF_API
+        default n
+        help
+            Enable cedarmac_connect_scanned(). Keep recent AP announcements
+            for up to 30 seconds, including after the application reads the
+            scan results. The normal connection API still scans.
+
+    config CEDARMAC_SCAN_CACHE_ENTRIES
+        int "Maximum number of AP announcements to retain"
+        depends on CEDARMAC_SCAN_CONNECT
+        range 1 16
+        default 4
+        help
+            Each of the strongest results can retain one frame of up to
+            768 bytes plus metadata on the heap. Limit the scan by SSID
+            or BSSID to make a particular network eligible.
+
     config CEDARMAC_DIRECTED_SCAN
         bool "Send the configured SSID in probes for a hidden network"
         depends on CEDARMAC_ACTIVE_SCAN || CEDARMAC_IDF_API
