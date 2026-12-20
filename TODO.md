@@ -3,7 +3,8 @@
 ## Progress checklist
 
 Check off each item here after [verification](#verification-for-each-change).
-See the [proposed implementation order](#proposed-implementation-order) for priorities and test plans.
+See the [proposed implementation order](#proposed-implementation-order)
+and [community wishes](#implementing-community-wishes) for priorities and test plans.
 
 ### ⚡ [Power saving](#power-management)
 
@@ -130,6 +131,68 @@ driver on the same board before tuning it.
 | 9 | [Protected management frames](docs/api.md#protected-management-frames) (done) | High | Both boards joined with PMF required, exchanged 40 pings and disconnected. Host tests cover integrity, replay handling, SA Query and fast transitions. |
 | 10 | [WPA3-Personal with SAE](docs/api.md#wpa3-personal) (done) | High | Both roles joined WPA3-only and mixed networks with PMF and DHCP. A separate mixed AP returned 20 gateway pings over two WPA3 connections. Host tests reject invalid credentials. |
 | 11 | [Standalone SoftAP](docs/softap.md) (done) | High | A phone joined with WPA2, acquired a DHCP lease and fetched the local page before and after reconnecting. |
+
+## Implementing community wishes
+
+The list suggests an order for optional extensions. Keep current defaults
+for existing applications. Some reports concern other ESP32 variants,
+so verify each proposal on the original ESP32.
+
+- [ ] **Let applications limit ESP-NOW retries and set packet deadlines.**
+  Let a peer or packet override the [default retry policy](docs/espnow.md#using-the-api),
+  including zero retries. Queue a time-sensitive update behind a packet
+  for an unreachable peer. Verify that the driver skips expired packets
+  and reports the retry count and elapsed time once per accepted unicast.
+  [ESP-IDF #9383](https://github.com/espressif/esp-idf/issues/9383)
+
+- [ ] **Support more than 20 ESP-NOW peers.** Make the peer table size
+  configurable independently of hardware encryption slots. Test adding,
+  sending to and removing peers beyond both the current 20-peer limit
+  and the [32-bit send mask](components/cedarmac/now.c). Measure RAM use
+  and check that a full table leaves existing peers usable.
+  [esp32-wifi-lib #23](https://github.com/espressif/esp32-wifi-lib/issues/23)
+
+- [ ] **Recover ESP-NOW links after a channel change.** Try the last known
+  channel first, then use [temporary channel visits](docs/espnow.md#temporary-channels)
+  to find the configured coordinator. Test a sleeping sensor that misses
+  a channel change and a gateway that rejoins Wi-Fi on a different channel.
+  [ESP-IDF #18997](https://github.com/espressif/esp-idf/issues/18997) ·
+  [ESP-IDF #18661](https://github.com/espressif/esp-idf/issues/18661)
+
+- [ ] **Explain delayed and dropped packets.** Extend the
+  [driver counters](docs/api.md#diagnostics) with per-peer queue depth,
+  retries, acknowledgments and drop reasons. Trace an ESP-NOW send through
+  its callback and a sleeping SoftAP client's buffered packet through
+  its beacon indication and delivery. Use these reports as test cases.
+  [ESP-IDF #19269](https://github.com/espressif/esp-idf/issues/19269) ·
+  [ESP-IDF #18882](https://github.com/espressif/esp-idf/issues/18882)
+
+- [ ] **Make SoftAP client isolation an explicit policy.** Preserve
+  [the current default](docs/softap.md) that prevents forwarding between
+  clients. With two clients, verify that each can reach the AP and that
+  the AP does not relay unicast, multicast or broadcast traffic between
+  them. Include aggregated frames and repeat after reconnecting.
+  [ESP-IDF #13781](https://github.com/espressif/esp-idf/issues/13781) ·
+  [ESP-IDF #19427](https://github.com/espressif/esp-idf/issues/19427) ·
+  [ESP-IDF #19584](https://github.com/espressif/esp-idf/issues/19584)
+
+- [ ] **Share hardware key slots between SoftAP and ESP-NOW at startup.**
+  Let one firmware image select the split before starting either role.
+  Test both capacity limits and restart with a different split. While
+  either role is active, reject changes and verify that traffic continues.
+  [ESP-IDF #11697](https://github.com/espressif/esp-idf/issues/11697)
+
+- [ ] **Prototype transparent four-address bridging (WDS).** Check whether
+  the radio can exchange four-address frames with a compatible Linux or
+  OpenWrt AP. Verify that two downstream devices keep distinct MAC
+  addresses and receive DHCP leases from the upstream network without NAT.
+  [esp-iot-bridge #16](https://github.com/espressif/esp-iot-bridge/issues/16) ·
+  [ESP-IDF #16094](https://github.com/espressif/esp-idf/issues/16094)
+
+- [ ] **Prototype 802.11 ad-hoc mode (IBSS).** Join a compatible Linux
+  peer without an AP, verify beacon synchronization and exchange IP
+  traffic in both directions. Repeat with CedarMAC creating the network.
+  [ESP-IDF #989](https://github.com/espressif/esp-idf/issues/989)
 
 ## Power management
 
