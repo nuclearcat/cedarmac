@@ -353,8 +353,8 @@ Set `sae_pwe_h2e` to `WPA3_SAE_PWE_HASH_TO_ELEMENT` or
 `WPA3_SAE_PWE_HUNT_AND_PECK` to restrict the method. The default and
 `WPA3_SAE_PWE_BOTH` permit both. The station answers anti-clogging token
 requests. A failed SAE exchange does not trigger a PSK retry.
-FT-SAE, SAE-PK, password identifiers, extended-key SAE and RSN override
-are unsupported.
+[FT-SAE](scan.md#ft-sae) is optional. SAE-PK, password identifiers,
+extended-key SAE and RSN override are unsupported.
 
 ### SAE session caching
 
@@ -611,13 +611,14 @@ its token. Clearing the neighbor list also disables BTM.
 ### Fast transitions
 
 To negotiate [802.11r](scan.md#80211r-fast-bss-transitions), set
-`config.sta.ft_enabled = true` on a WPA2 station profile before
+`config.sta.ft_enabled = true` on a WPA2 or WPA3 station profile before
 `esp_wifi_set_config()`. Open and legacy WPA profiles reject this
-option. A WPA2 AP without FT still works. The flag selects the
+option. An AP without FT still works. A compatible SAE offer uses
+[FT-SAE](scan.md#ft-sae) with required PMF. The flag selects the
 authentication method. Use the [roaming API](#request-a-roam),
 signal-based roaming or BSS transition management to initiate a move.
 
-For a stopped WPA2 SoftAP, first call `esp_wifi_set_config(WIFI_IF_AP, &config)`.
+For a stopped WPA2 or WPA3-only SoftAP, first call `esp_wifi_set_config(WIFI_IF_AP, &config)`.
 Then pass the two domain bytes in their over-the-air order.
 
 ```c
@@ -626,9 +627,12 @@ ESP_ERROR_CHECK(cedarmac_ap_set_mobility_domain(domain));
 ESP_ERROR_CHECK(esp_wifi_start());
 ```
 
-The AP accepts both PSK and FT-PSK clients. The setting survives a
-stop and restart with the same profile. Pass `NULL` while stopped
-to disable it. Replacing the profile or restoring defaults also clears it.
+A WPA2 AP accepts PSK and FT-PSK. A WPA3-only AP accepts SAE and FT-SAE.
+Mixed WPA2/WPA3 SoftAP profiles do not support a mobility domain.
+A stop and restart with the same profile preserves the setting and
+the WPA3 domain cache in RAM. Setting a domain again starts a fresh
+cache. Pass `NULL` while stopped to disable FT. Replacing the AP profile,
+restoring defaults or deinitializing the driver clears the domain.
 
 Call `cedarmac_sta_get_ft_status(&status)` on the connected station
 or `cedarmac_ap_get_ft_status(aid, &status)` for an online AP client.
@@ -637,7 +641,7 @@ Both return the current association's `cedarmac_ft_status_t` value.
 | Status | Meaning |
 | --- | --- |
 | `CEDARMAC_FT_NONE` | Ordinary connection without FT |
-| `CEDARMAC_FT_INITIAL` | FT-PSK negotiated in the four-way handshake |
+| `CEDARMAC_FT_INITIAL` | FT-PSK or FT-SAE negotiated in the four-way handshake |
 | `CEDARMAC_FT_HANDOFF` | Completed FT authentication and reassociation |
 
 ### Country settings
@@ -1283,6 +1287,11 @@ Each round trip must return to the original BSSID. Every move requires
 a new roaming event, the original IP address, a single DHCP lease
 for the session, replies on both sides of the move and five pings
 in each direction afterwards.
+
+Use `--case ft-sae` with the paired CedarMAC build on both ESP32s.
+It checks a fresh WPA3 join followed by three [FT-SAE](scan.md#ft-sae)
+handoffs on channel 6 and verifies the authentication method on both
+sides, lease continuity and encrypted traffic.
 
 The `ft` case repeats the same moves using [FT-PSK](#fast-transitions).
 Both boards check for an initial FT association before the survey and

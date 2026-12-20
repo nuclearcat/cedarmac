@@ -333,8 +333,8 @@ The [SoftAP](../components/cedarmac_wpa/ap_auth.c) uses hostap's local
 FT-PSK derivation. Use distinct AP addresses, the same domain bytes,
 SSID and WPA2 key, and a common IP subnet. The AP address is its
 key holder identifier. This implementation supports over-the-air
-FT-PSK. It does not implement FT over the distribution system,
-inter-AP key transport, enterprise FT or FT-SAE.
+FT-PSK and [FT-SAE](#ft-sae). FT over the distribution system,
+inter-AP key transport and enterprise FT are unsupported.
 
 The [host test](../tests/softap_test.c) uses two simultaneous APs,
 returns to the first AP while it still has a client entry and moves
@@ -363,6 +363,34 @@ with the [same setup as the ordinary roaming test](#roaming).
 The measured gap includes the AP restart, probe timing and queueing.
 It cannot isolate the cost of authentication. The test verifies
 the negotiated method and traffic continuity across a BSSID change.
+
+### FT-SAE
+
+For WPA3-Personal set `ft_enabled` in the [ESP-IDF station
+profile](api.md#fast-transitions). The station negotiates FT-SAE when
+the AP offers it with a mobility domain, CCMP and protected management
+frames. The initial join performs SAE and a four-way handshake. The
+supplicant retains the domain state in RAM. A handoff requires the same
+domain and FT-SAE suite. An ordinary SAE connection uses its own
+[session cache](api.md#sae-session-caching).
+
+The WPA3-only SoftAP supports **two BSSIDs under one local controller**.
+The first BSSID identifies the R0 key holder. Each BSSID acts as its own
+R1 key holder. Hostap manages the domain cache with space reserved for
+four roaming clients. The one-hour lifetime starts at the initial SAE
+association and does not restart on a move. The controller can restart
+its AP with the second address while keeping the same profile. To use
+a different pair, reset the domain while stopped. Separate devices
+need a controller with key distribution, which CedarMAC does not provide.
+
+The host tests run both APs at once on channels 6 and 11. They exercise
+hunting-and-pecking and hash-to-element, traffic in both directions,
+group delivery, return visits and cache expiration. The paired
+`ft-sae` test uses one M5StickC Plus2 as the station and a second as
+the AP, alternating its BSSID on channel 6. Two runs on ESP-IDF 6.1.1
+completed six handoffs. Each run kept one DHCP lease. After each move
+all ten pings passed. The continuous probe stream received 38 of 40
+replies on each move. The 256–272 ms reply gaps include the AP restart.
 
 ## Verification
 

@@ -209,7 +209,7 @@ also accepts one-time requests for a particular BSSID. An
 prioritize nearby channels during a survey. With
 [802.11v BSS transitions](scan.md#80211v-bss-transitions) enabled,
 the station checks candidates suggested by its AP before deciding to move.
-On WPA2-CCMP networks, [802.11r fast transitions](scan.md#80211r-fast-bss-transitions)
+On WPA2 and WPA3 CCMP networks, [802.11r fast transitions](scan.md#80211r-fast-bss-transitions)
 let it move within one mobility domain without repeating the four-way
 handshake. All three roaming extensions are optional.
 

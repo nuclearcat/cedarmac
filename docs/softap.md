@@ -338,8 +338,9 @@ To return to the existing station profile and build directory, run
   WPA3 clients confirm SAE first. The AP keeps pending SAE exchanges
   separate from active clients. A [cached session](api.md#sae-session-caching)
   also requires a new four-way handshake.
-  With an optional [mobility domain](api.md#fast-transitions), an FT-PSK
-  client can receive new keys during reassociation. Each client has a
+  With an optional [mobility domain](api.md#fast-transitions), FT-PSK
+  and [FT-SAE](scan.md#ft-sae) clients can receive new keys during
+  reassociation. Each client has a
   distinct CCMP pairwise key slot.
   The standalone AP renews the group key hourly. When a client leaves, the AP
   moves renewal forward to within 500 ms for the remaining clients.
