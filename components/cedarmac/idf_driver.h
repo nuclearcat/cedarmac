@@ -98,8 +98,6 @@ typedef struct {
     uint32_t event_mask;
     uint8_t mac[2][6], protocol[2], home, current, ap_target;
     uint8_t ap_secondary; // Active HT Operation offset (0, 1 or 3), independent of configured width.
-    uint8_t announced_home;
-    wifi_second_chan_t announced_second;
     wifi_bandwidth_t width[2];
     wifi_country_t configured, country;
     uint16_t channels, probe_channels;

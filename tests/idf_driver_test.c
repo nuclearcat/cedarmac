@@ -102,7 +102,8 @@ void idf_event(wifi_event_t event, const void *p, size_t n)
     }
     if (event == WIFI_EVENT_HOME_CHANNEL_CHANGE) {
         const wifi_event_home_channel_change_t *e = p;
-        assert(n == sizeof(*e) && e->new_chan == idf.announced_home && idf.started);
+        assert(n == sizeof(*e) && idf.started);
+        assert(e->old_chan == last_home.new_chan && e->old_snd == last_home.new_snd);
         assert(e->new_chan == idf.home ||
                (idf.mode == WIFI_MODE_APSTA && e->new_chan == idf.country.schan));
         assert(e->old_chan != e->new_chan || e->old_snd != e->new_snd);
@@ -728,7 +729,7 @@ static void switch_roles(void)
     assert(role_count == sizeof(expected) / sizeof(*expected));
     assert(!memcmp(expected, role_events, sizeof(expected)));
     assert(!staged && starts == initial && idf.started && call(IDF_STOP) == ESP_OK);
-    assert(call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == ESP_OK && idf.announced_home == 6);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == ESP_OK && last_home.new_chan == 6);
     role_count = 0;
     trace_roles = true;
     start_error = ESP_ERR_TIMEOUT;
@@ -761,6 +762,30 @@ static void switch_roles(void)
     assert(call(IDF_RESTORE) == ESP_OK);
     puts("PASS  APSTA startup announces station and AP channels in order only after a successful start");
     puts("PASS  Live STA/APSTA/AP roles, event order, busy guards and failed allocation or tune");
+}
+
+static void channel_history(void)
+{
+    wifi_second_chan_t second = WIFI_SECOND_CHAN_NONE;
+    assert(call(IDF_START) == ESP_OK && idf.home == 1);
+    assert(call(IDF_STOP) == ESP_OK && call(IDF_DEINIT) == ESP_OK);
+    unsigned changes = events[WIFI_EVENT_HOME_CHANNEL_CHANGE];
+    assert(call(IDF_INIT) == ESP_OK && call(IDF_START) == ESP_OK);
+    assert(events[WIFI_EVENT_HOME_CHANNEL_CHANGE] == changes);
+
+    assert(call(IDF_SET_CHANNEL, .value = 6, .input = &second) == ESP_OK);
+    assert(call(IDF_STOP) == ESP_OK && call(IDF_DEINIT) == ESP_OK);
+    assert(call(IDF_INIT) == ESP_OK && call(IDF_START) == ESP_OK);
+    assert(idf.home == 1 && idf.current == 1);
+    assert(last_home.old_chan == 6 && last_home.new_chan == 1);
+
+    assert(call(IDF_SET_CHANNEL, .value = 11, .input = &second) == ESP_OK);
+    assert(call(IDF_STOP) == ESP_OK && call(IDF_RESTORE) == ESP_OK);
+    assert(call(IDF_START) == ESP_OK && idf.home == 1 && idf.current == 1);
+    assert(last_home.old_chan == 11 && last_home.new_chan == 1);
+    assert(events[WIFI_EVENT_HOME_CHANNEL_CHANGE] == changes + 4);
+    assert(call(IDF_STOP) == ESP_OK);
+    puts("PASS  Home channel events retain history across reinit and restore without retuning to the old channel");
 }
 
 static void protection(void)
@@ -2448,6 +2473,7 @@ int main(void)
 {
     lifecycle();
     switch_roles();
+    channel_history();
     protection();
     reset_during_config();
     scanning();

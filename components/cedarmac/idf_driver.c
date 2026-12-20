@@ -114,15 +114,19 @@ static bool channel_reserved(void)
 // the home channel. Only report successful changes of the latter.
 static void announce_home(uint8_t home, wifi_second_chan_t second)
 {
-    if (!idf.started || (idf.announced_home == home && idf.announced_second == second)) {
+    // ESP-IDF keeps the previous event's channel pair for the whole boot,
+    // even across restore and deinit. Live radio settings still reset.
+    static uint8_t previous;
+    static wifi_second_chan_t previous_second;
+    if (!idf.started || (previous == home && previous_second == second)) {
         return;
     }
     wifi_event_home_channel_change_t event = {
-        .old_chan = idf.announced_home, .old_snd = idf.announced_second,
+        .old_chan = previous, .old_snd = previous_second,
         .new_chan = home, .new_snd = second,
     };
-    idf.announced_home = home;
-    idf.announced_second = second;
+    previous = home;
+    previous_second = second;
     idf_event(WIFI_EVENT_HOME_CHANNEL_CHANGE, &event, sizeof(event));
 }
 
