@@ -3,6 +3,12 @@
 
 #include "station.h"
 #include "tx_control.h"
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+#endif
+#ifdef CONFIG_CEDARMAC_AP_STATS
+#include "cedarmac_ap.h"
+#endif
 
 enum {
     SOFTAP_MAX_CLIENTS = 4,
@@ -32,6 +38,10 @@ typedef struct {
     uint32_t epoch;
     tx_rates_t rates;
     uint8_t aid, key_slot; // Only unicast payloads train a client's rates.
+#ifdef CONFIG_CEDARMAC_AP_STATS
+    uint8_t tim;
+    uint32_t association;
+#endif
 } softap_tx_t;
 
 // One task owns the AP. Times are monotonic microseconds. MPDU lengths
@@ -46,6 +56,10 @@ typedef struct {
 } softap_client_t;
 
 bool softap_client(const softap_t *ap, unsigned aid, softap_client_t *out);
+#ifdef CONFIG_CEDARMAC_AP_STATS
+bool softap_peer_stats(const softap_t *ap, unsigned aid, cedarmac_ap_stats_t *out);
+void softap_tx_submission(softap_t *ap, const softap_tx_t *meta, unsigned attempt, bool started);
+#endif
 // Operates only on current members of this BSS. Zero selects all members.
 bool softap_disconnect(softap_t *ap, unsigned aid);
 bool softap_set_neighbors(softap_t *ap, const cedarmac_neighbor_t *entries, size_t count);

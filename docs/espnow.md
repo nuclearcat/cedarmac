@@ -152,6 +152,7 @@ network interface is active. Reception starts in continuous mode.
 | Vendor identifier | Set the three-byte OUI with `esp_now_set_user_oui()` while the queue is empty. Pass `NULL` to restore the default. The OUI is public and provides no authentication. |
 | Callbacks | Register or remove send and receive callbacks. They run on the radio task without the peer lock. Copy any data you need before returning. |
 | Queue | Eight pending requests, each with one owned payload copy. Wait for the send callback before deleting or modifying a busy peer. |
+| Diagnostics | [Per-peer delivery counters](api.md#per-peer-delivery-counters) track queue pressure, attempts, final outcomes and callbacks. |
 | Power | Use [receive windows](#scheduled-receive-windows) in standalone or station mode. Sending can wake the PHY at any time. |
 
 Each send callback includes addresses, interface, configured rate and

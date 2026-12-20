@@ -201,6 +201,17 @@ esp_err_t idf_ap_ft(unsigned aid, cedarmac_ft_status_t *status)
     return ESP_OK;
 }
 
+#ifdef CONFIG_CEDARMAC_AP_STATS
+esp_err_t idf_ap_peer_stats(unsigned aid, cedarmac_ap_stats_t *stats)
+{
+    if (aid != 1) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    *stats = (cedarmac_ap_stats_t){.depth = 2, .asleep = true};
+    return ESP_OK;
+}
+#endif
+
 esp_err_t idf_ap_transition(unsigned aid, cedarmac_transition_t *result)
 {
     return aid && !result ? ESP_OK : ESP_ERR_NOT_FOUND;
@@ -352,6 +363,9 @@ static void lifecycle(void)
     assert(call(IDF_AP_BTM, .value = true) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_AP_DOMAIN) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_AP_FT) == ESP_ERR_WIFI_MODE);
+#ifdef CONFIG_CEDARMAC_AP_STATS
+    assert(call(IDF_AP_PEER_STATS) == ESP_ERR_WIFI_MODE);
+#endif
     assert(call(IDF_AP_TRANSITION, .value = 1) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_WAKE) == ESP_OK && call(IDF_WAKE) == ESP_OK);
     assert(call(IDF_RELEASE) == ESP_OK && call(IDF_STOP) == ESP_ERR_WIFI_STATE);
@@ -437,6 +451,12 @@ static void lifecycle(void)
     cedarmac_ft_status_t ft;
     assert(call(IDF_AP_FT, .value = 1, .out = &ft) == ESP_OK && ft == CEDARMAC_FT_INITIAL);
     assert(call(IDF_AP_FT, .value = 2, .out = &ft) == ESP_ERR_NOT_FOUND);
+#ifdef CONFIG_CEDARMAC_AP_STATS
+    cedarmac_ap_stats_t peer_stats;
+    assert(call(IDF_AP_PEER_STATS, .value = 1, .out = &peer_stats) == ESP_OK);
+    assert(peer_stats.asleep && peer_stats.depth == 2);
+    assert(call(IDF_AP_PEER_STATS, .value = 2, .out = &peer_stats) == ESP_ERR_NOT_FOUND);
+#endif
     assert(call(IDF_STOP) == ESP_OK && idf.profiles[1].ap_ft);
     assert(call(IDF_AP_DOMAIN) == ESP_OK && !idf.profiles[1].ap_ft);
     assert(call(IDF_AP_DOMAIN, .input = domain) == ESP_OK);

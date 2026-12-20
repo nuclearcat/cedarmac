@@ -63,6 +63,9 @@ typedef struct {
     tx_feedback_t feedback;
     int64_t last_rx;
     ft_exchange_t *ft;
+#ifdef CONFIG_CEDARMAC_AP_STATS
+    cedarmac_ap_stats_t stats;
+#endif
 } client_t;
 
 typedef enum { AP_CONTROL, AP_REKEY, AP_PAYLOAD } packet_kind_t;
@@ -98,6 +101,9 @@ struct softap {
     uint8_t target;
     int64_t inactive_us;
     uint32_t epoch;
+#ifdef CONFIG_CEDARMAC_AP_STATS
+    uint32_t association;
+#endif
     packet_t *queue;
     unsigned control, pending[SOFTAP_MAX_CLIENTS + 1], group_ready, bypasses;
 };
@@ -208,6 +214,11 @@ static void discard(softap_t *ap, packet_t **at)
     packet_t *p = *at;
     if (p->kind != AP_CONTROL) {
         --ap->pending[p->aid];
+#ifdef CONFIG_CEDARMAC_AP_STATS
+        if (p->aid && p->kind == AP_PAYLOAD) {
+            --ap->clients[p->aid - 1].stats.depth;
+        }
+#endif
         if (!p->aid && ap->group_ready) {
             --ap->group_ready;
         }
@@ -314,6 +325,51 @@ bool softap_client(const softap_t *ap, unsigned aid, softap_client_t *out)
     return true;
 }
 
+#ifdef CONFIG_CEDARMAC_AP_STATS
+bool softap_peer_stats(const softap_t *ap, unsigned aid, cedarmac_ap_stats_t *out)
+{
+    if (!ap || !out || !aid || aid > ap->limit || !ap->clients[aid - 1].online) {
+        return false;
+    }
+    const client_t *c = &ap->clients[aid - 1];
+    *out = c->stats;
+    out->asleep = c->asleep;
+    return true;
+}
+
+// Another client leaving changes the BSS epoch. A delivery still belongs
+// to this association, but a reused AID must never inherit its result.
+static cedarmac_ap_stats_t *tx_stats(softap_t *ap, const softap_tx_t *meta)
+{
+    if (!meta->aid || meta->aid > ap->limit) {
+        return NULL;
+    }
+    client_t *c = &ap->clients[meta->aid - 1];
+    return c->online && c->stats.association == meta->association ? &c->stats : NULL;
+}
+
+void softap_tx_submission(softap_t *ap, const softap_tx_t *meta, unsigned attempt, bool started)
+{
+    if (started && meta->tim && meta->epoch == ap->epoch) {
+        for (unsigned aid = 1; aid <= ap->limit; ++aid) {
+            if (meta->tim & (1u << aid)) {
+                ++ap->clients[aid - 1].stats.tim_beacons;
+            }
+        }
+    }
+    cedarmac_ap_stats_t *s = tx_stats(ap, meta);
+    if (s) {
+        s->in_flight = started;
+        if (started) {
+            ++s->attempts;
+            s->retries += attempt != 0;
+        } else {
+            ++s->tx_errors;
+        }
+    }
+}
+#endif
+
 void softap_set_inactive(softap_t *ap, uint16_t seconds)
 {
     ap->inactive_us = seconds ? (int64_t)seconds * 1000000 : IDLE_US;
@@ -323,6 +379,9 @@ static void open_port(softap_t *ap, client_t *c)
 {
     if (c->associated && !c->online && (!ap->auth || ap_auth_ready(ap->auth, c->aid))) {
         c->online = true;
+#ifdef CONFIG_CEDARMAC_AP_STATS
+        c->stats.association = ++ap->association;
+#endif
         notify(ap, c, AP_ONLINE);
     }
 }
@@ -551,7 +610,7 @@ static uint8_t *mobility_ies(const softap_t *ap, uint8_t *p)
     return p;
 }
 
-static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t now)
+static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t now, softap_tx_t *meta)
 {
     bool beacon = !dest;
     uint8_t *p = header(ap, f, beacon ? FC_BEACON : FC_PROBE_RESP, dest ? dest : broadcast);
@@ -572,6 +631,11 @@ static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t n
             }
         }
         p = tag(p, 5, tim, sizeof(tim));
+#ifdef CONFIG_CEDARMAC_AP_STATS
+        meta->tim = tim[3];
+#else
+        (void)meta;
+#endif
         ap->group_ready = ap->pending[0];
     }
     if (ap->country[0]) {
@@ -731,7 +795,7 @@ static void probe(softap_t *ap, const uint8_t *f, size_t len, int64_t now)
         ap->on_probe(f + TA);
     }
     uint8_t response[MGMT_LEN];
-    size_t n = advertise(ap, response, f + TA, now);
+    size_t n = advertise(ap, response, f + TA, now, NULL);
     enqueue(ap, 0, AP_CONTROL, response, n);
 }
 
@@ -1288,6 +1352,9 @@ unsigned softap_receive(softap_t *ap, const uint8_t *f, size_t len, size_t strip
         if (len == 16 && c && c->online && c->asleep && same(f + RA, ap->mac) &&
             le16(f + 2) == (0xc000 | c->aid)) {
             c->polled = true;
+#ifdef CONFIG_CEDARMAC_AP_STATS
+            ++c->stats.polls;
+#endif
             c->last_rx = now;
         }
         return 0;
@@ -1359,6 +1426,13 @@ softap_tx_result_t softap_ethernet(softap_t *ap, const uint8_t *eth, size_t len)
         // A TX completion frees space for an awake client. A sleeping
         // client must never stall the interface waiting for a PS-Poll.
         if (ap->pending[aid] >= DATA_LIMIT) {
+#ifdef CONFIG_CEDARMAC_AP_STATS
+            if (c->asleep) {
+                ++c->stats.dropped_full;
+            } else {
+                ++c->stats.deferred;
+            }
+#endif
             return c->asleep ? SOFTAP_TX_DROPPED : SOFTAP_TX_DEFERRED;
         }
     }
@@ -1372,8 +1446,22 @@ softap_tx_result_t softap_ethernet(softap_t *ap, const uint8_t *eth, size_t len)
     }
     memcpy(p, snap, sizeof(snap));
     memcpy(p + sizeof(snap), eth + 12, len - 12);
-    return enqueue(ap, aid, AP_PAYLOAD, frame, (p - frame) + 6 + len - 12)
-               ? SOFTAP_TX_QUEUED : SOFTAP_TX_DROPPED;
+    bool queued = enqueue(ap, aid, AP_PAYLOAD, frame, (p - frame) + 6 + len - 12);
+#ifdef CONFIG_CEDARMAC_AP_STATS
+    if (aid) {
+        client_t *c = &ap->clients[aid - 1];
+        if (queued) {
+            ++c->stats.accepted;
+            c->stats.buffered += c->asleep;
+            if (++c->stats.depth > c->stats.peak) {
+                c->stats.peak = c->stats.depth;
+            }
+        } else {
+            ++c->stats.no_memory;
+        }
+    }
+#endif
+    return queued ? SOFTAP_TX_QUEUED : SOFTAP_TX_DROPPED;
 }
 
 // Select among immediately deliverable frames. Preserve FIFO within
@@ -1440,7 +1528,7 @@ size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap
     if (now >= ap->next_beacon) {
         // Stay on the original schedule without sending a burst after a stall.
         ap->next_beacon = now + SOFTAP_BEACON_US - now % SOFTAP_BEACON_US;
-        size_t n = advertise(ap, out, NULL, now);
+        size_t n = advertise(ap, out, NULL, now, meta);
         return dot11_end(out, out + n);
     }
     bool sleepers = false;
@@ -1467,6 +1555,12 @@ size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap
         memcpy(out, p->bytes, len);
         if (data) {
             if (c) {
+#ifdef CONFIG_CEDARMAC_AP_STATS
+                if (p->kind == AP_PAYLOAD) {
+                    c->stats.poll_releases += c->polled;
+                    meta->association = c->stats.association;
+                }
+#endif
                 c->polled = false;
                 if (p->kind == AP_PAYLOAD) {
                     meta->aid = c->aid;
@@ -1488,6 +1582,11 @@ size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap
             len = ap_auth_encrypt(ap->auth, c ? c->aid : 0, out, len, STA_MAX_TX - STA_FCS,
                                   &meta->key_slot);
             if (!len) {
+#ifdef CONFIG_CEDARMAC_AP_STATS
+                if (meta->aid) {
+                    ++c->stats.tx_errors;
+                }
+#endif
                 return 0;
             }
         }
@@ -1498,6 +1597,14 @@ size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap
 
 void softap_tx_complete(softap_t *ap, const softap_tx_t *meta, unsigned retries, bool acked)
 {
+#ifdef CONFIG_CEDARMAC_AP_STATS
+    cedarmac_ap_stats_t *s = tx_stats(ap, meta);
+    if (s && s->in_flight) {
+        s->in_flight = false;
+        s->acked += acked;
+        s->failed += !acked;
+    }
+#endif
     // Ignore management, group and key traffic, and any completion that
     // raced departure or reuse of an association ID.
     if (!meta->aid || meta->aid > ap->limit || meta->epoch != ap->epoch) {

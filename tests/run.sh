@@ -54,7 +54,8 @@ mapfile -t sources < "$base/sources.txt"
 authenticator=("$src"/ap/{wpa_auth,wpa_auth_ie,wpa_auth_ft,pmksa_cache_auth}.c
                "$src"/crypto/{aes-wrap,aes-siv,aes-ctr}.c)
 "$cc" "${flags[@]}" "${upstream[@]}" -DHOSTAPD -DCONFIG_NO_RADIUS \
-    -I"$base" tests/softap_test.c "$driver"/softap.c "$driver"/wmm.c "$driver"/rx_dma.c "${station[@]}" \
+    -DCONFIG_CEDARMAC_AP_STATS=1 -I"$base" tests/softap_test.c \
+    "$driver"/softap.c "$driver"/wmm.c "$driver"/rx_dma.c "${station[@]}" \
     "$base/ap_auth.c" "${authenticator[@]}" \
     "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections,--wrap=os_get_reltime -o "$tmp/softap_test"
 "$tmp/softap_test"
@@ -178,21 +179,22 @@ country=("$driver"/idf_country.c "$tmp/domains.o")
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/idf_stats_test.c "$driver"/idf_stats.c -o "$tmp/idf_stats"
 "$tmp/idf_stats"
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_HT=1 -DCONFIG_CEDARMAC_MODEM_SLEEP=1 \
-    -DCONFIG_CEDARMAC_HT40=1 -DCONFIG_CEDARMAC_IDF_API=1 \
+    -DCONFIG_CEDARMAC_HT40=1 -DCONFIG_CEDARMAC_IDF_API=1 -DCONFIG_CEDARMAC_AP_STATS=1 \
     tests/idf_driver_test.c "$driver"/{idf_driver,idf_scan,idf_profile,idf_vendor,idf_btm,idf_tx,idf_offchannel}.c "${station[@]}" "${country[@]}" \
     "$driver"/{now,now_frame,now_window}.c "$hardware"/{wmac,keys}.c "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o} \
     "$tmp"/{scan_auth.o,profile_key.o,sha1-pbkdf2.o,cedarmac_wpa.a} -pthread -lcrypto -Wl,--gc-sections -o "$tmp/idf_driver"
 "$tmp/idf_driver"
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_NOW_ONLY=1 \
     -DCONFIG_CEDARMAC_ESPNOW=1 -DCONFIG_CEDARMAC_ESPNOW_TX_POLICY=1 \
-    -I"$tmp/driver" -include "$tmp/driver/mmio.h" tests/now_policy_test.c \
+    -DCONFIG_CEDARMAC_ESPNOW_STATS=1 -I"$tmp/driver" -include "$tmp/driver/mmio.h" tests/now_policy_test.c \
     "$driver"/{now,now_radio,now_frame,now_window,tx_dma,tx_control,wmm}.c \
     "$hardware"/{wmac,keys}.c "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o,cedarmac_wpa.a} \
     -pthread -lcrypto -Wl,--gc-sections -o "$tmp/now_policy"
 "$tmp/now_policy"
 for policy in -UCONFIG_CEDARMAC_ESPNOW_TX_POLICY -DCONFIG_CEDARMAC_ESPNOW_TX_POLICY=1; do
     "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_NOW_ONLY=1 \
-        -DCONFIG_CEDARMAC_ESPNOW_RECOVERY=1 "$policy" -I"$tmp/driver" tests/now_recovery_test.c \
+        -DCONFIG_CEDARMAC_ESPNOW_RECOVERY=1 -DCONFIG_CEDARMAC_ESPNOW_STATS=1 \
+        "$policy" -I"$tmp/driver" tests/now_recovery_test.c \
         "$driver"/{now,now_visit,now_frame,now_window}.c "$hardware"/{wmac,keys}.c \
         "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o,cedarmac_wpa.a} \
         -pthread -lcrypto -Wl,--gc-sections -o "$tmp/now_recovery"

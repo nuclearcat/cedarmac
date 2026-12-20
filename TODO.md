@@ -173,11 +173,12 @@ so verify each proposal on the original ESP32.
   [ESP-IDF #18997](https://github.com/espressif/esp-idf/issues/18997) ·
   [ESP-IDF #18661](https://github.com/espressif/esp-idf/issues/18661)
 
-- [ ] **Explain delayed and dropped packets.** Extend the
-  [driver counters](docs/api.md#diagnostics) with per-peer queue depth,
-  retries, acknowledgments and drop reasons. Trace an ESP-NOW send through
-  its callback and a sleeping SoftAP client's buffered packet through
-  its beacon indication and delivery. Use these reports as test cases.
+- [ ] **Explain delayed and dropped packets.** Optional
+  [per-peer counters](docs/api.md#per-peer-delivery-counters) pass host
+  checks for queue pressure, retries, completion, callbacks and AID reuse.
+  Compare against ESP-NOW delivery and the beacon indications, PS-Polls
+  and acknowledgments of a sleeping SoftAP client on hardware.
+  [CedarMAC #4](https://github.com/nuclearcat/cedarmac/issues/4) ·
   [ESP-IDF #19269](https://github.com/espressif/esp-idf/issues/19269) ·
   [ESP-IDF #18882](https://github.com/espressif/esp-idf/issues/18882)
 

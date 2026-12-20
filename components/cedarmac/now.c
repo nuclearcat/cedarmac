@@ -61,6 +61,9 @@ typedef struct {
     void *priv;
     now_key_t lmk;
     uint64_t received;
+#ifdef CONFIG_CEDARMAC_ESPNOW_STATS
+    cedarmac_now_stats_t stats;
+#endif
 #ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
     cedarmac_now_policy_t policy;
 #endif
@@ -285,7 +288,7 @@ esp_err_t esp_now_deinit(void)
     if (ctx.sending || ctx.visit.id) {
         return result(ESP_ERR_INVALID_STATE);
     }
-#ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
+#if defined(CONFIG_CEDARMAC_ESPNOW_TX_POLICY) || defined(CONFIG_CEDARMAC_ESPNOW_STATS)
     // Keep accepted sends alive until the radio task reports every destination.
     if (ctx.count) {
         return result(ESP_ERR_INVALID_STATE);
@@ -438,6 +441,11 @@ static esp_err_t update_peer(const esp_now_peer_info_t *in, bool replace)
     };
 #ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
     next.policy = replace ? p->policy : (cedarmac_now_policy_t){.max_retries = CEDARMAC_NOW_MAX_RETRIES};
+#endif
+#ifdef CONFIG_CEDARMAC_ESPNOW_STATS
+    if (replace) {
+        next.stats = p->stats;
+    }
 #endif
     memcpy(next.addr, in->peer_addr, 6);
     if (in->encrypt) {
@@ -785,20 +793,100 @@ static esp_err_t available(const peer_t *p)
     return available_on(p, radio.channel);
 }
 
-static esp_err_t enqueue(const peer_set_t *peers, const uint8_t *data, size_t len,
-                         const cedarmac_now_policy_t *policy)
+#ifdef CONFIG_CEDARMAC_ESPNOW_STATS
+esp_err_t cedarmac_now_get_peer_stats(const uint8_t *addr, cedarmac_now_stats_t *out)
 {
-    if (ctx.count == QUEUE_SIZE) {
-        return ESP_ERR_ESPNOW_NO_MEM;
+    if (!addr || !out) {
+        return ESP_ERR_ESPNOW_ARG;
     }
-    request_t *r = malloc(sizeof(*r) + len);
+    if (!acquire()) {
+        return ESP_ERR_ESPNOW_NOT_INIT;
+    }
+    peer_t *p = find(addr);
+    if (!p) {
+        return result(ESP_ERR_ESPNOW_NOT_FOUND);
+    }
+    *out = p->stats;
+    out->in_flight = ctx.sending && &ctx.peers[ctx.in_flight] == p && out->depth;
+#ifdef CONFIG_CEDARMAC_ESPNOW_RECOVERY
+    if (out->in_flight && ctx.queue[ctx.head]->internal) {
+        out->in_flight = false;
+    }
+#endif
+    return result(ESP_OK);
+}
+
+static void admission(const peer_set_t *peers, bool full, bool allocated)
+{
+    for (unsigned i = 0; i < WORDS; ++i) {
+        for (uint32_t bits = peers->bits[i]; bits; bits &= bits - 1) {
+            cedarmac_now_stats_t *s = &ctx.peers[32 * i + __builtin_ctz(bits)].stats;
+            if (full) {
+                ++s->queue_full;
+            } else if (!allocated) {
+                ++s->no_memory;
+            } else {
+                ++s->accepted;
+                if (++s->depth > s->peak) {
+                    s->peak = s->depth;
+                }
+            }
+        }
+    }
+}
+
+static void delivery(peer_t *peer, const now_tx_t *tx, bool acked, bool callback)
+{
+    cedarmac_now_stats_t *s = &peer->stats;
+    --s->depth;
+    s->callbacks += callback;
+    if (!tx) {
+        ++s->cancelled;
+        return;
+    }
+    s->attempts += tx->attempts;
+    s->retries += tx->attempts ? tx->attempts - 1 : 0;
+#ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
+    if (tx->expired) {
+        ++s->expired;
+        return;
+    }
+#endif
+    if (acked && (peer->addr[0] & 1)) {
+        ++s->broadcast_sent;
+    } else if (acked) {
+        ++s->acked;
+    } else if (ctx.visit.cancelled) {
+        ++s->cancelled;
+    } else if (ctx.tx_epoch != radio.epoch || available(peer) != ESP_OK) {
+        ++s->channel_changed;
+    } else if (!tx->attempts || tx->launch_error) {
+        ++s->tx_errors;
+    } else {
+        ++s->failed;
+    }
+}
+#endif
+
+static esp_err_t enqueue(const peer_set_t *peers, const uint8_t *data, size_t len,
+                         const cedarmac_now_policy_t *policy, bool internal)
+{
+    bool full = ctx.count == QUEUE_SIZE;
+    request_t *r = full ? NULL : malloc(sizeof(*r) + len);
+#ifdef CONFIG_CEDARMAC_ESPNOW_STATS
+    if (!internal) {
+        admission(peers, full, r != NULL);
+    }
+#endif
     if (!r) {
         return ESP_ERR_ESPNOW_NO_MEM;
     }
     r->pending = *peers;
     r->len = len;
 #ifdef CONFIG_CEDARMAC_ESPNOW_RECOVERY
-    r->internal = false;
+    r->internal = internal;
+#else
+    (void)internal;
 #endif
 #ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
     r->queued = esp_timer_get_time();
@@ -852,11 +940,9 @@ static esp_err_t send_probe(const peer_t *p, const probe_t *probe)
 {
     peer_set_t peers = {0};
     include_peer(&peers, p - ctx.peers);
-    unsigned tail = (ctx.head + ctx.count) % QUEUE_SIZE;
     const cedarmac_now_policy_t policy = {.max_retries = CEDARMAC_NOW_MAX_RETRIES};
-    esp_err_t err = enqueue(&peers, (const uint8_t *)probe, sizeof(*probe), &policy);
+    esp_err_t err = enqueue(&peers, (const uint8_t *)probe, sizeof(*probe), &policy, true);
     if (err == ESP_OK) {
-        ctx.queue[tail]->internal = true;
         radio.wake();
     }
     return err;
@@ -1037,7 +1123,7 @@ static esp_err_t submit(const uint8_t *dest, const uint8_t *data, size_t len,
     if (first_peer(&peers) == PEERS) {
         return result(ESP_ERR_ESPNOW_NOT_FOUND);
     }
-    esp_err_t err = enqueue(&peers, data, len, policy);
+    esp_err_t err = enqueue(&peers, data, len, policy, false);
     if (err == ESP_OK) {
         radio.wake();
     }
@@ -1133,7 +1219,7 @@ esp_err_t now_reserve(const now_channel_request_t *req, uint8_t id, wifi_interfa
         iface = p->role;
         peer_set_t peers = {0};
         include_peer(&peers, p - ctx.peers);
-        err = enqueue(&peers, tx->data, tx->data_len, NULL);
+        err = enqueue(&peers, tx->data, tx->data_len, NULL, false);
         if (err != ESP_OK) {
             return result(err);
         }
@@ -1356,19 +1442,18 @@ void now_complete(const now_tx_t *tx, bool acked)
     uint8_t dest[6], src[6];
     memcpy(dest, p->addr, 6);
     memcpy(src, radio.addr[p->role], 6);
-    esp_now_send_cb_t cb = ctx.sent;
+    bool internal = false;
 #ifdef CONFIG_CEDARMAC_ESPNOW_RECOVERY
-    if (r->internal) {
-        cb = NULL;
+    internal = r->internal;
+#endif
+    esp_now_send_cb_t cb = internal ? NULL : ctx.sent;
+#ifdef CONFIG_CEDARMAC_ESPNOW_STATS
+    if (!internal) {
+        delivery(p, tx, acked, cb != NULL);
     }
 #endif
 #ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
-    cedarmac_now_report_cb_t report = dest[0] & 1 ? NULL : ctx.report;
-#ifdef CONFIG_CEDARMAC_ESPNOW_RECOVERY
-    if (r->internal) {
-        report = NULL;
-    }
-#endif
+    cedarmac_now_report_cb_t report = internal || (dest[0] & 1) ? NULL : ctx.report;
     cedarmac_now_report_t detail;
     if (report) {
         unsigned attempts = tx ? tx->attempts : 0;

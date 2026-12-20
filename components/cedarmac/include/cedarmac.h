@@ -48,6 +48,11 @@ esp_err_t cedarmac_set_power_save(cedarmac_ps_t policy);
 esp_err_t cedarmac_set_modem_sleep(bool enabled);
 #else
 #include "neighbor.h"
+#ifdef CONFIG_CEDARMAC_AP_STATS
+#include "cedarmac_ap.h"
+// Current unicast counters for an online client. A reused AID starts fresh.
+esp_err_t cedarmac_ap_get_peer_stats(uint16_t aid, cedarmac_ap_stats_t *stats);
+#endif
 // Set the current SoftAP's neighbor reports. A count of zero disables
 // reporting. A stopped AP discards its list.
 esp_err_t cedarmac_ap_set_neighbors(const cedarmac_neighbor_t *entries, size_t count);

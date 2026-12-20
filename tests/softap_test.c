@@ -629,6 +629,82 @@ static void downlink_burst(void)
     puts("PASS  SoftAP queues an awake client's burst in order and bounds sleeping peers");
 }
 
+#ifdef CONFIG_CEDARMAC_AP_STATS
+static void peer_stats(void)
+{
+    softap_t *ap = softap_create(&lab);
+    station_t a, b;
+    const uint8_t second[] = {2, 7, 8, 9, 10, 11};
+    cedarmac_ap_stats_t s;
+    assert(ap && !softap_peer_stats(ap, 1, &s));
+    join(ap, &a, phone, 1000, NULL);
+    join(ap, &b, second, 2000, NULL);
+    assert(!softap_peer_stats(ap, 0, &s) && !softap_peer_stats(ap, a.aid, NULL));
+    uint8_t eth[64] = {[12] = 8};
+    memcpy(eth, phone, 6);
+    memcpy(eth + 6, lab.mac, 6);
+    size_t n = sta_null_data(&a, uplink, true);
+    softap_receive(ap, uplink, n, 0, 3000);
+    for (int i = 0; i < 4; ++i) {
+        assert(softap_ethernet(ap, eth, sizeof(eth)) == SOFTAP_TX_QUEUED);
+    }
+    assert(softap_ethernet(ap, eth, sizeof(eth)) == SOFTAP_TX_DROPPED);
+    assert(softap_peer_stats(ap, a.aid, &s) && s.depth == 4 && s.peak == 4);
+    assert(s.asleep && s.accepted == 4 && s.buffered == 4 && s.dropped_full == 1);
+    int64_t now = SOFTAP_BEACON_US;
+    n = next(ap, now);
+    assert(n && downlink[0] == FC_BEACON && sta_receive(&a, downlink, n, now / 1000) == STA_IDLE);
+    assert(tim.unicast && meta.tim == (1u << a.aid));
+    softap_tx_submission(ap, &meta, 0, false);
+    assert(softap_peer_stats(ap, a.aid, &s) && !s.tim_beacons);
+    now += SOFTAP_BEACON_US;
+    assert(next(ap, now) && downlink[0] == FC_BEACON);
+    softap_tx_submission(ap, &meta, 0, true);
+    assert(softap_peer_stats(ap, b.aid, &s) && !s.tim_beacons && !s.accepted);
+    assert(softap_peer_stats(ap, a.aid, &s) && s.tim_beacons == 1);
+    uint8_t poll[20] = {0xa4};
+    memcpy(poll + RA, lab.mac, 6);
+    memcpy(poll + TA, phone, 6);
+    put16(poll + 2, 0xc000 | a.aid);
+    softap_receive(ap, poll, sizeof(poll), 0, ++now);
+    assert(next(ap, ++now) && meta.aid == a.aid);
+    softap_tx_submission(ap, &meta, 0, true);
+    softap_tx_submission(ap, &meta, 1, true);
+    assert(softap_peer_stats(ap, a.aid, &s) && s.in_flight && s.attempts == 2);
+    assert(s.depth == 3 && s.retries == 1 && s.polls == 1 && s.poll_releases == 1);
+    softap_tx_complete(ap, &meta, 1, true);
+    assert(softap_peer_stats(ap, a.aid, &s) && s.acked == 1 && !s.in_flight);
+    n = sta_null_data(&a, uplink, false);
+    softap_receive(ap, uplink, n, 0, ++now);
+    assert(softap_ethernet(ap, eth, sizeof(eth)) == SOFTAP_TX_QUEUED);
+    assert(softap_ethernet(ap, eth, sizeof(eth)) == SOFTAP_TX_DEFERRED);
+    assert(next(ap, ++now));
+    softap_tx_submission(ap, &meta, 0, true);
+    softap_tx_complete(ap, &meta, 0, false);
+    assert(next(ap, ++now));
+    softap_tx_submission(ap, &meta, 0, false);
+    assert(softap_peer_stats(ap, a.aid, &s) && !s.asleep && s.failed == 1);
+    assert(s.attempts == 3 && s.deferred == 1 && s.tx_errors == 1 && s.depth == 2);
+    assert(next(ap, ++now));
+    softap_tx_submission(ap, &meta, 0, true);
+    softap_tx_t old = meta;
+    assert(softap_disconnect(ap, a.aid) && !softap_peer_stats(ap, a.aid, &s));
+    assert(next(ap, ++now) && downlink[0] == FC_DEAUTH);
+    join(ap, &a, phone, now + 1000, NULL);
+    assert(a.aid == old.aid && softap_ethernet(ap, eth, sizeof(eth)) == SOFTAP_TX_QUEUED);
+    assert(next(ap, now + 2000));
+    softap_tx_submission(ap, &meta, 0, true);
+    softap_tx_complete(ap, &old, 2, true);
+    assert(softap_peer_stats(ap, a.aid, &s) && s.association != old.association);
+    assert(s.accepted == 1 && s.in_flight && !s.acked && !s.retries && !s.tim_beacons);
+    assert(softap_disconnect(ap, b.aid)); // Another AID leaving changes only the BSS epoch.
+    softap_tx_complete(ap, &meta, 0, true);
+    assert(softap_peer_stats(ap, a.aid, &s) && !s.in_flight && s.acked == 1);
+    softap_destroy(ap);
+    puts("PASS  SoftAP per-association delivery, TIM submission, PS-Poll, retries and AID reuse");
+}
+#endif
+
 static void multimedia(void)
 {
     static const wmm_ac_t priority[] = {
@@ -2149,6 +2225,9 @@ int main(void)
     rate_selection();
     ofdm();
     downlink_burst();
+#ifdef CONFIG_CEDARMAC_AP_STATS
+    peer_stats();
+#endif
     multimedia();
     ht_clients();
     ht_aggregate();

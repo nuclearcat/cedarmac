@@ -1057,6 +1057,10 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         return idf_ap() ? idf_ap_btm(cmd->value) : ESP_ERR_WIFI_MODE;
     case IDF_AP_FT:
         return idf_ap() ? idf_ap_ft(cmd->value, cmd->out) : ESP_ERR_WIFI_MODE;
+#ifdef CONFIG_CEDARMAC_AP_STATS
+    case IDF_AP_PEER_STATS:
+        return idf_ap() ? idf_ap_peer_stats(cmd->value, cmd->out) : ESP_ERR_WIFI_MODE;
+#endif
     case IDF_AP_TRANSITION:
         return idf_ap() ? idf_ap_transition(cmd->value, cmd->out) : ESP_ERR_WIFI_MODE;
     case IDF_AP_NEIGHBORS:

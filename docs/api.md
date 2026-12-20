@@ -556,13 +556,48 @@ bits are ignored. `WIFI_STATIS_ALL` selects all five lines.
 The traffic and error counters cover the current start. Sleep counters
 cover the current association. With Wi-Fi stopped the driver reports
 its configured policy and zero hardware and traffic counters. These
-statistics exclude the separate ESP-NOW queue.
+statistics exclude the separate ESP-NOW queue. Optional [per-peer
+counters](#per-peer-delivery-counters) cover both ESP-NOW and SoftAP.
 
 The [reference API](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html)
 defines `esp_wifi_clear_fast_connect()` as a no-op in this release.
 CedarMAC returns success and keeps the active link, configured channel,
 profile and [SAE session](#sae-session-caching). Stop Wi-Fi or replace
 the profile to clear the saved session.
+
+### Per-peer delivery counters
+
+Enable either option in **Component config → CedarMAC Wi-Fi**. Include
+`cedarmac.h`. Both options default off. The snapshot contains counts
+and state only. Each 32-bit count wraps independently.
+
+| Option | Call | Lifetime |
+| --- | --- | --- |
+| `CONFIG_CEDARMAC_ESPNOW_STATS` | `cedarmac_now_get_peer_stats(peer, &s)` with `cedarmac_now_stats_t s` | Registration through deletion, including peer edits. |
+| `CONFIG_CEDARMAC_AP_STATS` | `cedarmac_ap_get_peer_stats(aid, &s)` with `cedarmac_ap_stats_t s` | Current online association in the Wi-Fi API. Get the AID with `esp_wifi_ap_get_sta_aid()`. |
+
+**ESP-NOW.** Each destination in a send-to-all request counts separately.
+`depth` includes the in-flight message. Read the snapshot from the send
+callback to see its final result. `accepted` equals `depth` plus the sum
+of `acked`, `broadcast_sent`, `failed`, `expired`, `cancelled`,
+`channel_changed` and `tx_errors`. Attempts and retries update at
+completion. `callbacks` counts dispatches to the ESP-IDF send callback.
+`queue_full` and `no_memory` count failed admissions. Internal recovery
+messages are excluded. Wait for an empty queue before deinitializing.
+At 20 entries the example reserves an extra 1,120 bytes for peer counters.
+
+**SoftAP.** Check `asleep`, `buffered`, `depth` and `peak` for a
+sleeping client. `tim_beacons` counts beacons submitted to DMA with
+the client's traffic indication bit set. It cannot establish reception.
+`polls` counts valid PS-Polls and `poll_releases` counts unicast payloads
+released in response. Queue depth excludes the in-flight frame.
+`deferred` counts backpressure events on an awake client's full queue.
+`dropped_full` counts drops on a sleeping client's full queue.
+`no_memory` counts allocation failures. `attempts` and `retries`
+count DMA submissions. `acked`, `failed` and `tx_errors` distinguish
+ACKs, failed radio completions and local preparation or launch failures.
+Compare `association` before subtracting two snapshots for the same AID.
+The sequence restarts when the AP is recreated.
 
 ### IPv4 startup traffic
 

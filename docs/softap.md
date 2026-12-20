@@ -188,6 +188,10 @@ run the following command.
 cmake -DSOFTAP=ON -DMAP=build-softap/esp32-wifi-test.map -P cmake/verify_wifi.cmake
 ```
 
+For a client missing packets after sleep, enable the [per-peer delivery
+counters](api.md#per-peer-delivery-counters) in a Wi-Fi API build to
+follow its queue, beacon indications, PS-Polls and acknowledgments.
+
 ### Traffic priorities
 
 The AP advertises [WMM parameters](../components/cedarmac/wmm.c) in beacons and probe

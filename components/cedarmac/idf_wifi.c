@@ -377,6 +377,16 @@ esp_err_t cedarmac_ap_get_ft_status(uint16_t aid, cedarmac_ft_status_t *status)
     return submit((idf_command_t){.op = IDF_AP_FT, .value = aid, .out = status});
 }
 
+#ifdef CONFIG_CEDARMAC_AP_STATS
+esp_err_t cedarmac_ap_get_peer_stats(uint16_t aid, cedarmac_ap_stats_t *stats)
+{
+    if (!aid || !stats) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return submit((idf_command_t){.op = IDF_AP_PEER_STATS, .value = aid, .out = stats});
+}
+#endif
+
 esp_err_t cedarmac_ap_set_neighbors(const cedarmac_neighbor_t *entries, size_t count)
 {
     if (count > CEDARMAC_MAX_NEIGHBORS || (count && !entries)) {

@@ -70,8 +70,14 @@ typedef struct {
     size_t len;
 #ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
     int64_t deadline;
-    uint8_t max_retries, attempts;
+    uint8_t max_retries;
     bool expired;
+#endif
+#if defined(CONFIG_CEDARMAC_ESPNOW_TX_POLICY) || defined(CONFIG_CEDARMAC_ESPNOW_STATS)
+    uint8_t attempts;
+#endif
+#ifdef CONFIG_CEDARMAC_ESPNOW_STATS
+    bool launch_error;
 #endif
 } now_tx_t;
 

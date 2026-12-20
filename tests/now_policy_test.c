@@ -30,6 +30,13 @@ static void report(const cedarmac_now_report_t *r)
 static void sent(const esp_now_send_info_t *info, esp_now_send_status_t status)
 {
     assert(esp_now_is_peer_exist(info->des_addr));
+#ifdef CONFIG_CEDARMAC_ESPNOW_STATS
+    cedarmac_now_stats_t s;
+    assert(cedarmac_now_get_peer_stats(info->des_addr, &s) == ESP_OK);
+    assert(!s.in_flight && s.accepted == s.depth + s.callbacks);
+    assert(s.callbacks == s.acked + s.broadcast_sent + s.failed + s.expired +
+           s.cancelled + s.channel_changed + s.tx_errors);
+#endif
     ++callbacks;
     failures += status == ESP_NOW_SEND_FAIL;
 }
@@ -173,6 +180,47 @@ static void fanout(void)
     puts("PASS  ESP-NOW fanout retains per-peer budgets, broadcast, retune and visit cancellation");
 }
 
+#ifdef CONFIG_CEDARMAC_ESPNOW_STATS
+static void diagnostics(void)
+{
+    cedarmac_now_stats_t s;
+    assert(cedarmac_now_get_peer_stats(NULL, &s) == ESP_ERR_ESPNOW_ARG);
+    assert(cedarmac_now_get_peer_stats(a, NULL) == ESP_ERR_ESPNOW_ARG);
+    assert(cedarmac_now_get_peer_stats(a, &s) == ESP_OK);
+    assert(s.accepted == 7 && s.callbacks == 7 && s.acked == 2 && s.failed == 3);
+    assert(s.channel_changed == 1 && s.cancelled == 1 && s.retries == 2 && s.attempts == 8);
+    assert(cedarmac_now_get_peer_stats(b, &s) == ESP_OK);
+    assert(s.accepted == 6 && s.expired == 4 && s.failed == 1 && s.acked == 1);
+    assert(s.attempts == 17 && s.retries == 12);
+    assert(cedarmac_now_get_peer_stats(now_broadcast, &s) == ESP_OK);
+    assert(s.callbacks == 1 && !s.acked && !s.retries);
+    for (int i = 0; i < 8; ++i) {
+        assert(esp_now_send(b, data, 1) == ESP_OK);
+    }
+    assert(esp_now_send(NULL, data, 1) == ESP_ERR_ESPNOW_NO_MEM);
+    assert(cedarmac_now_get_peer_stats(a, &s) == ESP_OK && !s.depth && s.queue_full == 1);
+    service();
+    assert(cedarmac_now_get_peer_stats(b, &s) == ESP_OK);
+    assert(s.in_flight && s.depth == 8 && s.peak == 8 && s.queue_full == 1);
+    for (int i = 0; i < 8; ++i) {
+        done(true);
+    }
+    esp_now_peer_info_t p;
+    assert(esp_now_get_peer(b, &p) == ESP_OK && esp_now_mod_peer(&p) == ESP_OK);
+    assert(cedarmac_now_get_peer_stats(b, &s) == ESP_OK && s.callbacks == 14 && !s.depth);
+    assert(esp_now_del_peer(b) == ESP_OK);
+    assert(cedarmac_now_get_peer_stats(b, &s) == ESP_ERR_ESPNOW_NOT_FOUND);
+    add(b);
+    assert(cedarmac_now_get_peer_stats(b, &s) == ESP_OK && !s.accepted && !s.peak);
+    assert(esp_now_send(now_broadcast, data, 1) == ESP_OK);
+    service();
+    done(true);
+    assert(cedarmac_now_get_peer_stats(now_broadcast, &s) == ESP_OK);
+    assert(s.broadcast_sent == 1 && !s.acked);
+    puts("PASS  ESP-NOW peer accounting through admission, DMA, completion, callbacks and slot reuse");
+}
+#endif
+
 int main(void)
 {
     wmac_configure(&test_mac);
@@ -184,6 +232,9 @@ int main(void)
     budgets();
     deadlines();
     fanout();
+#ifdef CONFIG_CEDARMAC_ESPNOW_STATS
+    diagnostics();
+#endif
     assert(cedarmac_now_set_report_cb(NULL) == ESP_OK);
     assert(esp_now_deinit() == ESP_OK && now_detach());
 }

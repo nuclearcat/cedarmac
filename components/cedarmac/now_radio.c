@@ -68,8 +68,11 @@ static bool launch(void)
 #endif
     bool started = tx_dma_now(ESP32_WMAC, &tx, &send, current.iface,
                               current.key_slot, attempt, esp_random());
-#ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
+#if defined(CONFIG_CEDARMAC_ESPNOW_TX_POLICY) || defined(CONFIG_CEDARMAC_ESPNOW_STATS)
     current.attempts += started;
+#endif
+#ifdef CONFIG_CEDARMAC_ESPNOW_STATS
+    current.launch_error = !started;
 #endif
     return started;
 }

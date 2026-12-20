@@ -273,6 +273,12 @@ int main(void)
     gateway();
     sensor();
     restore();
+#ifdef CONFIG_CEDARMAC_ESPNOW_STATS
+    cedarmac_now_stats_t stats;
+    assert(cedarmac_now_get_peer_stats(hub, &stats) == ESP_OK);
+    assert(stats.accepted == 1 && stats.acked == 1 && stats.callbacks == 1);
+    assert(!stats.depth && !stats.in_flight && !stats.cancelled && !stats.failed);
+#endif
 #ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
     assert(reports == 1);
 #endif

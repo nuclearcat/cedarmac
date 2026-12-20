@@ -96,6 +96,24 @@ menu "CedarMAC Wi-Fi"
             the configured peer. A gateway must explicitly enable replies
             for that peer. Wi-Fi associations stay on their own channel.
 
+    config CEDARMAC_ESPNOW_STATS
+        bool "ESP-NOW delivery counters per peer"
+        depends on CEDARMAC_ESPNOW
+        default n
+        help
+            Record queue pressure, attempts, retries, acknowledgments and
+            completion reasons for each registered address. Static RAM use
+            scales with the configured table size.
+
+    config CEDARMAC_AP_STATS
+        bool "SoftAP delivery counters per client"
+        depends on CEDARMAC_IDF_API
+        default n
+        help
+            Track unicast queue depth, buffering, traffic indications,
+            PS-Poll service and radio outcomes for the current association.
+            Read snapshots through the Wi-Fi API without logging addresses.
+
     config CEDARMAC_CSI
         bool "Build the Channel State Information API" if CEDARMAC_EXAMPLES
         default n

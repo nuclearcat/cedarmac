@@ -201,7 +201,11 @@ static void drain_net(void)
 static bool launch(void)
 {
     current.rate = tx_attempt_rate(meta.rates, retries, current.len);
-    return tx_dma_ap(ESP32_WMAC, &tx, &current, meta.key_slot, retries, esp_random());
+    bool started = tx_dma_ap(ESP32_WMAC, &tx, &current, meta.key_slot, retries, esp_random());
+#ifdef CONFIG_CEDARMAC_AP_STATS
+    softap_tx_submission(ap, &meta, retries, started);
+#endif
+    return started;
 }
 
 static void complete(void)
@@ -357,6 +361,13 @@ esp_err_t idf_ap_ft(unsigned aid, cedarmac_ft_status_t *status)
     *status = client.ft;
     return ESP_OK;
 }
+
+#ifdef CONFIG_CEDARMAC_AP_STATS
+esp_err_t idf_ap_peer_stats(unsigned aid, cedarmac_ap_stats_t *out)
+{
+    return softap_peer_stats(ap, aid, out) ? ESP_OK : ESP_ERR_NOT_FOUND;
+}
+#endif
 
 void idf_ap_stats(idf_stats_t *s)
 {
