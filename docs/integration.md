@@ -174,6 +174,54 @@ bytes of IRAM and 720 bytes to the image. Static DRAM stayed the same.
 Check your link map for the exact cost. The radio task still needs the
 flash cache.
 
+## Station heap and throughput
+
+The four-buffer station freed **31,596 bytes of internal heap after
+DHCP** compared with full CedarMAC. Stock still had 7,448 more bytes
+free. The largest contiguous free block was 110,592 bytes in all
+three builds.
+
+The [paired test](../tests/footprint/README.md) used the same two
+M5StickCs with ESP-IDF v6.1.1. The stock WPA2 AP sent to a 160 MHz
+station on channel 1 with HT20 and power saving off. Each row uses
+`-Os` with the station's socket reader on CPU 1. The application includes
+socket buffers and instrumentation, so its sizes differ from the
+[station example](#compare-build-sizes).
+
+| Station | Free after DHCP | Minimum free through traffic | TCP Mbit/s | UDP missing / sent |
+| --- | ---: | ---: | ---: | ---: |
+| Stock ESP-IDF | 219,416 | 190,028 | 19.39 | 0 / 24,997 |
+| Full CedarMAC | 180,372 | 152,960 | 17.28 | 0 / 25,000 |
+| CedarMAC station, 4 buffers | 211,968 | 185,796 | 20.02 | 0 / 25,000 |
+
+Heap in bytes and TCP goodput are medians of five runs. The minimum
+includes startup, association and traffic. Each run required a reconnect
+and a second TCP exchange. TCP ranged from 17.63 to 20.00 Mbit/s for
+stock and from 18.67 to 20.62 for the four-buffer station. Those ranges
+overlap. Other APs and workloads can change the results.
+
+Median UDP offered load was 15.99–16.00 Mbit/s. The denominator excludes
+three sends the AP rejected during the stock station tests. All three
+stations received every datagram at the 8 Mbit/s target too.
+
+### Where to run the receiver
+
+In this test, moving the four-buffer station's socket reader from
+CPU 0 to CPU 1 raised median TCP goodput from **10.44 to 20.02 Mbit/s**
+without increasing flash, static DRAM or IRAM. At the higher UDP rate,
+309 of 25,000 datagrams were missing on CPU 0 and none on CPU 1.
+In separate diagnostic runs every missing packet matched a failed
+post to the 32-entry lwIP socket queue. The packets had reached the
+network interface. A larger DMA ring did not eliminate that loss.
+
+The test reads sockets in `app_main`, so its `-core1` profiles set
+`CONFIG_ESP_MAIN_TASK_AFFINITY_CPU1=y`. If your application reads
+from a dedicated task, try pinning just that task to CPU 1. When CPU 1
+is busy, try `CONFIG_CEDARMAC_RX_IRAM_OPT=y` instead. With the reader
+on CPU 0, this reached 14.22 Mbit/s with no loss among 24,987 accepted
+high-rate datagrams. Test under your normal CPU load before shrinking
+the [receive ring](#receive-buffers).
+
 ## Use a prebuilt library
 
 Extract `cedarmac-package.zip` and set `CEDAR` to the extracted directory.

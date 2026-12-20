@@ -77,5 +77,6 @@ any temporary network settings.
   disconnect, obtain a new IP event, complete a second TCP exchange
   and shut down Wi-Fi before the run counts.
 
-For static memory use, see the [unchanged ESP-IDF station example](../../docs/integration.md#compare-build-sizes).
+See the [paired results](../../docs/integration.md#station-heap-and-throughput)
+and the [unchanged ESP-IDF station example](../../docs/integration.md#compare-build-sizes).
 This test app adds socket buffers, measurement code and board support.

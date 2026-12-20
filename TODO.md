@@ -255,7 +255,8 @@ the original requests and credit the people who raised them.
     and test wraparound, partial completions and recovery at the old tail.
   - [x] Compare [flash, static DRAM and IRAM](docs/integration.md#compare-build-sizes)
     across three compiler settings, including RX and TX placement options.
-  - [ ] Measure heap, TCP throughput and UDP loss against a fixed AP.
+  - [x] Measure [heap, TCP throughput and UDP loss](docs/integration.md#station-heap-and-throughput)
+    against a fixed AP and compare socket reader placement on both cores.
 
 ## Power management
 

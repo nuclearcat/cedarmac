@@ -136,6 +136,8 @@ With `-Os`, [ESP-IDF’s station example](docs/integration.md#compare-build-size
 uses **443,472 bytes of flash** with station-only CedarMAC and **666,464**
 with stock ESP-IDF. The [four-buffer build](docs/integration.md#receive-buffers)
 saves 28,144 bytes of IRAM and uses 9,356 more bytes of static DRAM than stock.
+After DHCP, it left [31,596 more bytes of free heap](docs/integration.md#station-heap-and-throughput)
+than full CedarMAC on an M5StickC.
 
 Test your own access point with the [iPerf 2 receiver](docs/guide.md#benchmark-laptop-to-esp32-throughput).
 It measures TCP throughput, UDP loss and jitter on the ESP32. The laptop
