@@ -56,6 +56,7 @@ Open **Component config → CedarMAC Wi-Fi** in menuconfig. The supplied AP defa
 | `--channel` | 6 | Use a permitted channel from 1 through 11. |
 | `CONFIG_CEDARMAC_AP_CLIENTS` | 4 | Limit the AP to 1–4 simultaneous clients. |
 | `CONFIG_CEDARMAC_AP_WMM` | On | Offer Wi-Fi Multimedia (WMM) and use QoS data with clients that opt in. |
+| `CONFIG_CEDARMAC_AP_UAPSD` | Off | [Deliver queued QoS traffic](#u-apsd) in response to a sleeping client's trigger. |
 | `CONFIG_CEDARMAC_AP_HT20` | On with WMM | Offer single-stream 802.11n on the primary 20 MHz channel. |
 | `CONFIG_CEDARMAC_AP_HT40` | Off | [Allow 40 MHz operation](#ht40) with a secondary channel in the permitted range. |
 | `CONFIG_CEDARMAC_AP_TX_AMPDU` | Off | [Send queued downlink pairs](#sending-a-mpdus) to awake HT clients. |
@@ -383,11 +384,32 @@ priority of a VLAN tag, to the [ESP-IDF access categories](https://docs.espressi
 Priorities 6 and 7 select voice, 4 and 5 video, 0 and 3 best effort,
 and 1 and 2 background. Each class uses its own contention settings.
 Ready data frames share one hardware queue. Up to three higher-priority
-frames can pass the oldest eligible data frame. The AP sends one frame
-per access and leaves U-APSD and admission control disabled.
+frames can pass the oldest eligible data frame. By default, the AP sends
+one frame per access. Admission control is disabled.
 
 Add `--require-wmm` to the [phone test](#phone-test) to require an
 acknowledged QoS transmission before each page visit.
+
+### U-APSD
+
+Enable `CONFIG_CEDARMAC_AP_UAPSD=y` to advertise unscheduled automatic
+power save delivery. Each WMM client chooses its trigger and delivery
+categories and sets a maximum service period of two, four, six or all
+buffered frames. The AP keeps the four-frame queue per client.
+
+A QoS Data or QoS Null trigger with power management set releases
+frames only from that client's enabled categories. The last delivery
+sets EOSP (end of service period). If the queue is empty, the AP sends
+a QoS Null with EOSP. More Data reports whether another trigger can
+retrieve additional queued frames. A retried trigger cannot open another
+period with the same TID and sequence number.
+
+For mixed categories the TIM advertises legacy traffic. PS-Poll still
+fetches one legacy frame. When all categories use U-APSD the TIM also
+announces buffered QoS frames. Waking the client releases both kinds.
+With AP statistics enabled, `cedarmac_ap_get_peer_stats` reports the
+negotiated `uapsd` mask, `uapsd_triggers`, `uapsd_releases` and
+`uapsd_nulls` for the association. See the [station tests](sleep.md#u-apsd).
 
 ### HT20
 

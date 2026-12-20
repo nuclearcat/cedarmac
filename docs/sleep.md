@@ -41,6 +41,35 @@ ARP requests and discovery traffic. Incoming unicast may wait up to the
 next listen interval. Prefer minimum mode when group delivery matters.
 See [Espressif's station sleep policies](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-driver/wifi-performance-and-power-save.html#station-sleep).
 
+## U-APSD
+
+Enable `CONFIG_CEDARMAC_UAPSD=y` with modem sleep, HT and station WMM.
+The station can then request buffered unicast without leaving power
+save. The setting is off by default. An AP without U-APSD keeps the
+legacy wake procedure. An active SoftAP on the station's own radio
+prevents modem sleep.
+
+`CONFIG_CEDARMAC_UAPSD_ACS` is the WMM QoS Info mask. Combine voice
+(`0x1`), video (`0x2`), background (`0x4`) and best effort (`0x8`).
+The default `0xf` waits for a unicast indication in the TIM. With a
+subset, the station checks the delivery categories at every scheduled
+listen wake. A TIM for a legacy category wakes it fully. This can cost
+more airtime than using all four categories.
+
+The station sends a QoS Null trigger with the Power Management bit set
+and stays awake until EOSP. Each service period allows two frames.
+More Data can request another period. The station returns to active
+mode after four consecutive periods with traffic still pending, a
+missing trigger acknowledgement, 40 ms without EOSP or a local send.
+An empty response to an all-category TIM also wakes it to retrieve
+pending management traffic. The effective energy savings depend on the
+traffic and the AP. No electrical measurements were made for this mode.
+
+With `WIFI_STATIS_PS`, `uapsd` is the negotiated mask. `triggers` counts
+attempted service periods, `service_frames` counts received data frames,
+`service_ends` counts EOSP and `service_wakes` counts recovery wakes.
+The [SoftAP](softap.md#u-apsd) reports the corresponding release counters.
+
 ## Application control
 
 After initializing ESP-NETIF and the default event loop, choose one
@@ -508,8 +537,9 @@ driver's internal scan order was unavailable.
    ESP-NOW window can split that nap. The station retains the original
    beacon deadline and the AP keeps buffering. A group indication
    holds the receiver on for at least 15 ms. Group packets extend that
-   wait. For buffered unicast the station clears the Power Management
-   bit with a second Null Data frame so the AP can release the queue.
+   wait. For legacy buffered unicast the station clears the Power
+   Management bit with a second Null Data frame so the AP can release
+   the queue. [U-APSD](#u-apsd) can keep the bit set.
 5. A missing beacon, uncertain power transition or local traffic returns
    the station to continuous reception. An idle connection periodically
    switches back to active mode for a keepalive. Scanning, authentication

@@ -862,7 +862,7 @@ bits are ignored. `WIFI_STATIS_ALL` selects all five lines.
 | `WIFI_STATIS_RXTX` | Station RX, TX, retries, deliveries, aggregate RX, HT and Block ACK confirmations. AP RX, TX completions including retries, and beacon submissions. |
 | `WIFI_STATIS_HW` | Current channel, secondary channel code, busy station and AP queues, invalid RX completions and multi-descriptor receptions. |
 | `WIFI_STATIS_DIAG` | Station failures, collisions and timeouts, AP failures and discards. |
-| `WIFI_STATIS_PS` | Requested and effective policy, wake locks, naps, buffered packets, missed beacons, total and longest PHY-off times in microseconds. |
+| `WIFI_STATIS_PS` | Requested and effective policy, wake locks, naps, buffered packets, missed beacons, total and longest PHY-off times in microseconds, optional [U-APSD counters](sleep.md#u-apsd). |
 
 The buffer report distinguishes a full queue from an allocation failure.
 `sta_waits` counts blocked station enqueues and `sta_wait_timeouts` counts
