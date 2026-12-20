@@ -365,7 +365,11 @@ static void lifecycle(void)
     assert(call(IDF_SET_EVENT_MASK, .input = &mask) == ESP_OK && idf_event_enabled(WIFI_EVENT_AP_PROBEREQRECVED));
     assert(call(IDF_SET_BAND, .value = WIFI_BAND_2G) == ESP_ERR_WIFI_NOT_STARTED);
     assert(call(IDF_CONNECT) == ESP_ERR_WIFI_NOT_STARTED);
+#ifdef CONFIG_CEDARMAC_NVS
+    assert(call(IDF_STORAGE, .value = WIFI_STORAGE_FLASH) == ESP_OK && !idf.store_flash);
+#else
     assert(call(IDF_STORAGE, .value = WIFI_STORAGE_FLASH) == ESP_ERR_NOT_SUPPORTED);
+#endif
     assert(call(IDF_SET_MAC, .input = idf.mac[1]) == ESP_ERR_WIFI_MAC);
     assert(!idf.disable_11b[WIFI_IF_STA] && !idf.disable_11b[WIFI_IF_AP]);
     assert(call(IDF_SET_11B, .role = WIFI_IF_MAX, .value = 1) == ESP_ERR_WIFI_IF);
@@ -2195,5 +2199,9 @@ int main(void)
 #endif
 #ifdef CONFIG_CEDARMAC_SCAN_CONNECT
     scan_connect();
+#endif
+#ifdef CONFIG_CEDARMAC_NVS
+    extern void idf_nvs_test(void);
+    idf_nvs_test();
 #endif
 }

@@ -58,14 +58,14 @@ idf.py -B build-life -D SDKCONFIG="$PWD/sdkconfig.life" \
    handlers before starting.
 2. Include `esp_wifi.h` and use `wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT()`.
    The [CedarMAC header](../components/esp_wifi/include/esp_wifi.h) supplies
-   defaults for C and C++. It sets `nvs_enable` to false and the radio task
-   stack to 20,480 bytes. You can increase the stack to 65,536 bytes.
-   Leave the remaining fields at their defaults.
-3. Call `esp_wifi_init(&cfg)`, select `WIFI_STORAGE_RAM` and use
+   defaults for C and C++. The default radio task stack is 20,480 bytes.
+   You can increase the stack to 65,536 bytes. For [flash storage](#flash-storage),
+   initialize NVS first. Leave the remaining fields at their defaults.
+3. Call `esp_wifi_init(&cfg)`, choose storage if needed and use
    `esp_wifi_set_mode()` while stopped. Choose `WIFI_MODE_STA` (default),
    `WIFI_MODE_AP`, `WIFI_MODE_APSTA` or `WIFI_MODE_NULL`. Set the desired
-   configuration for each active role. The AP requires a profile before
-   start. An idle station can scan without one.
+   configuration for each active role unless it was loaded from NVS.
+   The AP requires a profile before start. An idle station can scan without one.
 4. Call `esp_wifi_start()`. To join, call `esp_wifi_connect()` explicitly,
    for example from a `WIFI_EVENT_STA_START` handler. A successful return
    starts the attempt. Wait for `WIFI_EVENT_STA_CONNECTED` and then
@@ -111,11 +111,90 @@ idf.py -B build-life -D SDKCONFIG="$PWD/sdkconfig.life" \
 - **Protect profile buffers.** `esp_wifi_get_config()` can return the
   current password. Unused bytes in the stored name and password fields
   are zeroed. Stop preserves the profiles in RAM. Restore, replacement
-  and deinit erase the old driver profiles. A reset or reinitialization
-  while another task prepares a profile invalidates that request. A
-  stale submission returns `ESP_ERR_WIFI_STATE`. Clear application copies
-  as well. `WIFI_STORAGE_FLASH` is unsupported. A credential compiled into
+  and deinit clear the old in-memory profiles. A reset, reinitialization
+  or change of storage while another task prepares a profile invalidates
+  that request. A stale submission returns `ESP_ERR_WIFI_STATE`. Clear
+  application copies as well. A credential compiled into
   an application remains readable from the firmware.
+
+### Flash storage
+
+Profiles stay in RAM by default. Enable **Component config → CedarMAC Wi-Fi →
+Persist ESP-IDF Wi-Fi settings in NVS** (`CONFIG_CEDARMAC_NVS=y`) to keep
+settings across reboots. Add `nvs_flash` to the application's `PRIV_REQUIRES`.
+The default NVS partition will contain configured passwords or PSKs.
+Use [ESP-IDF NVS encryption](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/storage/nvs_encryption.html)
+to protect them at rest.
+
+```c
+#include "esp_wifi.h"
+#include "nvs_flash.h"
+
+// Call after setting up ESP-NETIF and the default event loop.
+void init_wifi_with_storage(void)
+{
+    ESP_ERROR_CHECK(nvs_flash_init());
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_wifi_init(&cfg));  // Loads saved settings
+    ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_FLASH));  // Optional with NVS enabled
+}
+```
+
+Configure the mode and profiles on first use. On subsequent boots, read
+them with `esp_wifi_get_mode()` and `esp_wifi_get_config()`. The application
+still calls `esp_wifi_start()` and requests a station connection.
+
+| Operation | Effect |
+| --- | --- |
+| `WIFI_STORAGE_FLASH` | Subsequent changes to mode, station or AP profile, protocol, bandwidth and local country policy are saved. Identical settings skip the write. |
+| `WIFI_STORAGE_RAM` | Subsequent changes stay in memory. Switching back to flash neither reloads saved values nor copies temporary credentials to flash. |
+| `cfg.nvs_enable = false` before init | Skips all Wi-Fi settings reads and writes for this session, even if flash is selected later. |
+| `esp_wifi_stop()` or `esp_wifi_deinit()` | Leaves saved settings intact. Deinit clears the live profiles. |
+| `esp_wifi_restore()` while stopped | Clears the live settings and, if initialized with NVS, deletes CedarMAC's saved settings even when RAM is selected. The current storage selection stays in effect. |
+
+The build without NVS returns `ESP_ERR_NOT_SUPPORTED` for flash storage.
+Copying a stock `sdkconfig` with `CONFIG_ESP_WIFI_NVS_ENABLED=y` alone
+keeps CedarMAC in RAM mode. The passive scan example also explicitly
+disables storage at initialization.
+
+The [storage adapter](../components/cedarmac/idf_nvs.c) uses the `wifi` key
+in the `cedarmac` namespace. It never imports or erases stock Wi-Fi settings.
+It uses [NVS purge mode](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/storage/nvs_flash.html#data-purging-and-security)
+to clear overwritten and deleted values. This adds flash writes on changes.
+Use RAM storage for frequent or temporary updates.
+
+Only the configured channel in a profile persists. Temporary channel changes,
+learned country restrictions, session keys, PMKSA caches, power-save settings
+and runtime overrides such as `esp_wifi_disable_pmf_config()` stay in RAM.
+
+A missing record starts with CedarMAC defaults. An inaccessible partition,
+invalid record or failed save returns `ESP_ERR_WIFI_NVS`. A failed setter
+leaves the active settings unchanged. If the stored format is incompatible,
+use the original firmware to restore defaults or explicitly remove just
+`cedarmac/wifi` with the NVS API. The driver never erases the partition.
+
+#### Test without a board
+
+With [ESP-IDF QEMU](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/tools/qemu.html)
+installed, run the [five-boot test](../tests/nvs_boot.c) from the project root.
+Use a fresh virtual flash image. The test never starts the radio.
+
+```sh
+idf.py -B build-nvs -D SDKCONFIG="$PWD/sdkconfig.nvs" \
+    -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.api.defaults;tests/nvs.defaults" \
+    -D CEDARMAC_IDF_APP="$PWD/tests/nvs_boot.c" build qemu
+```
+
+Look for `NVS PASS on boot 5` and exit with **Ctrl+A**, then **X**. Both the
+full and station-only builds passed with ESP-IDF v6.1.1. The test checks
+saved and temporary profiles, disabled NVS, reset and a separate application
+key. Hardware testing is pending.
+
+We also compared five virtual boots with Espressif's driver. Both drivers
+kept the temporary profile active when switching back to flash and removed
+the stored profile on restore from RAM mode. With empty storage, CedarMAC
+defaults to station mode and HT20. The reference build started in AP mode
+with the station width set to HT40.
 
 ### Ad-hoc networking
 
@@ -486,8 +565,9 @@ environment byte (space, I, O or X). Provide a fourth zero byte for a C string.
   Channel 14 and rules requiring radar detection are unsupported.
 - The default is `01`, automatic, channels 1–11. SoftAP omits the Country
   element for `01`. Other settings appear in beacons and probe responses.
-- Settings live in RAM across stop/start. Restore or reinitialize to
-  reset them. A change cannot invalidate a live link or interrupt a scan,
+- Settings survive stop/start. With [flash storage](#flash-storage) the
+  configured local policy also survives a reboot. A change cannot
+  invalidate a live link or interrupt a scan,
   join, channel switch, roam or ESP-NOW session. An idle radio outside
   the new range moves to its first channel.
 
@@ -838,8 +918,8 @@ No measurements or `WIFI_EVENT_FTM_REPORT` events are produced.
 
 No declarations are missing from the tested ESP32 build. This count
 measures link compatibility. Some settings return `ESP_ERR_NOT_SUPPORTED`.
-Flash-backed profiles, enterprise authentication and OWE remain
-outside the supported subset.
+Enterprise authentication and OWE remain outside the supported subset.
+[Flash storage](#flash-storage) requires an explicit build option.
 
 ## Two-board radio test
 

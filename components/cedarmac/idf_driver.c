@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The radio task owns the command state. Callers can read the profile generation.
 #include "idf_driver.h"
+#include "idf_nvs.h"
 #ifdef CONFIG_CEDARMAC_WDS
 #include "wds.h"
 #endif
@@ -101,7 +102,7 @@ static bool channel_reserved(void)
     return idf.transmitting || idf_visit_busy() || idf_now_busy();
 }
 
-static esp_err_t apply_country(const wifi_country_t *local)
+static esp_err_t apply_country(const wifi_country_t *local, bool save)
 {
     wifi_country_t c = idf_country_effective(local, idf.connected ? &association.ap.country : NULL);
     uint16_t channels = idf_country_channels(&c);
@@ -127,6 +128,17 @@ static esp_err_t apply_country(const wifi_country_t *local)
                 return err;
             }
         }
+    }
+    // Persist the application's local policy, never the intersection with
+    // a connected AP's Country IE. Leave the old policy live on NVS errors.
+    if (save && idf_nvs_write(&(idf_command_t){.op = IDF_SET_COUNTRY, .input = local}) != ESP_OK) {
+        if (idf.started) {
+            idf_radio_country(&idf.country);
+            if (move) {
+                idf_radio_tune(idf.home);
+            }
+        }
+        return ESP_ERR_WIFI_NVS;
     }
     if (move) {
         idf.current = idf.home = c.schan;
@@ -160,7 +172,7 @@ static esp_err_t set_country(const idf_command_t *cmd)
         (idf.started && channel_reserved())) {
         return ESP_ERR_WIFI_STATE;
     }
-    return apply_country(&c);
+    return apply_country(&c, true);
 }
 
 static void clear(void)
@@ -177,7 +189,7 @@ static void clear(void)
     memset(&idf, 0, sizeof(idf));
 }
 
-static esp_err_t reset(void)
+static esp_err_t reset(bool restore)
 {
     uint8_t mac[2][6];
     for (unsigned i = 0; i < 2; ++i) {
@@ -186,16 +198,23 @@ static esp_err_t reset(void)
             return err;
         }
     }
+    wifi_country_t initial;
+    if (!idf_country_code("01", true, &initial)) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+#ifdef CONFIG_CEDARMAC_NVS
+    if (restore && idf.nvs_enabled && idf_nvs_erase() != ESP_OK) {
+        return ESP_ERR_WIFI_NVS;
+    }
+#else
+    (void)restore;
+#endif
     clear();
     memcpy(idf.mac, mac, sizeof(mac));
     idf.mode = WIFI_MODE_STA;
     idf.event_mask = WIFI_EVENT_MASK_AP_PROBEREQRECVED;
     idf.home = idf.current = 1;
-    wifi_country_t initial;
-    if (!idf_country_code("01", true, &initial)) {
-        return ESP_ERR_NOT_SUPPORTED;
-    }
-    apply_country(&initial);
+    apply_country(&initial, false);
     idf.inactive[WIFI_IF_STA] = 6;
     idf.inactive[WIFI_IF_AP] = 300;
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
@@ -513,7 +532,7 @@ void idf_connected(const station_t *sta)
     association.ap.bandwidth = sta->ht.secondary ? WIFI_BW40 : WIFI_BW20;
     memcpy(association.ap.bssid, sta->bssid, 6);
     memcpy(association.ap.ssid, sta->ssid, sta->ssid_len);
-    if (apply_country(&idf.configured) != ESP_OK) {
+    if (apply_country(&idf.configured, false) != ESP_OK) {
         idf_disconnected(WIFI_REASON_CONNECTION_FAIL);
         return;
     }
@@ -629,7 +648,7 @@ void idf_disconnected(unsigned reason)
     idf.connecting = idf.connected = false;
     idf_radio_leave();
     memset(&association, 0, sizeof(association));
-    apply_country(&idf.configured);
+    apply_country(&idf.configured, false);
     idf_event(WIFI_EVENT_STA_DISCONNECTED, &event, sizeof(event));
 }
 
@@ -903,10 +922,15 @@ static esp_err_t configure(idf_command_t *cmd)
         }
 #endif
 #ifdef CONFIG_CEDARMAC_WDS
+        if (role == WIFI_IF_STA && idf.wds.count && idf.started) {
+            return ESP_ERR_WIFI_NOT_STOPPED;
+        }
+#endif
+        if (idf_nvs_write(cmd) != ESP_OK) {
+            return ESP_ERR_WIFI_NVS;
+        }
+#ifdef CONFIG_CEDARMAC_WDS
         if (role == WIFI_IF_STA && idf.wds.count) {
-            if (idf.started) {
-                return ESP_ERR_WIFI_NOT_STOPPED;
-            }
             idf.wds = (cedarmac_wds_config_t){0};
         }
 #endif
@@ -930,6 +954,9 @@ static esp_err_t configure(idf_command_t *cmd)
         ) {
             return ESP_ERR_NOT_SUPPORTED;
         }
+        if (idf_nvs_write(cmd) != ESP_OK) {
+            return ESP_ERR_WIFI_NVS;
+        }
         idf.protocol[role] = cmd->value;
         if (cmd->value == LEGACY) {
             idf.width[role] = WIFI_BW20;
@@ -949,6 +976,9 @@ static esp_err_t configure(idf_command_t *cmd)
 #endif
         ) {
             return ESP_ERR_NOT_SUPPORTED;
+        }
+        if (idf_nvs_write(cmd) != ESP_OK) {
+            return ESP_ERR_WIFI_NVS;
         }
         idf.width[role] = cmd->value;
         return ESP_OK;
@@ -1259,10 +1289,28 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         }
 #endif
         bool disconnected_pm = cmd->op == IDF_INIT ? cfg && cfg->sta_disconnected_pm : idf.disconnected_pm;
-        esp_err_t err = reset();
+        bool restore = cmd->op == IDF_RESTORE;
+#ifdef CONFIG_CEDARMAC_NVS
+        bool enabled = restore ? idf.nvs_enabled : cfg && cfg->nvs_enable;
+        bool flash = restore ? idf.store_flash : enabled;
+#endif
+        esp_err_t err = reset(restore);
         if (err == ESP_OK) {
+#ifdef CONFIG_CEDARMAC_NVS
+            if (enabled && !restore) {
+                err = idf_nvs_load();
+                if (err != ESP_OK) {
+                    clear();
+                    return err;
+                }
+                apply_country(&idf.configured, false);
+            }
+            idf.nvs_enabled = enabled;
+            idf.store_flash = flash;
+#endif
 #ifdef CONFIG_CEDARMAC_KEY_SPLIT
             wmac_partition_keys(count);
+            adjust_limit(&idf.profiles[WIFI_IF_AP]);
 #endif
             idf.disconnected_pm = disconnected_pm;
         }
@@ -1289,11 +1337,23 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         memcpy(cmd->out, idf.country.cc, sizeof(idf.country.cc));
         return ESP_OK;
     case IDF_STORAGE:
-        return cmd->value == WIFI_STORAGE_RAM ? ESP_OK :
-               cmd->value == WIFI_STORAGE_FLASH ? ESP_ERR_NOT_SUPPORTED : ESP_ERR_INVALID_ARG;
+        if (cmd->value != WIFI_STORAGE_RAM && cmd->value != WIFI_STORAGE_FLASH) {
+            return ESP_ERR_INVALID_ARG;
+        }
+#ifdef CONFIG_CEDARMAC_NVS
+        if (idf.nvs_enabled && idf.store_flash != (cmd->value == WIFI_STORAGE_FLASH)) {
+            // A profile being prepared on another task must not cross
+            // from a RAM-only session into a flash write.
+            atomic_fetch_add(&profile_generation, 1);
+            idf.store_flash = cmd->value == WIFI_STORAGE_FLASH;
+        }
+        return ESP_OK;
+#else
+        return cmd->value == WIFI_STORAGE_RAM ? ESP_OK : ESP_ERR_NOT_SUPPORTED;
+#endif
     case IDF_SET_MODE:
 #ifdef CONFIG_CEDARMAC_STA_ONLY
-        return cmd->value == WIFI_MODE_STA ? ESP_OK : ESP_ERR_WIFI_MODE;
+        return cmd->value == WIFI_MODE_STA ? idf_nvs_write(cmd) : ESP_ERR_WIFI_MODE;
 #else
         if (cmd->value < WIFI_MODE_NULL || cmd->value > WIFI_MODE_APSTA) {
             return ESP_ERR_WIFI_MODE;
@@ -1306,6 +1366,9 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
             return ESP_ERR_WIFI_MODE;
         }
 #endif
+        if (idf_nvs_write(cmd) != ESP_OK) {
+            return ESP_ERR_WIFI_NVS;
+        }
         idf.mode = cmd->value;
         if (idf_ap()) {
             idf.width[WIFI_IF_STA] = WIFI_BW20;

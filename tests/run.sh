@@ -208,6 +208,8 @@ country=("$driver"/idf_country.c "$tmp/domains.o")
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_HT=1 -DCONFIG_CEDARMAC_MODEM_SLEEP=1 \
     -DCONFIG_CEDARMAC_HT40=1 -DCONFIG_CEDARMAC_IDF_API=1 -DCONFIG_CEDARMAC_AP_STATS=1 \
     -DCONFIG_CEDARMAC_AP_RELAY=1 -DCONFIG_CEDARMAC_KEY_SPLIT=1 -DCONFIG_CEDARMAC_LINK_QUALITY=1 \
+    -DCONFIG_CEDARMAC_NVS=1 -DCONFIG_ESP_WIFI_NVS_ENABLED=1 -I"$idf/nvs_flash/include" \
+    tests/idf_nvs_test.c "$driver"/idf_nvs.c \
     -DCONFIG_CEDARMAC_IBSS=1 -DCONFIG_CEDARMAC_MULTI_SCAN=1 -DCONFIG_CEDARMAC_SCAN_CONNECT=1 \
     -DCONFIG_CEDARMAC_SCAN_CACHE_ENTRIES=2 tests/idf_driver_test.c "$driver"/ibss.c \
     "$driver"/{idf_driver,idf_scan,idf_scan_cache,idf_profile,idf_vendor,idf_btm,idf_tx,idf_offchannel}.c "${station[@]}" "${country[@]}" \

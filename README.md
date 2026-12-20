@@ -14,7 +14,7 @@ Our [SoftAP switched channels twice](docs/scan.md#channel-switches) without
 disconnecting a stock ESP-IDF client.
 
 **[ESP-IDF v6.1.1](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/get-started/) · 2.4 GHz.**
-The Wi-Fi API stores [profiles in RAM only](docs/api.md#remaining-gaps).
+The Wi-Fi API keeps profiles in RAM by default. [NVS storage is optional](docs/api.md#flash-storage).
 The PHY and RTC still require Espressif binaries.
 
 **[Security status](SECURITY.md) · Verification incomplete.**
@@ -114,7 +114,7 @@ on the original ESP32 with ESP-IDF v6.1.1. Notes under each feature describe Ced
 | [ESP-NOW](docs/espnow.md)<br>*v1/v2, broadcast, CCMP and [channel switching](docs/espnow.md#temporary-channels)* | ✅ | ✅ |
 | [Scheduled ESP-NOW wake windows](docs/espnow.md#scheduled-receive-windows)<br>*Standalone or station, millisecond intervals and receive windows* | ✅ | ✅ |
 | [Monitor mode](docs/monitor.md) and [CSI](docs/csi.md)<br>*Receive filters and channel estimates* | ✅ | ✅ |
-| [Country settings](docs/api.md#country-settings)<br>*Channels 1–13, automatic or manual, RAM only* | ✅ | ✅ |
+| [Country settings](docs/api.md#country-settings)<br>*Channels 1–13, automatic or manual* | ✅ | ✅ |
 | [Transmit power control](docs/api.md#transmit-power)<br>*Calibrated PHY limit and readback* | ✅ | ✅ |
 | [Dynamic carrier sense](docs/api.md#dynamic-carrier-sense)<br>*Station sensitivity follows the AP beacon signal* | ✅ | ✅ |
 | [Raw 802.11 transmission](docs/api.md#raw-80211-transmission)<br>*Discovery, action and non-QoS data frames* | ✅ | ✅ |
@@ -122,7 +122,7 @@ on the original ESP32 with ESP-IDF v6.1.1. Notes under each feature describe Ced
 | [Wi-Fi and Bluetooth coexistence](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/coexist.html) | ❌ | ✅ |
 | [FTM ranging](docs/api.md#fine-timing-measurement)<br>*Original ESP32, compatibility calls only* | ❌ | ❌ |
 | [Wi-Fi API](docs/api.md#api-inventory)<br>*89 of 89 `esp_wifi.h` functions, [some options differ](docs/api.md#remaining-gaps)* | 🟡 | ✅ |
-| [Flash-backed profiles](docs/api.md#behavior-and-limits)<br>*Use RAM storage in your app* | ❌ | ✅ |
+| [Flash-backed profiles](docs/api.md#flash-storage)<br>*Opt in with `CONFIG_CEDARMAC_NVS=y`. Tested in QEMU* | ✅ | ✅ |
 
 Two M5StickCs verified [live link quality](docs/api.md#live-link-quality),
 [multi-SSID scans](docs/api.md#multi-ssid-scans) and

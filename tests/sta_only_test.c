@@ -58,6 +58,9 @@ int main(void)
     assert(settings.magic == WIFI_INIT_CONFIG_MAGIC && settings.static_rx_buf_num == RX_POOL);
     assert(!settings.csi_enable && !settings.espnow_max_encrypt_num);
     assert(call(IDF_INIT, .input = &settings) == ESP_OK);
+    assert(!settings.nvs_enable);
+    assert(call(IDF_STORAGE, .value = WIFI_STORAGE_RAM) == ESP_OK);
+    assert(call(IDF_STORAGE, .value = WIFI_STORAGE_FLASH) == ESP_ERR_NOT_SUPPORTED);
     assert(idf_station() && !idf_ap() && sizeof(idf.profiles) == sizeof(idf_profile_t));
     assert(call(IDF_SET_MODE, .value = WIFI_MODE_NULL) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_SET_MODE, .value = WIFI_MODE_AP) == ESP_ERR_WIFI_MODE);

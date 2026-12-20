@@ -41,6 +41,11 @@ Before shipping, compare your build and installed bootloader with the
 [reviewed configurations](docs/cve-status.md#build-evidence). Reassess any
 features or packages you enable separately.
 
+Optional [Wi-Fi profile storage](docs/api.md#flash-storage) was added after
+this review. It stores configured credentials in the default NVS partition.
+Use [NVS encryption](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/storage/nvs_encryption.html)
+to protect them at rest.
+
 ## Private reports
 
 Email [cedar32@nuclearcat.com](mailto:cedar32@nuclearcat.com) with the

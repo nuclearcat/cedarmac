@@ -87,6 +87,13 @@ ring with your expected traffic and worst-case CPU load.
 
 ## Compare build sizes
 
+In a separate full-driver build of the unchanged ESP-IDF v6.1.1 station
+example at `-Og`, [NVS persistence](api.md#flash-storage) increased the
+application image from 591,152 to 593,184 bytes (+2,032). Static DRAM
+grew by 8 bytes and IRAM usage was unchanged. The example already
+initializes NVS. Applications adding the NVS library for the first time
+can see different costs.
+
 With `-Os`, [ESP-IDF's unchanged station example](https://github.com/espressif/esp-idf/tree/v6.1.1/examples/wifi/getting_started/station)
 saved **72,224 bytes of flash** by switching from full CedarMAC to
 station-only. Removing roles saved 12,772 bytes of static DRAM.
@@ -293,7 +300,9 @@ for the stock driver.
 ## Application requirements
 
 - Include `esp_wifi.h` and initialize with `WIFI_INIT_CONFIG_DEFAULT()`.
-  Use `WIFI_STORAGE_RAM` and supply the network profile at runtime.
+  Profiles stay in RAM by default. To [persist them in flash](api.md#flash-storage),
+  enable `CONFIG_CEDARMAC_NVS=y`, add `nvs_flash` to the application’s
+  requirements and call `nvs_flash_init()` before `esp_wifi_init()`.
   The driver ignores this repository's local profile headers.
 - Keep IPv4, the lwIP DHCP server and the ESP32 PHY enabled. Disable IP
   forwarding. See [API behavior and limits](api.md#behavior-and-limits).

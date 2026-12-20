@@ -102,6 +102,9 @@ typedef struct {
     cedarmac_wds_config_t wds;
 #endif
     bool started, connecting, connected, scanning, roaming;
+#ifdef CONFIG_CEDARMAC_NVS
+    bool nvs_enabled, store_flash;
+#endif
     bool disconnected_pm;
     bool dynamic_cs;
     uint16_t wake_interval;

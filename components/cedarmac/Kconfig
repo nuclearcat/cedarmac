@@ -174,10 +174,22 @@ menu "CedarMAC Wi-Fi"
         bool "Use ESP-IDF Wi-Fi APIs and runtime network roles" if CEDARMAC_EXAMPLES
         default y if !CEDARMAC_EXAMPLES
         help
-            Use esp_wifi.h with CedarMAC and RAM-only profiles. The
+            Use esp_wifi.h with CedarMAC and runtime profiles. The
             example runs a station scan without printing identifiers.
             Select station, AP, both or null mode before esp_wifi_start.
             This build excludes the private profiles and AP test page.
+
+    config CEDARMAC_NVS
+        bool "Persist ESP-IDF Wi-Fi settings in NVS"
+        depends on CEDARMAC_IDF_API
+        default n
+        select ESP_WIFI_NVS_ENABLED
+        help
+            Enable flash storage in WIFI_INIT_CONFIG_DEFAULT(). Initialize
+            the default NVS partition before esp_wifi_init(). Station and
+            SoftAP profiles include passwords. Enable NVS encryption to
+            protect them at rest. Set nvs_enable to false before init to
+            avoid loading or saving any settings for this session.
 
     config CEDARMAC_STA_ONLY
         bool "Build only the ESP-IDF Wi-Fi station"
