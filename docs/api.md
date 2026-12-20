@@ -276,6 +276,36 @@ frames. PMF does not authenticate ordinary discovery beacons.
   [roaming survey](scan.md#roaming) manages separate off-channel visits
   and leaves the application's scan result list intact.
 
+### Multi-SSID scans
+
+Enable `CONFIG_CEDARMAC_MULTI_SCAN` and include `cedarmac.h` to find up
+to four networks in one pass. Mix visible and hidden networks as needed.
+
+```c
+const cedarmac_scan_ssid_t targets[] = {
+    {.ssid = "lab"},
+    {.ssid = "workshop"},
+    {.ssid = "hidden-lab", .directed = true},
+};
+wifi_scan_config_t scan = {.scan_type = WIFI_SCAN_TYPE_ACTIVE};
+esp_err_t err = cedarmac_scan_ssids_start(&scan, targets, 3, true);
+```
+
+Use the [standard result and cancellation APIs](#scans-and-joining).
+Pass `NULL` for the default scan configuration or leave `scan.ssid`
+unset. The driver copies the names before returning, even for nonblocking
+scans. Use distinct, nonempty, NUL-terminated names of at most 32 bytes.
+
+On each active channel, visible names share one wildcard probe. Each
+`directed` name gets its own probe, which **reveals the name even when the
+AP is absent**. All probes share the same dwell. A busy transmitter that
+prevents sending the full set before the maximum fails the scan. Passive
+visits send no probes and can only match names the AP advertises.
+
+The [two-board test](#two-board-wi-fi-test) with `--case multi-scan`
+puts the hidden AP last, checks its scan record, then joins and pings it.
+The [standalone station](scan.md#saved-networks) can share one pass too.
+
 ### Request a roam
 
 Include [cedarmac.h](../components/cedarmac/include/cedarmac.h). In station mode use
@@ -821,6 +851,7 @@ python tests/wifi_pair.py --case hidden-ap
 python tests/wifi_pair.py --case vendor
 python tests/wifi_pair.py --case stats
 python tests/wifi_pair.py --case quality
+python tests/wifi_pair.py --case multi-scan
 python tests/wifi_pair.py --case ofdm
 python tests/wifi_pair.py --case power
 python tests/wifi_pair.py --case carrier

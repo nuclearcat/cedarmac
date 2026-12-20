@@ -394,8 +394,93 @@ static sta_event_t connected(station_t *s, int64_t now)
     return STA_CONNECTED;
 }
 
+#ifdef CEDARMAC_SAVED_SCAN
+static uint16_t saved_channels(const station_t *s, unsigned i)
+{
+    const sta_networks_t *saved = &s->networks;
+    if (saved->tried & (1u << i)) {
+        return 0;
+    }
+    if (s->shared_channel) {
+        return 1u << s->configured_channel;
+    }
+    unsigned hint = saved->list[i].channel;
+    if (!hint || (saved->apsta && hint > STA_SCAN_CHANNELS)) {
+        return STA_DEFAULT_CHANNELS;
+    }
+    return (1u << hint) | (saved->fallback ? STA_DEFAULT_CHANNELS : 0);
+}
+
+static void saved_begin(station_t *s)
+{
+    sta_networks_t *saved = &s->networks;
+    memset(&saved->batch, 0, sizeof(saved->batch));
+    for (unsigned i = 0; i < saved->count; ++i) {
+        saved->batch.channels |= saved_channels(s, i);
+    }
+    // A channel switch on the previous link can leave the next pass
+    // pointing outside the union. The wrap point must be reachable.
+    if (!sta_in_channels(saved->batch.channels, s->next_channel)) {
+        s->next_channel = __builtin_ctz(saved->batch.channels);
+    }
+}
+
+static void saved_visit(station_t *s)
+{
+    sta_networks_t *saved = &s->networks;
+    saved->batch.eligible = 0;
+    for (unsigned i = 0; i < saved->count; ++i) {
+        if (sta_in_channels(saved_channels(s, i), s->channel)) {
+            saved->batch.eligible |= 1u << i;
+        }
+    }
+    saved->batch.pending = s->scan_mode == STA_SCAN_DIRECTED && s->channel <= STA_SCAN_CHANNELS ?
+                           saved->batch.eligible : 0;
+}
+
+// Preserve the current profile's normal first-match or strongest-AP
+// policy. Other profiles keep only BSSID, channel and signal until a
+// fresh, single-profile confirmation with the selected credentials.
+static bool saved_current(station_t *s, const uint8_t *f, size_t len, int8_t rssi)
+{
+    sta_networks_t *saved = &s->networks;
+    join_offer_t ap;
+    if (!join_announcement(s, f, len, &ap) || !ap.name[1] || !ap.privacy ||
+        !ap.interval || !ap.rates) {
+        return false;
+    }
+    unsigned eligible = saved->batch.eligible;
+    if (f[0] == FC_PROBE_RESP) {
+        eligible &= ~saved->batch.pending;
+    }
+    while (eligible) {
+        unsigned i = __builtin_ctz(eligible);
+        eligible &= eligible - 1;
+        const sta_network_t *entry = &saved->list[i];
+        if (strlen(entry->ssid) != ap.name[1] || memcmp(entry->ssid, ap.name + 2, ap.name[1])) {
+            continue;
+        }
+        if (i == saved->index) {
+            return true;
+        }
+        if (personal_saved_compatible(s->security, entry->mode, &ap.security)) {
+            sta_rank(&saved->batch.reserve[i], ap.peer, s->channel, s->strongest ? rssi : 0);
+        }
+        break;
+    }
+    return false;
+}
+#endif
+
 static uint8_t following_channel(const station_t *s)
 {
+#ifdef CEDARMAC_SAVED_SCAN
+    if (s->networks.count > 1) {
+        unsigned mask = s->networks.batch.channels;
+        unsigned higher = mask & ~((1u << (s->channel + 1)) - 1u);
+        return __builtin_ctz(higher ? higher : mask);
+    }
+#endif
     if (s->configured_channel && !s->scan_fallback) {
         return s->configured_channel;
     }
@@ -545,6 +630,11 @@ sta_event_t sta_tick(station_t *s, int64_t now)
         }
     }
     if (now < s->deadline_ms) {
+#ifdef CEDARMAC_SAVED_SCAN
+        if (s->phase == STA_SCANNING && s->networks.batch.pending && !s->candidates.confirming) {
+            sta_probe(s, now);
+        }
+#endif
         return STA_IDLE;
     }
     switch (s->phase) {
@@ -553,27 +643,48 @@ sta_event_t sta_tick(station_t *s, int64_t now)
         // A pass ends after the final dwell, wherever the pass started.
         // This also covers a fixed channel and fallback from 12 or 13.
         if (s->channel && s->next_channel == s->scan_first_channel) {
-            uint8_t check = sta_next_candidate(&s->candidates);
-            if (check) {
-                // Keep next_channel at the wrap point until confirmation
-                // succeeds or every candidate has had a fresh dwell.
-                s->channel = check;
-                s->probe_sent = false;
-                s->deadline_ms = now + STA_PASSIVE_DWELL_MS;
-                return STA_TUNE;
-            }
-            if (!next_network(s) && s->scan_sleep) {
-                scan_wait(s, now);
-                return STA_IDLE;
+            for (;;) {
+                uint8_t check = sta_next_candidate(&s->candidates);
+                if (check) {
+                    // Keep next_channel at the wrap point until confirmation
+                    // succeeds or every candidate has had a fresh dwell.
+                    s->channel = check;
+                    s->next_channel = s->scan_first_channel;
+                    s->probe_sent = false;
+                    s->deadline_ms = now + STA_PASSIVE_DWELL_MS;
+                    return STA_TUNE;
+                }
+                if (!next_network(s)) {
+                    if (s->scan_sleep) {
+                        scan_wait(s, now);
+                        return STA_IDLE;
+                    }
+                    break;
+                }
+#ifdef CEDARMAC_SAVED_SCAN
+                s->candidates = s->networks.batch.reserve[s->networks.index];
+#else
+                break;
+#endif
             }
         }
         if (!s->channel) {
+#ifdef CEDARMAC_SAVED_SCAN
+            if (s->networks.count > 1) {
+                saved_begin(s);
+            }
+#endif
             s->scan_first_channel = s->next_channel;
         }
         s->phase = STA_SCANNING;
         s->probe_sent = false;
         s->channel = s->next_channel;
         s->next_channel = following_channel(s);
+#ifdef CEDARMAC_SAVED_SCAN
+        if (s->networks.count > 1) {
+            saved_visit(s);
+        }
+#endif
         s->deadline_ms = now + STA_PASSIVE_DWELL_MS;
         return STA_TUNE;
     case STA_AUTHENTICATING:
@@ -682,13 +793,19 @@ static sta_event_t handle_offer(station_t *s, const uint8_t *f, size_t len, int6
     bool probe = f[0] == FC_PROBE_RESP;
     if (scanning) {
         if (now < s->retry_after_ms || (probe && !s->probe_sent) ||
-            ((probe || s->strongest) && now >= s->deadline_ms) ||
+            ((probe || s->strongest || s->candidates.confirming) && now >= s->deadline_ms) ||
             (s->candidates.confirming && !same(s->candidates.list[0].bssid, f + TA))) {
             return STA_IDLE;
         }
     } else if (probe || s->phase != STA_ASSOCIATED || !same(f + TA, s->bssid)) {
         return STA_IDLE;
     }
+#ifdef CEDARMAC_SAVED_SCAN
+    if (scanning && s->networks.count > 1 && !s->candidates.confirming &&
+        (now >= s->deadline_ms || !saved_current(s, f, len, rssi))) {
+        return STA_IDLE;
+    }
+#endif
     join_offer_t ap;
     if (!join_offer(s, f, len, &ap)) {
         return STA_IDLE;

@@ -5,6 +5,7 @@
 #include "wds.h"
 #endif
 #include "dot11.h"
+#include "join.h"
 #include "radio_phy.h"
 #include <limits.h>
 #include <stdatomic.h>
@@ -83,6 +84,9 @@ static struct {
     uint16_t remaining;
     int64_t deadline, dwell_limit, fresh_until;
     uint8_t id;
+#ifdef CONFIG_CEDARMAC_MULTI_SCAN
+    uint8_t pending;
+#endif
 } survey;
 
 enum { LEGACY = WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G, HT = LEGACY | WIFI_PROTOCOL_11N };
@@ -214,6 +218,9 @@ static void end_scan(esp_err_t result)
         }
     }
     idf.scanning = false;
+#ifdef CONFIG_CEDARMAC_MULTI_SCAN
+    survey.pending = 0;
+#endif
     survey.fresh_until = idf_clock_us() + 30000000;
     memset(&survey.receiver, 0, sizeof(survey.receiver));
     if (result != ESP_OK || !survey.records.count) {
@@ -230,13 +237,22 @@ static void end_scan(esp_err_t result)
     }
 }
 
-static esp_err_t begin_scan(const wifi_scan_config_t *input, void *waiter)
+static esp_err_t begin_scan(const idf_command_t *cmd)
 {
+    const wifi_scan_config_t *input = cmd->input;
     if (idf.connecting || idf.scanning || idf.roaming || idf.transmitting || idf_visit_busy()) {
         return ESP_ERR_WIFI_STATE;
     }
     idf_scan_plan_t plan;
     esp_err_t err = idf_scan_plan(&idf.times, input, &plan);
+#ifdef CONFIG_CEDARMAC_MULTI_SCAN
+    if (err == ESP_OK && cmd->extra) {
+        if (input && input->ssid) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        err = idf_scan_targets(&plan, cmd->extra, cmd->value);
+    }
+#endif
     if (err != ESP_OK) {
         return err;
     }
@@ -259,7 +275,7 @@ static esp_err_t begin_scan(const wifi_scan_config_t *input, void *waiter)
         return err;
     }
     ++survey.id;
-    survey.waiter = waiter;
+    survey.waiter = cmd->out;
     survey.remaining = plan.channels;
     survey.deadline = survey.dwell_limit = 0;
     idf.scanning = true;
@@ -286,11 +302,44 @@ unsigned idf_scan_wait(int64_t now)
         return UINT_MAX;
     }
     int64_t left = survey.deadline - now;
+#ifdef CONFIG_CEDARMAC_MULTI_SCAN
+    if (survey.pending && left > 1) {
+        return 1;
+    }
+#endif
     return left > 0 ? (unsigned)left : 0;
 }
 
+#ifdef CONFIG_CEDARMAC_MULTI_SCAN
+// There is one control DMA slot. Its completion wakes the radio task to
+// queue the next name. A busy slot never restarts the channel dwell.
+static void scan_next_probe(int64_t now)
+{
+    if (now >= survey.dwell_limit) {
+        end_scan(ESP_ERR_WIFI_STATE);
+        return;
+    }
+    if (now >= survey.deadline) {
+        survey.deadline = survey.dwell_limit;
+    }
+    unsigned bit = __builtin_ctz(survey.pending);
+    const char *name = bit ? survey.records.plan.names[bit - 1] : "";
+    station_t *s = &survey.receiver;
+    if (join_probe_name(s, s->channel, (const uint8_t *)name, strlen(name))) {
+        survey.pending &= ~(1u << bit);
+        s->probe_sent = true;
+    }
+}
+#endif
+
 void idf_scan_tick(int64_t now)
 {
+#ifdef CONFIG_CEDARMAC_MULTI_SCAN
+    if (idf.scanning && survey.pending) {
+        scan_next_probe(now);
+        return;
+    }
+#endif
     if (!idf.scanning || now < survey.deadline) {
         return;
     }
@@ -325,6 +374,13 @@ void idf_scan_tick(int64_t now)
         s->ht_enabled = idf.protocol[WIFI_IF_STA] & WIFI_PROTOCOL_11N;
         s->deadline_ms = survey.deadline;
         s->submit = idf_probe;
+#ifdef CONFIG_CEDARMAC_MULTI_SCAN
+        if (p->count) {
+            survey.pending = p->probes;
+            scan_next_probe(now);
+            return;
+        }
+#endif
         if (!sta_probe(s, now)) {
             end_scan(ESP_ERR_WIFI_STATE);
         }
@@ -349,7 +405,19 @@ bool idf_receive(station_t *sta, const uint8_t *f, size_t n, int8_t rssi)
     bool announcement = f[0] == FC_BEACON || f[0] == FC_PROBE_RESP;
     if (idf.scanning && announcement) {
         wifi_ap_record_t r;
-        if (idf_scan_record(&survey.receiver, f, n, rssi, &r)) {
+        bool current = true;
+#ifdef CONFIG_CEDARMAC_MULTI_SCAN
+        if (survey.records.plan.count) {
+            current = idf_clock_us() / 1000 < survey.deadline &&
+                      (f[0] != FC_PROBE_RESP || survey.receiver.probe_sent);
+        }
+#endif
+        if (current && idf_scan_record(&survey.receiver, f, n, rssi, &r)) {
+#ifdef CONFIG_CEDARMAC_MULTI_SCAN
+            if (f[0] == FC_PROBE_RESP && (survey.pending & idf_scan_probe_bit(&survey.records.plan, r.ssid))) {
+                return idf.connected;
+            }
+#endif
             survey.deadline = survey.dwell_limit;
             idf_scan_add(&survey.records, &r);
         }
@@ -916,7 +984,7 @@ static esp_err_t station_command(idf_command_t *cmd)
         idf_disconnected(WIFI_REASON_ASSOC_LEAVE);
         return ESP_OK;
     case IDF_SCAN:
-        return begin_scan(cmd->input, cmd->out);
+        return begin_scan(cmd);
     case IDF_BTM: {
         if (!idf.connected) {
             return ESP_ERR_WIFI_NOT_CONNECT;

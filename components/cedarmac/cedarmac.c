@@ -20,6 +20,7 @@
 #endif
 
 #include "cedarmac.h"
+#include "dot11.h"
 #ifdef CONFIG_CEDARMAC_ESPNOW
 #include "now_radio.h"
 #elif defined(CONFIG_CEDARMAC_DISCONNECTED_SLEEP)
@@ -30,7 +31,6 @@
 #endif
 #if defined(CONFIG_CEDARMAC_APSTA) || defined(CONFIG_CEDARMAC_IDF_API)
 #define WITH_SOFTAP
-#include "dot11.h"
 #include "softap.h"
 #include "softap_radio.h"
 #endif
@@ -458,6 +458,9 @@ static bool submit_protocol(const uint8_t *frame, size_t len)
     }
     memcpy(control_buf, frame, len);
     bool sent = submit_control(len);
+    if (sent && len && frame[0] == FC_PROBE_REQ && sta.phase == STA_SCANNING) {
+        ++scan_probes;
+    }
     if (sent && frame == sta.key_reply.frame) {
         ESP_LOGI(CLIENT_TAG, "Submitted deferred initial key reply");
     }
@@ -810,12 +813,11 @@ static void handle_event(sta_event_t event)
         if (!tune(0)) {
             break;
         }
-        bool active = sta_probe(&sta, now_ms());
-        if (active) {
-            ++scan_probes;
-        }
 #ifdef CONFIG_CEDARMAC_IDF_API
+        bool active = sta_probe(&sta, now_ms());
         idf_join_dwell(&sta, now_ms(), active);
+#else
+        sta_probe(&sta, now_ms());
 #endif
 #ifdef CONFIG_CEDARMAC_DISCONNECTED_SLEEP
         if (scan_wait_start_us) {
@@ -1286,6 +1288,11 @@ static uint32_t wait_for_work(void)
             wait = left > 0 ? pdMS_TO_TICKS(left - 1) + 1 : sta.csa.target ? 1 : 0;
         }
     }
+#ifdef CEDARMAC_SAVED_SCAN
+    if (sta.phase == STA_SCANNING && sta.networks.batch.pending && !sta.candidates.confirming) {
+        wait = 1;
+    }
+#endif
     if (sta.key_reply.frame || sta.sa_query.until_ms || sta.roam.phase ||
         sta.btm.phase || sta.rrm.queued || sta.rrm.pending) {
         wait = 1;

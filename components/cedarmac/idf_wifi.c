@@ -781,20 +781,38 @@ esp_err_t esp_wifi_ap_get_sta_aid(const uint8_t addr[6], uint16_t *aid)
     return submit((idf_command_t){.op = IDF_CLIENT_AID, .input = addr, .out = aid});
 }
 
-esp_err_t esp_wifi_scan_start(const wifi_scan_config_t *config, bool block)
+static esp_err_t start_scan(idf_command_t cmd, bool block)
 {
     StaticSemaphore_t storage;
     scan_waiter_t w = {0};
     if (block) {
         w.signal = xSemaphoreCreateBinaryStatic(&storage);
     }
-    esp_err_t err = submit((idf_command_t){.op = IDF_SCAN, .input = config, .out = block ? &w : NULL});
+    cmd.out = block ? &w : NULL;
+    esp_err_t err = submit(cmd);
     if (err == ESP_OK && block) {
         xSemaphoreTake(w.signal, portMAX_DELAY);
         err = w.result;
     }
     return err;
 }
+
+esp_err_t esp_wifi_scan_start(const wifi_scan_config_t *config, bool block)
+{
+    return start_scan((idf_command_t){.op = IDF_SCAN, .input = config}, block);
+}
+
+#ifdef CONFIG_CEDARMAC_MULTI_SCAN
+esp_err_t cedarmac_scan_ssids_start(const wifi_scan_config_t *config,
+                                    const cedarmac_scan_ssid_t *targets, size_t count, bool block)
+{
+    if (!targets || !count || count > CEDARMAC_SCAN_MAX_SSIDS) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return start_scan((idf_command_t){.op = IDF_SCAN, .input = config,
+                                      .extra = (void *)targets, .value = count}, block);
+}
+#endif
 
 esp_err_t esp_wifi_set_scan_parameters(const wifi_scan_default_params_t *config)
 {

@@ -246,9 +246,9 @@ static bool ft_suites(const personal_t *p, const personal_ies_t *ies, const stru
            rsn->group_cipher == WPA_CIPHER_CCMP;
 }
 
-static bool can_protect(const personal_t *p, const struct wpa_ie_data *rsn)
+static bool can_protect(cedar_pmf_t policy, const struct wpa_ie_data *rsn)
 {
-    return p->pmf_policy != CEDAR_PMF_OFF && rsn->proto == WPA_PROTO_RSN &&
+    return policy != CEDAR_PMF_OFF && rsn->proto == WPA_PROTO_RSN &&
            (rsn->capabilities & WPA_CAPABILITY_MFPC) &&
            (rsn->pairwise_cipher & WPA_CIPHER_CCMP) && rsn->group_cipher == WPA_CIPHER_CCMP &&
            rsn->mgmt_group_cipher == WPA_CIPHER_AES_128_CMAC;
@@ -266,9 +266,10 @@ void personal_require_ccmp(personal_t *p)
 }
 #endif
 
-static bool parse_suites(const personal_t *p, const personal_ies_t *ies, struct wpa_ie_data *parsed)
+static bool check_suites(const personal_t *p, personal_mode_t mode, cedar_pmf_t policy,
+                         const personal_ies_t *ies, struct wpa_ie_data *parsed)
 {
-    bool rsn = p->mode != PERSONAL_WPA;
+    bool rsn = mode != PERSONAL_WPA;
     const uint8_t *ie = rsn ? ies->rsn : ies->wpa;
     if (!ie || wpa_parse_wpa_ie(ie, ie_size(ie), parsed) ||
         (unsigned)parsed->proto != (rsn ? WPA_PROTO_RSN : WPA_PROTO_WPA)) {
@@ -280,8 +281,8 @@ static bool parse_suites(const personal_t *p, const personal_ies_t *ies, struct 
         return false;
     }
 #endif
-    bool pmf = can_protect(p, parsed);
-    if ((p->pmf_policy == CEDAR_PMF_REQUIRED ||
+    bool pmf = can_protect(policy, parsed);
+    if ((policy == CEDAR_PMF_REQUIRED ||
          (rsn && (parsed->capabilities & WPA_CAPABILITY_MFPR))) && !pmf) {
         return false;
     }
@@ -294,19 +295,32 @@ static bool parse_suites(const personal_t *p, const personal_ies_t *ies, struct 
         bool hash = advertises_h2e(ies) && (p->pwe & CEDAR_SAE_H2E);
         return hash || (!ies->h2e_only && (p->pwe & CEDAR_SAE_HUNT));
     }
-    return p->mode != PERSONAL_WPA3 && !p->sae &&
+    return mode != PERSONAL_WPA3 && !p->sae &&
            ((parsed->key_mgmt & WPA_KEY_MGMT_PSK) || ft_suites(p, ies, parsed) ||
             (pmf && (parsed->key_mgmt & WPA_KEY_MGMT_PSK_SHA256))) &&
            (parsed->pairwise_cipher & (WPA_CIPHER_CCMP | WPA_CIPHER_TKIP)) &&
            (parsed->group_cipher == WPA_CIPHER_CCMP || parsed->group_cipher == WPA_CIPHER_TKIP);
 }
 
+static bool parse_suites(const personal_t *p, const personal_ies_t *ies, struct wpa_ie_data *parsed)
+{
+    return check_suites(p, p->mode, p->pmf_policy, ies, parsed);
+}
+
+bool personal_saved_compatible(const personal_t *p, personal_mode_t mode, const personal_ies_t *ies)
+{
+    struct wpa_ie_data parsed;
+    cedar_pmf_t policy = mode == PERSONAL_WPA2 ? CEDAR_PMF_OPTIONAL : CEDAR_PMF_OFF;
+    return p && ies && (mode == PERSONAL_WPA || mode == PERSONAL_WPA2) && !p->pwe &&
+           check_suites(p, mode, policy, ies, &parsed);
+}
+
 bool personal_compatible(const personal_t *p, const personal_ies_t *ies)
 {
     struct wpa_ie_data parsed;
     return p && ies && parse_suites(p, ies, &parsed) &&
-           (!p->pmf || can_protect(p, &parsed)) &&
-           (!p->ft || p->pmf == can_protect(p, &parsed)) &&
+           (!p->pmf || can_protect(p->pmf_policy, &parsed)) &&
+           (!p->ft || p->pmf == can_protect(p->pmf_policy, &parsed)) &&
            (!p->ft || (ft_suites(p, ies, &parsed) && wpa_sm_has_ft_keys(p->sm, ies->mdie + 2))) &&
            (p->pairwise != WPA_CIPHER_CCMP || (parsed.pairwise_cipher & WPA_CIPHER_CCMP)) &&
            (p->group != WPA_CIPHER_CCMP || parsed.group_cipher == WPA_CIPHER_CCMP);
@@ -481,7 +495,7 @@ bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t ma
     p->sae = p->pwe && (parsed.key_mgmt & WPA_KEY_MGMT_SAE);
     p->h2e = p->sae && (p->pwe & CEDAR_SAE_H2E) && advertises_h2e(ies);
     p->ft = !p->sae && ft_suites(p, ies, &parsed);
-    p->pmf = can_protect(p, &parsed);
+    p->pmf = can_protect(p->pmf_policy, &parsed);
     int akm = p->sae ? WPA_KEY_MGMT_SAE : p->ft ? WPA_KEY_MGMT_FT_PSK :
               p->pmf && (parsed.key_mgmt & WPA_KEY_MGMT_PSK_SHA256) ?
               WPA_KEY_MGMT_PSK_SHA256 : WPA_KEY_MGMT_PSK;

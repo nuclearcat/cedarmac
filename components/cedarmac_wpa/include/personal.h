@@ -41,6 +41,8 @@ void personal_select(personal_t *p, personal_mode_t mode, const uint8_t pmk[32])
 void personal_destroy(personal_t *p);
 // Inspect a scan result without resetting the live supplicant or installing keys.
 bool personal_compatible(const personal_t *p, const personal_ies_t *ies);
+// Check an unassociated saved WPA/WPA2 profile without changing credentials.
+bool personal_saved_compatible(const personal_t *p, personal_mode_t mode, const personal_ies_t *ies);
 #ifdef CONFIG_CEDARMAC_WDS
 void personal_require_ccmp(personal_t *p);
 #endif

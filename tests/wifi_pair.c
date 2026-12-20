@@ -464,7 +464,7 @@ static esp_err_t start(const char *line)
     return ESP_OK;
 }
 
-static esp_err_t scan(const char *country)
+static esp_err_t scan(const char *country, bool multiple)
 {
     wifi_config_t cfg;
     esp_err_t err = esp_wifi_get_config(WIFI_IF_STA, &cfg);
@@ -474,7 +474,25 @@ static esp_err_t scan(const char *country)
     wipe(cfg.sta.password, sizeof(cfg.sta.password));
     wifi_scan_config_t s = {.channel = CHANNEL, .ssid = cfg.sta.ssid, .show_hidden = true,
                             .scan_time.active.max = 260};
-    err = esp_wifi_scan_start(&s, true);
+    if (multiple) {
+#ifdef CONFIG_CEDARMAC_MULTI_SCAN
+        cedarmac_scan_ssid_t targets[4] = {0};
+        for (unsigned i = 0; i < 4; ++i) {
+            memcpy(targets[i].ssid, cfg.sta.ssid, sizeof(cfg.sta.ssid));
+            if (i < 3) {
+                targets[i].ssid[0] = 'A' + i;
+            }
+            targets[i].directed = i >= 2;
+        }
+        s.ssid = NULL;
+        err = cedarmac_scan_ssids_start(&s, targets, 4, true);
+        wipe(targets, sizeof(targets));
+#else
+        err = ESP_ERR_NOT_SUPPORTED;
+#endif
+    } else {
+        err = esp_wifi_scan_start(&s, true);
+    }
     if (err == ESP_OK) {
         wifi_ap_record_t r;
         err = esp_wifi_scan_get_ap_record(&r);
@@ -1284,7 +1302,7 @@ static esp_err_t command(const char *line)
             return esp_wifi_set_country_code(line + 1, !strcmp(line + 1, "01"));
         }
         if (line[0] == 'p') {
-            return scan(line + 1);
+            return scan(line + 1, false);
         }
         char code[3];
         wifi_country_t info;
@@ -1322,6 +1340,9 @@ static esp_err_t command(const char *line)
                ESP_OK : ESP_ERR_INVALID_RESPONSE;
     }
 #endif
+    if (running && !strcmp(line, "FM")) {
+        return scan(NULL, true);
+    }
     if (!running || line[1]) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -1372,7 +1393,7 @@ static esp_err_t command(const char *line)
         esp_err_t closed = esp_now_deinit();
         return err == ESP_OK ? closed : err;
     }
-    case 'F': return scan(NULL);
+    case 'F': return scan(NULL, false);
     case 's': {
         // The disconnect stress case needs at least two beacon periods
         // for discovery even when the probe response is lost.

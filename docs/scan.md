@@ -50,7 +50,7 @@ channel. The receiver stays awake throughout each visit.
 ## Saved networks
 
 The standalone station can [save up to four networks](guide.md#saved-station-networks).
-It starts with entry 1 and gives each entry one complete scan pass.
+By default it starts with entry 1 and gives each entry one complete scan pass.
 Signal selection, when enabled, ranks APs within one entry. A weaker
 AP on a higher-priority network takes precedence over a stronger AP
 on a fallback network. Directed probes can reveal the names of all
@@ -68,7 +68,20 @@ by the remaining entries in priority order. An active local AP keeps
 the station on its shared channel across every entry. The station
 never falls back from a saved network to the menuconfig open SSID.
 
-On two M5StickCs the station exhausted both entries with the AP off,
+Enable `CONFIG_CEDARMAC_MULTI_SCAN` for one pass over the union of the
+saved channels. Each profile keeps its own channel restrictions. A
+wildcard probe covers all visible names. In directed mode, the station
+sends each eligible name on each active channel, including lower-priority
+names. Choose passive or wildcard scanning to avoid disclosing them.
+
+The station can join the first profile immediately. Other profiles retain
+only candidate addresses, channels and ranking. Before joining a fallback,
+the station revisits its channel to confirm the AP and security settings.
+Four absent networks on channels 1–11 take 11 active dwells instead of 44,
+or 1.32 s versus 5.28 s at 120 ms each in the host timing model. These
+figures exclude tuning, queue delays, confirmation and authentication.
+
+In the default mode on two M5StickCs the station exhausted both entries with the AP off,
 then joined the second network (hidden). After each AP shutdown the
 reference board started the other network. The station went from entry
 2 to 1 and back to 2 without a reset. Each join completed WPA2 and

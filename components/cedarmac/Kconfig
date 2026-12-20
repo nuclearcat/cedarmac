@@ -380,6 +380,15 @@ menu "CedarMAC Wi-Fi"
         range 1 30
         default 8
 
+    config CEDARMAC_MULTI_SCAN
+        bool "Scan for several SSIDs in one channel pass"
+        default n
+        help
+            Add cedarmac_scan_ssids_start() to the Wi-Fi API. A standalone
+            station with multiple saved networks shares one scan across
+            those profiles. Directed probes reveal their configured names
+            over the air. Passive scans transmit no names.
+
     config CEDARMAC_DIRECTED_SCAN
         bool "Send the configured SSID in probes for a hidden network"
         depends on CEDARMAC_ACTIVE_SCAN || CEDARMAC_IDF_API

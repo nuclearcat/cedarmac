@@ -334,10 +334,9 @@ static uint8_t *append(uint8_t *out, uint8_t id, const uint8_t *data, uint8_t le
 static const uint8_t supported[] = {0x82, 0x84, 0x8b, 0x96, 12, 18, 24, 36};
 static const uint8_t extended[] = {48, 72, 96, 108};
 
-static uint8_t *station_ies(const station_t *s, uint8_t *out, uint8_t probe_channel)
+static uint8_t *station_ies(uint8_t *out, const uint8_t *name, uint8_t len, uint8_t probe_channel)
 {
-    uint8_t len = probe_channel && s->scan_mode == STA_SCAN_ACTIVE ? 0 : s->ssid_len;
-    out = append(out, SSID, s->ssid, len);
+    out = append(out, SSID, name, len);
     out = append(out, RATES, supported, sizeof(supported));
     if (probe_channel) {
         out = append(out, DS, &probe_channel, 1);
@@ -347,11 +346,17 @@ static uint8_t *station_ies(const station_t *s, uint8_t *out, uint8_t probe_chan
 
 bool join_probe(const station_t *s, uint8_t channel)
 {
-    if (!s->submit ||
-        (s->scan_mode != STA_SCAN_ACTIVE && s->scan_mode != STA_SCAN_DIRECTED) ||
-        !sta_in_channels(s->channels ? s->probe_channels : STA_DEFAULT_CHANNELS, channel) ||
-        (!s->ssid_len && s->scan_mode == STA_SCAN_DIRECTED) ||
-        s->ssid_len > STA_MAX_SSID) {
+    if ((s->scan_mode != STA_SCAN_ACTIVE && s->scan_mode != STA_SCAN_DIRECTED) ||
+        (!s->ssid_len && s->scan_mode == STA_SCAN_DIRECTED) || s->ssid_len > STA_MAX_SSID) {
+        return false;
+    }
+    return join_probe_name(s, channel, s->ssid, s->scan_mode == STA_SCAN_ACTIVE ? 0 : s->ssid_len);
+}
+
+bool join_probe_name(const station_t *s, uint8_t channel, const uint8_t *name, size_t len)
+{
+    if (!s->submit || !name || len > STA_MAX_SSID ||
+        !sta_in_channels(s->channels ? s->probe_channels : STA_DEFAULT_CHANNELS, channel)) {
         return false;
     }
     static const uint8_t all[] = {255, 255, 255, 255, 255, 255};
@@ -359,7 +364,7 @@ bool join_probe(const station_t *s, uint8_t channel)
                     2 + sizeof(extended) + HT_REQUEST_LEN + STA_FCS];
     uint8_t *body = dot11_start(s, request, FC_PROBE_REQ, 0, all);
     memcpy(request + RA, all, sizeof(all));
-    uint8_t *end = station_ies(s, body, channel);
+    uint8_t *end = station_ies(body, name, len, channel);
     if (s->ht_enabled) {
         // Discover on the primary. Negotiate channel width during association.
         end += ht_request(end, &(ht_link_t){.short20 = s->allow_sgi});
@@ -369,15 +374,33 @@ bool join_probe(const station_t *s, uint8_t channel)
 
 bool sta_probe(station_t *s, int64_t now)
 {
-    if (s->phase != STA_SCANNING || s->probe_sent || now < s->retry_after_ms ||
-        now >= s->deadline_ms || !join_probe(s, s->channel)) {
+    if (s->phase != STA_SCANNING || now < s->retry_after_ms || now >= s->deadline_ms) {
         return false;
     }
-    s->probe_sent = true;
+#ifdef CEDARMAC_SAVED_SCAN
+    sta_networks_t *saved = &s->networks;
+    if (saved->count > 1 && !s->candidates.confirming && s->scan_mode == STA_SCAN_DIRECTED) {
+        unsigned pending = saved->batch.pending;
+        if (!pending) {
+            return false;
+        }
+        unsigned i = pending & (1u << saved->index) ? saved->index : (unsigned)__builtin_ctz(pending);
+        const char *name = saved->list[i].ssid;
+        if (!join_probe_name(s, s->channel, (const uint8_t *)name, strlen(name))) {
+            return false;
+        }
+        saved->batch.pending &= ~(1u << i);
+    } else
+#endif
+    if (s->probe_sent || !join_probe(s, s->channel)) {
+        return false;
+    }
     // On a fixed channel keep the longer interval between requests.
-    if (s->next_channel != s->channel) {
+    if (!s->probe_sent && s->next_channel != s->channel &&
+        now + STA_ACTIVE_DWELL_MS < s->deadline_ms) {
         s->deadline_ms = now + STA_ACTIVE_DWELL_MS;
     }
+    s->probe_sent = true;
     return true;
 }
 
@@ -415,7 +438,7 @@ size_t sta_request(const station_t *s, uint8_t out[STA_MAX_TX])
         memcpy(body, s->previous_ap, 6);
         body += 6;
     }
-    uint8_t *end = station_ies(s, body, 0);
+    uint8_t *end = station_ies(body, s->ssid, s->ssid_len, 0);
     if (s->rrm.supported) {
         // We originate neighbor requests. We offer no measurement services.
         end = append(end, RM_CAPABILITIES, (uint8_t[5]){0}, 5);

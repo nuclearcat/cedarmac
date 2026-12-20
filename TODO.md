@@ -229,6 +229,13 @@ the original requests and credit the people who raised them.
   - [ ] Run the paired `--case quality` check in both directions, including
     disconnect and reuse of an association ID.
 
+- [x] **[Multi-SSID scans](docs/api.md#multi-ssid-scans).** Search up to
+  four names in one channel pass. The [standalone station](docs/scan.md#saved-networks)
+  can share the pass across saved profiles while preserving priority.
+  [CedarMAC #10](https://github.com/nuclearcat/cedarmac/issues/10) ·
+  [ESP-IDF #15558](https://github.com/espressif/esp-idf/issues/15558)
+  - [ ] Run the paired `--case multi-scan` check with the hidden AP last.
+
 ## Power management
 
 ### What the station does today

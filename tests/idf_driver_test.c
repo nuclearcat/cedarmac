@@ -157,11 +157,24 @@ void idf_scan_signal(void *waiter, esp_err_t result)
     signal_result = result;
 }
 
+#ifdef CONFIG_CEDARMAC_MULTI_SCAN
+static bool probe_busy;
+static char probe_name[33];
+#endif
+
 bool idf_probe(const uint8_t *request, size_t n)
 {
     assert(sta_in_channels(idf.probe_channels, channel) && n >= HEADER + STA_FCS &&
            request[0] == FC_PROBE_REQ);
     assert(!memcmp(request + TA, idf.mac[WIFI_IF_STA], 6));
+#ifdef CONFIG_CEDARMAC_MULTI_SCAN
+    if (probe_busy) {
+        return false;
+    }
+    assert(request[HEADER] == 0 && request[HEADER + 1] <= 32);
+    memcpy(probe_name, request + HEADER + 2, request[HEADER + 1]);
+    probe_name[request[HEADER + 1]] = 0;
+#endif
     ++probes;
     return true;
 }
@@ -624,6 +637,100 @@ static void scanning(void)
     puts("PASS  ESP-IDF shutdown drops pending scan state before a new first visit");
     puts("PASS  ESP-IDF active and passive dwell, results, cancellation, timeout and waiter release");
 }
+
+#ifdef CONFIG_CEDARMAC_MULTI_SCAN
+static void scan_response(const char *name, int8_t rssi, unsigned primary)
+{
+    uint8_t f[90] = {FC_PROBE_RESP};
+    memcpy(f + RA, idf.mac[0], 6);
+    memcpy(f + TA, bssid, 6);
+    memcpy(f + ADDR3, bssid, 6);
+    f[32] = 100;
+    f[34] = 1;
+    size_t n = strlen(name);
+    f[37] = n;
+    memcpy(f + 38, name, n);
+    memcpy(f + 38 + n, (uint8_t[]){1, 2, 0x82, 12, 3, 1, primary}, 7);
+    assert(!idf_receive(&sta, f, 45 + n, rssi));
+}
+
+static void multi_scan(void)
+{
+    assert(call(IDF_START) == ESP_OK);
+    int64_t saved_clock = clock_us;
+    clock_us = 100000;
+    unsigned before = probes, completed = events[WIFI_EVENT_SCAN_DONE];
+    wifi_scan_config_t c = {.channel_bitmap.ghz_2_channels = (1 << 6) | (1 << 13),
+        .scan_time = {.active = {.min = 10, .max = 60}, .passive = 120}};
+    cedarmac_scan_ssid_t names[] = {{"first", true}, {"test", false}, {"visible", false},
+                                   {"12345678901234567890123456789012", true}};
+    assert(call(IDF_SCAN, .input = &c, .extra = names, .value = 5) == ESP_ERR_INVALID_ARG);
+    assert(call(IDF_SCAN, .input = &c, .extra = names) == ESP_ERR_INVALID_ARG);
+    c.ssid = (uint8_t *)"conflict";
+    assert(call(IDF_SCAN, .input = &c, .extra = names, .value = 4) == ESP_ERR_INVALID_ARG);
+    c.ssid = NULL;
+    names[1] = names[0];
+    assert(call(IDF_SCAN, .input = &c, .extra = names, .value = 4) == ESP_ERR_INVALID_ARG);
+    names[1] = (cedarmac_scan_ssid_t){"test", false};
+    names[3].ssid[32] = 'x';
+    assert(call(IDF_SCAN, .input = &c, .extra = names, .value = 4) == ESP_ERR_WIFI_SSID);
+    names[3].ssid[32] = 0;
+    assert(call(IDF_SCAN, .input = &c, .extra = names, .value = 4) == ESP_OK);
+    names[0].ssid[0] = 'X'; // asynchronous start must own its copy
+    probe_busy = true;
+    idf_scan_tick(100);
+    assert(channel == 6 && probes == before && idf_scan_wait(100) == 1);
+    probe_busy = false;
+    idf_scan_tick(101);
+    assert(probes == before + 1 && !probe_name[0]);
+    scan_response("first", -5, 6); // directed request still pending
+    idf_scan_tick(102);
+    assert(probes == before + 2 && !strcmp(probe_name, "first"));
+    idf_scan_tick(103);
+    assert(probes == before + 3 && !strcmp(probe_name, names[3].ssid));
+    scan_response("unlisted", -2, 6);
+    scan_response("first", -6, 5);
+    scan_response(names[3].ssid, -40, 6);
+    clock_us = 160000;
+    scan_response("first", -7, 6); // old-channel reply after the shared deadline
+    assert(idf_scan_wait(159) == 1);
+    idf_scan_tick(160);
+    assert(channel == 13 && probes == before + 3);
+    scan_response("first", -8, 13); // no active probes on this channel
+    idf_scan_tick(280);
+    assert(!idf.scanning && events[WIFI_EVENT_SCAN_DONE] == completed + 1);
+    wifi_ap_record_t found;
+    assert(call(IDF_RECORDS, .out = &found) == ESP_OK && found.rssi == -40);
+    assert(!strcmp((char *)found.ssid, names[3].ssid) && call(IDF_RECORDS, .out = &found) == ESP_FAIL);
+    puts("PASS  Four SSIDs share a channel dwell, one wildcard and two explicit directed probes");
+
+    c.channel_bitmap.ghz_2_channels = 0;
+    c.channel = 6;
+    c.scan_type = WIFI_SCAN_TYPE_PASSIVE;
+    assert(call(IDF_SCAN, .input = &c, .extra = names, .value = 4) == ESP_OK);
+    idf_scan_tick(300);
+    assert(!beacon(-70) && probes == before + 3);
+    idf_scan_tick(420);
+    assert(call(IDF_RECORDS, .out = &found) == ESP_OK && found.rssi == -70);
+    c.scan_type = WIFI_SCAN_TYPE_ACTIVE;
+    probe_busy = true;
+    assert(call(IDF_SCAN, .input = &c, .extra = names, .value = 4, .out = &signals) == ESP_OK);
+    idf_scan_tick(500);
+    idf_scan_tick(510);
+    assert(idf.scanning);
+    idf_scan_tick(560);
+    assert(!idf.scanning && signal_result == ESP_ERR_WIFI_STATE);
+    probe_busy = false;
+    assert(call(IDF_SCAN, .input = &c, .extra = names, .value = 4) == ESP_OK);
+    idf_scan_tick(600);
+    assert(call(IDF_CANCEL) == ESP_OK);
+    idf_scan_tick(601);
+    assert(probes == before + 4 && !idf.scanning);
+    assert(call(IDF_STOP) == ESP_OK);
+    clock_us = saved_clock;
+    puts("PASS  Multi-SSID passive filtering, bounded busy slot and cancellation between probes");
+}
+#endif
 
 static void carrier_checks(void)
 {
@@ -1825,6 +1932,9 @@ int main(void)
     protection();
     reset_during_config();
     scanning();
+#ifdef CONFIG_CEDARMAC_MULTI_SCAN
+    multi_scan();
+#endif
     connection();
     mixed_record();
     vendor_lifetime();

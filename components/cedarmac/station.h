@@ -114,10 +114,20 @@ typedef struct {
     const uint8_t *pmk;
 } sta_network_t;
 
+#if defined(CONFIG_CEDARMAC_MULTI_SCAN) && !defined(CONFIG_CEDARMAC_IDF_API)
+#define CEDARMAC_SAVED_SCAN
+#endif
 typedef struct {
     const sta_network_t *list;
     uint8_t count, index, tried;
     bool fallback, apsta;
+#ifdef CEDARMAC_SAVED_SCAN
+    struct {
+        sta_candidates_t reserve[STA_MAX_NETWORKS];
+        uint16_t channels;
+        uint8_t eligible, pending;
+    } batch;
+#endif
 } sta_networks_t;
 
 // A single initial key reply waiting for the control DMA slot.

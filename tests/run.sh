@@ -55,6 +55,10 @@ lwip_src=("$lwip"/src/core/{def,init,inet_chksum,ip,mem,memp,netif,pbuf,raw,stat
     "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections -o "$tmp/join_test"
 "$tmp/join_test"
 
+"$cc" "${flags[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_MULTI_SCAN=1 \
+    tests/saved_scan_test.c "${station[@]}" "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections -o "$tmp/saved_scan"
+"$tmp/saved_scan"
+
 "$cc" "${flags[@]}" -Wall -Wextra tests/roam_test.c "${station[@]}" \
     "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections -o "$tmp/roam_test"
 "$tmp/roam_test"
@@ -199,7 +203,7 @@ country=("$driver"/idf_country.c "$tmp/domains.o")
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_HT=1 -DCONFIG_CEDARMAC_MODEM_SLEEP=1 \
     -DCONFIG_CEDARMAC_HT40=1 -DCONFIG_CEDARMAC_IDF_API=1 -DCONFIG_CEDARMAC_AP_STATS=1 \
     -DCONFIG_CEDARMAC_AP_RELAY=1 -DCONFIG_CEDARMAC_KEY_SPLIT=1 -DCONFIG_CEDARMAC_LINK_QUALITY=1 \
-    -DCONFIG_CEDARMAC_IBSS=1 tests/idf_driver_test.c "$driver"/ibss.c \
+    -DCONFIG_CEDARMAC_IBSS=1 -DCONFIG_CEDARMAC_MULTI_SCAN=1 tests/idf_driver_test.c "$driver"/ibss.c \
     "$driver"/{idf_driver,idf_scan,idf_profile,idf_vendor,idf_btm,idf_tx,idf_offchannel}.c "${station[@]}" "${country[@]}" \
     "$driver"/{now,now_frame,now_window}.c "$hardware"/{wmac,keys}.c "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o} \
     "$tmp"/{scan_auth.o,profile_key.o,sha1-pbkdf2.o,cedarmac_wpa.a} -pthread -lcrypto -Wl,--gc-sections -o "$tmp/idf_driver"

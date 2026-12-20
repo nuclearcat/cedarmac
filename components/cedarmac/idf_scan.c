@@ -88,6 +88,42 @@ esp_err_t idf_scan_plan(const wifi_scan_default_params_t *defaults,
     return ESP_OK;
 }
 
+#ifdef CONFIG_CEDARMAC_MULTI_SCAN
+esp_err_t idf_scan_targets(idf_scan_plan_t *p, const cedarmac_scan_ssid_t *targets, size_t count)
+{
+    if (!targets || !count || count > CEDARMAC_SCAN_MAX_SSIDS || p->ssid[0]) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    for (unsigned i = 0; i < count; ++i) {
+        const char *name = targets[i].ssid;
+        size_t len = strnlen(name, sizeof(targets[i].ssid));
+        if (!len || len > STA_MAX_SSID) {
+            return ESP_ERR_WIFI_SSID;
+        }
+        for (unsigned j = 0; j < i; ++j) {
+            if (!strcmp(name, p->names[j])) {
+                return ESP_ERR_INVALID_ARG;
+            }
+        }
+        memcpy(p->names[i], name, len + 1);
+        p->probes |= targets[i].directed ? 2u << i : 1u;
+    }
+    p->count = count;
+    return ESP_OK;
+}
+
+uint8_t idf_scan_probe_bit(const idf_scan_plan_t *p, const uint8_t *ssid)
+{
+    for (unsigned i = 0; i < p->count; ++i) {
+        if (!memcmp(p->names[i], ssid, sizeof(p->names[i]))) {
+            unsigned bit = 2u << i;
+            return p->probes & bit ? bit : 1u;
+        }
+    }
+    return 0;
+}
+#endif
+
 esp_err_t idf_scan_begin(idf_scan_t *scan, const idf_scan_plan_t *plan)
 {
     wifi_ap_record_t *list = calloc(plan->capacity, sizeof(*list));
@@ -182,6 +218,11 @@ bool idf_scan_record(const station_t *sta, const uint8_t *f, size_t n, int8_t rs
 void idf_scan_add(idf_scan_t *scan, const wifi_ap_record_t *r)
 {
     const idf_scan_plan_t *p = &scan->plan;
+#ifdef CONFIG_CEDARMAC_MULTI_SCAN
+    if (p->count && !idf_scan_probe_bit(p, r->ssid)) {
+        return;
+    }
+#endif
     if (!scan->list || !r->primary || r->primary > STA_MAX_CHANNEL ||
         !(p->channels & (1u << r->primary)) || (!p->show_hidden && !r->ssid[0]) ||
         (p->ssid[0] && memcmp(p->ssid, r->ssid, sizeof(p->ssid))) ||

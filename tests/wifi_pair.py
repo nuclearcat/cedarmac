@@ -190,6 +190,21 @@ def single(ap, station, hidden=False, strongest=False):
     ap.command("Q")
 
 
+def multi_scan(ap, station):
+    auth = profiles()
+    ap.command("H", auth)
+    station.command("S", auth)
+    station.command("FM")
+    station.command("C")
+    ap.command("L")
+    station.command("U")
+    station.command("D")
+    ap.command("E")
+    station.command("Q")
+    ap.command("Q")
+    print("PASS  Hidden AP last in a four-name scan, WPA2, DHCP and ping", flush=True)
+
+
 def sleep_snapshot(board, step):
     end = time.monotonic() + 20
     counts = None
@@ -955,6 +970,8 @@ def run(cedar, reference, case, country_code=None):
             diagnostics(cedar, reference)
         if case == "quality":
             link_quality(cedar, reference)
+        if case == "multi-scan":
+            multi_scan(reference, cedar)
         if case == "ofdm":
             ofdm(cedar, reference)
             ofdm(reference, cedar)
@@ -976,7 +993,8 @@ def main():
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
-                                           "stats", "quality", "ofdm", "strongest", "country", "power", "carrier", "pmf",
+                                           "stats", "quality", "multi-scan", "ofdm", "strongest",
+                                           "country", "power", "carrier", "pmf",
                                            "wpa3", "wpa3-station", "wpa3-ap", "wpa3-cache", "wpa3-stress", "offchannel",
                                            "offchannel-repeat", "disconnect", "light-sleep", "light-sleep-idf",
                                            "wake", "wake-idf", "wake-light-sleep", "csa", "csa-cedar",

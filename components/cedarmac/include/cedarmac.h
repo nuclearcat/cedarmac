@@ -48,6 +48,13 @@ esp_err_t cedarmac_set_power_save(cedarmac_ps_t policy);
 esp_err_t cedarmac_set_modem_sleep(bool enabled);
 #else
 #include "neighbor.h"
+#ifdef CONFIG_CEDARMAC_MULTI_SCAN
+#include "cedarmac_scan.h"
+// Use esp_wifi_scan_get_ap_records() and esp_wifi_scan_stop() as usual.
+// The driver copies the targets. Leave config->ssid NULL.
+esp_err_t cedarmac_scan_ssids_start(const wifi_scan_config_t *config,
+                                    const cedarmac_scan_ssid_t *targets, size_t count, bool block);
+#endif
 #ifdef CONFIG_CEDARMAC_IBSS
 #include "cedarmac_ibss.h"
 // Start an open IBSS in place of esp_wifi_start() on a stopped STA.
