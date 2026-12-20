@@ -44,11 +44,11 @@ Keep the numbers stable so discussions can refer to this list. The
 - [x] **24.** [Optional APSTA IPv4 routing and NAT](docs/softap.md#ipv4-routing-and-nat) through lwIP. Default isolation, routing and NAT verified in QEMU.
 - [ ] **25.** Verify [IBSS interoperability with Linux](docs/ibss.md#volunteer-hardware-check) in both startup orders.
 
-The following proposals still need a feasibility check on the original ESP32.
+The following proposals target the original ESP32.
 
 - [ ] **26.** Multiple virtual SoftAP networks with separate SSIDs.
-- [ ] **27.** Per-client bandwidth limits and airtime fairness.
-- [ ] **28.** Optional multicast-to-unicast conversion.
+- [x] **27.** [Per-client downlink limits and airtime scheduling](docs/softap.md#per-client-downlink-limits-and-airtime). Saturated sharing verified on the host, limits on hardware.
+- [x] **28.** [Optional multicast-to-unicast conversion](docs/softap.md#multicast-to-unicast). IPv4 delivery verified on hardware, IPv6 and relaying on the host.
 - [x] **29.** [Optional station protocols](docs/integration.md#station-protocol-costs) with flash, DRAM, IRAM, heap and throughput measured on two ESP32s.
 
 ### ⚡ [Power saving](#power-management)

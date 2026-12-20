@@ -124,6 +124,68 @@ client's copy without resending successful copies. The
 [isolation policy](#client-isolation) still controls client-to-client
 traffic. AP services receive the original multicast packet once.
 
+## Per-client downlink limits and airtime
+
+For the ESP-IDF API, enable `CONFIG_CEDARMAC_AP_STATS=y` and
+`CONFIG_CEDARMAC_AP_AIRTIME=y`. Both are off by default. During an
+association, use its current identifier to set a cap. For example, for
+an online station with association ID `aid`, set 512 kbit/s with
+
+```c
+cedarmac_ap_stats_t stats;
+ESP_ERROR_CHECK(cedarmac_ap_get_peer_stats(aid, &stats));
+ESP_ERROR_CHECK(cedarmac_ap_set_peer_limit(aid, stats.association, 512));
+```
+
+A zero rate removes the limit. A departed or replaced association
+returns `ESP_ERR_NOT_FOUND`. Read fresh statistics after an AP restart.
+The cap counts accepted Ethernet bytes, including headers, and allows
+an initial burst of four full-size Ethernet packets. Excess packets
+are dropped at admission. `limit_kbps` and `limited` report the current
+cap and the number of drops it caused. Packets already queued stay
+queued. The cap applies to local and forwarded unicast, including
+[converted multicast copies](#multicast-to-unicast). It excludes
+ordinary group frames, management traffic, key exchanges and uplink.
+
+With this option, when multiple clients have queued data in the same
+WMM class, the AP serves the client with the least estimated transmit
+time. Idle clients cannot accumulate a backlog of unused time. The
+scheduler keeps FIFO order per client and class, and still limits how
+often higher classes can pass older traffic. `airtime_us` estimates
+the duration of transmitted data frames, including PHY preambles,
+signal extension and each retry at its selected rate. It excludes
+failed DMA launches, contention, interframe gaps and ACKs. This is
+a scheduling estimate. Total channel occupancy can be higher.
+
+### Paired downlink tests
+
+Use the [two-board Wi-Fi application](api.md#two-board-wi-fi-test).
+On the CedarMAC AP enable `CONFIG_CEDARMAC_AP_MULTICAST_UNICAST=y`
+and `CONFIG_CEDARMAC_AP_AIRTIME=y` on top of the pair defaults.
+The stock ESP-IDF board acts as the station. Run each case from the
+repository root with your two serial ports.
+
+```sh
+python tests/wifi_pair.py --case ap-multicast --cedar /dev/ttyACM0 --reference /dev/ttyACM1
+python tests/wifi_pair.py --case ap-limit --cedar /dev/ttyACM0 --reference /dev/ttyACM1
+```
+
+Two M5StickC Plus2 boards running ESP-IDF v6.1.1 and the driver from
+`4045bb6` passed three multicast runs with WPA2, 200 TU beacons and
+a listen interval of three. The stock station received all 72 unique
+datagrams across the awake, maximum sleep and awake phases. Each
+eight-packet phase recorded eight unicast acknowledgements. The sleep
+phases recorded four, four and six buffered copies, respectively.
+
+In four rate-limit runs the AP sent 16 datagrams with 1,200-byte
+payloads at 100 ms intervals per phase. Each run delivered 16/16
+without a limit, 6/16 with an 8 kbit/s cap and 16/16 after removing
+it. The AP recorded the other ten packets as limited each time.
+The [host test](../tests/softap_test.c) checks sharing over 192 choices
+between two continuously backlogged clients with different frame
+sizes and a retry. Simultaneous saturated airtime sharing still needs
+an independent hardware measurement.
+
 ## Simultaneous station and AP
 
 Configure [the station](../README.md#standalone-run) and [the AP](#build-a-private-ap)
@@ -401,6 +463,15 @@ in each isolated cycle and 3/3 in each forwarding cycle. The remaining
 client received all 32 broadcasts following the four departures. This
 fills the configured two slots. The default four-client configuration
 and larger splits still need simultaneous physical clients.
+
+With `CONFIG_CEDARMAC_AP_MULTICAST_UNICAST=y`, append `--multicast`
+to the first command. Each Linux and ESP32 client joins the test IP
+group. Two isolated cycles with a Linux ath12k client and the driver
+from `d4520ce` delivered 8/8 AP datagrams to each receiver per cycle
+and 0/8 between clients. Further attempts intermittently failed
+during Linux discovery or DHCP, including the forwarding run.
+The multicast forwarding result is from the host test. For a check
+independent of Linux use the [paired downlink tests](#paired-downlink-tests).
 
 The second command requires only the boards. At 200 TU and DTIM 3 the
 AP counted 249 beacon submissions over the sample, averaging 199.3 TU.
