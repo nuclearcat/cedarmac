@@ -771,11 +771,18 @@ static sta_event_t refresh_link(station_t *s, const join_offer_t *ap, int64_t no
 {
     const ht_link_t *ht = &ap->ht;
     bool secure = ap->privacy || ap->security.rsn || ap->security.wpa;
+    bool narrow = s->ht.secondary && !ht->secondary && ap->primary_known &&
+                  (!s->csa.target || s->csa.target == s->channel);
     if (secure != (s->security != NULL) || (s->ht.mcs & ~ht->mcs) ||
-        (s->ht.secondary && ht->secondary != s->ht.secondary) ||
-        (s->ht.short20 && !ht->short20) || (s->ht.short40 && !ht->short40)) {
+        (s->ht.secondary && ht->secondary != s->ht.secondary && !narrow) ||
+        (s->ht.short20 && !ht->short20) || (s->ht.short40 && !ht->short40 && !narrow)) {
         // A changed mode must be negotiated before we use it.
         return leave(s, STA_DISCONNECTED, 0, now);
+    }
+    if (narrow && !s->csa.target) {
+        // The AP withdrew its secondary on the current primary. Reuse
+        // the CSA drain, retune and beacon verification, preserving keys.
+        s->csa = (channel_switch_t){.target = s->channel, .quiet = true, .due_ms = now};
     }
     if (s->ht.mcs) {
         memcpy(s->ht.edca, ht->edca, sizeof(s->ht.edca));

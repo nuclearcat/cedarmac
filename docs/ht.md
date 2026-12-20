@@ -80,8 +80,11 @@ The ESP32 PHY uses the center channel and a sideband code. With an
 explicitly configured primary, the software range is 1–13. On any
 primary found through automatic or fallback scanning, both channels
 must be in 1–11. Check local rules before enabling 40 MHz.
-If a beacon withdraws the negotiated width, guard interval or MCS set,
-the station rejoins on the primary. A failed wide association or a lost
+When the AP drops its secondary channel while keeping the primary,
+the station pauses traffic, drains the radio, tunes to 20 MHz and
+waits for a confirming beacon. It keeps the association and keys.
+A different secondary, loss of a required guard interval or a reduced
+MCS set still causes a rejoin. A failed wide association or a lost
 wide link holds the next attempt at 20 MHz for a minute. Failure of an
 HT20 association gives b/g a chance for a minute. The security profile
 stays the same.
