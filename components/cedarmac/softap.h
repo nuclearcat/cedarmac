@@ -28,6 +28,7 @@ typedef struct {
     cedar_pmf_t pmf;
     bool owe; // No credentials. Require PMF and use group 19 for every association.
     const uint8_t *mobility_domain; // Optional two-byte domain, copied at creation.
+    struct ap_ft_local **ft_local; // WPA3 only. Outlives both BSS identities.
     unsigned channel, max_clients;
     uint8_t secondary; // IEEE HT offset (1 above, 3 below), zero for a 20 MHz BSS.
     uint16_t channels; // Zero selects the standalone channel range.

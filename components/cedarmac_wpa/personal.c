@@ -366,6 +366,7 @@ unsigned personal_rank(const personal_t *p, const personal_ies_t *ies)
 #ifdef CONFIG_IEEE80211R
         (p->ft && (p->pmf != can_protect(p->pmf_policy, &parsed) ||
                    !ft_suites(p, ies, &parsed, p->sae ? WPA_KEY_MGMT_FT_SAE : WPA_KEY_MGMT_FT_PSK) ||
+                   (p->h2e && !advertises_h2e(ies)) ||
                    !wpa_sm_has_ft_keys(p->sm, ies->mdie + 2))) ||
 #endif
         (p->pairwise == WPA_CIPHER_CCMP && !(parsed.pairwise_cipher & WPA_CIPHER_CCMP)) ||
@@ -438,6 +439,15 @@ bool personal_ft_authenticated(personal_t *p, const uint8_t *ies, size_t len)
     if (wpa_ft_process_response(p->sm, ies, len, 0, p->ap, NULL, 0) ||
         !wpa_ft_is_completed(p->sm) || !p->ie_len) {
         return false;
+    }
+    // The FT builder includes RSNXE in the authenticated element count
+    // for H2E. Its caller supplies the corresponding element on the wire.
+    if (p->h2e) {
+        size_t room = sizeof(p->assoc_ie) - p->ie_len;
+        if (wpa_sm_set_assoc_rsnxe_default(p->sm, p->assoc_ie + p->ie_len, &room) || !room) {
+            return false;
+        }
+        p->ie_len += room;
     }
     p->state = WPA_ASSOCIATING;
     return true;

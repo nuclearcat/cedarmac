@@ -7,6 +7,10 @@
 #include "personal.h"
 
 typedef struct ap_auth ap_auth_t;
+// One local controller can own two BSS identities with the same immutable
+// WPA3 profile. No key material crosses the controller boundary.
+typedef struct ap_ft_local ap_ft_local_t;
+void ap_ft_local_clear(ap_ft_local_t **slot);
 typedef bool (*ap_send_key_t)(void *ctx, unsigned aid, const uint8_t *data, size_t len,
                               bool encrypt);
 
@@ -14,6 +18,7 @@ typedef bool (*ap_send_key_t)(void *ctx, unsigned aid, const uint8_t *data, size
 // calls personal_poll() for its timers. AID zero denotes group traffic.
 typedef struct {
     const uint8_t *mac, *pmk, *domain, *password;
+    ap_ft_local_t **ft_local;
     const char *ssid;
     cedar_pmf_t pmf;
     cedar_sae_pwe_t pwe;
@@ -27,7 +32,7 @@ cedar_sae_t *ap_auth_sae_begin(ap_auth_t *auth, const uint8_t mac[6],
                                const uint8_t *ssid, size_t ssid_len, bool h2e);
 enum { AP_FT_IE_SPACE = 384, AP_FT_REASSOC_TU = 1000 };
 // Return an IEEE 802.11 status and complete reply IEs for FT authentication.
-uint16_t ap_auth_ft(ap_auth_t *auth, unsigned aid, const uint8_t mac[6],
+uint16_t ap_auth_ft(ap_auth_t *auth, unsigned aid, const uint8_t mac[6], unsigned channel,
                     const uint8_t *ies, size_t len, uint8_t out[AP_FT_IE_SPACE], size_t *used);
 void ap_auth_cancel_ft(ap_auth_t *auth, unsigned aid);
 typedef struct {

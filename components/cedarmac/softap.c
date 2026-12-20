@@ -164,7 +164,7 @@ softap_t *softap_create(const softap_config_t *cfg)
     if (!cfg || !unicast(cfg->mac) || !cfg->ssid || !cfg->ssid[0] ||
         !sta_in_channels(cfg->channels ? cfg->channels : STA_DEFAULT_CHANNELS, cfg->channel) ||
         !softap_timing_valid(cfg->beacon_interval, cfg->dtim_period, cfg->gtk_rekey_interval) ||
-        (cfg->mobility_domain && (!cfg->pmk || cfg->pwe)) ||
+        (cfg->mobility_domain && (cfg->pwe ? cfg->pmk || !cfg->ft_local : !cfg->pmk)) ||
         (cfg->pmf && !cfg->pmk && !cfg->pwe && !cfg->owe) || (!!cfg->pwe != !!cfg->password) ||
         ((cfg->pmk || cfg->pwe || cfg->owe) && cfg->max_clients > wmac_ap_capacity()) ||
         !cfg->max_clients || cfg->max_clients > SOFTAP_MAX_CLIENTS) {
@@ -223,7 +223,7 @@ softap_t *softap_create(const softap_config_t *cfg)
         if (cfg->pmk || cfg->pwe || cfg->owe) {
             ap_auth_config_t policy = {
                 .mac = ap->mac, .pmk = cfg->pmk, .ssid = cfg->ssid,
-                .domain = cfg->mobility_domain, .pmf = cfg->pmf,
+                .domain = cfg->mobility_domain, .ft_local = cfg->ft_local, .pmf = cfg->pmf,
                 .pwe = cfg->pwe, .password = cfg->password, .owe = cfg->owe,
                 .gtk_rekey_interval = cfg->gtk_rekey_interval,
             };
@@ -1318,8 +1318,8 @@ static void authenticate(softap_t *ap, const uint8_t *f, size_t len, int64_t now
             return;
         }
         clear_exchange(c);
-        status = ap_auth_ft(ap->auth, c->aid, c->mac, f + HEADER + 6, len - HEADER - 6,
-                            body + 6, &used);
+        status = ap_auth_ft(ap->auth, c->aid, c->mac, ap->channel,
+                            f + HEADER + 6, len - HEADER - 6, body + 6, &used);
     }
     put16(body, algorithm);
     put16(body + 2, 2);

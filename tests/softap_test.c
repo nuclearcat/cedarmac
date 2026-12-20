@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Connect an actual CedarMAC station to the AP without a radio.
 #include "softap.h"
+#include "ap_auth.h"
 #include "dot11.h"
 #include "rx_dma.h"
 #include "ie.h"
@@ -2020,9 +2021,10 @@ static void check_renewal(softap_t *ap, station_t *stay, station_t *depart, int6
 
 static const uint8_t lab_password[] = "station lab";
 
-static void sae_start(station_t *s, const uint8_t mac[6], bool mismatch, cedar_pmksa_t *session)
+static void sae_start(station_t *s, const uint8_t mac[6], bool mismatch, cedar_pmksa_t *session, bool ft)
 {
     assert(sta_init(s, mac, lab.ssid, lab.channel));
+    s->ft_enabled = ft;
     s->ht_enabled = s->allow_sgi = true;
     s->deliver = delivery;
     assert(sta_secure(s, PERSONAL_WPA3, NULL, send));
@@ -2031,9 +2033,10 @@ static void sae_start(station_t *s, const uint8_t mac[6], bool mismatch, cedar_p
     assert(sta_tick(s, 0) == STA_TUNE);
 }
 
-static void sae_client(softap_t *ap, station_t *s, bool h2e, bool mismatch, cedar_pmksa_t *session)
+static void sae_client(softap_t *ap, station_t *s, bool h2e, bool mismatch,
+                       cedar_pmksa_t *session, bool ft)
 {
-    sae_start(s, phone, mismatch, session);
+    sae_start(s, phone, mismatch, session, ft);
     size_t n = next(ap, 1000);
     assert(n && downlink[0] == FC_BEACON && sta_receive(s, downlink, n, 1) == STA_FOUND);
     assert(personal_uses_sae(s->security));
@@ -2225,7 +2228,7 @@ static void sae_rejoin(softap_t *ap, const uint8_t mac[6], cedar_pmksa_t *sessio
     int64_t limit = session->expires;
     uint8_t previous[16];
     memcpy(previous, session->keys.pmkid, 16);
-    sae_start(&sta, mac, false, session);
+    sae_start(&sta, mac, false, session, false);
     size_t n = next(ap, us);
     assert(n && downlink[0] == FC_BEACON && sta_receive(&sta, downlink, n, ms) == STA_FOUND);
     assert(!memcmp(session, &(cedar_pmksa_t){0}, sizeof(*session)));
@@ -2281,7 +2284,7 @@ static void sae_rejoin(softap_t *ap, const uint8_t mac[6], cedar_pmksa_t *sessio
 static void sae_no_reply(softap_t *ap, cedar_pmksa_t *session, int64_t us)
 {
     station_t sta;
-    sae_start(&sta, phone, false, session);
+    sae_start(&sta, phone, false, session, false);
     size_t n = next(ap, us);
     assert(n && downlink[0] == FC_BEACON && sta_receive(&sta, downlink, n, us / 1000) == STA_FOUND);
     // Drop every response. A cached join can restart as full SAE only
@@ -2409,7 +2412,7 @@ static void sae_ap(void)
         softap_t *ap = softap_create(&cfg);
         assert(ap);
         station_t sta;
-        sae_client(ap, &sta, i != 0, i == 2, NULL);
+        sae_client(ap, &sta, i != 0, i == 2, NULL, false);
         if (i < 2) {
             leave(ap, &sta, 7000);
             softap_client_t client;
@@ -2435,7 +2438,7 @@ static void sae_ap(void)
     station_t sae, psk;
     softap_t *ap = softap_create(&cfg);
     assert(ap);
-    sae_client(ap, &sae, true, false, NULL);
+    sae_client(ap, &sae, true, false, NULL, false);
     join_at(ap, &psk, (const uint8_t[6]){2, 8, 9}, 7000, cfg.pmk, HT_PEER, TX_CCK_1, DISABLE_PMF);
     handshake_at(ap, &psk, true, 8000);
     assert(!personal_uses_sae(psk.security) && !personal_uses_pmf(psk.security));
@@ -3304,6 +3307,45 @@ static void visit(station_t *s, softap_t *target, uint8_t channel, int64_t ms, f
     complete_ft(s, target, ms, test);
 }
 
+static void ft_sae(bool h2e)
+{
+    const uint8_t domain[] = {18, 52};
+    ap_ft_local_t *holder = NULL;
+    softap_config_t cfg = lab;
+    cfg.mobility_domain = domain;
+    cfg.password = lab_password;
+    cfg.pwe = h2e ? CEDAR_SAE_H2E : CEDAR_SAE_HUNT;
+    cfg.pmf = CEDAR_PMF_REQUIRED;
+    cfg.wmm = cfg.ht20 = true;
+    assert(!softap_create(&cfg));
+    cfg.ft_local = &holder;
+    softap_t *first = softap_create(&cfg);
+    assert(first && holder);
+    station_t s;
+    cedar_pmksa_t session = {0};
+    sae_client(first, &s, h2e, false, &session, true);
+    s.scan_fallback = true;
+    softap_client_t client;
+    assert(personal_uses_ft(s.security) && softap_client(first, s.aid, &client));
+    assert(client.ft == CEDARMAC_FT_INITIAL && client.pmf);
+    assert(!session.expires);
+    cfg.channel = 11;
+    ++cfg.mac[5];
+    softap_t *target = softap_create(&cfg);
+    assert(target);
+    visit(&s, target, 11, 8, FT_VALID);
+    assert(softap_client(target, s.aid, &client) && client.pmf);
+    assert(personal_uses_pmf(s.security) && personal_uses_sae(s.security));
+    visit(&s, first, lab.channel, 110, FT_VALID);
+    visit(&s, target, 11, 220, FT_VALID);
+    assert(!session.expires);
+    sta_deinit(&s);
+    softap_destroy(first);
+    softap_destroy(target);
+    ap_ft_local_clear(&holder);
+    assert(!holder);
+}
+
 static void fast_transition(ft_test_t test)
 {
     const uint8_t key[32] = {91, 4, 31};
@@ -3491,6 +3533,9 @@ int main(void)
     sleeping_transition();
     neighbor_reports();
     mobility_domain();
+    ft_sae(false);
+    ft_sae(true);
+    puts("PASS  FT-SAE across two local BSSes, required PMF, repeated encrypted handoffs and both SAE methods");
     fast_transition(FT_VALID);
     fast_transition(FT_ASSISTED);
     fast_transition(FT_IDF_PAIR);

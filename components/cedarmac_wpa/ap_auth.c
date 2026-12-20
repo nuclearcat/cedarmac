@@ -3,6 +3,7 @@
 #include "includes.h"
 #include "common.h"
 #include "ap/wpa_auth.h"
+#include "ap/wpa_auth_i.h"
 struct hostapd_data;
 #include "ap/pmksa_cache_auth.h"
 #include "ap/vlan.h"
@@ -31,7 +32,77 @@ typedef struct {
     struct temporal_key ptk;
 } peer_t;
 
+// hostap keeps its FT cache private to each authenticator by default.
+// A co-located pair has one R0 key holder and two distinct R1 holders.
+// Keep hostap responsible for key derivation, expiration and destruction.
+struct ap_ft_local {
+    struct wpa_ft_pmk_cache *cache;
+    uint8_t bssid[2][6], domain[2];
+    uint8_t clients[4][6];
+    unsigned next;
+};
+
+void ap_ft_local_clear(ap_ft_local_t **slot)
+{
+    ap_ft_local_t *local = *slot;
+    if (local) {
+        wpa_ft_pmk_cache_deinit(local->cache);
+        free(local);
+        *slot = NULL;
+    }
+}
+
+static ap_ft_local_t *local_holder(const ap_auth_config_t *cfg)
+{
+    ap_ft_local_t *local = *cfg->ft_local;
+    if (!local) {
+        local = calloc(1, sizeof(*local));
+        if (!local || !(local->cache = wpa_ft_pmk_cache_init())) {
+            free(local);
+            return NULL;
+        }
+        memcpy(local->domain, cfg->domain, 2);
+        *cfg->ft_local = local;
+    }
+    if (memcmp(cfg->domain, local->domain, 2)) {
+        return NULL;
+    }
+    for (unsigned i = 0; i < ARRAY_SIZE(local->bssid); ++i) {
+        if (is_zero_ether_addr(local->bssid[i]) || !memcmp(local->bssid[i], cfg->mac, 6)) {
+            memcpy(local->bssid[i], cfg->mac, 6);
+            return local;
+        }
+    }
+    return NULL;
+}
+
+static void fresh_ft_sae(ap_ft_local_t *local, const uint8_t mac[6])
+{
+    // At most one R0 and two R1 entries per roaming client. A new SAE
+    // authentication replaces the previous domain state for that peer.
+    unsigned i = 0;
+    while (i < ARRAY_SIZE(local->clients) && memcmp(local->clients[i], mac, 6)) {
+        ++i;
+    }
+    if (i == ARRAY_SIZE(local->clients)) {
+        i = local->next;
+        local->next = (i + 1) % ARRAY_SIZE(local->clients);
+    }
+    if (!is_zero_ether_addr(local->clients[i])) {
+        wpa_ft_pmk_cache_remove(local->cache, local->clients[i]);
+    }
+    memcpy(local->clients[i], mac, 6);
+}
+
+static bool ft_peer(struct wpa_state_machine *sm)
+{
+    int suite = wpa_auth_sta_key_mgmt(sm);
+    return suite == WPA_KEY_MGMT_FT_PSK || suite == WPA_KEY_MGMT_FT_SAE;
+}
+
 struct ap_auth {
+    ap_ft_local_t *local;
+    struct wpa_ft_pmk_cache *private_cache;
     struct wpa_authenticator *wpa;
     eloop_timeout_handler renew_group;
 #ifdef CONFIG_CEDARMAC_AP_STATS
@@ -226,7 +297,8 @@ ap_auth_t *ap_auth_create(const ap_auth_config_t *cfg, ap_send_key_t send, void 
 #endif
     if ((cfg->owe && (cfg->pwe || cfg->pmk || cfg->password || domain)) ||
         (unsigned)cfg->pmf > CEDAR_PMF_REQUIRED || (unsigned)cfg->pwe > CEDAR_SAE_BOTH ||
-        (cfg->pwe && (!cfg->pmf || domain || !cfg->password || !cfg->password[0] ||
+        (domain && cfg->pwe && (cfg->pmk || !cfg->ft_local)) ||
+        (cfg->pwe && (!cfg->pmf || !cfg->password || !cfg->password[0] ||
                       strnlen((const char *)cfg->password, 64) > 63)) ||
         (!cfg->pmk && ((!cfg->pwe && !cfg->owe) || cfg->pmf != CEDAR_PMF_REQUIRED))) {
         return NULL;
@@ -261,20 +333,29 @@ ap_auth_t *ap_auth_create(const ap_auth_config_t *cfg, ap_send_key_t send, void 
     if (cfg->pmk && cfg->pmf == CEDAR_PMF_REQUIRED) {
         config.wpa_key_mgmt |= WPA_KEY_MGMT_PSK_SHA256;
     }
+    ap_ft_local_t *local = NULL;
     if (domain) {
         if (!ssid || !*ssid || strlen(ssid) > sizeof(config.ssid)) {
             return NULL;
         }
         config.ssid_len = strlen(ssid);
         memcpy(config.ssid, ssid, config.ssid_len);
-        config.wpa_key_mgmt |= WPA_KEY_MGMT_FT_PSK;
+        if (cfg->pwe) {
+            local = local_holder(cfg);
+            if (!local) {
+                return NULL;
+            }
+            config.wpa_key_mgmt |= WPA_KEY_MGMT_FT_SAE;
+        } else {
+            config.wpa_key_mgmt |= WPA_KEY_MGMT_FT_PSK;
+            config.ft_psk_generate_local = 1;
+        }
         memcpy(config.mobility_domain, domain, sizeof(config.mobility_domain));
-        memcpy(config.r0_key_holder, mac, 6);
+        memcpy(config.r0_key_holder, local ? local->bssid[0] : mac, 6);
         config.r0_key_holder_len = 6;
         memcpy(config.r1_key_holder, mac, 6);
         config.r0_key_lifetime = 3600;
         config.reassociation_deadline = AP_FT_REASSOC_TU;
-        config.ft_psk_generate_local = 1;
     }
     ap_auth_t *a = calloc(1, sizeof(*a));
     if (!a) {
@@ -298,6 +379,11 @@ ap_auth_t *ap_auth_create(const ap_auth_config_t *cfg, ap_send_key_t send, void 
 #endif
     a->owe = cfg->owe;
     a->wpa = wpa_init(mac, &config, &callbacks, a);
+    if (a->wpa && local) {
+        a->local = local;
+        a->private_cache = a->wpa->ft_pmk_cache;
+        a->wpa->ft_pmk_cache = local->cache;
+    }
     // Keep hostap's GTK callback for strict renewal on departure. If
     // periodic renewal is disabled, remove the initial timer and turn
     // off automatic rearming before installing keys or admitting peers.
@@ -377,6 +463,9 @@ void ap_auth_destroy(ap_auth_t *a)
         ap_auth_drop(a, i);
     }
     if (a->wpa) {
+        if (a->local) {
+            a->wpa->ft_pmk_cache = a->private_cache;
+        }
         wpa_deinit(a->wpa);
     }
 #ifdef ESP_PLATFORM
@@ -422,8 +511,28 @@ static void ft_response(void *ctx, const uint8_t *dst, uint16_t transaction, uin
     }
 }
 
-uint16_t ap_auth_ft(ap_auth_t *a, unsigned aid, const uint8_t mac[6], const uint8_t *ies,
-                    size_t len, uint8_t out[AP_FT_IE_SPACE], size_t *used)
+// hostap 2.12.2 selects FT-PSK in the FT authentication parser, but
+// requires the negotiated FT-SAE suite before preparing its reply.
+// Validate the authentication RSNE and again at reassociation.
+static bool validate_ft_sae(ap_auth_t *a, struct wpa_state_machine *sm, unsigned channel,
+                            const uint8_t *ies, size_t len)
+{
+    struct wpa_ft_ies ft = {0};
+    if (wpa_ft_parse_ies(ies, len, &ft, WPA_KEY_MGMT_FT_SAE, false)) {
+        return false;
+    }
+    wpa_auth_set_auth_alg(sm, WLAN_AUTH_FT);
+    bool ok = ft.rsn && ft.mdie && ft.key_mgmt == WPA_KEY_MGMT_FT_SAE &&
+              wpa_validate_wpa_ie(a->wpa, sm, 2407 + 5 * channel, ft.rsn - 2, ft.rsn_len + 2,
+                                  ft.rsnxe ? ft.rsnxe - 2 : NULL, ft.rsnxe ? ft.rsnxe_len + 2 : 0,
+                                  ft.mdie, ft.mdie_len, NULL, 0, NULL, false) == WPA_IE_OK &&
+              wpa_auth_uses_mfp(sm) && wpa_auth_sta_key_mgmt(sm) == WPA_KEY_MGMT_FT_SAE;
+    wpa_ft_parse_ies_free(&ft);
+    return ok;
+}
+
+uint16_t ap_auth_ft(ap_auth_t *a, unsigned aid, const uint8_t mac[6], unsigned channel,
+                    const uint8_t *ies, size_t len, uint8_t out[AP_FT_IE_SPACE], size_t *used)
 {
     *used = 0;
     peer_t *p = peer(a, aid);
@@ -437,13 +546,17 @@ uint16_t ap_auth_ft(ap_auth_t *a, unsigned aid, const uint8_t mac[6], const uint
     if (!p->pending) {
         return WLAN_STATUS_UNSPECIFIED_FAILURE;
     }
-    // This AP derives FT-PSK locally. There is no network key pull or
-    // deferred transaction. A missing reply cancels the pending exchange.
+    if (a->local && !validate_ft_sae(a, p->pending, channel, ies, len)) {
+        ap_auth_cancel_ft(a, aid);
+        return WLAN_STATUS_INVALID_ELEMENT;
+    }
+    // Only local derivation is supported. A deferred key pull or a
+    // missing reply cancels the pending exchange.
     ft_reply_t reply = {.ies = out, .status = WLAN_STATUS_UNSPECIFIED_FAILURE};
     p->reply = &reply;
     wpa_ft_process_auth(p->pending, 1, ies, len, ft_response, p);
     p->reply = NULL;
-    if (reply.status || p->failed || wpa_auth_sta_key_mgmt(p->pending) != WPA_KEY_MGMT_FT_PSK) {
+    if (reply.status || p->failed || !ft_peer(p->pending)) {
         ap_auth_cancel_ft(a, aid);
         return reply.status ? reply.status : WLAN_STATUS_UNSPECIFIED_FAILURE;
     }
@@ -453,7 +566,8 @@ uint16_t ap_auth_ft(ap_auth_t *a, unsigned aid, const uint8_t mac[6], const uint
 
 static enum wpa_validate_result select_sae(peer_t *p, const cedar_sae_keys_t *fresh)
 {
-    if (wpa_auth_sta_key_mgmt(p->sm) != WPA_KEY_MGMT_SAE) {
+    bool ft = wpa_auth_sta_key_mgmt(p->sm) == WPA_KEY_MGMT_FT_SAE;
+    if (!ft && wpa_auth_sta_key_mgmt(p->sm) != WPA_KEY_MGMT_SAE) {
         return fresh ? WPA_INVALID_AKMP : WPA_IE_OK;
     }
     if (!wpa_auth_uses_mfp(p->sm)) {
@@ -467,7 +581,9 @@ static enum wpa_validate_result select_sae(peer_t *p, const cedar_sae_keys_t *fr
             wpa_auth_sta_clear_pmksa(p->sm, entry);
         }
         p->keys = *fresh;
-        p->cache_after_join = true;
+        p->cache_after_join = !ft;
+    } else if (ft) {
+        return WPA_INVALID_PMKID;
     } else {
         struct os_reltime now;
         if (!entry || entry->akmp != WPA_KEY_MGMT_SAE || memcmp(entry->spa, p->mac, 6) ||
@@ -526,9 +642,12 @@ uint16_t ap_auth_prepare(ap_auth_t *a, unsigned aid, const uint8_t mac[6], unsig
         mdie ? mdie + 2 : NULL, mdie ? mdie[1] : 0, NULL, 0, NULL, false);
     if (result == WPA_IE_OK && !request->fast) {
         result = select_sae(p, request->sae);
+        if (result == WPA_IE_OK && p->sae && ft_peer(sm)) {
+            fresh_ft_sae(a->local, mac);
+        }
     }
     if (result != WPA_IE_OK ||
-        (request->fast && (wpa_auth_sta_key_mgmt(sm) != WPA_KEY_MGMT_FT_PSK ||
+        (request->fast && (!ft_peer(sm) ||
                            wpa_ft_validate_reassoc(sm, request->ies, request->len) != WLAN_STATUS_SUCCESS))) {
         if (request->fast) {
             ap_auth_cancel_ft(a, aid);
@@ -542,6 +661,7 @@ uint16_t ap_auth_prepare(ap_auth_t *a, unsigned aid, const uint8_t mac[6], unsig
         ap_auth_drop(a, aid);
         p->sm = sm;
         p->fast = true;
+        p->sae = wpa_auth_sta_key_mgmt(sm) == WPA_KEY_MGMT_FT_SAE;
         p->aid = aid;
         memcpy(p->mac, mac, 6);
     }
@@ -568,14 +688,22 @@ bool ap_auth_assoc_ies(ap_auth_t *a, unsigned aid, const uint8_t *request, size_
         return true;
     }
 #endif
-    if (wpa_auth_sta_key_mgmt(p->sm) != WPA_KEY_MGMT_FT_PSK) {
+    if (!ft_peer(p->sm)) {
         return true;
     }
-    uint8_t *end = wpa_sm_write_assoc_resp_ies(p->sm, out, AP_FT_IE_SPACE,
-                                               p->fast ? WLAN_AUTH_FT : WLAN_AUTH_OPEN,
-                                               request, len, 1, reassoc, 0);
+    int algorithm = p->fast ? WLAN_AUTH_FT : p->sae ? WLAN_AUTH_SAE : WLAN_AUTH_OPEN;
+    bool rsnxe = p->fast && p->sae;
+    uint8_t *end = wpa_sm_write_assoc_resp_ies(p->sm, out, AP_FT_IE_SPACE, algorithm,
+                                               request, len, !rsnxe, reassoc, 0);
     if (!end || end <= out || end > out + AP_FT_IE_SPACE) {
         return false;
+    }
+    if (rsnxe) {
+        int n = wpa_write_rsnxe(&a->wpa->conf, end, out + AP_FT_IE_SPACE - end);
+        if (n < 0) {
+            return false;
+        }
+        end += n;
     }
     *used = end - out;
     return true;
@@ -651,7 +779,7 @@ bool ap_auth_uses_sae(ap_auth_t *a, unsigned aid)
 bool ap_auth_uses_ft(ap_auth_t *a, unsigned aid)
 {
     peer_t *p = peer(a, aid);
-    return p && p->sm && wpa_auth_sta_key_mgmt(p->sm) == WPA_KEY_MGMT_FT_PSK;
+    return p && p->sm && ft_peer(p->sm);
 }
 
 #ifdef CONFIG_CEDARMAC_AP_STATS
