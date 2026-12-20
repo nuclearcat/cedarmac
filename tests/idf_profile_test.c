@@ -195,8 +195,22 @@ static void profiles(void)
     cfg.ap.max_connection = 5;
     reject(WIFI_IF_AP, &cfg, ESP_ERR_INVALID_ARG);
     cfg.ap.max_connection = 4;
-    cfg.ap.dtim_period = 2;
-    reject(WIFI_IF_AP, &cfg, ESP_ERR_NOT_SUPPORTED);
+    cfg.ap.dtim_period = 10;
+    cfg.ap.beacon_interval = 60000;
+    cfg.ap.gtk_rekey_interval = 65535;
+    assert(idf_profile_prepare(WIFI_IF_AP, &cfg, &profile) == ESP_OK);
+    assert(profile.config.ap.beacon_interval == 60000 && profile.config.ap.dtim_period == 10 &&
+           profile.config.ap.gtk_rekey_interval == 65535);
+    cfg.ap.dtim_period = 11;
+    reject(WIFI_IF_AP, &cfg, ESP_ERR_INVALID_ARG);
+    cfg.ap.dtim_period = 1;
+    cfg.ap.gtk_rekey_interval = 59;
+    reject(WIFI_IF_AP, &cfg, ESP_ERR_INVALID_ARG);
+    cfg.ap.gtk_rekey_interval = 60;
+    cfg.ap.beacon_interval = 150;
+    reject(WIFI_IF_AP, &cfg, ESP_ERR_INVALID_ARG);
+    cfg.ap.beacon_interval = 60100;
+    reject(WIFI_IF_AP, &cfg, ESP_ERR_INVALID_ARG);
     puts("PASS  ESP-IDF configuration limits, defaults, bounded SSIDs and BSSID validation");
 }
 

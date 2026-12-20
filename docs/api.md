@@ -104,8 +104,8 @@ idf.py -B build-life -D SDKCONFIG="$PWD/sdkconfig.life" \
   A separate scan still reports both suites.
 - The AP supports open, WPA2-Personal, WPA3-Personal and mixed WPA2/WPA3.
   It supports hidden names, [four clients by default](#sharing-pairwise-keys),
-  a 100 TU beacon interval and DTIM period 1. Protected networks use CCMP and a one-hour group rekey
-  interval. Use `esp_wifi_ap_get_sta_aid()` to find
+  and [configurable beacon, DTIM and group renewal intervals](softap.md#ap-timing).
+  Protected networks use CCMP. Use `esp_wifi_ap_get_sta_aid()` to find
   an associated client's ID. An ID of zero in `esp_wifi_deauth_sta()`
   disconnects all clients of this local AP.
 - **Protect profile buffers.** `esp_wifi_get_config()` can return the

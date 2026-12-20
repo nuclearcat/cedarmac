@@ -29,6 +29,8 @@ typedef struct {
     const uint8_t *mobility_domain; // Optional two-byte domain, copied at creation.
     unsigned channel, max_clients;
     uint16_t channels; // Zero selects the standalone channel range.
+    uint16_t beacon_interval, gtk_rekey_interval; // TU and seconds, respectively.
+    uint8_t dtim_period; // Zero selects the default of one beacon.
     bool hidden, wmm, ht20, disable_11b;
 #ifdef CONFIG_CEDARMAC_AP_RELAY
     bool relay;
@@ -52,7 +54,13 @@ typedef struct {
 
 // One task owns the AP. Times are monotonic microseconds. MPDU lengths
 // include space for the hardware FCS. Ethernet input is copied on success.
+static inline bool softap_timing_valid(uint16_t interval, uint8_t dtim, uint16_t rekey)
+{
+    return interval <= 60000 && interval % 100 == 0 && dtim <= 10 && (!rekey || rekey >= 60);
+}
+
 softap_t *softap_create(const softap_config_t *config);
+int64_t softap_next_beacon(const softap_t *ap);
 void softap_destroy(softap_t *ap);
 typedef struct {
     uint8_t mac[6];

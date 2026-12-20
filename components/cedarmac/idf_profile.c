@@ -123,15 +123,14 @@ static esp_err_t access_point(idf_profile_t *p, const wifi_ap_config_t *in)
         return ESP_ERR_WIFI_SSID;
     }
     if (in->channel > STA_MAX_CHANNEL || in->max_connection > SOFTAP_MAX_CLIENTS ||
-        in->ssid_hidden > 1) {
+        in->ssid_hidden > 1 ||
+        !softap_timing_valid(in->beacon_interval, in->dtim_period, in->gtk_rekey_interval)) {
         return ESP_ERR_INVALID_ARG;
     }
-    if ((in->beacon_interval && in->beacon_interval != SOFTAP_BEACON_TU) ||
-        in->dtim_period > 1 || (in->pmf_cfg.required && in->authmode == WIFI_AUTH_OPEN) ||
+    if ((in->pmf_cfg.required && in->authmode == WIFI_AUTH_OPEN) ||
         in->ftm_responder ||
         in->wpa3_compatible_mode || in->transition_disable || in->sae_ext ||
-        in->bss_max_idle_cfg.period || in->bss_max_idle_cfg.protected_keep_alive ||
-        (in->gtk_rekey_interval && in->gtk_rekey_interval != 3600)) {
+        in->bss_max_idle_cfg.period || in->bss_max_idle_cfg.protected_keep_alive) {
         return ESP_ERR_NOT_SUPPORTED;
     }
     p->config.ap = *in;
@@ -143,8 +142,8 @@ static esp_err_t access_point(idf_profile_t *p, const wifi_ap_config_t *in)
 #ifdef CONFIG_CEDARMAC_KEY_SPLIT
     p->ap_default_limit = !in->max_connection;
 #endif
-    out->beacon_interval = SOFTAP_BEACON_TU;
-    out->dtim_period = 1;
+    out->beacon_interval = in->beacon_interval ? in->beacon_interval : SOFTAP_BEACON_TU;
+    out->dtim_period = in->dtim_period ? in->dtim_period : 1;
     memcpy(p->ssid, in->ssid, n);
     p->auth = in->authmode;
     bool pure = p->auth == WIFI_AUTH_WPA3_PSK;
@@ -170,7 +169,6 @@ static esp_err_t access_point(idf_profile_t *p, const wifi_ap_config_t *in)
             return ESP_ERR_NOT_SUPPORTED;
         }
         out->pairwise_cipher = WIFI_CIPHER_TYPE_CCMP;
-        out->gtk_rekey_interval = 3600;
         if (!pure && !profile_key(p->ssid, in->password, p->pmk)) {
             return ESP_ERR_WIFI_PASSWORD;
         }

@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <time.h>
 #include "utils/os.h"
 
 static const uint8_t phone[] = {2, 1, 2, 3, 4, 5};
@@ -334,6 +335,55 @@ static size_t exchange(softap_t *ap, station_t *s, int64_t now)
     }
     check_packet(eth, 60);
     return n;
+}
+
+static void beacon_timing(void)
+{
+    softap_config_t cfg = lab;
+    cfg.beacon_interval = 200;
+    cfg.dtim_period = 3;
+    softap_t *ap = softap_create(&cfg);
+    assert(ap);
+    station_t s;
+    join(ap, &s, phone, 1000, NULL);
+    assert(s.beacon_interval_tu == 200);
+    const int64_t period = 200 * 1024;
+    assert(softap_next_beacon(ap) == period);
+    size_t n = sta_null_data(&s, uplink, true);
+    softap_receive(ap, uplink, n, 0, 5000);
+    uint8_t eth[64] = {0};
+    memset(eth, 0xff, 6);
+    memcpy(eth + 6, lab.mac, 6);
+    eth[12] = 8;
+    assert(softap_ethernet(ap, eth, sizeof(eth)) == SOFTAP_TX_QUEUED);
+    assert(!next(ap, period - 1));
+    for (int slot = 1; slot <= 3; ++slot) {
+        int64_t now = slot * period;
+        n = next(ap, now);
+        assert(n && sta_receive(&s, downlink, n, now / 1000) == STA_IDLE);
+        assert(tim.interval_tu == 200 && tim.count == 3 - slot && tim.period == 3);
+        assert(tim.group == (slot == 3));
+        if (slot == 3) {
+            assert(next(ap, now) && is_broadcast(downlink + RA));
+        }
+        assert(!next(ap, now));
+    }
+    // Missing a beacon should advance the DTIM phase, without a burst.
+    n = next(ap, 5 * period + 700);
+    assert(n && sta_receive(&s, downlink, n, 1025) == STA_IDLE);
+    assert(tim.count == 1 && !next(ap, 6 * period - 1));
+    sta_deinit(&s);
+    softap_destroy(ap);
+
+    cfg.beacon_interval = 60000;
+    ap = softap_create(&cfg);
+    assert(ap && next(ap, 0) && le16(downlink + HEADER + 8) == 60000);
+    int64_t deadline = 256LL * 60000 * 1024;
+    assert(!softap_switch_due(ap, 1, 255, 1));
+    assert(!softap_switch_due(ap, 1, 255, deadline - 1));
+    assert(softap_switch_due(ap, 1, 255, deadline));
+    softap_destroy(ap);
+    puts("PASS  Configured AP interval, DTIM-only group delivery, missed beacons and long CSA");
 }
 
 static softap_t *sleep_ap;
@@ -1210,6 +1260,59 @@ static void sae_client(softap_t *ap, station_t *s, bool h2e, bool mismatch, ceda
     assert(personal_uses_pmf(s->security) && s->ht.mcs);
     assert(softap_client(ap, s->aid, &client) && client.online && client.pmf);
     exchange(ap, s, 6000);
+}
+
+// Advance the hostap timer queue independently of simulated radio time.
+static unsigned timer_seconds;
+int __real_clock_gettime(clockid_t id, struct timespec *ts);
+int __wrap_clock_gettime(clockid_t id, struct timespec *ts)
+{
+    int result = __real_clock_gettime(id, ts);
+    if (!result && id == CLOCK_MONOTONIC) {
+        ts->tv_sec += timer_seconds;
+    }
+    return result;
+}
+
+static void periodic_rotation(void)
+{
+    softap_config_t cfg = lab;
+    cfg.pmk = (uint8_t[32]){71};
+    for (unsigned test = 0; test < 2; ++test) {
+        cfg.gtk_rekey_interval = test ? 60 : 0;
+        softap_t *ap = softap_create(&cfg);
+        assert(ap);
+        station_t s;
+        join(ap, &s, phone, 1000, cfg.pmk);
+        handshake(ap, &s, true);
+        exchange(ap, &s, 6000);
+        for (unsigned period = 1; period <= 2; ++period) {
+            unsigned slot = meta.key_slot;
+            int64_t us = 7000 * period;
+            timer_seconds += 58;
+            softap_tick(ap, us);
+            assert(!next(ap, us));
+            timer_seconds += test ? 3 : 3600;
+            softap_tick(ap, us);
+            size_t len = next(ap, us);
+            if (test) {
+                assert(len && downlink[0] == FC_DATA && (downlink[1] & PROTECTED));
+                assert(sta_receive(&s, downlink, len, us / 1000) == STA_IDLE);
+                assert(up && (uplink[1] & PROTECTED));
+                softap_receive(ap, uplink, up, 0, us + 1000);
+                up = 0;
+                softap_tick(ap, us + 2000);
+            } else {
+                assert(!len);
+            }
+            exchange(ap, &s, us + 3000);
+            assert((meta.key_slot != slot) == (test != 0));
+        }
+        softap_destroy(ap);
+        sta_deinit(&s);
+        timer_seconds = 0;
+    }
+    puts("PASS  Configured AP group rotation repeats at 60 seconds and stays off at zero");
 }
 
 static unsigned advance_sec;
@@ -2455,6 +2558,8 @@ int main(void)
     country();
     clients();
     admission();
+    beacon_timing();
+    periodic_rotation();
     rate_selection();
     ofdm();
     downlink_burst();

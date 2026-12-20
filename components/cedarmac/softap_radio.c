@@ -277,7 +277,7 @@ static void pump(int64_t now)
         // The next TBTT is anchored to a 100 TU boundary. IRQs from
         // normal data can also wake the task before this timer fires.
         esp_timer_stop(beacon_alarm);
-        int64_t delay = now + SOFTAP_BEACON_US - now % SOFTAP_BEACON_US - esp_timer_get_time();
+        int64_t delay = softap_next_beacon(ap) - esp_timer_get_time();
         ESP_ERROR_CHECK(esp_timer_start_once(beacon_alarm, delay > 0 ? delay : 1));
     }
 }
@@ -426,6 +426,7 @@ void softap_radio_stop(void)
 #else
 static softap_config_t profile = {
     .ssid = SOFTAP_SSID, .channel = SOFTAP_CHANNEL, .max_clients = CONFIG_CEDARMAC_AP_CLIENTS,
+    .gtk_rekey_interval = 3600,
     .deliver = deliver, .event = client_event,
 #ifdef CONFIG_CEDARMAC_AP_RELAY
     .relay = true,
@@ -476,6 +477,8 @@ esp_err_t softap_radio_prepare(void)
         .relay = p->ap_relay,
 #endif
         .channel = p->config.ap.channel, .max_clients = p->config.ap.max_connection,
+        .beacon_interval = p->config.ap.beacon_interval, .dtim_period = p->config.ap.dtim_period,
+        .gtk_rekey_interval = p->config.ap.gtk_rekey_interval,
         .channels = idf.channels,
         .hidden = p->config.ap.ssid_hidden, .wmm = true,
         .ht20 = idf.protocol[WIFI_IF_AP] & WIFI_PROTOCOL_11N,

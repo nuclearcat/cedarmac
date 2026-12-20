@@ -237,8 +237,8 @@ To return to the existing station profile and build directory, run
   [ESP-NETIF](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_netif_programming.html)
   AP interface and lwIP DHCP server. [The page](../components/cedarmac/softap_page.c)
   has no administration controls or credential fields.
-- [The AP](../components/cedarmac/softap.c) sends a beacon every 100 time units
-  (102.4 ms). Every beacon is a DTIM. It handles probe, authentication,
+- [The AP](../components/cedarmac/softap.c) defaults to one beacon every
+  100 time units (102.4 ms) and a DTIM in every beacon. It handles probe, authentication,
   association, reassociation and departure frames. A traffic indication
   map advertises buffered frames to sleeping clients. PS-Poll retrieves
   one frame at a time. Unicast queues hold up to four frames per client,
@@ -255,7 +255,7 @@ To return to the existing station profile and build directory, run
   With an optional [mobility domain](api.md#fast-transitions), an FT-PSK
   client can receive new keys during reassociation. Each client has a
   distinct CCMP pairwise key slot.
-  Hostapd renews the group key hourly. When a client leaves, the AP
+  The standalone AP renews the group key hourly. When a client leaves, the AP
   moves renewal forward to within 500 ms for the remaining clients.
   If the last client leaves, the AP renews the key immediately, before
   another client can join.
@@ -325,6 +325,30 @@ visits.
 ```sh
 python tests/softap_serial.py --require-ht --reconnect
 ```
+
+## AP timing
+
+Set these `wifi_ap_config_t` fields before starting the API SoftAP.
+They apply to APSTA as well. Invalid intervals return `ESP_ERR_INVALID_ARG`.
+
+| Field | Unit | Accepted values | Meaning of zero |
+| --- | --- | --- | --- |
+| `beacon_interval` | TU, 1,024 µs | 100–60,000 in steps of 100 | 100 TU |
+| `dtim_period` | Beacons | 1–10 | Every beacon |
+| `gtk_rekey_interval` | Seconds | 60–65,535 | Disable periodic group key renewal |
+
+The TIM advertises unicast queues on every beacon. When a station is
+sleeping, group packets wait for a DTIM. The first beacon is a DTIM.
+A late beacon advances the countdown by the elapsed beacon intervals.
+The AP uses the same interval for probe responses, channel switch
+announcements and transition request validity. Long intervals can
+exceed a client's scan dwell or inactivity timeout.
+
+Protected APs still renew the group key on departure, including with
+periodic renewal disabled. Set `gtk_rekey_interval = 3600` to request
+hourly renewal on a new API profile. The [host tests](../tests/softap_test.c)
+check missed beacon deadlines, buffered group delivery and two simulated
+60-second rotations, plus departure with periodic renewal disabled.
 
 ## Verification
 

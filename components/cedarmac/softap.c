@@ -105,7 +105,8 @@ struct softap {
     sta_deliver_t deliver;
     void (*event)(softap_event_t, unsigned);
     void (*on_probe)(const uint8_t mac[6]);
-    int64_t next_beacon;
+    int64_t next_beacon, beacon_us;
+    uint8_t dtim_period, dtim_origin;
     int64_t switch_at;
     uint8_t target;
     int64_t inactive_us;
@@ -129,6 +130,7 @@ softap_t *softap_create(const softap_config_t *cfg)
 {
     if (!cfg || !unicast(cfg->mac) || !cfg->ssid || !cfg->ssid[0] ||
         !sta_in_channels(cfg->channels ? cfg->channels : STA_DEFAULT_CHANNELS, cfg->channel) ||
+        !softap_timing_valid(cfg->beacon_interval, cfg->dtim_period, cfg->gtk_rekey_interval) ||
         (cfg->mobility_domain && (!cfg->pmk || cfg->pwe)) ||
         (cfg->pmf && !cfg->pmk && !cfg->pwe) || (!!cfg->pwe != !!cfg->password) ||
         ((cfg->pmk || cfg->pwe) && cfg->max_clients > wmac_ap_capacity()) ||
@@ -148,6 +150,8 @@ softap_t *softap_create(const softap_config_t *cfg)
         ap->channels = cfg->channels ? cfg->channels : STA_DEFAULT_CHANNELS;
         ap->limit = cfg->max_clients;
         ap->inactive_us = IDLE_US;
+        ap->beacon_us = (cfg->beacon_interval ? cfg->beacon_interval : SOFTAP_BEACON_TU) * 1024;
+        ap->dtim_period = cfg->dtim_period ? cfg->dtim_period : 1;
         ap->hidden = cfg->hidden;
 #ifdef CONFIG_CEDARMAC_AP_RELAY
         ap->relay = cfg->relay;
@@ -166,6 +170,7 @@ softap_t *softap_create(const softap_config_t *cfg)
                 .mac = ap->mac, .pmk = cfg->pmk, .ssid = cfg->ssid,
                 .domain = cfg->mobility_domain, .pmf = cfg->pmf,
                 .pwe = cfg->pwe, .password = cfg->password,
+                .gtk_rekey_interval = cfg->gtk_rekey_interval,
             };
             ap->auth = ap_auth_create(&policy, send_key, ap);
             if (ap->auth) {
@@ -603,8 +608,8 @@ bool softap_switch_due(softap_t *ap, uint8_t channel, uint8_t count, int64_t now
     if (!ap->target) {
         // Include the very next beacon. A late transmit slot must not
         // shift the switch time once a countdown has gone on the air.
-        int64_t first = ap->next_beacon > now ? ap->next_beacon : now - now % SOFTAP_BEACON_US;
-        ap->switch_at = first + (count ? count : 3) * SOFTAP_BEACON_US;
+        int64_t first = ap->next_beacon > now ? ap->next_beacon : now - now % ap->beacon_us;
+        ap->switch_at = first + (count ? count : 3) * ap->beacon_us;
         ap->target = channel;
         cancel_suggestions(ap);
     }
@@ -675,7 +680,7 @@ static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t n
     for (unsigned i = 0; i < 8; ++i) {
         *p++ = (uint64_t)now >> (8 * i);
     }
-    put16(p, SOFTAP_BEACON_TU);
+    put16(p, ap->beacon_us / 1024);
     put16(p + 2, capabilities(ap));
     p = tag(p + 4, 0, ap->ssid, beacon && ap->hidden ? 0 : ap->ssid_len);
     p = tag(p, 1, rates, sizeof(rates));
@@ -689,20 +694,24 @@ static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t n
                 bitmap |= 1u << i;
             }
         }
-        uint8_t tim[] = {0, 1, ap->pending[0] != 0, bitmap, bitmap >> 8};
+        // Count elapsed target beacon times, including any that the
+        // transmitter missed. Only a DTIM can release buffered group data.
+        unsigned slot = (now / ap->beacon_us) % ap->dtim_period;
+        uint8_t count = (ap->dtim_origin + ap->dtim_period - slot) % ap->dtim_period;
+        uint8_t tim[] = {count, ap->dtim_period, !count && ap->pending[0], bitmap, bitmap >> 8};
         p = tag(p, 5, tim, tim[4] ? 5 : 4);
 #ifdef CONFIG_CEDARMAC_AP_STATS
         meta->tim = bitmap;
 #else
         (void)meta;
 #endif
-        ap->group_ready = ap->pending[0];
+        ap->group_ready = count ? 0 : ap->pending[0];
     }
     if (ap->country[0]) {
         p = tag(p, 7, ap->country, sizeof(ap->country));
     }
     if (beacon && ap->target && ap->switch_at > now) {
-        uint8_t count = (ap->switch_at - now + SOFTAP_BEACON_US - 1) / SOFTAP_BEACON_US;
+        uint8_t count = (ap->switch_at - now + ap->beacon_us - 1) / ap->beacon_us;
         p = tag(p, 37, (uint8_t[]){0, ap->target, count}, 3);
     }
     p = tag(p, 42, (const uint8_t[]){0}, 1); // ERP, no protection required
@@ -1364,7 +1373,7 @@ static bool suggest(softap_t *ap, client_t *c, cedarmac_transition_t request, in
     // save, so announce it in the TIM and build the request at delivery.
     c->transition = request;
     c->pending_btm = true;
-    c->transition_until = now + BTM_VALID_BEACONS * SOFTAP_BEACON_US;
+    c->transition_until = now + BTM_VALID_BEACONS * ap->beacon_us;
     return true;
 }
 
@@ -1380,10 +1389,10 @@ static size_t send_suggestion(softap_t *ap, client_t *c, uint8_t *frame, int64_t
     *p++ = BTM_LIST | BTM_ABRIDGED;
     put16(p, 0); // Advisory only. Never remove a client for declining.
     p += 2;
-    unsigned periods = (c->transition_until - now + SOFTAP_BEACON_US - 1) / SOFTAP_BEACON_US;
+    unsigned periods = (c->transition_until - now + ap->beacon_us - 1) / ap->beacon_us;
     *p++ = periods;
     // Honor the complete validity period advertised to the station.
-    c->transition_until = now + periods * SOFTAP_BEACON_US;
+    c->transition_until = now + periods * ap->beacon_us;
     p += neighbors_write(&ap->neighbors, p);
     c->pending_btm = c->polled = false;
     return p - frame;
@@ -1622,6 +1631,11 @@ static size_t management_tx(softap_t *ap, client_t *c, uint8_t *out, size_t len)
     return dot11_end(out, out + len);
 }
 
+int64_t softap_next_beacon(const softap_t *ap)
+{
+    return ap->next_beacon;
+}
+
 size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap_tx_t *meta)
 {
     *meta = (softap_tx_t){.epoch = ap->epoch};
@@ -1638,8 +1652,11 @@ size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap
         }
     }
     if (now >= ap->next_beacon) {
+        if (!ap->next_beacon) {
+            ap->dtim_origin = (now / ap->beacon_us) % ap->dtim_period;
+        }
         // Stay on the original schedule without sending a burst after a stall.
-        ap->next_beacon = now + SOFTAP_BEACON_US - now % SOFTAP_BEACON_US;
+        ap->next_beacon = now + ap->beacon_us - now % ap->beacon_us;
         size_t n = advertise(ap, out, NULL, now, meta);
         return dot11_end(out, out + n);
     }

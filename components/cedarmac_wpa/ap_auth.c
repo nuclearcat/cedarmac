@@ -225,7 +225,8 @@ ap_auth_t *ap_auth_create(const ap_auth_config_t *cfg, ap_send_key_t send, void 
         .wpa_group = WPA_CIPHER_CCMP, .wpa_pairwise = WPA_CIPHER_CCMP,
         .rsn_pairwise = WPA_CIPHER_CCMP, .eapol_version = 2,
         .wpa_group_update_count = 4, .wpa_pairwise_update_count = 4,
-        .wpa_group_rekey = 3600, .wpa_strict_rekey = 1,
+        .wpa_group_rekey = cfg->gtk_rekey_interval ? cfg->gtk_rekey_interval : 3600,
+        .wpa_strict_rekey = 1,
         .ieee80211w = (enum mfp_options)cfg->pmf,
         .group_mgmt_cipher = cfg->pmf ? WPA_CIPHER_AES_128_CMAC : 0,
     };
@@ -274,10 +275,19 @@ ap_auth_t *ap_auth_create(const ap_auth_config_t *cfg, ap_send_key_t send, void 
     }
 #endif
     a->wpa = wpa_init(mac, &config, &callbacks, a);
-    // The pinned hostap schedules one hourly GTK timer on this BSS.
-    // Keep the callback so an empty BSS can run the same renewal early.
+    // Keep hostap's GTK callback for strict renewal on departure. If
+    // periodic renewal is disabled, remove the initial timer and turn
+    // off automatic rearming before installing keys or admitting peers.
     if (a->wpa) {
         a->renew_group = cedar_timer_handler(a->wpa, config.wpa_group_rekey);
+        if (!cfg->gtk_rekey_interval && a->renew_group) {
+            eloop_cancel_timeout(a->renew_group, a->wpa, NULL);
+            config.wpa_group_rekey = 0;
+            if (wpa_reconfig(a->wpa, &config)) {
+                ap_auth_destroy(a);
+                return NULL;
+            }
+        }
     }
     if (!a->renew_group || wpa_init_keys(a->wpa) || !a->group_id ||
         (cfg->pmf && !a->igtk[0].valid && !a->igtk[1].valid)) {
