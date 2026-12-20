@@ -180,7 +180,7 @@ void idf_power_reports_unsubscribe(esp_event_handler_instance_t handler);
 // Platform hooks, called on the radio task.
 int64_t idf_clock_us(void);
 esp_err_t idf_read_mac(wifi_interface_t role, uint8_t mac[6]);
-esp_err_t idf_radio_start(void);
+esp_err_t idf_radio_start(uint8_t first);
 esp_err_t idf_radio_stop(void);
 void idf_radio_step(void);
 esp_err_t idf_radio_join(const idf_seen_t *target);

@@ -316,7 +316,7 @@ softap_stop.stop esp_wifi_stop ESP_OK(0)
 EVENT softap_stop AP_STOP
 dual.mode esp_wifi_set_mode ESP_OK(0)
 dual.start esp_wifi_start ESP_OK(0)
-EVENT dual HOME 6,1,1,0 > STA_START > HOME 1,0,6,1 > AP_START | STA_START > AP_START
+EVENT dual HOME 6,1,1,0 > STA_START > HOME 1,0,6,1 > AP_START | HOME 6,0,1,0 > STA_START > HOME 1,0,6,0 > AP_START
 dual_running.again esp_wifi_start ESP_OK(0)
 dual_stop.stop esp_wifi_stop ESP_OK(0)
 EVENT dual_stop STA_STOP > AP_STOP

@@ -2102,7 +2102,7 @@ static esp_err_t prepare_roles(void)
 #endif
 }
 
-esp_err_t idf_radio_start(void)
+esp_err_t idf_radio_start(uint8_t first)
 {
     // No task owns an interface until the radio is ready. Failed starts
     // unwind allocations without releasing application-owned netifs.
@@ -2126,6 +2126,9 @@ esp_err_t idf_radio_start(void)
     sta = (station_t){.deadline_ms = INT64_MAX};
     err = idf_radio_country(&idf.country);
     if (err == ESP_OK) {
+        err = idf_radio_tune(first);
+    }
+    if (err == ESP_OK && first != idf.home) {
         err = idf_radio_tune(idf.home);
     }
     if (err != ESP_OK) {

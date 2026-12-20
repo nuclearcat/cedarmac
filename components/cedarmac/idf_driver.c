@@ -106,16 +106,16 @@ static bool channel_reserved(void)
 
 // A scan or temporary visit changes the tuned channel without changing
 // the home channel. Only report successful changes of the latter.
-static void announce_home(wifi_second_chan_t second)
+static void announce_home(uint8_t home, wifi_second_chan_t second)
 {
-    if (!idf.started || (idf.announced_home == idf.home && idf.announced_second == second)) {
+    if (!idf.started || (idf.announced_home == home && idf.announced_second == second)) {
         return;
     }
     wifi_event_home_channel_change_t event = {
         .old_chan = idf.announced_home, .old_snd = idf.announced_second,
-        .new_chan = idf.home, .new_snd = second,
+        .new_chan = home, .new_snd = second,
     };
-    idf.announced_home = idf.home;
+    idf.announced_home = home;
     idf.announced_second = second;
     idf_event(WIFI_EVENT_HOME_CHANNEL_CHANGE, &event, sizeof(event));
 }
@@ -160,7 +160,7 @@ static esp_err_t apply_country(const wifi_country_t *local, bool save)
     }
     if (move) {
         idf.current = idf.home = c.schan;
-        announce_home(WIFI_SECOND_CHAN_NONE);
+        announce_home(idf.home, WIFI_SECOND_CHAN_NONE);
     }
     idf.configured = *local;
 #ifdef CONFIG_CEDARMAC_SCAN_CONNECT
@@ -564,7 +564,7 @@ void idf_connected(const station_t *sta)
         idf_disconnected(WIFI_REASON_CONNECTION_FAIL);
         return;
     }
-    announce_home(association.ap.second);
+    announce_home(idf.home, association.ap.second);
     wifi_event_sta_connected_t event = {
         .ssid_len = sta->ssid_len, .channel = sta->channel, .aid = sta->aid,
         .authmode = auth,
@@ -586,7 +586,7 @@ void idf_switched(const station_t *sta)
         association.phy = WIFI_PHY_MODE_HT20;
     }
     association.synchronized = false;
-    announce_home(WIFI_SECOND_CHAN_NONE);
+    announce_home(idf.home, WIFI_SECOND_CHAN_NONE);
 }
 
 #ifndef CONFIG_CEDARMAC_STA_ONLY
@@ -596,7 +596,7 @@ void idf_ap_switched(bool tuned)
     idf.ap_target = 0;
     if (tuned && channel) {
         idf.current = idf.home = idf.profiles[WIFI_IF_AP].config.ap.channel = channel;
-        announce_home(WIFI_SECOND_CHAN_NONE);
+        announce_home(idf.home, WIFI_SECOND_CHAN_NONE);
     }
 }
 
@@ -677,7 +677,7 @@ static void leave_station(unsigned reason, bool stopping)
         memset(&association, 0, sizeof(association));
         apply_country(&idf.configured, false);
         if (!stopping) {
-            announce_home(WIFI_SECOND_CHAN_NONE);
+            announce_home(idf.home, WIFI_SECOND_CHAN_NONE);
         }
     }
 }
@@ -787,17 +787,22 @@ static esp_err_t start(void)
         idf.home = idf.country.schan;
     }
     idf.current = idf.home;
-    esp_err_t err = idf_radio_start();
+    // ESP-IDF starts the idle station on the country's first channel,
+    // then moves to the AP profile. Finish both tunes before publishing
+    // either start so a failed AP preparation cannot leak a partial start.
+    uint8_t first = idf_station() && idf_ap() ? idf.country.schan : idf.home;
+    esp_err_t err = idf_radio_start(first);
     if (err != ESP_OK) {
         return err;
     }
     idf.started = true;
-    announce_home(WIFI_SECOND_CHAN_NONE);
+    announce_home(first, WIFI_SECOND_CHAN_NONE);
     if (idf_station()) {
         idf_event(WIFI_EVENT_STA_START, NULL, 0);
     }
 #ifndef CONFIG_CEDARMAC_STA_ONLY
     if (idf_ap()) {
+        announce_home(idf.home, WIFI_SECOND_CHAN_NONE);
         idf_event(WIFI_EVENT_AP_START, NULL, 0);
         idf_ap_netif_start();
     }
@@ -967,7 +972,7 @@ static esp_err_t change_running_mode(const idf_command_t *cmd)
     if (drop_ap) {
         idf_event(WIFI_EVENT_AP_STOP, NULL, 0);
     }
-    announce_home(WIFI_SECOND_CHAN_NONE);
+    announce_home(idf.home, WIFI_SECOND_CHAN_NONE);
     if (add_sta) {
         idf_event(WIFI_EVENT_STA_START, NULL, 0);
     }
@@ -1809,7 +1814,7 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         esp_err_t err = idf_radio_tune(cmd->value);
         if (err == ESP_OK) {
             idf.home = idf.current = cmd->value;
-            announce_home(WIFI_SECOND_CHAN_NONE);
+            announce_home(idf.home, WIFI_SECOND_CHAN_NONE);
         }
         return err;
     }

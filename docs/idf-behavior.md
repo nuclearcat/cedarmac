@@ -24,8 +24,8 @@ stock result first. A second result after `|` shows a difference.
 | Same return code, different outputs | 12 |
 | Stages with events on either driver | 22 |
 | Same event sequence and selected fields | 17 |
-| Same event order, different fields | 4 |
-| Different events or counts | 1 |
+| Same event order, different fields | 5 |
+| Different events or counts | 0 |
 
 The application exercised 89 Wi-Fi functions on CedarMAC and 88 on stock.
 Of the 88 shared functions, 4 differed in at least one case. Several
@@ -59,18 +59,20 @@ gives channel, authentication mode, association ID and SSID length.
 | Disconnect explicitly | STA_DISCONNECTED → NETIF_DOWN | Same |
 | Stop while connected | STA_DISCONNECTED → STA_STOP → NETIF_DOWN | Same |
 | Start SoftAP on channel 6 | HOME_CHANNEL_CHANGE → AP_START → NETIF_UP | Same order, different secondary channel |
+| Start APSTA on channel 6 after stopping the AP | HOME_CHANNEL_CHANGE → STA_START → HOME_CHANNEL_CHANGE → AP_START | Same order, different secondary channels |
 | Stop APSTA | STA_STOP → AP_STOP | Same |
 | Add an AP to the idle station | HOME_CHANNEL_CHANGE → AP_START | Same order, different secondary channel |
 | Remove the station from APSTA | STA_STOP | Same |
 | Replace the AP with a station | AP_STOP → STA_START | Same |
 
 Both drivers reported reason 8 on local disconnect. Both started the
-station before the AP in APSTA. The reference started on the station
-channel and then changed to the AP's primary and secondary. CedarMAC
-tuned the shared primary once and reported no secondary. The first
-station start after APSTA and the later null-mode start also reflected
-the secondary-channel difference. Only the APSTA start stage differed
-in the number of events.
+station before the AP in APSTA. Both tuned the initial station
+channel and then the AP channel. CedarMAC waits for both tunes and AP
+startup to succeed before announcing the sequence. There is no duplicate
+home event when the channels are equal. All 22 stages now match in
+event count and order. The five field differences reflect the AP's
+secondary channel, including when a subsequent station or null-mode
+start reports the old channel.
 
 ## Return codes and settings
 

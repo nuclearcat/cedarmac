@@ -11,7 +11,7 @@ static unsigned events[WIFI_EVENT_MAX], channel, probes;
 static int64_t clock_us;
 
 int64_t idf_clock_us(void) { return clock_us; }
-esp_err_t idf_radio_start(void) { return ESP_OK; }
+esp_err_t idf_radio_start(uint8_t first) { assert(first == idf.home); return ESP_OK; }
 esp_err_t idf_radio_stop(void) { return ESP_OK; }
 esp_err_t idf_radio_tune(uint8_t ch) { channel = ch; return ESP_OK; }
 esp_err_t idf_radio_country(const wifi_country_t *country) { assert(country); return ESP_OK; }
