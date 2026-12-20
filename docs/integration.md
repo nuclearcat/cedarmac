@@ -79,6 +79,43 @@ Run `python tests/idf_api_check.py build-cedar` from the CedarMAC checkout
 with the path to the application's build directory. It checks the public
 symbols, including the absence of ESP-NOW in this configuration.
 
+### Station protocol costs
+
+These are measurements of the [footprint application](../tests/footprint/README.md)
+on two M5StickC Plus2 boards. They use the driver from `72454da`
+and its parents, ESP-IDF v6.1.1, `-Os`, a 160 MHz station and the
+socket reader on CPU 1. The stock WPA2 AP used channel 1 at 240 MHz.
+Power saving was off. Each profile completed three runs of DHCP,
+two UDP rates, TCP, reconnect and a second TCP exchange. Use the
+listed profile with `tests/footprint/build.sh` and the runner's
+`--runs 3 --json` option. The final row uses a matching prebuilt
+archive of the compact profile.
+
+The first three columns after the profile are the app binary size
+and the used DRAM and IRAM in `python -m esp_idf_size --format json2`
+on the ELF map. Heap is median free internal byte-addressable memory
+after DHCP. All sizes are bytes. TCP is median received Mbit/s.
+
+| Profile | App image | DRAM | IRAM | Heap | TCP |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `stock-os-core1` | 668,128 | 42,442 | 79,327 | 219,828 | 14.00 |
+| `full-os-core1` | 510,736 | 83,720 | 51,275 | 180,332 | 22.28 |
+| `sta10-os-core1` | 436,880 | 70,798 | 51,223 | 193,252 | 22.31 |
+| `sta4-os-core1` | 436,880 | 51,910 | 51,223 | 212,072 | 22.72 |
+| `sta4-noft-os-core1` | 426,224 | 51,910 | 51,223 | 212,328 | 21.07 |
+| `sta4-nosae-os-core1` | 395,424 | 51,894 | 51,223 | 212,088 | 22.04 |
+| `sta4-compact-os-core1` | 384,224 | 51,894 | 51,223 | 212,344 | 21.00 |
+| Compact prebuilt | 384,560 | 51,886 | 51,223 | 212,352 | 23.64 |
+
+Omitting both protocols saved **52,656 bytes of flash** and
+272 bytes of heap after DHCP relative to `sta4-os-core1`. Shrinking
+the receive ring from ten to four had the larger heap effect, freeing
+18,820 bytes. At the 8 and 16 Mbit/s targets the stations received
+179,977 unique datagrams out of 179,977 successful sends.
+The AP rejected 23 sends during the higher-rate SAE-free, FT-enabled runs.
+The TCP results describe these short runs in one radio environment.
+They do not establish that removing protocol support improves throughput.
+
 ### Receive buffers
 
 `CONFIG_CEDARMAC_RX_BUFFERS` selects 4–10 DMA buffers in a station-only
@@ -302,8 +339,11 @@ In `ble-burst` the station is the BLE peripheral during the
 [HT20 test](sleep.md#paired-ht20-burst-test).
 
 Two M5StickC Plus2 boards with ESP-IDF v6.1.1 and station AP relay
-support compiled in completed both start orders and all 480 HT20
-echoes. The link remained connected without a failed GATT read.
+support compiled in completed three repetitions of each case. Each
+Wi-Fi-first run recorded 323 successful reads, the BLE-first runs
+recorded 343, 346 and 339. The burst tests returned 1,440 of 1,440
+echoes with 34–37 reads during each 120-request trial. The link
+remained connected without a failed GATT read.
 This covers one BLE connection at a modest request rate. It does
 not establish audio performance, sustained throughput, scan latency
 or support for Classic Bluetooth.

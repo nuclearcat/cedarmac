@@ -49,7 +49,7 @@ The following proposals still need a feasibility check on the original ESP32.
 - [ ] **26.** Multiple virtual SoftAP networks with separate SSIDs.
 - [ ] **27.** Per-client bandwidth limits and airtime fairness.
 - [ ] **28.** Optional multicast-to-unicast conversion.
-- [ ] **29.** Smaller builds with individually selectable protocol features. Measure flash, DRAM, IRAM and heap against [station-only builds](docs/integration.md#station-only-build).
+- [x] **29.** [Optional station protocols](docs/integration.md#station-protocol-costs) with flash, DRAM, IRAM, heap and throughput measured on two ESP32s.
 
 ### ⚡ [Power saving](#power-management)
 
