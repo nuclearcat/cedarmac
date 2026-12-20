@@ -1376,8 +1376,13 @@ def ap_tx_agreements(ap, required):
 
 def priorities(ap, station, case):
     auth = profiles()
-    stock = case in ("ap-ampdu-idf", "ap-ampdu-both-idf")
-    cedar_ap = case.startswith("ap-ampdu")
+    stock = case.endswith("-idf")
+    wide = case.startswith("ap-ht40")
+    cedar_ap = wide or case.startswith("ap-ampdu")
+    if wide:
+        ap.command("W4")
+        if case != "ap-ht40-mixed":
+            station.command("W4")
     ap.command("A", auth)
     profile = "8" if cedar_ap else "T"
     if stock:
@@ -1395,7 +1400,7 @@ def priorities(ap, station, case):
     # Interleave a fourth priority after the first round. An AP can
     # decline it without disturbing the other three.
     multi = cedar_ap or case in ("multi-ba", "multi-ba-both")
-    both = case in ("multi-ba-both", "ap-ampdu-both", "ap-ampdu-both-idf")
+    both = wide or case in ("multi-ba-both", "ap-ampdu-both", "ap-ampdu-both-idf")
     operations = ["TB0", "TB5", "TB6", "TB1"] if multi else ["TD" if case == "amsdu" else "TW"]
     if both:
         operations.extend(["TR0", "TR5", "TR6", "TR1"])
@@ -1403,7 +1408,14 @@ def priorities(ap, station, case):
     train = operations * 4
     if both and cedar_ap:
         train = operations * 2 + [op + "L" for op in operations] * 2
-    priority_train(ap, station, train)
+    if case == "ap-ht40-narrow":
+        priority_train(ap, station, train[:16])
+        station.command("WN")
+        ap.command("WC")
+        station.command("WC")
+        priority_train(ap, station, train[16:])
+    else:
+        priority_train(ap, station, train)
     if stock:
         summary = ap_agreements(ap, 0x23)
     else:
@@ -1613,9 +1625,10 @@ def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=N
         if case in ("ble", "ble-first", "classic", "classic-first", "classic-idf", "classic-first-idf"):
             link = CLASSIC if case.startswith("classic") else BLE
             coexist(reference, cedar, link, "-first" in case)
-        if case in ("wmm", "amsdu", "multi-ba", "multi-ba-both", "ap-ampdu", "ap-ampdu-both"):
+        if case in ("wmm", "amsdu", "multi-ba", "multi-ba-both", "ap-ampdu", "ap-ampdu-both",
+                    "ap-ht40", "ap-ht40-mixed", "ap-ht40-narrow"):
             priorities(reference, cedar, case)
-        if case in ("ap-ampdu-idf", "ap-ampdu-both-idf"):
+        if case in ("ap-ampdu-idf", "ap-ampdu-both-idf", "ap-ht40-idf"):
             priorities(cedar, reference, case)
         if case in ("ht-burst", "ble-burst", "classic-burst"):
             link = {"ble-burst": BLE, "classic-burst": CLASSIC}.get(case)
@@ -1656,6 +1669,7 @@ def main():
                                            "stats", "quality", "peer-stats", "ht-burst", "wmm", "amsdu",
                                            "multi-ba", "multi-ba-both", "ap-ampdu", "ap-ampdu-idf",
                                            "ap-ampdu-both", "ap-ampdu-both-idf",
+                                           "ap-ht40", "ap-ht40-idf", "ap-ht40-mixed", "ap-ht40-narrow",
                                            "ap-limit", "ap-multicast", "ap-timing", "key-split", "ibss",
                                            "multi-scan", "scan-connect", "ofdm", "strongest", "security-sort",
                                            "timer", "timer-idf", "ble", "ble-first", "ble-burst",
@@ -1684,7 +1698,8 @@ def main():
         def board(port, name):
             return Board(stack.enter_context(serial.Serial(port, 115200, timeout=0.25,
                                                             exclusive=True)), name)
-        paired = ("ap-ampdu", "ap-ampdu-both", "csa-cedar", "roam", "roam-busy", "roam-repeat", "rrm", "btm", "ft", "ft-btm", "ibss")
+        paired = ("ap-ampdu", "ap-ampdu-both", "ap-ht40", "ap-ht40-mixed", "ap-ht40-narrow",
+                  "csa-cedar", "roam", "roam-busy", "roam-repeat", "rrm", "btm", "ft", "ft-btm", "ibss")
         peer = "cedar" if args.case in paired else "idf"
         stock_pair = ("light-sleep-idf", "timer-idf", "classic-idf", "classic-first-idf")
         first = "idf" if args.case in stock_pair else "cedar"

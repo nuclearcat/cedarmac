@@ -147,7 +147,7 @@ static unsigned initial_joins, initial_leases;
 static atomic_uint vendor_seen;
 static atomic_uint rates_b, rates_g, sent_b, sent_g, unexpected;
 static int disable_b = -1;
-static bool running;
+static bool running, wide;
 static _Atomic(wifi_mode_t) mode;
 static uint8_t power_peer[6];
 static atomic_uint samples;
@@ -620,6 +620,61 @@ static esp_err_t peer_snapshot(bool online)
 }
 #endif
 
+static bool ht40_home(wifi_interface_t role)
+{
+    uint8_t home, channel;
+    wifi_second_chan_t second;
+    wifi_bandwidth_t width;
+    return esp_wifi_get_bandwidth(role, &width) == ESP_OK && width == WIFI_BW40 &&
+           esp_wifi_get_channel(&channel, &second) == ESP_OK && channel == CHANNEL &&
+           second == WIFI_SECOND_CHAN_ABOVE &&
+           esp_wifi_get_home_channel(&home, &second) == ESP_OK && home == channel &&
+           second == WIFI_SECOND_CHAN_ABOVE;
+}
+
+#ifdef CONFIG_CEDARMAC_AP_HT40
+static esp_err_t request_ht20(void)
+{
+    // IEEE 802.11 20/40 BSS Coexistence, 20 MHz BSS Width Request,
+    // sent by our test station to its own associated AP.
+    wifi_ap_record_t ap;
+    uint8_t request[29] = {0xd0, [24] = 4, 0, 72, 1, 4};
+    if (!wide || mode != WIFI_MODE_STA || !ht40_home(WIFI_IF_STA) ||
+        esp_wifi_sta_get_ap_info(&ap) != ESP_OK ||
+        esp_wifi_get_mac(WIFI_IF_STA, request + 10) != ESP_OK) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    memcpy(request + 4, ap.bssid, 6);
+    memcpy(request + 16, ap.bssid, 6);
+    return esp_wifi_80211_tx(WIFI_IF_STA, request, sizeof(request), true);
+}
+
+static esp_err_t check_ht20(void)
+{
+    for (unsigned i = 0; i < 40; ++i) {
+        uint8_t home, ch;
+        wifi_second_chan_t second;
+        if (esp_wifi_get_channel(&ch, &second) == ESP_OK && ch == CHANNEL &&
+            second == WIFI_SECOND_CHAN_NONE &&
+            esp_wifi_get_home_channel(&home, &second) == ESP_OK && home == ch &&
+            second == WIFI_SECOND_CHAN_NONE) {
+            if (mode == WIFI_MODE_AP) {
+                return joined == 1 && !left ? ESP_OK : ESP_ERR_INVALID_STATE;
+            }
+            wifi_phy_mode_t phy;
+            uint16_t aid;
+            if (esp_wifi_sta_get_negotiated_phymode(&phy) == ESP_OK && phy == WIFI_PHY_MODE_HT20 &&
+                esp_wifi_sta_get_aid(&aid) == ESP_OK && aid == joined_aid && switches == 1 &&
+                old_channel == CHANNEL && new_channel == CHANNEL) {
+                return ESP_OK;
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    return ESP_ERR_TIMEOUT;
+}
+#endif
+
 static esp_err_t start(const char *line)
 {
     if (running) {
@@ -635,7 +690,7 @@ static esp_err_t start(const char *line)
 #ifdef CONFIG_CEDARMAC_IDF_API
     if (err == ESP_OK && mode != WIFI_MODE_AP) {
         wifi_protocols_t protocols = {.ghz_2g = WIFI_PROTOCOL_11N};
-        wifi_bandwidths_t widths = {.ghz_2g = WIFI_BW20};
+        wifi_bandwidths_t widths = {.ghz_2g = wide ? WIFI_BW40 : WIFI_BW20};
         err = esp_wifi_set_protocols(WIFI_IF_STA, &protocols);
         if (err == ESP_OK) {
             err = esp_wifi_set_bandwidths(WIFI_IF_STA, &widths);
@@ -648,10 +703,13 @@ static esp_err_t start(const char *line)
 #else
     bool narrow = line[0] == 'p';
 #endif
-    if (err == ESP_OK && narrow) {
-        err = esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW20);
+    if (err == ESP_OK && (wide || narrow) && mode == WIFI_MODE_STA) {
+        err = esp_wifi_set_bandwidth(WIFI_IF_STA, wide ? WIFI_BW40 : WIFI_BW20);
     }
 #endif
+    if (err == ESP_OK && wide && mode == WIFI_MODE_AP) {
+        err = esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW40);
+    }
     if (err == ESP_OK) {
         err = esp_wifi_set_event_mask(WIFI_EVENT_MASK_NONE);
     }
@@ -680,6 +738,9 @@ static esp_err_t start(const char *line)
         }
     }
 #endif
+    if (wide && mode == WIFI_MODE_AP && !ht40_home(WIFI_IF_AP)) {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
     wifi_band_t band;
     wifi_band_mode_t band_mode;
     if (esp_wifi_get_band(&band) != ESP_OK || band != WIFI_BAND_2G ||
@@ -786,11 +847,17 @@ static esp_err_t connect_on(const uint8_t *selected, uint8_t channel, bool dhcp)
         return ESP_ERR_INVALID_RESPONSE;
     }
     if (esp_wifi_sta_get_aid(&aid) != ESP_OK || !aid ||
-        esp_wifi_sta_get_negotiated_phymode(&phy) != ESP_OK || phy != WIFI_PHY_MODE_HT20 ||
+        esp_wifi_sta_get_negotiated_phymode(&phy) != ESP_OK ||
         esp_wifi_get_protocols(WIFI_IF_STA, &protocols) != ESP_OK ||
         !(protocols.ghz_2g & WIFI_PROTOCOL_11N) ||
         esp_wifi_get_bandwidths(WIFI_IF_STA, &widths) != ESP_OK) {
         return ESP_FAIL;
+    }
+    if (phy != (wide ? WIFI_PHY_MODE_HT40 : WIFI_PHY_MODE_HT20) ||
+        (wide && (r.second != WIFI_SECOND_CHAN_ABOVE || !ht40_home(WIFI_IF_STA)))) {
+        printf("Pair PHY %u, AP primary %u, secondary %u, width %u\n",
+               phy, r.primary, r.second, widths.ghz_2g);
+        return ESP_ERR_INVALID_RESPONSE;
     }
     joined_aid = aid;
     switches = 0;
@@ -1906,6 +1973,14 @@ static esp_err_t command(const char *line)
         return classic_link_command(line + 1);
     }
 #endif
+#ifdef CONFIG_CEDARMAC_AP_HT40
+    if (running && !strcmp(line, "WN")) {
+        return request_ht20();
+    }
+    if (running && !strcmp(line, "WC")) {
+        return check_ht20();
+    }
+#endif
     if (running && mode == WIFI_MODE_STA && !strcmp(line, "TK")) {
         return associations == 1 && !reason && leases == 1 ? ESP_OK : ESP_ERR_INVALID_STATE;
     }
@@ -2042,6 +2117,10 @@ static esp_err_t command(const char *line)
         return esp_wifi_get_country_code(code) == ESP_OK && esp_wifi_get_country(&info) == ESP_OK &&
                !memcmp(code, line + 1, 2) && !memcmp(info.cc, code, 3) && info.schan <= CHANNEL &&
                info.schan + info.nchan > CHANNEL ? ESP_OK : ESP_FAIL;
+    }
+    if (!running && (!strcmp(line, "W4") || !strcmp(line, "W2"))) {
+        wide = line[1] == '4';
+        return ESP_OK;
     }
     if (!running && (!strcmp(line, "G1") || !strcmp(line, "G0"))) {
         disable_b = line[1] - '0';
