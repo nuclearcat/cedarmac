@@ -675,6 +675,54 @@ def channel_switch(ap, station):
     ap.command("Q")
 
 
+def ibss(first, second):
+    for creator, listener in ((first, second), (second, first)):
+        name = secrets.token_hex(8).encode()
+        listener.command("I-", name)
+        creator.command("I+", name)
+        # The creator surveys for 1.1 s. Give both static interfaces
+        # several beacon intervals to come up before the first ARP.
+        time.sleep(1.7)
+        for board in (creator, listener):
+            board.command("IP")
+        creator.command("Q")
+        listener.command("I0")
+        listener.command("Q")
+        print("PASS  IBSS beacons and ACKs on both boards, ten pings and peer expiry", flush=True)
+
+
+def key_split(cedar, reference):
+    for reservation in (6, 10, 9):
+        both = reservation < 10
+        auth = profiles()
+        cedar.command(f"K{reservation:X}")
+        cedar.command("B" if both else "S", auth)
+        reference.command("B" if both else "A", auth)
+        links = [(cedar, reference)]
+        if both:
+            links.append((reference, cedar))
+        for station, ap in links:
+            station.command("C")
+            ap.command("L")
+        keys = secrets.token_hex(32).encode()
+        reference.command("NA", keys)
+        cedar.command("NS", keys)
+        cedar.command("NE")
+        for station, ap in links:
+            station.command("U")
+            ap.command("P")
+            cedar.command("NE")
+        for board in (cedar, reference):
+            board.command("N3")
+        for station, ap in links:
+            station.command("D")
+            ap.command("E")
+        for board in (cedar, reference):
+            board.command("Q")
+        print(f"PASS  ESP-NOW encrypted echo in slot {reservation}, "
+              f"{len(links)} protected Wi-Fi links, bidirectional pings", flush=True)
+
+
 def combined(cedar, reference):
     auth = profiles()
     cedar.command("B", auth)
@@ -866,6 +914,44 @@ def link_quality(cedar, reference):
         print(f"PASS  {ap.name} AP and {station.name} station, link rates, noise and reconnect", flush=True)
 
 
+def peer_stats(ap, station):
+    def snapshot():
+        ap.port.write(b"TA\n")
+        line = ap.wait()
+        if not re.fullmatch(rb"PEER(?: \d+){7}", line):
+            raise RuntimeError("Missing SoftAP peer statistics")
+        ap.result("TA")
+        return tuple(map(int, line.split()[1:]))
+
+    auth = profiles()
+    ap.command("A", auth)
+    station.command("S", auth)
+    last = None
+    for _ in range(2):
+        station.command("C")
+        ap.command("L")
+        before = snapshot()
+        if any(before[2:6]) or (last and (last[0] != before[0] or last[1] == before[1])):
+            raise RuntimeError("Expected a fresh association and sleep counters on the same AID")
+        station.command("M")
+        time.sleep(0.45)
+        ap.command("P")
+        last = snapshot()
+        buffered, tim, polls, releases, acked = (a - b for a, b in zip(last[2:], before[2:]))
+        # A station may wake with PM=0 instead of retrieving each packet by PS-Poll.
+        if (before[:2] != last[:2] or min(buffered, tim) < 1 or
+                not 0 <= releases <= polls or acked < 5):
+            raise RuntimeError(f"Unexpected delivery counts {buffered}, {tim}, {polls}, {releases}, {acked}")
+        station.command("M0")
+        station.command("D")
+        ap.command("E")
+        ap.command("Ta")
+        print(f"PASS  SoftAP buffered {buffered}, TIM {tim}, polls {polls}, "
+              f"releases {releases}, ACKs {acked}, snapshot removed at disconnect", flush=True)
+    station.command("Q")
+    ap.command("Q")
+
+
 def diagnostics(cedar, reference):
     for board in (cedar, reference):
         board.diagnostics()
@@ -974,6 +1060,12 @@ def run(cedar, reference, case, country_code=None):
             diagnostics(cedar, reference)
         if case == "quality":
             link_quality(cedar, reference)
+        if case == "key-split":
+            key_split(cedar, reference)
+        if case == "ibss":
+            ibss(cedar, reference)
+        if case == "peer-stats":
+            peer_stats(cedar, reference)
         if case in ("multi-scan", "scan-connect"):
             scan_join(reference, cedar, case == "scan-connect")
         if case == "ofdm":
@@ -997,7 +1089,8 @@ def main():
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
-                                           "stats", "quality", "multi-scan", "scan-connect", "ofdm", "strongest",
+                                           "stats", "quality", "peer-stats", "key-split", "ibss",
+                                           "multi-scan", "scan-connect", "ofdm", "strongest",
                                            "country", "power", "carrier", "pmf",
                                            "wpa3", "wpa3-station", "wpa3-ap", "wpa3-cache", "wpa3-stress", "offchannel",
                                            "offchannel-repeat", "disconnect", "light-sleep", "light-sleep-idf",
@@ -1015,7 +1108,7 @@ def main():
         def board(port, name):
             return Board(stack.enter_context(serial.Serial(port, 115200, timeout=0.25,
                                                             exclusive=True)), name)
-        paired = ("csa-cedar", "roam", "roam-busy", "roam-repeat", "rrm", "btm", "ft", "ft-btm")
+        paired = ("csa-cedar", "roam", "roam-busy", "roam-repeat", "rrm", "btm", "ft", "ft-btm", "ibss")
         peer = "cedar" if args.case in paired else "idf"
         first = "idf" if args.case == "light-sleep-idf" else "cedar"
         run(board(args.cedar, first), board(args.reference, peer), args.case, args.country_code)

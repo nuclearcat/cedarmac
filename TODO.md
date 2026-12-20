@@ -184,9 +184,9 @@ the original requests and credit the people who raised them.
   [ESP-IDF #19269](https://github.com/espressif/esp-idf/issues/19269) ·
   [ESP-IDF #18882](https://github.com/espressif/esp-idf/issues/18882)
   - [x] ESP-NOW counts matched callbacks for live, offline and expired sends.
-  - [ ] Check buffering, TIM
-    indications, PS-Polls and ACKs for a sleeping AP client. Reconnect
-    and verify the new association's counters start fresh.
+  - [x] Verified [SoftAP buffering, TIM indications and ACKs](docs/api.md#hardware-results)
+    before and after a sleeping ESP-IDF station reconnected.
+  - [ ] Verify poll and release counts with a client that sends PS-Poll.
 
 - [x] **[SoftAP client isolation](docs/softap.md#client-isolation).**
   Clients stay isolated by default. Trusted networks can opt into forwarding.
@@ -202,8 +202,9 @@ the original requests and credit the people who raised them.
   including cleanup and refusal of live changes.
   [CedarMAC #6](https://github.com/nuclearcat/cedarmac/issues/6) ·
   [ESP-IDF #11697](https://github.com/espressif/esp-idf/issues/11697)
-  - [ ] Run protected AP and ESP-NOW traffic alongside a station.
-    Stop Wi-Fi, change the split and verify traffic on reassigned slots.
+  - [x] [Two M5StickCs](docs/api.md#hardware-results) verified protected
+    Wi-Fi traffic and encrypted echoes with six, ten and nine ESP-NOW
+    entries, including a slot transferred from SoftAP to ESP-NOW and back.
 
 - [x] **[Four-address station bridge prototype](docs/wds.md).**
   Two simulated wired clients retain separate upstream DHCP leases.
@@ -219,6 +220,8 @@ the original requests and credit the people who raised them.
   creating the network. Tests also cover beacon timing and peer expiry.
   [CedarMAC #8](https://github.com/nuclearcat/cedarmac/issues/8) ·
   [ESP-IDF #989](https://github.com/espressif/esp-idf/issues/989)
+  - [x] [Two M5StickCs](docs/ibss.md#two-esp32-boards) passed both
+    startup orders, 20 pings, beacon exchange, ACKs and peer expiry.
   - [ ] Follow the [Linux peer procedure](docs/ibss.md#volunteer-hardware-check)
     to verify timing, ACKs and bidirectional pings in both startup orders.
 

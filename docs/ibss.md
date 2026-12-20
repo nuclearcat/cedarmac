@@ -32,6 +32,27 @@ the network. All-zero selects the first compatible network or chooses a
 random local BSSID on creation. The radio stays with that BSSID while
 active. Start one creator first to avoid separate networks.
 
+## Two ESP32 boards
+
+Use the [Wi-Fi test firmware](api.md#two-board-wi-fi-test) with
+`sdkconfig.pair.defaults` on **both** ESP32s. Run this in an isolated lab.
+
+```sh
+python tests/wifi_pair.py --case ibss --cedar /dev/ttyUSB0 --reference /dev/ttyUSB1
+```
+
+The boards use a temporary open network on channel 6 and static IPv4
+addresses. One creates the network, the other joins. Both must transmit
+and receive beacons, receive unicast ACKs and get five ping replies.
+After the creator stops, the listener must return to discovery. The
+runner swaps the roles and repeats with a fresh network name.
+
+Two M5StickCs returned all 20 pings with both startup orders. Each board
+reported transmitted and received beacons, unicast ACKs and peer expiry
+when acting as the listener. An earlier run missed one of the first
+five pings. The runner now allows 1.7 seconds for the initial survey
+and interface startup before checking discovery and sending traffic.
+
 ## Volunteer hardware check
 
 Use an ESP32 and a spare Linux radio that supports
@@ -86,8 +107,8 @@ Keep addresses, personal network names and full logs private.
 - The creator uses 100 TU beacon intervals. Peers can join intervals
   of 20–1000 TU with a zero ATIM window. Each interval has a randomized
   contention delay. An earlier peer beacon cancels the pending beacon.
-  Later peer timestamps advance a software clock. On-air precision,
-  receive filtering and acknowledgments still need hardware tests.
+  Later peer timestamps advance a software clock. On-air timestamp
+  precision and interoperability with a Linux peer still need tests.
 - Up to eight peers are tracked. Transmit uses 1 Mbps on a fixed channel.
   The peer must support that legacy rate. There is no automatic network
   merge, mesh forwarding, power save, concurrent AP, ESP-NOW or

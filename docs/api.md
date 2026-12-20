@@ -122,7 +122,8 @@ idf.py -B build-life -D SDKCONFIG="$PWD/sdkconfig.life" \
 The [IBSS prototype and Linux test](ibss.md) connect devices directly
 on a single channel. Enable `CONFIG_CEDARMAC_IBSS` and call
 `cedarmac_ibss_start()` on a stopped station. This separate mode is
-open and intended for isolated lab use. Hardware verification is pending.
+open and intended for isolated lab use. [Two ESP32s](ibss.md#two-esp32-boards)
+exchanged pings in both startup orders. Linux interoperability is pending.
 
 ### Four-address station
 
@@ -165,8 +166,8 @@ ESP_ERROR_CHECK(cedarmac_set_key_split(3));                   // 7 and 3
   releases it.
 
 Host tests cover all eleven splits, ten simultaneous WPA2 clients and
-traffic indications beyond AID 7. Reassigned entries still need on-air
-validation on the original ESP32.
+traffic indications beyond AID 7. The [two-board test](#hardware-results)
+checks reassigned entries with six, ten and nine ESP-NOW keys.
 
 ### WPA3-Personal
 
@@ -901,6 +902,8 @@ python tests/wifi_pair.py --case hidden-ap
 python tests/wifi_pair.py --case vendor
 python tests/wifi_pair.py --case stats
 python tests/wifi_pair.py --case quality
+python tests/wifi_pair.py --case peer-stats
+python tests/wifi_pair.py --case key-split
 python tests/wifi_pair.py --case multi-scan
 python tests/wifi_pair.py --case scan-connect
 python tests/wifi_pair.py --case ofdm
@@ -922,6 +925,17 @@ python tests/wifi_pair.py --case btm-idf
 python tests/wifi_pair.py --case ft-idf
 python tests/wifi_pair.py --case ft-stress
 ```
+
+The `peer-stats` case puts the reference station in maximum modem sleep.
+CedarMAC sends five pings, checks [SoftAP counters](#per-peer-delivery-counters)
+and requires a new association with fresh counters on reconnect.
+
+The `key-split` case checks [shared key slots](#sharing-pairwise-keys)
+with six, ten and nine ESP-NOW entries. One real peer uses the last
+entry in each round. The remaining entries hold unused local test
+addresses. The boards exchange encrypted ESP-NOW messages before and
+after Wi-Fi pings. Wi-Fi stops between rounds. The test passes temporary
+keys over both serial links. Use trusted USB cables and keep logs private.
 
 For the country test, set `COUNTRY` to your local two-letter code. Run
 `python tests/wifi_pair.py --case country --country-code "$COUNTRY"`.
@@ -990,12 +1004,16 @@ boards and run these cases.
 ```sh
 cedarmac_pair_build -p /dev/ttyUSB1 -b 115200 flash
 python tests/wifi_pair.py --case csa-cedar
+python tests/wifi_pair.py --case ibss
 python tests/wifi_pair.py --case roam
 python tests/wifi_pair.py --case roam-repeat
 python tests/wifi_pair.py --case rrm
 python tests/wifi_pair.py --case btm
 python tests/wifi_pair.py --case ft
 ```
+
+The [IBSS test](ibss.md#two-esp32-boards) uses an open ad-hoc network
+with generated test data. Run it only in an isolated lab.
 
 The `rrm-idf` and `btm-idf` cases need `CONFIG_ESP_WIFI_11KV_SUPPORT=y` on the
 reference build. If a saved configuration predates this setting,
@@ -1150,6 +1168,23 @@ frame and its channel estimate, then verifies that the PHY sleeps again.
 Use `--rounds 6` to extend the home-channel test.
 
 ## Hardware results
+
+Two M5StickCs passed `key-split` with an encrypted ESP-NOW peer in
+the last reserved slot for each allocation. With six and nine keys,
+both boards ran WPA2 station and AP links simultaneously. With ten,
+CedarMAC kept its station connected and used the first former AP key
+slot for ESP-NOW. After stopping and changing to nine, the AP reused
+that slot. All eight encrypted echoes and 50 Wi-Fi pings passed.
+The separate `pmf` test passed 40 pings and protected disconnections
+initiated by either side with both choices of AP.
+
+In `peer-stats`, the stock station received all five pings before and
+after reconnecting. Each association recorded four buffered packets
+and six ACKs. The AP indicated traffic in 18 and 20 beacons respectively.
+The station woke without issuing a PS-Poll, so the poll and release
+counters remained zero. A client that uses PS-Poll is still needed
+for that hardware check. Disconnect removed the snapshot. Reusing
+the AID produced a new association with fresh sleep counters.
 
 On two M5StickCs with ESP-IDF v6.1.1, `quality` passed twice with
 CedarMAC as the station and twice as the AP. Both roles reported TX

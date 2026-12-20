@@ -5,6 +5,9 @@
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_now.h"
+#ifdef CONFIG_CEDARMAC_KEY_SPLIT
+#include "esp_random.h"
+#endif
 #if CONFIG_PM_PROFILING && CONFIG_FREERTOS_USE_TICKLESS_IDLE
 #include "esp_heap_caps.h"
 #include "esp_pm.h"
@@ -101,6 +104,7 @@ static uint16_t joined_aid;
 enum { VISIT_DONE = 256 };
 enum { WINDOW_START = 512, WINDOW_ECHO = 1024, WINDOW_COUNT = 6 };
 static uint8_t window_peer[6];
+static bool window_responder;
 static atomic_uint window_at, echo_at, window_token;
 static unsigned window_gaps[WINDOW_COUNT - 1], slowest_echo;
 static atomic_int sense;
@@ -218,12 +222,12 @@ static bool wait_for(unsigned bits, unsigned ms)
     return (xEventGroupWaitBits(events, bits, pdTRUE, pdFALSE, pdMS_TO_TICKS(ms)) & bits) != 0;
 }
 
-static esp_err_t ping(bool down)
+static esp_err_t ping_host(bool down, uint32_t peer)
 {
     esp_netif_ip_info_t ip = {0};
     esp_netif_t *iface = down ? ap : station;
     esp_err_t err = esp_netif_get_ip_info(iface, &ip);
-    uint32_t dest = down ? atomic_load(&client_ip) : ip.gw.addr;
+    uint32_t dest = peer ? peer : down ? atomic_load(&client_ip) : ip.gw.addr;
     if (err != ESP_OK || !dest || !ip.ip.addr || ((ip.ip.addr ^ dest) & ip.netmask.addr)) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -258,6 +262,61 @@ static esp_err_t ping(bool down)
 #endif
     return ESP_OK;
 }
+
+#ifdef CONFIG_CEDARMAC_IBSS
+static bool creator;
+
+static esp_err_t ibss_start(bool create, const char *name)
+{
+    if (strlen(name) != 16 || strspn(name, "0123456789abcdef") != 16) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    mode = WIFI_MODE_STA;
+    creator = create;
+    esp_err_t err = esp_netif_dhcpc_stop(station);
+    esp_netif_ip_info_t ip = {0};
+    ip.ip.addr = ESP_IP4TOADDR(192, 0, 2, (create ? 1 : 2));
+    ip.netmask.addr = ESP_IP4TOADDR(255, 255, 255, 0);
+    if ((err != ESP_OK && err != ESP_ERR_ESP_NETIF_DHCP_ALREADY_STOPPED) ||
+        esp_netif_set_ip_info(station, &ip) != ESP_OK || esp_wifi_set_mode(mode) != ESP_OK) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    cedarmac_ibss_config_t cfg = {.channel = CHANNEL, .create = create, .ssid_len = 16};
+    memcpy(cfg.ssid, name, cfg.ssid_len);
+    err = cedarmac_ibss_start(&cfg);
+    running = err == ESP_OK;
+    return err;
+}
+
+static esp_err_t ibss_check(bool departed)
+{
+    // Allow discovery, or the ten-second peer timeout after the creator stops.
+    cedarmac_ibss_status_t s;
+    for (unsigned i = 0; i < (departed ? 120 : 60); ++i) {
+        if (cedarmac_ibss_get_status(&s) != ESP_OK) {
+            return ESP_FAIL;
+        }
+        if (departed) {
+            if (!s.active && !s.peers && !s.tsf_us) {
+                return ESP_OK;
+            }
+        } else if (s.active && s.created == creator && s.channel == CHANNEL &&
+                   s.interval_tu == 100 && s.peers == 1 && s.beacons_rx && s.beacons_tx) {
+            esp_err_t err = ping_host(false, ESP_IP4TOADDR(192, 0, 2, (creator ? 2 : 1)));
+            if (err != ESP_OK) {
+                return err;
+            }
+            if (cedarmac_ibss_get_status(&s) != ESP_OK || s.unicast_acked < PINGS ||
+                s.data_rx < PINGS || !s.active || s.peers != 1) {
+                return ESP_ERR_INVALID_RESPONSE;
+            }
+            return ESP_OK;
+        }
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    return ESP_ERR_TIMEOUT;
+}
+#endif
 
 #ifdef CONFIG_CEDARMAC_IDF_API
 static bool use_psk(const uint8_t ssid[32], uint8_t password[64])
@@ -404,6 +463,36 @@ static esp_err_t check_quality(bool online)
             q.tx.time_us > 0 && q.tx.time_us <= now && q.rx.time_us > 0 && q.rx.time_us <= now &&
             q.noise_time_us > 0 && q.noise_time_us <= now && q.noise_floor_dbm < 0) {
             quality_generation = q.association;
+            return ESP_OK;
+        }
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    return ESP_ERR_TIMEOUT;
+}
+#endif
+
+#ifdef CONFIG_CEDARMAC_AP_STATS
+static esp_err_t peer_snapshot(bool online)
+{
+    static uint16_t aid;
+    cedarmac_ap_stats_t s;
+    if (!online) {
+        return cedarmac_ap_get_peer_stats(aid, &s) == ESP_ERR_NOT_FOUND ? ESP_OK : ESP_FAIL;
+    }
+    wifi_sta_list_t list;
+    if (esp_wifi_ap_get_sta_list(&list) != ESP_OK || list.num != 1 ||
+        esp_wifi_ap_get_sta_aid(list.sta[0].mac, &aid) != ESP_OK) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    for (unsigned i = 0; i < 30; ++i) {
+        if (cedarmac_ap_get_peer_stats(aid, &s) != ESP_OK || !s.association ||
+            s.poll_releases > s.polls || s.dropped_full || s.no_memory || s.tx_errors) {
+            return ESP_ERR_INVALID_RESPONSE;
+        }
+        if (!s.depth && !s.in_flight) {
+            printf("WIRE PEER %u %u %u %u %u %u %u\n", aid, (unsigned)s.association,
+                   (unsigned)s.buffered, (unsigned)s.tim_beacons, (unsigned)s.polls,
+                   (unsigned)s.poll_releases, (unsigned)s.acked);
             return ESP_OK;
         }
         vTaskDelay(pdMS_TO_TICKS(50));
@@ -699,7 +788,7 @@ static void window_receive(const esp_now_recv_info_t *info, const uint8_t *data,
     if (len != 4 || memcmp(data, "win", 3) || memcmp(info->src_addr, window_peer, 6)) {
         return;
     }
-    if (mode == WIFI_MODE_AP) {
+    if (window_responder) {
         esp_now_send(window_peer, data, len);
     } else if (data[3] == window_token) {
         echo_at = esp_timer_get_time();
@@ -707,10 +796,50 @@ static void window_receive(const esp_now_recv_info_t *info, const uint8_t *data,
     }
 }
 
-static esp_err_t window_pair(void)
+#ifdef CONFIG_CEDARMAC_KEY_SPLIT
+static esp_err_t reserve_keys(unsigned count)
+{
+    // The station-only round releases the last AP slot. Select STA
+    // before requesting all ten entries for ESP-NOW.
+    unsigned ap_slots, now_slots;
+    if (count == 10 && esp_wifi_set_mode(WIFI_MODE_STA) != ESP_OK) {
+        return ESP_ERR_WIFI_MODE;
+    }
+    if ((count != 6 && cedarmac_set_key_split(count) != ESP_OK) ||
+        cedarmac_get_key_split(&ap_slots, &now_slots) != ESP_OK ||
+        now_slots != count || ap_slots != 10 - count) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    return ESP_OK;
+}
+
+static esp_err_t occupy_keys(void)
+{
+    unsigned ap_slots, now_slots;
+    if (cedarmac_get_key_split(&ap_slots, &now_slots) != ESP_OK || !now_slots ||
+        cedarmac_set_key_split(0) != ESP_ERR_WIFI_NOT_STOPPED) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    // Only the last key will carry traffic. Each dummy peer has a
+    // distinct, locally administered address and a throwaway LMK.
+    for (unsigned i = 1; i < now_slots; ++i) {
+        esp_now_peer_info_t p = {.peer_addr = {2, 0, 0, 0, 2, i},
+                                 .ifidx = WIFI_IF_STA, .encrypt = true};
+        esp_fill_random(p.lmk, sizeof(p.lmk));
+        esp_err_t err = esp_now_add_peer(&p);
+        wipe(&p, sizeof(p));
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+    return ESP_OK;
+}
+#endif
+
+static esp_err_t window_pair(bool responder, const uint8_t *keys)
 {
     esp_now_peer_info_t peer = {.channel = CHANNEL};
-    if (mode == WIFI_MODE_AP) {
+    if (responder) {
         wifi_sta_list_t list;
         if (esp_wifi_ap_get_sta_list(&list) != ESP_OK || list.num != 1) {
             return ESP_ERR_INVALID_STATE;
@@ -719,18 +848,55 @@ static esp_err_t window_pair(void)
         memcpy(window_peer, list.sta[0].mac, 6);
     } else {
         wifi_ap_record_t record;
-        if (mode != WIFI_MODE_STA || esp_wifi_sta_get_ap_info(&record) != ESP_OK) {
+        if (esp_wifi_sta_get_ap_info(&record) != ESP_OK) {
             return ESP_ERR_INVALID_STATE;
         }
         peer.ifidx = WIFI_IF_STA;
         memcpy(window_peer, record.bssid, 6);
     }
     memcpy(peer.peer_addr, window_peer, 6);
+    window_responder = responder;
     esp_err_t err = esp_now_init();
+    if (err == ESP_OK && keys) {
+        err = esp_now_set_pmk(keys);
+        peer.encrypt = true;
+        memcpy(peer.lmk, keys + 16, sizeof(peer.lmk));
+#ifdef CONFIG_CEDARMAC_KEY_SPLIT
+        if (err == ESP_OK) {
+            err = occupy_keys();
+        }
+#endif
+    }
     if (err == ESP_OK) {
         err = esp_now_add_peer(&peer);
     }
+    wipe(&peer, sizeof(peer));
     return err == ESP_OK ? esp_now_register_recv_cb(window_receive) : err;
+}
+
+static esp_err_t pair_encrypted(bool responder, const char *hex)
+{
+    uint8_t keys[32] = {0};
+    if (strlen(hex) != 2 * sizeof(keys) || strspn(hex, "0123456789abcdef") != 2 * sizeof(keys)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    for (unsigned i = 0; i < 2 * sizeof(keys); ++i) {
+        unsigned digit = hex[i] <= '9' ? hex[i] - '0' : hex[i] - 'a' + 10;
+        keys[i / 2] = keys[i / 2] * 16 + digit;
+    }
+    esp_err_t err = window_pair(responder, keys);
+    wipe(keys, sizeof(keys));
+    return err;
+}
+
+static esp_err_t send_echo(void)
+{
+    uint8_t request[] = {'w', 'i', 'n', ++window_token};
+    esp_err_t err = esp_now_send(window_peer, request, sizeof(request));
+    if (err != ESP_OK) {
+        return err;
+    }
+    return wait_for(WINDOW_ECHO, 500) ? ESP_OK : ESP_ERR_TIMEOUT;
 }
 
 static esp_err_t window_test(unsigned policy)
@@ -756,10 +922,9 @@ static esp_err_t window_test(unsigned policy)
             window_gaps[i - 1] = start - previous;
         }
         previous = start;
-        uint8_t request[] = {'w', 'i', 'n', ++window_token};
-        esp_err_t err = esp_now_send(window_peer, request, sizeof(request));
-        if (err != ESP_OK || !wait_for(WINDOW_ECHO, 500)) {
-            return err == ESP_OK ? ESP_ERR_TIMEOUT : err;
+        esp_err_t err = send_echo();
+        if (err != ESP_OK) {
+            return err;
         }
         unsigned us = echo_at - start;
         if (us > slowest_echo) {
@@ -1253,7 +1418,7 @@ static esp_err_t light_sleep_test(wifi_ps_type_t policy)
     }
     vTaskDelay(pdMS_TO_TICKS(2350));
     sleep_snapshot(3);
-    err = ping(false); // Locally initiated traffic interrupts a modem nap.
+    err = ping_host(false, 0); // Locally initiated traffic interrupts a modem nap.
     if (err == ESP_OK) {
         sleep_snapshot(4);
         vTaskDelay(pdMS_TO_TICKS(9100)); // The AP sends five spaced pings.
@@ -1276,6 +1441,25 @@ static esp_err_t light_sleep_test(wifi_ps_type_t policy)
 
 static esp_err_t command(const char *line)
 {
+#ifdef CONFIG_CEDARMAC_IBSS
+    if (!running && line[0] == 'I' && (line[1] == '+' || line[1] == '-')) {
+        return ibss_start(line[1] == '+', line + 2);
+    }
+    if (running && (!strcmp(line, "IP") || !strcmp(line, "I0"))) {
+        return ibss_check(line[1] == '0');
+    }
+#endif
+#ifdef CONFIG_CEDARMAC_KEY_SPLIT
+    if (!running && line[0] == 'K' && line[1] && !line[2] && strchr("69A", line[1])) {
+        return reserve_keys(line[1] == 'A' ? 10 : line[1] - '0');
+    }
+#endif
+    if (running && line[0] == 'N' && (line[1] == 'A' || line[1] == 'S')) {
+        return pair_encrypted(line[1] == 'A', line + 2);
+    }
+    if (running && !strcmp(line, "M0")) {
+        return esp_wifi_set_ps(WIFI_PS_NONE);
+    }
     if (running && mode == WIFI_MODE_STA && (!strcmp(line, "CS1") || !strcmp(line, "CS0"))) {
         bool enable = line[2] == '1';
         unsigned before = sense_writes;
@@ -1290,7 +1474,8 @@ static esp_err_t command(const char *line)
     }
     if (running && line[0] == 'N' && line[1] && !line[2]) {
         switch (line[1]) {
-        case '0': return window_pair();
+        case '0': return window_pair(mode == WIFI_MODE_AP, NULL);
+        case 'E': return send_echo();
         case '1': case '2': return window_test(line[1] - '0');
         case '3':
             if (mode == WIFI_MODE_STA &&
@@ -1349,6 +1534,11 @@ static esp_err_t command(const char *line)
 #ifdef CONFIG_CEDARMAC_LINK_QUALITY
     if (running && (!strcmp(line, "TQ") || !strcmp(line, "Tq"))) {
         return check_quality(line[1] == 'Q');
+    }
+#endif
+#ifdef CONFIG_CEDARMAC_AP_STATS
+    if (running && (!strcmp(line, "TA") || !strcmp(line, "Ta"))) {
+        return peer_snapshot(line[1] == 'A');
     }
 #endif
     if (line[0] == 'T' && line[1] >= '0' && line[1] <= '7' && !line[2]) {
@@ -1439,8 +1629,8 @@ static esp_err_t command(const char *line)
     }
     case 'C': return connect_station(NULL);
     case 'L': return client();
-    case 'U': return ping(false);
-    case 'P': return ping(true);
+    case 'U': return ping_host(false, 0);
+    case 'P': return ping_host(true, 0);
     case 'M': return esp_wifi_set_ps(WIFI_PS_MAX_MODEM);
     case 'D': {
         esp_err_t err = esp_wifi_disconnect();
@@ -1517,7 +1707,7 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
     puts("WIRE READY " BOARD);
-    char line[64];
+    char line[68];
     size_t used = 0;
     int64_t last = esp_timer_get_time();
     while (esp_timer_get_time() - last < 90000000) {
