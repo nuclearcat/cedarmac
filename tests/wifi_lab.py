@@ -60,10 +60,13 @@ def _wireless(interface, ssid, password, ap, network):
     try:
         if props.Get(NM + ".Device", "DeviceType") != 2 or state() != 30:
             raise RuntimeError("Choose an idle, disconnected NetworkManager Wi-Fi interface")
-        wifi = {"ssid": dbus.ByteArray(ssid), "band": "bg", "security": "802-11-wireless-security"}
+        # Both fixtures run on channel 6. Keep the client on the same
+        # channel even if NetworkManager has a stale entry for this radio.
+        wifi = {"ssid": dbus.ByteArray(ssid), "band": "bg", "channel": dbus.UInt32(6),
+                "security": "802-11-wireless-security"}
         auth = {"key-mgmt": "wpa-psk", "psk": password.decode("ascii")}
         if ap:
-            wifi.update({"mode": "ap", "channel": dbus.UInt32(6)})
+            wifi["mode"] = "ap"
             # Prevent NetworkManager from upgrading the WPA2 fixture to transition mode.
             auth.update({"key-mgmt": ap, "pmf": dbus.Int32(3 if ap == "sae" else 1),
                          "proto": ["rsn"], "pairwise": ["ccmp"], "group": ["ccmp"]})
@@ -89,14 +92,29 @@ def _wireless(interface, ssid, password, ap, network):
         _, active, _ = manager.AddAndActivateConnection2(
             settings, device, dbus.ObjectPath("/"),
             dbus.Dictionary({"persist": "volatile", "bind-activation": "dbus-client"}, signature="sv"))
-        wait_until(lambda: state() == 100, 32, "Temporary Wi-Fi connection did not activate")
+        # Report the failing step without including the profile or its SSID.
+        end = time.monotonic() + 32
+        while True:
+            status, reason = props.Get(NM + ".Device", "StateReason")
+            if status == 100:
+                break
+            if status == 120 or time.monotonic() >= end:
+                raise RuntimeError(f"Temporary Wi-Fi activation failed (device state {status}, reason {reason})")
+            time.sleep(0.1)
         if network and not any(r.get("dev") == interface and r.get("dst") == str(network) for r in routes()):
             raise RuntimeError("Linux did not obtain the test subnet")
         yield
     finally:
         try:
             if active:
-                manager.DeactivateConnection(active)
-                wait_until(lambda: state() == 30, 10, "Temporary interface has not disconnected")
+                try:
+                    manager.DeactivateConnection(active)
+                except dbus.DBusException as error:
+                    # A failed activation can already be gone. Preserve
+                    # the original failure and leave other profiles alone.
+                    if error.get_dbus_name() != NM + ".ConnectionNotActive":
+                        raise
+                else:
+                    wait_until(lambda: state() == 30, 10, "Temporary interface has not disconnected")
         finally:
             bus.close()
