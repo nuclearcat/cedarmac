@@ -9,6 +9,7 @@ import dbus
 
 NM = "org.freedesktop.NetworkManager"
 NETWORK = ipaddress.ip_network("192.168.4.0/24")
+STATION_LAN = ipaddress.ip_network("192.168.5.0/24")
 
 
 def routes():
@@ -16,11 +17,11 @@ def routes():
     return json.loads(table)
 
 
-def check_routes():
+def check_routes(network=NETWORK):
     for route in routes():
         dest = route.get("dst", "default")
-        if dest != "default" and ipaddress.ip_network(dest, strict=False).overlaps(NETWORK):
-            raise RuntimeError(f"The test subnet {NETWORK} is already in use")
+        if dest != "default" and ipaddress.ip_network(dest, strict=False).overlaps(network):
+            raise RuntimeError(f"The test subnet {network} is already in use")
 
 
 def wait_until(check, timeout, message):
@@ -34,16 +35,19 @@ def wait_until(check, timeout, message):
 
 def wireless_client(interface, ssid, password):
     check_routes()
-    return _wireless(interface, ssid, password, None)
+    return _wireless(interface, ssid, password, None, NETWORK)
 
 
-def wireless_ap(interface, ssid, password, *, sae):
-    """Advertise a test AP without IP, bridging or connection sharing."""
-    return _wireless(interface, ssid, password, "sae" if sae else "wpa-psk")
+def wireless_ap(interface, ssid, password, *, sae, local_ip=False):
+    """Advertise a test AP without bridging, DHCP or connection sharing."""
+    if local_ip:
+        check_routes(STATION_LAN)
+    return _wireless(interface, ssid, password, "sae" if sae else "wpa-psk",
+                     STATION_LAN if local_ip else None)
 
 
 @contextmanager
-def _wireless(interface, ssid, password, ap):
+def _wireless(interface, ssid, password, ap, network):
     bus = dbus.SystemBus(private=True)
     manager = dbus.Interface(bus.get_object(NM, "/org/freedesktop/NetworkManager"), NM)
     device = manager.GetDeviceByIpIface(interface)
@@ -64,6 +68,10 @@ def _wireless(interface, ssid, password, ap):
             auth.update({"key-mgmt": ap, "pmf": dbus.Int32(3 if ap == "sae" else 1),
                          "proto": ["rsn"], "pairwise": ["ccmp"], "group": ["ccmp"]})
             ipv4 = {"method": "disabled"}
+            if network:
+                addr = {"address": str(network[1]), "prefix": dbus.UInt32(network.prefixlen)}
+                ipv4 = {"method": "manual", "never-default": True,
+                        "address-data": dbus.Array([addr], signature="a{sv}")}
         else:
             wifi.update({"mode": "infrastructure", "hidden": True, "powersave": dbus.UInt32(2)})
             ipv4 = {"method": "auto", "never-default": True, "ignore-auto-dns": True,
@@ -82,7 +90,7 @@ def _wireless(interface, ssid, password, ap):
             settings, device, dbus.ObjectPath("/"),
             dbus.Dictionary({"persist": "volatile", "bind-activation": "dbus-client"}, signature="sv"))
         wait_until(lambda: state() == 100, 32, "Temporary Wi-Fi connection did not activate")
-        if not ap and not any(r.get("dev") == interface and r.get("dst") == str(NETWORK) for r in routes()):
+        if network and not any(r.get("dev") == interface and r.get("dst") == str(network) for r in routes()):
             raise RuntimeError("Linux did not obtain the test subnet")
         yield
     finally:

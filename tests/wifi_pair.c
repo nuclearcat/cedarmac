@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The same test application runs on CedarMAC and on an isolated IDF
-// reference peer. Only tests/wifi_pair.py provides temporary test data.
+// reference peer. The host test runners provide temporary test data.
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -1639,6 +1639,20 @@ static bool sync_events(void)
            wait_for(ROLE_SYNC, 2000);
 }
 
+// The temporary Linux AP has no DHCP server or upstream connection.
+static esp_err_t local_address(void)
+{
+    esp_err_t err = esp_netif_dhcpc_stop(station);
+    if (err != ESP_OK && err != ESP_ERR_ESP_NETIF_DHCP_ALREADY_STOPPED) {
+        return err;
+    }
+    esp_netif_ip_info_t ip = {0};
+    ip.ip.addr = ESP_IP4TOADDR(192, 168, 5, 2);
+    ip.gw.addr = ESP_IP4TOADDR(192, 168, 5, 1);
+    ip.netmask.addr = ESP_IP4TOADDR(255, 255, 255, 0);
+    return esp_netif_set_ip_info(station, &ip);
+}
+
 static esp_err_t change_roles(char op)
 {
     if (!sync_events()) {
@@ -1676,6 +1690,12 @@ static esp_err_t change_roles(char op)
 static esp_err_t command(const char *line)
 {
 #ifdef CONFIG_CEDARMAC_IDF_API
+    if (running && mode == WIFI_MODE_STA && !strcmp(line, "TK")) {
+        return associations == 1 && !reason && leases == 1 ? ESP_OK : ESP_ERR_INVALID_STATE;
+    }
+    if (running && mode == WIFI_MODE_STA && !strcmp(line, "TL")) {
+        return local_address();
+    }
     if (running && line[0] == 'R' && line[1] && !line[2] && strchr("BASX", line[1])) {
         return change_roles(line[1]);
     }

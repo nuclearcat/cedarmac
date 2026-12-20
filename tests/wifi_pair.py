@@ -1152,12 +1152,13 @@ def ap_timing(ap, station):
           "broadcast and unicast on the original association", flush=True)
 
 
-def ht_bursts(ap, station, rx_window=None):
-    def snapshot():
-        stats = {}
-        station.command("T6", stats=stats)
-        return {key: value for group in stats.values() for key, value in group.items()}
+def burst_snapshot(station):
+    stats = {}
+    station.command("T6", stats=stats)
+    return {key: value for group in stats.values() for key, value in group.items()}
 
+
+def ht_bursts(ap, station, rx_window=None):
     auth = profiles()
     ap.command("A", auth)
     station.command("T", auth)
@@ -1169,14 +1170,14 @@ def ht_bursts(ap, station, rx_window=None):
     for policy in (0, 2, 2, 0):
         station.command("M" if policy else "M0")
         time.sleep(1.25)
-        before = snapshot()
+        before = burst_snapshot(station)
         ap.port.write(b"PB\n")
         report = re.fullmatch(rb"BURST (\d+) (\d+)", ap.wait())
         if not report or int(report[1]) != 120:
             raise RuntimeError(f"Reference AP did not submit 120 requests in time: {report and report[1]}")
         joined, left, _, count = ap.result("PB")
         time.sleep(0.15)
-        after = snapshot()
+        after = burst_snapshot(station)
         if (joined != 1 or left or after["policy"] != policy or after["effective"] != policy or
                 after["channel"] != 6 or after["secondary"]):
             raise RuntimeError("Association, requested power save mode or HT20 channel changed")
