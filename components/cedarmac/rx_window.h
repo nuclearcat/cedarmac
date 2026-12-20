@@ -14,6 +14,7 @@ typedef struct {
     uint8_t mcs, interfaces;
     int8_t rssi;
     bool ht, wide, short_gi, aggregate;
+    uint8_t legacy_rate;
 } rx_phy_t;
 
 typedef struct {

@@ -220,6 +220,15 @@ the original requests and credit the people who raised them.
   - [ ] Follow the [Linux peer procedure](docs/ibss.md#volunteer-hardware-check)
     to verify timing, ACKs and bidirectional pings in both startup orders.
 
+- [x] **[Live link quality](docs/api.md#live-link-quality).** Read the
+  last acknowledged TX and accepted RX rates, retries, failed transmissions,
+  signal and background noise for the station and individual AP clients.
+  [CedarMAC #9](https://github.com/nuclearcat/cedarmac/issues/9) ·
+  [ESP-IDF #16135](https://github.com/espressif/esp-idf/issues/16135) ·
+  [ESP-IDF #5586](https://github.com/espressif/esp-idf/issues/5586)
+  - [ ] Run the paired `--case quality` check in both directions, including
+    disconnect and reuse of an association ID.
+
 ## Power management
 
 ### What the station does today

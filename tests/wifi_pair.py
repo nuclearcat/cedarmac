@@ -828,6 +828,25 @@ def carrier_sense(ap, station):
           flush=True)
 
 
+def link_quality(cedar, reference):
+    for ap, station in ((cedar, reference), (reference, cedar)):
+        auth = profiles()
+        ap.command("A", auth)
+        station.command("S", auth)
+        for _ in range(2):
+            station.command("C")
+            ap.command("L")
+            station.command("U")
+            ap.command("P")
+            cedar.command("TQ")
+            station.command("D")
+            ap.command("E")
+            cedar.command("Tq")
+        station.command("Q")
+        ap.command("Q")
+        print(f"PASS  {ap.name} AP and {station.name} station, link rates, noise and reconnect", flush=True)
+
+
 def diagnostics(cedar, reference):
     for board in (cedar, reference):
         board.diagnostics()
@@ -934,6 +953,8 @@ def run(cedar, reference, case, country_code=None):
             vendor(reference, cedar)
         if case == "stats":
             diagnostics(cedar, reference)
+        if case == "quality":
+            link_quality(cedar, reference)
         if case == "ofdm":
             ofdm(cedar, reference)
             ofdm(reference, cedar)
@@ -955,7 +976,7 @@ def main():
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
-                                           "stats", "ofdm", "strongest", "country", "power", "carrier", "pmf",
+                                           "stats", "quality", "ofdm", "strongest", "country", "power", "carrier", "pmf",
                                            "wpa3", "wpa3-station", "wpa3-ap", "wpa3-cache", "wpa3-stress", "offchannel",
                                            "offchannel-repeat", "disconnect", "light-sleep", "light-sleep-idf",
                                            "wake", "wake-idf", "wake-light-sleep", "csa", "csa-cedar",

@@ -437,6 +437,21 @@ esp_err_t cedarmac_sta_get_ft_status(cedarmac_ft_status_t *status)
     return get(IDF_STA_FT, status);
 }
 
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+esp_err_t cedarmac_sta_get_link_quality(cedarmac_link_quality_t *out)
+{
+    return get(IDF_STA_QUALITY, out);
+}
+
+esp_err_t cedarmac_ap_get_link_quality(uint16_t aid, cedarmac_link_quality_t *out)
+{
+    if (!aid || !out) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return submit((idf_command_t){.op = IDF_AP_QUALITY, .value = aid, .out = out});
+}
+#endif
+
 esp_err_t cedarmac_ap_get_ft_status(uint16_t aid, cedarmac_ft_status_t *status)
 {
     if (!aid || !status) {

@@ -721,6 +721,12 @@ static void peer_stats(void)
     softap_tx_submission(ap, &meta, 1, true);
     assert(softap_peer_stats(ap, a.aid, &s) && s.in_flight && s.attempts == 2);
     assert(s.depth == 3 && s.retries == 1 && s.polls == 1 && s.poll_releases == 1);
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+    assert(!softap_quality(ap, 0) && !softap_quality(ap, SOFTAP_MAX_CLIENTS + 1));
+    softap_quality_tx(ap, &meta, TX_OFDM_6, 1, true, now);
+    assert(softap_quality(ap, a.aid)->tx.rate_100kbps == 60);
+    assert(softap_quality(ap, a.aid)->tx_retries == 1 && !softap_quality(ap, b.aid)->tx.time_us);
+#endif
     softap_tx_complete(ap, &meta, 1, true);
     assert(softap_peer_stats(ap, a.aid, &s) && s.acked == 1 && !s.in_flight);
     n = sta_null_data(&a, uplink, false);
@@ -746,6 +752,14 @@ static void peer_stats(void)
     softap_tx_complete(ap, &old, 2, true);
     assert(softap_peer_stats(ap, a.aid, &s) && s.association != old.association);
     assert(s.accepted == 1 && s.in_flight && !s.acked && !s.retries && !s.tim_beacons);
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+    softap_quality_tx(ap, &old, TX_HT, 2, true, now);
+    assert(!softap_quality(ap, a.aid)->tx.time_us && !softap_quality(ap, a.aid)->tx_retries);
+    assert(softap_quality(ap, a.aid)->association == s.association);
+    softap_quality_tx(ap, &meta, TX_CCK_1, 0, true, now);
+    assert(softap_quality(ap, a.aid)->tx.time_us == now);
+    puts("PASS  AP quality isolates clients and ignores completions from a previous association");
+#endif
     assert(softap_disconnect(ap, b.aid)); // Another AID leaving changes only the BSS epoch.
     softap_tx_complete(ap, &meta, 0, true);
     assert(softap_peer_stats(ap, a.aid, &s) && !s.in_flight && s.acked == 1);

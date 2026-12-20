@@ -133,10 +133,14 @@ void softap_radio_receive(rx_phy_t phy, const uint8_t *f, size_t len, size_t str
 #ifdef CONFIG_CEDARMAC_IDF_API
     rx_rssi = phy.rssi;
 #endif
-    unsigned aid = softap_receive(ap, f, len, stripped, esp_timer_get_time());
+    int64_t now = esp_timer_get_time();
+    unsigned aid = softap_receive(ap, f, len, stripped, now);
 #ifdef CONFIG_CEDARMAC_IDF_API
     if (aid) {
         client_rssi[aid] = (3 * client_rssi[aid] + phy.rssi) / 4;
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+        link_rx(softap_quality(ap, aid), phy, now);
+#endif
     }
 #endif
     if (aid && phy.ht && !reported[aid].ht_rx) {
@@ -227,6 +231,11 @@ static void complete(void)
         }
     }
     failures += outcome != TX_ACKED;
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+    // A failed retry launch has no completion and used no airtime.
+    softap_quality_tx(ap, &meta, current.rate, retries - (outcome == TX_RETRY),
+                      outcome == TX_ACKED, esp_timer_get_time());
+#endif
     softap_tx_complete(ap, &meta, retries, outcome == TX_ACKED);
     if (outcome != TX_ACKED || frame[0] != FC_QOS_DATA || !meta.aid ||
         meta.epoch != softap_epoch(ap)) {
@@ -362,6 +371,19 @@ esp_err_t idf_ap_ft(unsigned aid, cedarmac_ft_status_t *status)
     *status = client.ft;
     return ESP_OK;
 }
+
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+esp_err_t idf_ap_quality(unsigned aid, cedarmac_link_quality_t *out)
+{
+    cedarmac_link_quality_t *q = softap_quality(ap, aid);
+    if (!q) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    *out = *q;
+    out->rssi_dbm = client_rssi[aid];
+    return ESP_OK;
+}
+#endif
 
 #ifdef CONFIG_CEDARMAC_AP_STATS
 esp_err_t idf_ap_peer_stats(unsigned aid, cedarmac_ap_stats_t *out)

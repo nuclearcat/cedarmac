@@ -260,6 +260,12 @@ static void finish_aggregate(tx_result_t result, uint32_t info, uint32_t low, ui
         result = TX_FAILED;
     }
     unsigned acked = tx_ampdu_complete(&aggregate, result, info, low, high);
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+    if (data_epoch == sta.tx_epoch && link_up) {
+        link_tx(&idf.quality, data_frame.rate, sta.ht.secondary, aggregate.repeated,
+                acked, result == TX_FAILED ? aggregate.count : 0, esp_timer_get_time());
+    }
+#endif
     if (result == TX_FAILED) {
         tx_failed += aggregate.count;
         return;
@@ -389,6 +395,9 @@ static void finish_tx(void)
                 ++ht_missed;
             }
         }
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+        unsigned completed_attempt = data_attempt;
+#endif
         if (result == TX_RETRY && link_up && sta.phase == STA_ASSOCIATED) {
             // Reuse the same DMA buffer. Re-encapsulating would allocate
             // another sequence number and advance the CCMP/TKIP counter.
@@ -399,6 +408,12 @@ static void finish_tx(void)
                 continue;
             }
         }
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+        if (data_epoch == sta.tx_epoch && link_up) {
+            link_tx(&idf.quality, data_frame.rate, sta.ht.secondary, completed_attempt,
+                    result == TX_ACKED, result != TX_ACKED, esp_timer_get_time());
+        }
+#endif
         if (result != TX_ACKED) {
             ++tx_failed;
         }
@@ -625,14 +640,26 @@ static void print_report(void *arg, esp_event_base_t base, int32_t id, void *dat
 }
 #endif
 
+static int measure_noise(int64_t now)
+{
+    int dbm;
+    esp32_radio_check_noise(&dbm);
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+    idf.noise_time_us = now;
+    idf.noise_floor_dbm = dbm;
+#else
+    (void)now;
+#endif
+    return dbm;
+}
+
 static void maintain_phy(void)
 {
     int64_t now = esp_timer_get_time();
     if (now < next_noise_us) {
         return;
     }
-    int noise_dbm;
-    esp32_radio_check_noise(&noise_dbm);
+    int noise_dbm = measure_noise(now);
     next_noise_us += noise_us;
     if (next_noise_us <= now) {
         next_noise_us = now + noise_us;
@@ -702,6 +729,9 @@ static esp_err_t tune_channel(uint8_t channel, uint8_t secondary)
         }
         tuned_secondary = secondary;
         tuned_channel = channel;
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+        idf.noise_time_us = 0;
+#endif
     }
     return ESP_OK;
 }
@@ -935,6 +965,11 @@ static void deliver(sta_ethernet_t eth)
 
 static void observe_data(const uint8_t *payload, rx_phy_t phy)
 {
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+    if (!(payload[4] & 1)) {
+        link_rx(&idf.quality, phy, esp_timer_get_time());
+    }
+#endif
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
     if (payload[4] & 1) {
         ps_group(&ps, esp_timer_get_time());
@@ -1393,7 +1428,7 @@ static void radio_step(void)
 #ifdef WITH_SOFTAP
     softap_radio_service();
     if (!link_up && esp_timer_get_time() >= next_noise_us) {
-        esp32_radio_check_noise(NULL);
+        measure_noise(esp_timer_get_time());
         next_noise_us = esp_timer_get_time() + noise_period_us(SOFTAP_BEACON_TU);
     }
 #endif

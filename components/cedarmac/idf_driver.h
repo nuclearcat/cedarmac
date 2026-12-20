@@ -9,6 +9,9 @@
 #include "idf_btm.h"
 #include "idf_stats.h"
 #include "idf_vendor.h"
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+#include "link_quality.h"
+#endif
 #ifdef CONFIG_CEDARMAC_IBSS
 #include "ibss.h"
 #endif
@@ -42,6 +45,9 @@ typedef enum {
     IDF_SET_PS, IDF_GET_PS, IDF_CONNECT, IDF_DISCONNECT,
     IDF_ROAM, IDF_ROAMING, IDF_RRM, IDF_BTM, IDF_AP_NEIGHBORS, IDF_AP_BTM, IDF_AP_TRANSITION,
     IDF_AP_DOMAIN, IDF_AP_ISOLATION, IDF_STA_FT, IDF_AP_FT,
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+    IDF_STA_QUALITY, IDF_AP_QUALITY,
+#endif
 #ifdef CONFIG_CEDARMAC_AP_STATS
     IDF_AP_PEER_STATS,
 #endif
@@ -79,6 +85,11 @@ typedef struct {
     bool transmitting;
     wifi_scan_default_params_t times;
     idf_profile_t profiles[2];
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+    cedarmac_link_quality_t quality;
+    int64_t noise_time_us;
+    int8_t noise_floor_dbm;
+#endif
 #ifdef CONFIG_CEDARMAC_IBSS
     ibss_t *ibss;
     uint8_t previous_home;
@@ -113,6 +124,9 @@ static inline bool idf_ap(void)
 }
 
 esp_err_t idf_dispatch(idf_command_t *cmd);
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+esp_err_t idf_ap_quality(unsigned aid, cedarmac_link_quality_t *out);
+#endif
 unsigned idf_profile_generation(void);
 void idf_event(wifi_event_t id, const void *event, size_t n);
 void idf_scan_signal(void *waiter, esp_err_t result);

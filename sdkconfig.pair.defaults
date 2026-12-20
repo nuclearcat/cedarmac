@@ -1,2 +1,3 @@
 # Only for the two-board test with temporary network names.
 CONFIG_CEDARMAC_DIRECTED_SCAN=y
+CONFIG_CEDARMAC_LINK_QUALITY=y

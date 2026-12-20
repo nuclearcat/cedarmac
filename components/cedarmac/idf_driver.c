@@ -403,6 +403,9 @@ void idf_connected(const station_t *sta)
     idf.roaming = false;
     idf.connecting = false;
     idf.connected = true;
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+    idf.quality = (cedarmac_link_quality_t){.association = idf.quality.association + 1};
+#endif
     idf.home = idf.current = sta->channel;
     association.aid = sta->aid;
     association.ft = sta->fast_transition ? CEDARMAC_FT_HANDOFF :
@@ -1303,6 +1306,34 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         return idf_ap() ? idf_ap_btm(cmd->value) : ESP_ERR_WIFI_MODE;
     case IDF_AP_FT:
         return idf_ap() ? idf_ap_ft(cmd->value, cmd->out) : ESP_ERR_WIFI_MODE;
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+    case IDF_STA_QUALITY:
+    case IDF_AP_QUALITY: {
+        cedarmac_link_quality_t *out = cmd->out;
+        if (cmd->op == IDF_STA_QUALITY) {
+            if (!idf_station()) {
+                return ESP_ERR_WIFI_MODE;
+            }
+            if (!idf.connected) {
+                return ESP_ERR_WIFI_NOT_CONNECT;
+            }
+            *out = idf.quality;
+            out->rssi_dbm = association.ap.rssi;
+        } else {
+            if (!idf_ap()) {
+                return ESP_ERR_WIFI_MODE;
+            }
+            esp_err_t err = idf_ap_quality(cmd->value, out);
+            if (err != ESP_OK) {
+                return err;
+            }
+        }
+        out->channel = idf.home;
+        out->noise_time_us = idf.current == idf.home ? idf.noise_time_us : 0;
+        out->noise_floor_dbm = out->noise_time_us ? idf.noise_floor_dbm : 0;
+        return ESP_OK;
+    }
+#endif
 #ifdef CONFIG_CEDARMAC_AP_STATS
     case IDF_AP_PEER_STATS:
         return idf_ap() ? idf_ap_peer_stats(cmd->value, cmd->out) : ESP_ERR_WIFI_MODE;

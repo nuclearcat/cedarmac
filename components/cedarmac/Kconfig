@@ -135,6 +135,16 @@ menu "CedarMAC Wi-Fi"
             uses no authentication or encryption. Use an isolated lab
             network. Ordinary Wi-Fi starts never select ad-hoc mode.
 
+    config CEDARMAC_LINK_QUALITY
+        bool "Per-link data rates, retries and signal measurements"
+        depends on CEDARMAC_IDF_API
+        default n
+        help
+            Expose the last acknowledged transmit and delivered receive
+            rates for the station and each online AP client. Count unicast
+            data retries and final losses. Reuse normal PHY noise samples
+            without enabling monitoring or keeping the radio awake.
+
     config CEDARMAC_AP_STATS
         bool "SoftAP delivery counters per client"
         depends on CEDARMAC_IDF_API

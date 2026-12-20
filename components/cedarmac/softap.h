@@ -4,6 +4,9 @@
 #include "station.h"
 #include "tx_control.h"
 #include "wmac.h"
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+#include "link_quality.h"
+#endif
 #ifdef CONFIG_CEDARMAC_AP_STATS
 #include "cedarmac_ap.h"
 #endif
@@ -41,6 +44,8 @@ typedef struct {
     uint8_t aid, key_slot; // Only unicast payloads train a client's rates.
 #ifdef CONFIG_CEDARMAC_AP_STATS
     uint16_t tim;
+#endif
+#if defined(CONFIG_CEDARMAC_AP_STATS) || defined(CONFIG_CEDARMAC_LINK_QUALITY)
     uint32_t association;
 #endif
 } softap_tx_t;
@@ -57,6 +62,12 @@ typedef struct {
 } softap_client_t;
 
 bool softap_client(const softap_t *ap, unsigned aid, softap_client_t *out);
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+// Borrowed by the radio task until the next AP event.
+cedarmac_link_quality_t *softap_quality(softap_t *ap, unsigned aid);
+void softap_quality_tx(softap_t *ap, const softap_tx_t *meta, uint8_t rate,
+                       unsigned retries, bool acked, int64_t now);
+#endif
 #ifdef CONFIG_CEDARMAC_AP_STATS
 bool softap_peer_stats(const softap_t *ap, unsigned aid, cedarmac_ap_stats_t *out);
 void softap_tx_submission(softap_t *ap, const softap_tx_t *meta, unsigned attempt, bool started);

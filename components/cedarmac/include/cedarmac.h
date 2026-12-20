@@ -75,6 +75,12 @@ esp_err_t cedarmac_get_key_split(unsigned *ap_keys, unsigned *espnow_keys);
 // esp_wifi_start. Disabling isolation requires CONFIG_CEDARMAC_AP_RELAY.
 esp_err_t cedarmac_ap_set_isolation(bool isolated);
 esp_err_t cedarmac_ap_get_isolation(bool *isolated);
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+#include "cedarmac_link.h"
+// Copy current quality for an associated station or one online AP client.
+esp_err_t cedarmac_sta_get_link_quality(cedarmac_link_quality_t *out);
+esp_err_t cedarmac_ap_get_link_quality(uint16_t aid, cedarmac_link_quality_t *out);
+#endif
 #ifdef CONFIG_CEDARMAC_AP_STATS
 #include "cedarmac_ap.h"
 // Current unicast counters for an online client. A reused AID starts fresh.

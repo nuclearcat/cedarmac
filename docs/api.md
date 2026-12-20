@@ -619,6 +619,48 @@ CedarMAC returns success and keeps the active link, configured channel,
 profile and [SAE session](#sae-session-caching). Stop Wi-Fi or replace
 the profile to clear the saved session.
 
+### Live link quality
+
+Enable `CONFIG_CEDARMAC_LINK_QUALITY` in an API build and include
+`cedarmac.h`. Use `cedarmac_sta_get_link_quality(&q)` after station
+connection. For a SoftAP, get the client's association ID with
+`esp_wifi_ap_get_sta_aid()` and call `cedarmac_ap_get_link_quality(aid, &q)`.
+The client must have finished joining. CSI and promiscuous mode can
+stay off during these measurements.
+
+```c
+cedarmac_link_quality_t q;
+if (cedarmac_sta_get_link_quality(&q) == ESP_OK && q.tx.time_us && q.rx.time_us) {
+    printf("TX %u, RX %u kbit/s\n", q.tx.rate_100kbps * 100u, q.rx.rate_100kbps * 100u);
+}
+```
+
+- `tx` records the last acknowledged unicast data rate, including fallback.
+  `rx` records the last accepted unicast data rate. Both describe the PHY.
+  Application throughput also depends on contention and overhead. For HT,
+  read `mcs`, `wide` (40 MHz) and `short_gi`. A zero timestamp means the
+  sample is unavailable. Compare timestamps in microseconds with
+  `esp_timer_get_time()` to filter stale readings.
+- `rssi_dbm` comes from the station AP record or the AP client list.
+  `noise_floor_dbm` is the latest shared PHY measurement on the home
+  channel. Check `noise_time_us` first. A channel change invalidates it.
+  Sampling follows the existing radio schedule.
+- `rx_frames`, `tx_acked`, `tx_failed` and `tx_retries` count unicast
+  data MPDUs. Each Block ACK member counts separately. Retries count
+  additional attempts when a frame finishes. To estimate the fraction
+  of transmissions that ended without an ACK, divide the change in
+  `tx_failed` by the change in `tx_acked + tx_failed` over a nonempty
+  interval. A missing ACK cannot establish whether the peer received
+  the frame. The counters exclude management traffic and queue drops.
+- Compare `association` before subtracting two snapshots within one
+  Wi-Fi start. Reconnecting resets counters and rate samples. A disconnected
+  station returns `ESP_ERR_WIFI_NOT_CONNECT`. An offline client returns
+  `ESP_ERR_NOT_FOUND`.
+
+The option defaults off. For the [paired test](#two-board-wi-fi-test),
+`--case quality` checks rates and noise after pings in each role, verifies
+that the old snapshot becomes inaccessible and repeats after reconnect.
+
 ### Per-peer delivery counters
 
 Enable either option in **Component config → CedarMAC Wi-Fi**. Include
@@ -778,6 +820,7 @@ python tests/wifi_pair.py --cedar /dev/ttyUSB0 --reference /dev/ttyUSB1
 python tests/wifi_pair.py --case hidden-ap
 python tests/wifi_pair.py --case vendor
 python tests/wifi_pair.py --case stats
+python tests/wifi_pair.py --case quality
 python tests/wifi_pair.py --case ofdm
 python tests/wifi_pair.py --case power
 python tests/wifi_pair.py --case carrier

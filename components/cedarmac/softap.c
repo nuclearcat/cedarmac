@@ -66,6 +66,9 @@ typedef struct {
 #ifdef CONFIG_CEDARMAC_AP_STATS
     cedarmac_ap_stats_t stats;
 #endif
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+    cedarmac_link_quality_t quality;
+#endif
 } client_t;
 
 typedef enum { AP_CONTROL, AP_REKEY, AP_PAYLOAD } packet_kind_t;
@@ -107,7 +110,7 @@ struct softap {
     uint8_t target;
     int64_t inactive_us;
     uint32_t epoch;
-#ifdef CONFIG_CEDARMAC_AP_STATS
+#if defined(CONFIG_CEDARMAC_AP_STATS) || defined(CONFIG_CEDARMAC_LINK_QUALITY)
     uint32_t association;
 #endif
     packet_t *queue;
@@ -355,6 +358,25 @@ bool softap_client(const softap_t *ap, unsigned aid, softap_client_t *out)
     return true;
 }
 
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+cedarmac_link_quality_t *softap_quality(softap_t *ap, unsigned aid)
+{
+    if (!ap || !aid || aid > ap->limit || !ap->clients[aid - 1].online) {
+        return NULL;
+    }
+    return &ap->clients[aid - 1].quality;
+}
+
+void softap_quality_tx(softap_t *ap, const softap_tx_t *meta, uint8_t rate,
+                       unsigned retries, bool acked, int64_t now)
+{
+    cedarmac_link_quality_t *q = softap_quality(ap, meta->aid);
+    if (q && q->association == meta->association) {
+        link_tx(q, rate, false, retries, acked, !acked, now);
+    }
+}
+#endif
+
 #ifdef CONFIG_CEDARMAC_AP_STATS
 bool softap_peer_stats(const softap_t *ap, unsigned aid, cedarmac_ap_stats_t *out)
 {
@@ -409,8 +431,14 @@ static void open_port(softap_t *ap, client_t *c)
 {
     if (c->associated && !c->online && (!ap->auth || ap_auth_ready(ap->auth, c->aid))) {
         c->online = true;
+#if defined(CONFIG_CEDARMAC_AP_STATS) || defined(CONFIG_CEDARMAC_LINK_QUALITY)
+        ++ap->association;
+#endif
 #ifdef CONFIG_CEDARMAC_AP_STATS
-        c->stats.association = ++ap->association;
+        c->stats.association = ap->association;
+#endif
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+        c->quality = (cedarmac_link_quality_t){.association = ap->association};
 #endif
         notify(ap, c, AP_ONLINE);
     }
@@ -1648,6 +1676,9 @@ size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap
                 c->polled = false;
                 if (p->kind == AP_PAYLOAD) {
                     meta->aid = c->aid;
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+                    meta->association = c->quality.association;
+#endif
                     meta->rates = c->rates;
                     if (c->wmm) {
                         tx_sequence(out, &c->sequences, 0);

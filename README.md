@@ -121,8 +121,9 @@ on the original ESP32 with ESP-IDF v6.1.1. Notes under each feature describe Ced
 | [Wi-Fi API](docs/api.md#api-inventory)<br>*89 of 89 `esp_wifi.h` functions, [some options differ](docs/api.md#remaining-gaps)* | 🟡 | ✅ |
 | [Flash-backed profiles](docs/api.md#behavior-and-limits)<br>*Use RAM storage in your app* | ❌ | ✅ |
 
-[Eight optional extensions](TODO.md#implementing-community-wishes) have host tests and need board verification.
-They include [ESP-NOW deadlines](docs/espnow.md#retry-limits-and-packet-deadlines),
+[Optional extensions](TODO.md#implementing-community-wishes) have host tests and need board verification.
+They include [live link quality](docs/api.md#live-link-quality),
+[ESP-NOW deadlines](docs/espnow.md#retry-limits-and-packet-deadlines),
 [four-address bridging](docs/wds.md) and [ad-hoc Wi-Fi](docs/ibss.md).
 
 [Hardware tests](docs/api.md#hardware-results) · [Driver internals](docs/guide.md#what-runs-on-the-board) · [Roadmap](TODO.md)

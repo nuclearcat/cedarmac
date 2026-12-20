@@ -201,6 +201,17 @@ esp_err_t idf_ap_ft(unsigned aid, cedarmac_ft_status_t *status)
     return ESP_OK;
 }
 
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+esp_err_t idf_ap_quality(unsigned aid, cedarmac_link_quality_t *quality)
+{
+    if (aid != 1) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    *quality = (cedarmac_link_quality_t){.tx_acked = 5, .rssi_dbm = -65};
+    return ESP_OK;
+}
+#endif
+
 #ifdef CONFIG_CEDARMAC_AP_STATS
 esp_err_t idf_ap_peer_stats(unsigned aid, cedarmac_ap_stats_t *stats)
 {
@@ -364,6 +375,10 @@ static void lifecycle(void)
     assert(call(IDF_AP_DOMAIN) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_AP_ISOLATION, .value = true) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_AP_FT) == ESP_ERR_WIFI_MODE);
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+    assert(call(IDF_STA_QUALITY) == ESP_ERR_WIFI_MODE);
+    assert(call(IDF_AP_QUALITY) == ESP_ERR_WIFI_MODE);
+#endif
 #ifdef CONFIG_CEDARMAC_AP_STATS
     assert(call(IDF_AP_PEER_STATS) == ESP_ERR_WIFI_MODE);
 #endif
@@ -464,6 +479,12 @@ static void lifecycle(void)
     cedarmac_ft_status_t ft;
     assert(call(IDF_AP_FT, .value = 1, .out = &ft) == ESP_OK && ft == CEDARMAC_FT_INITIAL);
     assert(call(IDF_AP_FT, .value = 2, .out = &ft) == ESP_ERR_NOT_FOUND);
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+    cedarmac_link_quality_t link;
+    assert(call(IDF_AP_QUALITY, .value = 1, .out = &link) == ESP_OK);
+    assert(link.tx_acked == 5 && link.rssi_dbm == -65 && link.channel == idf.home);
+    assert(call(IDF_AP_QUALITY, .value = 2, .out = &link) == ESP_ERR_NOT_FOUND);
+#endif
 #ifdef CONFIG_CEDARMAC_AP_STATS
     cedarmac_ap_stats_t peer_stats;
     assert(call(IDF_AP_PEER_STATS, .value = 1, .out = &peer_stats) == ESP_OK);
@@ -705,6 +726,18 @@ static void connection(void)
     assert(call(IDF_STA_AID, .out = &aid) == ESP_OK && aid == 9);
     assert(call(IDF_PHY_MODE, .out = &mode) == ESP_OK && mode == WIFI_PHY_MODE_HT20);
     assert(call(IDF_RSSI, .out = &rssi) == ESP_OK && rssi == -48);
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+    cedarmac_link_quality_t quality;
+    idf.quality.tx_acked = 4;
+    idf.noise_floor_dbm = -93;
+    idf.noise_time_us = 100;
+    assert(call(IDF_STA_QUALITY, .out = &quality) == ESP_OK);
+    assert(quality.tx_acked == 4 && quality.noise_floor_dbm == -93 && quality.noise_time_us == 100 && quality.rssi_dbm == rssi);
+    uint32_t generation = quality.association;
+    idf.current = idf.home + 1;
+    assert(call(IDF_STA_QUALITY, .out = &quality) == ESP_OK && !quality.noise_time_us);
+    idf.current = idf.home;
+#endif
     assert(call(IDF_RSSI_THRESHOLD, .value = -50) == ESP_OK);
     assert(beacon(-51) && beacon(-52) && events[WIFI_EVENT_STA_BSS_RSSI_LOW] == 1);
     carrier_checks();
@@ -728,6 +761,9 @@ static void connection(void)
     assert(call(IDF_DISCONNECT) == ESP_ERR_WIFI_NOT_CONNECT);
     assert(call(IDF_STA_AID, .out = &aid) == ESP_ERR_WIFI_NOT_CONNECT);
     assert(call(IDF_STA_FT, .out = &ft) == ESP_ERR_WIFI_NOT_CONNECT);
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+    assert(call(IDF_STA_QUALITY, .out = &quality) == ESP_ERR_WIFI_NOT_CONNECT);
+#endif
     assert(call(IDF_ROAM) == ESP_ERR_WIFI_NOT_CONNECT);
     assert(call(IDF_RRM) == ESP_ERR_WIFI_NOT_CONNECT);
     assert(call(IDF_BTM) == ESP_ERR_WIFI_NOT_CONNECT);
@@ -746,6 +782,10 @@ static void connection(void)
     sta_roam_signal(&sta, -66);
     idf_connected(&sta);
     assert(sta.rrm.enabled && call(IDF_RRM) == ESP_ERR_NOT_SUPPORTED);
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+    assert(call(IDF_STA_QUALITY, .out = &quality) == ESP_OK && quality.association != generation && !quality.tx_acked);
+    puts("PASS  Station quality reports home-channel noise and resets counters on reconnect");
+#endif
     sta.rrm.supported = true;
     assert(call(IDF_RRM) == ESP_OK && !sta.rrm.queued);
     assert(call(IDF_RRM, .value = 1) == ESP_OK && sta.rrm.queued);

@@ -146,6 +146,9 @@ bool rx_unpack(const uint8_t *bytes, size_t len, rx_member_t deliver)
     rx_phy_t phy = {
         .rssi = (int)bytes[0] - 96,
         .interfaces = (bytes[3] >> 4) & enabled,
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+        .legacy_rate = bytes[1] & 31,
+#endif
         .ht = (bytes[1] >> 6) == 1, .mcs = bytes[4] & 0x7f, .wide = bytes[4] & 0x80,
         .aggregate = bytes[7] & 8, .short_gi = bytes[7] & 0x80,
     };

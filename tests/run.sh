@@ -62,10 +62,10 @@ lwip_src=("$lwip"/src/core/{def,init,inet_chksum,ip,mem,memp,netif,pbuf,raw,stat
 authenticator=("$src"/ap/{wpa_auth,wpa_auth_ie,wpa_auth_ft,pmksa_cache_auth}.c
                "$src"/crypto/{aes-wrap,aes-siv,aes-ctr}.c)
 "$cc" "${flags[@]}" "${upstream[@]}" -DHOSTAPD -DCONFIG_NO_RADIUS \
-    -DCONFIG_CEDARMAC_AP_STATS=1 -DCONFIG_CEDARMAC_AP_RELAY=1 \
+    -DCONFIG_CEDARMAC_AP_STATS=1 -DCONFIG_CEDARMAC_AP_RELAY=1 -DCONFIG_CEDARMAC_LINK_QUALITY=1 \
     -DCONFIG_CEDARMAC_APSTA=1 -DCONFIG_CEDARMAC_KEY_SPLIT=1 \
     -I"$base" tests/softap_test.c "$hardware"/keys.c \
-    "$driver"/softap.c "$driver"/wmm.c "$driver"/rx_dma.c "${station[@]}" \
+    "$driver"/softap.c "$driver"/wmm.c "$driver"/rx_dma.c "$driver"/link_quality.c "${station[@]}" \
     "$base/ap_auth.c" "${authenticator[@]}" \
     "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections,--wrap=os_get_reltime -o "$tmp/softap_test"
 "$tmp/softap_test"
@@ -84,6 +84,10 @@ authenticator=("$src"/ap/{wpa_auth,wpa_auth_ie,wpa_auth_ft,pmksa_cache_auth}.c
 "$cc" "${flags[@]}" -Wall -Wextra \
     tests/rx_dma_test.c "$driver"/rx_dma.c -o "$tmp/rx_dma_test"
 "$tmp/rx_dma_test"
+
+"$cc" "${flags[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_LINK_QUALITY=1 tests/link_quality_test.c \
+    "$driver"/{link_quality,rx_dma,tx_control}.c -o "$tmp/link_quality_test"
+"$tmp/link_quality_test"
 
 "$cc" "${flags[@]}" -Wall -Wextra tests/wmac_test.c "$hardware"/{wmac,keys}.c "$driver"/tx_dma.c "$driver"/tx_control.c \
     "$driver"/wmm.c -o "$tmp/wmac_test"
@@ -194,7 +198,7 @@ country=("$driver"/idf_country.c "$tmp/domains.o")
 "$tmp/idf_stats"
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_HT=1 -DCONFIG_CEDARMAC_MODEM_SLEEP=1 \
     -DCONFIG_CEDARMAC_HT40=1 -DCONFIG_CEDARMAC_IDF_API=1 -DCONFIG_CEDARMAC_AP_STATS=1 \
-    -DCONFIG_CEDARMAC_AP_RELAY=1 -DCONFIG_CEDARMAC_KEY_SPLIT=1 \
+    -DCONFIG_CEDARMAC_AP_RELAY=1 -DCONFIG_CEDARMAC_KEY_SPLIT=1 -DCONFIG_CEDARMAC_LINK_QUALITY=1 \
     -DCONFIG_CEDARMAC_IBSS=1 tests/idf_driver_test.c "$driver"/ibss.c \
     "$driver"/{idf_driver,idf_scan,idf_profile,idf_vendor,idf_btm,idf_tx,idf_offchannel}.c "${station[@]}" "${country[@]}" \
     "$driver"/{now,now_frame,now_window}.c "$hardware"/{wmac,keys}.c "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o} \

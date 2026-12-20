@@ -362,12 +362,53 @@ static esp_err_t set_profiles(const char *line)
     return err;
 }
 
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+static uint32_t quality_generation;
+static uint16_t quality_aid;
+
+static esp_err_t check_quality(bool online)
+{
+    bool sta = mode == WIFI_MODE_STA;
+    if (online && !sta) {
+        wifi_sta_list_t list;
+        if (esp_wifi_ap_get_sta_list(&list) != ESP_OK || list.num != 1 ||
+            esp_wifi_ap_get_sta_aid(list.sta[0].mac, &quality_aid) != ESP_OK) {
+            return ESP_ERR_NOT_FOUND;
+        }
+    }
+    for (int i = 0; i < 30; ++i) {
+        cedarmac_link_quality_t q;
+        esp_err_t err = sta ? cedarmac_sta_get_link_quality(&q)
+                            : cedarmac_ap_get_link_quality(quality_aid, &q);
+        if (!online) {
+            return err == (sta ? ESP_ERR_WIFI_NOT_CONNECT : ESP_ERR_NOT_FOUND) ? ESP_OK : ESP_FAIL;
+        }
+        if (err != ESP_OK || !q.association || q.association == quality_generation ||
+            q.channel != CHANNEL || q.rssi_dbm > 0) {
+            return ESP_ERR_INVALID_RESPONSE;
+        }
+        int64_t now = esp_timer_get_time();
+        if (q.tx_acked && q.rx_frames && q.tx.rate_100kbps && q.rx.rate_100kbps &&
+            q.tx.time_us > 0 && q.tx.time_us <= now && q.rx.time_us > 0 && q.rx.time_us <= now &&
+            q.noise_time_us > 0 && q.noise_time_us <= now && q.noise_floor_dbm < 0) {
+            quality_generation = q.association;
+            return ESP_OK;
+        }
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    return ESP_ERR_TIMEOUT;
+}
+#endif
+
 static esp_err_t start(const char *line)
 {
     if (running) {
         return ESP_ERR_INVALID_STATE;
     }
     joined = left = reason = probes = replies = client_ip = 0;
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+    quality_generation = quality_aid = 0;
+#endif
     associations = leases = 0;
     xEventGroupClearBits(events, GOT_IP | LOST | LEASE | DONE | STOPPED);
     esp_err_t err = set_profiles(line);
@@ -1261,6 +1302,11 @@ static esp_err_t command(const char *line)
     if (!strcmp(line, "Z")) {
         return esp_wifi_clear_fast_connect();
     }
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+    if (running && (!strcmp(line, "TQ") || !strcmp(line, "Tq"))) {
+        return check_quality(line[1] == 'Q');
+    }
+#endif
     if (line[0] == 'T' && line[1] >= '0' && line[1] <= '7' && !line[2]) {
         static const uint32_t masks[] = {
             0, WIFI_STATIS_BUFFER, WIFI_STATIS_RXTX, WIFI_STATIS_HW,
