@@ -39,10 +39,17 @@ faster association or to use channel 12 or 13 where permitted. Flashing writes
 the bootloader, partition table and application. Exit the monitor with
 **Ctrl+]**.
 
-On the original **M5StickC**, use `-b 1500000` for faster flashing.
-Both test boards with the M5 Serial Converter passed flash readback
-and write verification at that rate. Keep the serial monitor at
-115200 baud. If flashing fails, try `-b 750000` or `-b 115200` from
+For faster flashing on the original **M5StickC**, set the flash
+and monitor rates separately. ESP-IDF can pass the global baud rate
+to the monitor when you omit `--monitor-baud`.
+
+```sh
+idf.py -p /dev/ttyUSB0 -b 1500000 flash monitor --monitor-baud 115200
+```
+
+Both boards with the M5 Serial Converter passed flash readback and
+write verification at 1500000 baud. If flashing fails, try `-b 750000`
+or `-b 115200` from
 [M5Stack's list of recommended rates](https://m5stack.oss-cn-shenzhen.aliyuncs.com/resource/docs/static/pdf/static/en/core/m5stickc.pdf#page=7).
 Earlier tests at 921600 and 1000000 baud stalled during flashing.
 
