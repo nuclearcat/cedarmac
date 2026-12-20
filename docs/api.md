@@ -604,6 +604,53 @@ station obtains a sample. RCPI in the range 0 through 220 represents
 of 255 indicates an unavailable measurement. The CedarMAC station has no
 RSNI estimate and returns 255 for that field.
 
+### Multi-Band Operation
+
+Enable `CONFIG_CEDARMAC_MBO=y`. The original ESP32 has a single 2.4 GHz
+radio. CedarMAC handles channel preferences, AP admission and BSS
+transitions within this band. It advertises no cellular data capability.
+
+On a station, set `config.sta.mbo_enabled = true` before joining.
+This enables the RM and BTM profile flags. Leave `bssid_set` clear.
+Use station mode for roaming. APSTA retains the shared channel and
+does not negotiate station MBO. A secure link needs negotiated PMF.
+An AP without MBO remains eligible for an ordinary connection.
+
+Include `esp_mbo.h` and call `esp_mbo_update_non_pref_chan(list)` after
+initialization. Allocate a `struct non_pref_chan_s` followed by
+`non_pref_chan_num` entries of type `struct non_pref_chan`. Use operating
+class 81, channels 1–13, and each channel at most once. The list is
+copied. A null pointer or an empty list clears it. A valid update returns
+0. Invalid input returns −1 and preserves the previous list. The profile
+flag can be saved in NVS. The actual list is shared across station
+profiles in RAM until reset or deinitialization.
+
+| Preference | Effect on an AP's proposed candidates |
+| --- | --- |
+| 0 | Exclude this channel |
+| 1 | Try after unlisted channels |
+| 255 | Try before unlisted channels |
+
+Use the SDK reason constants for unspecified, low RSSI, external or
+internal interference. Within a preference class the AP's ranking still
+applies. The AP cannot make a candidate with preference zero eligible by
+giving it a high score. Normal profile, security and regulatory checks
+still apply. A station includes the preferences at association and sends
+a WNM notification on changes. Repeating an unchanged list sends nothing.
+During a transition, a disassociation-imminent request with a retry delay
+can temporarily exclude the current BSSID from reconnection.
+
+On a running open or PMF-required SoftAP, call
+`cedarmac_ap_set_mbo(CEDARMAC_MBO_ACCEPT)` before clients join. The
+[admission policies](../components/cedarmac/include/cedarmac_mbo.h)
+with `DISALLOW` advertise a reason and reject new associations without
+dropping existing clients. Read a connected MBO client's last report
+using `cedarmac_ap_get_mbo(aid, &peer)`. Check bit `1u << n` in
+`peer.channels.reported` before reading `preference[n]` or `reason[n]`.
+The token is zero for the initial association and nonzero for updates.
+Disabling MBO or restarting the AP clears these reports. Neighbor
+reports and BTM suggestions have their own enable calls.
+
 ### BSS transition management
 
 For [802.11v BSS transitions](scan.md#80211v-bss-transitions), use
@@ -1315,6 +1362,13 @@ On the ESP-IDF 6.1.1 station the table request returned `EMPTY` when
 sent immediately after a passive measurement. The test reads the
 initial association cache first. An empty report is valid even if the
 peer advertised table support.
+
+For `--case mbo` enable `CONFIG_CEDARMAC_MBO=y` on both pair builds.
+For `--case mbo-idf` use the same CedarMAC AP and a reference station
+with `CONFIG_ESP_WIFI_MBO_SUPPORT=y`. Both passed on two M5StickC Plus2
+boards with PMF required. The AP verified preferences at association,
+paused new admissions, received a replacement list and a clear operation,
+then resumed admissions. The existing connection passed pings both ways.
 
 The `btm` and `btm-idf` cases use an intentionally absent second
 BSSID. Each station queries the AP, receives a suggestion, then handles
