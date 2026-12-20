@@ -132,6 +132,25 @@ wifi=(-DCONFIG_IDF_TARGET_ESP32=1 -DCONFIG_SOC_WIFI_ENABLED=1
       -DESP_EVENT_H_ -D_ESP_WIFI_DEFAULT_H -I"$tmp/phy"
       -I"$idf/esp_common/include" -I"$idf/esp_event/include"
       -I"$idf/esp_wifi/include" -I"$idf/esp_wifi/include/local")
+mkdir "$tmp/sleep"
+cat > "$tmp/sleep/esp_sleep.h" <<'EOF'
+#pragma once
+#define RTC_DATA_ATTR
+typedef enum { ESP_SLEEP_WAKEUP_TIMER = 4 } esp_sleep_source_t;
+esp_err_t esp_sleep_enable_timer_wakeup(uint64_t duration);
+esp_err_t esp_sleep_disable_wakeup_source(esp_sleep_source_t source);
+esp_err_t esp_light_sleep_start(void);
+uint32_t esp_sleep_get_wakeup_causes(void);
+_Noreturn void esp_deep_sleep_start(void);
+EOF
+cat > "$tmp/sleep/esp_system.h" <<'EOF'
+#pragma once
+typedef enum { ESP_RST_DEEPSLEEP, ESP_RST_POWERON } esp_reset_reason_t;
+esp_reset_reason_t esp_reset_reason(void);
+EOF
+"$cc" "${flags[@]}" "${wifi[@]}" -I"$tmp/sleep" -Wall -Wextra \
+    tests/station_sleep_test.c main/station_sleep.c -o "$tmp/station_sleep"
+"$tmp/station_sleep"
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_PROMISCUOUS=1 \
     -DCONFIG_CEDARMAC_APSTA=1 tests/promiscuous_test.c "$driver"/{promiscuous,rx_info,rx_dma}.c \
     "$hardware"/{wmac,keys}.c -lz -o "$tmp/promiscuous"
