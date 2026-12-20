@@ -17,6 +17,8 @@
 #include "esp_wifi.h"
 #ifdef CEDARMAC_PAIR_BLE
 #include "ble_link.h"
+#elif defined(CEDARMAC_PAIR_CLASSIC)
+#include "classic_link.h"
 #endif
 #if defined(CONFIG_CEDARMAC_IDF_API) || defined(CONFIG_ESP_WIFI_WNM_SUPPORT)
 #include "esp_wnm.h"
@@ -1874,11 +1876,15 @@ static esp_err_t command(const char *line)
     if (line[0] == '@') {
         return ble_link_command(line + 1);
     }
+#elif defined(CEDARMAC_PAIR_CLASSIC)
+    if (line[0] == '@') {
+        return classic_link_command(line + 1);
+    }
 #endif
-#ifdef CONFIG_CEDARMAC_IDF_API
     if (running && mode == WIFI_MODE_STA && !strcmp(line, "TK")) {
         return associations == 1 && !reason && leases == 1 ? ESP_OK : ESP_ERR_INVALID_STATE;
     }
+#ifdef CONFIG_CEDARMAC_IDF_API
     if (running && mode == WIFI_MODE_STA && !strcmp(line, "TL")) {
         return local_address();
     }

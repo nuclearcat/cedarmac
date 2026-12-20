@@ -11,7 +11,7 @@ from monitor_serial import verify as verify_counts
 from espnow_pair import Board, SIZES, pair
 from espnow_checks import delivery as now_delivery, search as now_search
 from footprint.run import summary as footprint_summary, trial as footprint_trial
-from wifi_pair import (Board as WifiBoard, ble_continues, check_sleep_steps, roam,
+from wifi_pair import (Board as WifiBoard, BLE, CLASSIC, check_sleep_steps, roam,
                        scan_join, sleep_snapshot, window_timing)
 from wpa3_station import results as sae_results, send_profile
 
@@ -612,21 +612,23 @@ with redirect_stdout(StringIO()):
 print("PASS  ESP-NOW windows require individual deadlines, in-window replies and missing ACKs during gaps")
 
 
-with patch("wifi_pair.time.sleep"):
-    ap, station = Mock(), Mock()
-    good = [b"BLE 1 %d 0" % value for value in (90, 98, 107, 116, 125)]
-    ap.wait.return_value = b"BLE 1 0 0"
-    station.wait.side_effect = good
-    assert ble_continues(ap, station) == 125
-    for bad in (b"BLE 1 98 0", b"BLE 1 107 1", b"BLE 0 107 0", b"BLE 107"):
-        station.wait.side_effect = [*good[:2], bad, *good[3:]]
-        try:
-            ble_continues(ap, station)
-        except RuntimeError:
-            pass
-        else:
-            raise AssertionError("invalid or stalled GATT link accepted")
-print("PASS  BLE requires continued valid reads after Wi-Fi stops")
+for link in (BLE, CLASSIC):
+    with patch("wifi_pair.time.sleep"):
+        ap, station = Mock(), Mock()
+        prefix = link.protocol.encode() + b" "
+        good = [prefix + b"1 %d 0" % value for value in (90, 98, 107, 116, 125)]
+        ap.wait.return_value = prefix + b"1 0 0"
+        station.wait.side_effect = good
+        assert link.continues(ap, station) == 125
+        for bad in (b"1 98 0", b"1 107 1", b"0 107 0", b"107"):
+            station.wait.side_effect = [*good[:2], prefix + bad, *good[3:]]
+            try:
+                link.continues(ap, station)
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("invalid or stalled Bluetooth link accepted")
+    print(f"PASS  Continued {link.activity} required after Wi-Fi stops")
 
 
 for direct in (False, True):

@@ -1,7 +1,10 @@
 cmake_minimum_required(VERSION 3.22)
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-if(CEDARMAC_PAIR_BLE)
+if(CEDARMAC_PAIR_BLE AND CEDARMAC_PAIR_CLASSIC)
+    message(FATAL_ERROR "Select one Bluetooth test stack per paired build")
+endif()
+if(CEDARMAC_PAIR_BLE OR CEDARMAC_PAIR_CLASSIC)
     # Include Bluetooth before Kconfig evaluates the paired test defaults.
     set(COMPONENTS main bt)
 else()
