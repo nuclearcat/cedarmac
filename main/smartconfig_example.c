@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-// ESPTouch v1 lab example. Run on a trusted test network. The application
+// SmartConfig lab example. Run on a disposable test network. The application
 // owns the decision to join and keeps the resulting Wi-Fi profile in RAM.
+#include "sdkconfig.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -12,6 +13,17 @@
 
 enum { ACKED = 1, FAILED = 2 };
 static const char *tag = "setup";
+
+#if defined(CONFIG_CEDARMAC_SC_EXAMPLE_AIRKISS)
+static const smartconfig_type_t protocol = SC_TYPE_AIRKISS;
+static const char *phone_mode = "AirKiss";
+#elif defined(CONFIG_CEDARMAC_SC_EXAMPLE_COMBINED)
+static const smartconfig_type_t protocol = SC_TYPE_ESPTOUCH_AIRKISS;
+static const char *phone_mode = "ESPTouch v1 or AirKiss";
+#else
+static const smartconfig_type_t protocol = SC_TYPE_ESPTOUCH;
+static const char *phone_mode = "ESPTouch v1";
+#endif
 
 static esp_err_t join(const smartconfig_event_got_ssid_pswd_t *e)
 {
@@ -62,9 +74,9 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_wifi_start());
 
     smartconfig_start_config_t cfg = SMARTCONFIG_START_CONFIG_DEFAULT();
-    ESP_ERROR_CHECK(esp_smartconfig_set_type(SC_TYPE_ESPTOUCH));
+    ESP_ERROR_CHECK(esp_smartconfig_set_type(protocol));
     ESP_ERROR_CHECK(esp_smartconfig_start(&cfg));
-    ESP_LOGI(tag, "Start ESPTouch v1 on the phone within 90 seconds");
+    ESP_LOGI(tag, "Start %s on the phone within 90 seconds", phone_mode);
     EventBits_t bits = xEventGroupWaitBits(result, ACKED | FAILED, pdTRUE, pdFALSE, pdMS_TO_TICKS(90000));
     ESP_ERROR_CHECK(esp_event_handler_unregister(SC_EVENT, ESP_EVENT_ANY_ID, setup));
     ESP_ERROR_CHECK(esp_smartconfig_stop());

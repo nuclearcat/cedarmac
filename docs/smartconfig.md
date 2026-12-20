@@ -29,9 +29,14 @@ idf.py -B build-smartconfig -D SDKCONFIG="$PWD/sdkconfig.smartconfig" \
     -D CEDARMAC_IDF_APP="$PWD/main/smartconfig_example.c" build
 ```
 
+The example defaults to **ESPTouch v1**. For **AirKiss** or
+**ESPTouch v1 or AirKiss**, run `idf.py -B build-smartconfig menuconfig`,
+select **SmartConfig example phone protocol** and save.
+
 1. Flash the selected test board with `idf.py -B build-smartconfig -p PORT flash monitor`.
-2. Connect the phone to a 2.4 GHz test AP. Start **ESPTouch v1** in the
-   [Android app](https://github.com/EspressifApp/EsptouchForAndroid) within 90 seconds.
+2. Connect the phone to a 2.4 GHz test AP. Within 90 seconds, start setup
+   in the [ESPTouch v1 app](https://github.com/EspressifApp/EsptouchForAndroid)
+   or a compatible AirKiss app. The serial prompt shows the enabled modes.
 3. Look for `Connected, IPv4 ready, replies sent` and check that the phone
    reports the device. On failure the example stops Wi-Fi. Reset to retry.
 

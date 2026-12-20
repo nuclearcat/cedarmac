@@ -15,3 +15,21 @@ config CEDARMAC_IBSS_EXAMPLE_CREATE
     bool "Create the IBSS if no peer is found"
     depends on CEDARMAC_IBSS_EXAMPLE
     default n
+
+choice CEDARMAC_SC_EXAMPLE_PROTOCOL
+    prompt "SmartConfig example phone protocol"
+    depends on CEDARMAC_AIRKISS
+    default CEDARMAC_SC_EXAMPLE_V1
+    help
+        Select the phone app for main/smartconfig_example.c. All three
+        choices send settings without encryption. Use a disposable network.
+
+    config CEDARMAC_SC_EXAMPLE_V1
+        bool "ESPTouch v1"
+
+    config CEDARMAC_SC_EXAMPLE_AIRKISS
+        bool "AirKiss"
+
+    config CEDARMAC_SC_EXAMPLE_COMBINED
+        bool "ESPTouch v1 or AirKiss"
+endchoice
