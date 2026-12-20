@@ -269,8 +269,8 @@ menu "CedarMAC Wi-Fi"
         depends on CEDARMAC_SMARTCONFIG
         default y
         help
-            Build the AirKiss receiver for compatible phone apps. The
-            application must explicitly select the protocol before setup.
+            Build AirKiss and automatic ESPTouch v1/AirKiss selection.
+            The application must explicitly select either mode before setup.
             AirKiss sends settings without encryption. Disable this option
             for an ESPTouch-only build.
 

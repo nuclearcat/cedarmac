@@ -194,6 +194,44 @@ static void airkiss(void)
     }
     puts("PASS AirKiss control checks, block bounds and recovery after invalid data");
 }
+
+static void combined(void)
+{
+    uint8_t other[24];
+    memcpy(other, downlink, sizeof(other));
+    other[21]++; // Second phone, same AP and direction.
+    esptouch_t s = {.type = SC_TYPE_ESPTOUCH_AIRKISS};
+    assert(feed(&s, other, air_psk, 4) == TOUCH_HINT);
+    assert(feed(&s, downlink, v1_open, 3) == TOUCH_IGNORE);
+    assert(!s.direction && s.type == SC_TYPE_ESPTOUCH_AIRKISS);
+    assert(feed(&s, other, air_psk + 4, 4) == TOUCH_LOCK);
+    assert(s.type == SC_TYPE_AIRKISS);
+    assert(feed(&s, downlink, v1_open, COUNT(v1_open)) == TOUCH_IGNORE);
+    assert(feed(&s, other, air_psk + 8, COUNT(air_psk) - 8) == TOUCH_COMPLETE);
+    assert(s.event.type == SC_TYPE_AIRKISS && s.event.token == 63);
+    assert(!strcmp((char *)s.event.password, "only-a-test"));
+
+    s = (esptouch_t){.type = SC_TYPE_ESPTOUCH_AIRKISS};
+    assert(feed(&s, downlink, v1_open, 2) == TOUCH_IGNORE);
+    assert(feed(&s, other, air_psk, 4) == TOUCH_HINT);
+    assert(feed(&s, downlink, v1_open + 2, 2) == TOUCH_LOCK);
+    assert(s.type == SC_TYPE_ESPTOUCH);
+    assert(feed(&s, other, air_psk, COUNT(air_psk)) == TOUCH_IGNORE);
+    assert(feed(&s, downlink, v1_open + 4, COUNT(v1_open) - 4) == TOUCH_COMPLETE);
+    assert(s.event.type == SC_TYPE_ESPTOUCH && s.event.token == 16 && !s.event.password[0]);
+
+    s = (esptouch_t){.type = SC_TYPE_ESPTOUCH_AIRKISS};
+    assert(feed(&s, downlink, v2_random, COUNT(v2_random)) != TOUCH_COMPLETE);
+    assert(!s.direction && s.type == SC_TYPE_ESPTOUCH_AIRKISS);
+    assert(feed(&s, uplink, v1_test, COUNT(v1_test)) == TOUCH_COMPLETE);
+    assert(s.event.type == SC_TYPE_ESPTOUCH && s.event.token == 30);
+    s = v2_setup(test_key);
+    assert(feed(&s, downlink, air_open, COUNT(air_open)) != TOUCH_COMPLETE);
+    assert(!s.direction && s.type == SC_TYPE_ESPTOUCH_V2);
+    assert(feed(&s, downlink, v2_random, COUNT(v2_random)) == TOUCH_COMPLETE);
+    assert(s.event.type == SC_TYPE_ESPTOUCH_V2);
+    puts("PASS SmartConfig combined selection, interleaved phones, locked sender and v2 isolation");
+}
 #endif
 
 int main(void)
@@ -202,5 +240,6 @@ int main(void)
     v2();
 #ifdef CONFIG_CEDARMAC_AIRKISS
     airkiss();
+    combined();
 #endif
 }

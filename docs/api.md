@@ -13,7 +13,8 @@ For applications that only join a network, the
 
 The full build can also enable [SmartConfig](smartconfig.md) with
 `CONFIG_CEDARMAC_SMARTCONFIG=y`. This adds all seven functions in
-`esp_smartconfig.h` for ESPTouch v1, ESPTouch v2 and AirKiss.
+`esp_smartconfig.h` for ESPTouch v1, ESPTouch v2, AirKiss and automatic
+ESPTouch v1/AirKiss selection.
 Set `CONFIG_CEDARMAC_AIRKISS=n` for an ESPTouch-only build.
 
 ## Try a passive scan

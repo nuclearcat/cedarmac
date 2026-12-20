@@ -4,6 +4,8 @@
 #include "sdkconfig.h"
 #include "esp_smartconfig.h"
 
+enum { TOUCH_MIN_OVERHEAD = 60, TOUCH_MAX_OVERHEAD = 112 };
+
 // Private state of a single, application-initiated provisioning session.
 // Track the phone's uplink and the AP's copy separately during discovery.
 typedef struct {
@@ -53,13 +55,22 @@ typedef struct {
 typedef struct {
     touch_guide_t guides[2];
     uint8_t direction, overhead;
-    smartconfig_type_t type;
+    smartconfig_type_t type; // Requested mode until lock, then the selected sender.
     const uint8_t *key;
     union {
-        touch_v1_t v1;
         touch_v2_t v2;
 #ifdef CONFIG_CEDARMAC_AIRKISS
-        airkiss_t airkiss;
+        // V1 and AirKiss can compete during discovery. Only the winner
+        // assembles a message, and together they fit in the v2 space.
+        struct {
+            touch_guide_t air_guides[2];
+            union {
+                touch_v1_t v1;
+                airkiss_t airkiss;
+            };
+        };
+#else
+        touch_v1_t v1;
 #endif
     };
     smartconfig_event_got_ssid_pswd_t event;

@@ -166,8 +166,7 @@ which ones to add to the numbered roadmap.
 - [x] [Channel State Information (CSI) reporting](docs/csi.md)
 - [x] [ESP-IDF `esp_wifi_*` compatibility layer](docs/api.md) for station, SoftAP, APSTA and null mode
 - [x] [SmartConfig](docs/smartconfig.md) with ESPTouch v1, v2, reserved data and optional mode 2 encryption. Verified on the host and in ESP Emulator.
-- [x] [AirKiss](docs/smartconfig.md) with Tencent Cloud sender fixtures and ESP Emulator.
-- [ ] Support automatic selection between ESPTouch v1 and AirKiss.
+- [x] [AirKiss and automatic ESPTouch v1/AirKiss selection](docs/smartconfig.md) with Tencent Cloud and Espressif sender fixtures. Both selections verified in ESP Emulator.
 - [x] [Country settings and 802.11d](docs/api.md#country-settings)
 - [x] [Transmit power control](docs/api.md#transmit-power)
 - [x] [Dynamic carrier sense](docs/api.md#dynamic-carrier-sense)
@@ -177,7 +176,7 @@ which ones to add to the numbered roadmap.
 
 ### 🧪 Hardware validation
 
-- [ ] [SmartConfig](docs/smartconfig.md#verification) with a real phone and ESP32. Check AirKiss, ESPTouch v1 and encrypted v2 on a disposable WPA2 network, DHCP, phone confirmation, cancellation, retry and APSTA on the AP’s channel.
+- [ ] [SmartConfig](docs/smartconfig.md#verification) with a real phone and ESP32. Check AirKiss, ESPTouch v1, both combined-mode senders and encrypted v2 on a disposable WPA2 network. Verify DHCP, phone confirmation, cancellation, retry and APSTA on the AP’s channel.
 - [x] [NVS restart and reset](docs/api.md#test-with-a-disposable-partition) on two M5StickC Plus2 boards, with full and station-only firmware.
 - [x] Filled both SoftAP slots in a two-slot key split, including a sleeping client and group rekey (item 5).
 - [ ] Repeat the [two-slot test](docs/softap.md#two-client-test) with four

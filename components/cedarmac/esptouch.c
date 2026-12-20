@@ -75,8 +75,24 @@ static touch_result_t v1_data(esptouch_t *s, unsigned length, const uint8_t *ap)
     return TOUCH_IGNORE;
 }
 
-static bool guide(touch_guide_t *g, unsigned wire, bool v2)
+static unsigned first_size(smartconfig_type_t type)
 {
+#ifdef CONFIG_CEDARMAC_AIRKISS
+    if (type == SC_TYPE_AIRKISS) {
+        return 1;
+    }
+#endif
+    return type == SC_TYPE_ESPTOUCH_V2 ? 1048 : 515;
+}
+
+static touch_result_t guide(touch_guide_t *g, unsigned wire, smartconfig_type_t type)
+{
+#ifdef CONFIG_CEDARMAC_AIRKISS
+    if (type == SC_TYPE_AIRKISS) {
+        return airkiss_guide(g, wire);
+    }
+#endif
+    bool v2 = type == SC_TYPE_ESPTOUCH_V2;
     // Measure overhead on the chosen path. V1 uses four descending sizes,
     // v2 repeats a sync and a length describing the number of blocks.
     if (g->matched) {
@@ -85,20 +101,20 @@ static bool guide(touch_guide_t *g, unsigned wire, bool v2)
             if (blocks >= 2 && blocks <= 1 + TOUCH_V2_BLOCKS) {
                 g->blocks = blocks;
                 g->matched = 2;
-                return false;
+                return TOUCH_IGNORE;
             }
         } else {
             unsigned next = v2 ? g->first + (g->matched == 3 ? 23 + g->blocks : 0) :
                                  g->first - g->matched;
             if (wire == next) {
-                return ++g->matched == 4;
+                return ++g->matched == 4 ? TOUCH_LOCK : TOUCH_IGNORE;
             }
         }
     }
-    unsigned base = v2 ? 1048 : 515;
+    unsigned base = first_size(type);
     g->first = wire;
-    g->matched = wire >= base + 60 && wire <= base + 112;
-    return false;
+    g->matched = wire >= base + TOUCH_MIN_OVERHEAD && wire <= base + TOUCH_MAX_OVERHEAD;
+    return v2 && g->matched ? TOUCH_HINT : TOUCH_IGNORE;
 }
 
 touch_result_t esptouch_rx(esptouch_t *s, const uint8_t *f, unsigned wire)
@@ -118,13 +134,27 @@ touch_result_t esptouch_rx(esptouch_t *s, const uint8_t *f, unsigned wire)
         (!broadcast && memcmp(group, "\x01\0\x5e", 3))) {
         return TOUCH_IGNORE;
     }
+    touch_guide_t *g = &s->guides[ds - 1];
+    smartconfig_type_t type = s->type;
 #ifdef CONFIG_CEDARMAC_AIRKISS
-    bool air = s->type == SC_TYPE_AIRKISS;
-    if (air && !broadcast) {
-        return TOUCH_IGNORE;
+    if (type == SC_TYPE_ESPTOUCH_AIRKISS) {
+        // These ranges never overlap. Keep partial guides independent
+        // until one sender completes a guide on the current channel.
+        if (wire >= 1 + TOUCH_MIN_OVERHEAD && wire <= 4 + TOUCH_MAX_OVERHEAD) {
+            type = SC_TYPE_AIRKISS;
+        } else if (wire >= 512 + TOUCH_MIN_OVERHEAD && wire <= 515 + TOUCH_MAX_OVERHEAD) {
+            type = SC_TYPE_ESPTOUCH;
+        } else {
+            return TOUCH_IGNORE;
+        }
+    }
+    if (type == SC_TYPE_AIRKISS) {
+        if (!broadcast) {
+            return TOUCH_IGNORE;
+        }
+        g = &s->air_guides[ds - 1];
     }
 #endif
-    touch_guide_t *g = &s->guides[ds - 1];
     uint16_t sequence = f[22] | (f[23] << 8);
     if (memcmp(phone, g->phone, 6) || memcmp(ap, g->ap, 6)) {
         if (s->direction) {
@@ -137,34 +167,32 @@ touch_result_t esptouch_rx(esptouch_t *s, const uint8_t *f, unsigned wire)
         return TOUCH_IGNORE;
     }
     g->sequence = sequence;
-    bool v2 = s->type == SC_TYPE_ESPTOUCH_V2;
     if (!s->direction) {
-#ifdef CONFIG_CEDARMAC_AIRKISS
-        if (air) {
-            touch_result_t result = airkiss_guide(g, wire);
-            if (result == TOUCH_LOCK) {
-                s->direction = ds;
-                s->overhead = g->first - 1;
-            }
+        touch_result_t result = guide(g, wire, type);
+        if (result != TOUCH_LOCK) {
             return result;
         }
-#endif
-        if (!guide(g, wire, v2)) {
-            return v2 && g->matched == 1 ? TOUCH_HINT : TOUCH_IGNORE;
-        }
+        s->type = type;
         s->direction = ds;
-        s->overhead = g->first - (v2 ? 1048 : 515);
+        s->overhead = g->first - first_size(type);
         return TOUCH_LOCK;
     }
     unsigned length = wire - s->overhead;
     touch_result_t result;
+    switch (type) {
+    case SC_TYPE_ESPTOUCH:
+        result = v1_data(s, length, ap);
+        break;
+    case SC_TYPE_ESPTOUCH_V2:
+        result = esptouch_v2(s, length, g);
+        break;
 #ifdef CONFIG_CEDARMAC_AIRKISS
-    if (air) {
+    case SC_TYPE_AIRKISS:
         result = airkiss_data(s, length);
-    } else
+        break;
 #endif
-    {
-        result = v2 ? esptouch_v2(s, length, g) : v1_data(s, length, ap);
+    default:
+        return TOUCH_IGNORE;
     }
     if (result == TOUCH_COMPLETE) {
         s->event.bssid_set = true;

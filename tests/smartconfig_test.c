@@ -37,7 +37,7 @@ bool sc_post(smartconfig_event_t event, const void *data, size_t size, bool log)
         return false;
     }
     if (event == SC_EVENT_GOT_SSID_PSWD) {
-        assert(size == sizeof(settings) && posts[SC_EVENT_FOUND_CHANNEL] == 1);
+        assert(size == sizeof(settings) && posts[SC_EVENT_FOUND_CHANNEL] > 0);
         assert(idf.current == idf.home);
         memcpy(&settings, data, size);
     } else {
@@ -86,8 +86,8 @@ int main(void)
     assert(esp_esptouch_set_timeout(15) == ESP_OK);
 #ifndef CONFIG_CEDARMAC_AIRKISS
     assert(call(IDF_SC_TYPE, .value = SC_TYPE_AIRKISS) == ESP_ERR_NOT_SUPPORTED);
-#endif
     assert(call(IDF_SC_TYPE, .value = SC_TYPE_ESPTOUCH_AIRKISS) == ESP_ERR_NOT_SUPPORTED);
+#endif
     assert(call(IDF_SC_TYPE, .value = -1) == ESP_ERR_INVALID_ARG);
     assert(call(IDF_SC_START, .input = &cfg) == ESP_ERR_WIFI_NOT_STARTED);
     idf = (idf_runtime_t){.mode = WIFI_MODE_AP, .started = true, .home = 6, .current = 6,
@@ -213,6 +213,7 @@ int main(void)
     assert(idf.current == 1 && !posts[SC_EVENT_FOUND_CHANNEL]);
     receive(air_psk + 4, sizeof(air_psk) / sizeof(*air_psk) - 4, 1, 0);
     tick(80501, NULL);
+    assert(posts[SC_EVENT_FOUND_CHANNEL] == 1);
     assert(posts[SC_EVENT_GOT_SSID_PSWD] == 1 && settings.type == SC_TYPE_AIRKISS);
     assert(settings.token == 63 && !strcmp((char *)settings.ssid, "fixture"));
     assert(!strcmp((char *)settings.password, "only-a-test"));
@@ -225,5 +226,32 @@ int main(void)
     assert(acks == 30 && posts[SC_EVENT_SEND_ACK_DONE] == 1);
     assert(sc_stop() == ESP_OK);
     puts("PASS SmartConfig AirKiss guide dwell, event delivery, AP-specific ACK and stop");
+
+    // An incomplete AirKiss enrollment must release its lock so ESPTouch
+    // can win on the next channel, even within the same session.
+    memset(posts, 0, sizeof(posts));
+    assert(call(IDF_SC_TYPE, .value = SC_TYPE_ESPTOUCH_AIRKISS) == ESP_OK);
+    cfg.esp_touch_v2_enable_crypt = true;
+    cfg.esp_touch_v2_key = "example-test-key";
+    assert(call(IDF_SC_START, .input = &cfg) == ESP_ERR_INVALID_ARG);
+    cfg = (smartconfig_start_config_t)SMARTCONFIG_START_CONFIG_DEFAULT();
+    assert(call(IDF_SC_START, .input = &cfg) == ESP_OK);
+    for (int i = 0; i <= 3; ++i) {
+        tick(90000 + i * 120, NULL);
+    }
+    receive(air_psk, 26, 1, 0);
+    tick(90361, NULL);
+    assert(posts[SC_EVENT_FOUND_CHANNEL] == 1 && !posts[SC_EVENT_GOT_SSID_PSWD]);
+    assert(call(IDF_SC_TYPE, .value = SC_TYPE_AIRKISS) == ESP_FAIL);
+    tick(100361, NULL);
+    assert(idf.current == 6);
+    receive(v1_open, sizeof(v1_open) / sizeof(*v1_open), 6, 0);
+    tick(100362, NULL);
+    assert(posts[SC_EVENT_FOUND_CHANNEL] == 2 && posts[SC_EVENT_SCAN_DONE] == 1);
+    assert(posts[SC_EVENT_GOT_SSID_PSWD] == 1 && settings.type == SC_TYPE_ESPTOUCH);
+    assert(settings.token == 16 && !settings.password[0]);
+    assert(call(IDF_SC_RESERVED, .out = extra, .value = 3) == ESP_FAIL);
+    assert(sc_stop() == ESP_OK && !monitor && !idf.scanning);
+    puts("PASS SmartConfig combined mode unlocks on timeout and discards partial settings");
 #endif
 }

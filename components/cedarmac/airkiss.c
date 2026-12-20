@@ -9,7 +9,7 @@ touch_result_t airkiss_guide(touch_guide_t *g, unsigned wire)
     // run of increasing sizes. Request extra dwell after the first round.
     if (!g->matched || wire != g->first + (g->matched % 4u)) {
         g->first = wire;
-        g->matched = wire >= 61 && wire <= 113;
+        g->matched = wire >= 1 + TOUCH_MIN_OVERHEAD && wire <= 1 + TOUCH_MAX_OVERHEAD;
         return TOUCH_IGNORE;
     }
     ++g->matched;

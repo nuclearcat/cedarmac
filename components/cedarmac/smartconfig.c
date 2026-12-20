@@ -147,13 +147,11 @@ esp_err_t sc_command(const idf_command_t *cmd)
         if ((unsigned)cmd->value > SC_TYPE_ESPTOUCH_V2) {
             return ESP_ERR_INVALID_ARG;
         }
-        if (cmd->value == SC_TYPE_ESPTOUCH_AIRKISS
 #ifndef CONFIG_CEDARMAC_AIRKISS
-            || cmd->value == SC_TYPE_AIRKISS
-#endif
-        ) {
+        if (cmd->value == SC_TYPE_ESPTOUCH_AIRKISS || cmd->value == SC_TYPE_AIRKISS) {
             return ESP_ERR_NOT_SUPPORTED;
         }
+#endif
         protocol = cmd->value;
         return ESP_OK;
     case IDF_SC_FAST:

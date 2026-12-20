@@ -104,7 +104,7 @@ on the original ESP32 with ESP-IDF v6.1.1. Notes under each feature describe Ced
 | [802.11b/g/n](docs/ht.md)<br>*Station and [SoftAP](docs/softap.md#ht40) HT20/HT40* | ✅ | ✅ |
 | [A-MPDU / A-MSDU](docs/ht.md#receive-path)<br>*Station supports up to [eight TX](docs/ht.md#multiple-transmit-agreements) and [two RX](docs/ht.md#two-receive-agreements) Block ACK agreements, plus [paired A-MSDU TX](docs/ht.md#transmit-a-msdus)* | 🟡 | ✅ |
 | [Active, passive and hidden scans](docs/scan.md)<br>*Optional directed probes* | ✅ | ✅ |
-| [SmartConfig](docs/smartconfig.md)<br>*AirKiss and ESPTouch v1/v2, optional v2 encryption. Live phone verification pending.* | 🟡 | ✅ |
+| [SmartConfig](docs/smartconfig.md)<br>*ESPTouch v1/v2, AirKiss and combined mode. Live phone verification pending.* | 🟡 | ✅ |
 | [Roaming](docs/scan.md#roaming)<br>*802.11k neighbors and [measurements](docs/scan.md#80211k-measurements), 11v BTM, 11r FT-PSK and FT-SAE, [2.4 GHz MBO](docs/api.md#multi-band-operation)* | 🟡 | ✅ |
 | Open, WPA and WPA2-Personal<br>*Legacy WPA on station only* | ✅ | ✅ |
 | [WPA3-Personal](docs/api.md#wpa3-personal)<br>*Station and SoftAP, SAE group 19, WPA2/WPA3 transition mode* | ✅ | ✅ |

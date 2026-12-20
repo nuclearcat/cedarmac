@@ -183,10 +183,10 @@ static void observe(void *arg, esp_event_base_t base, int32_t id, void *data)
     }
 }
 
-static void provision(smartconfig_type_t type)
+static void provision(smartconfig_type_t type, smartconfig_type_t phone)
 {
     step = 0;
-    sender = type;
+    sender = phone;
     acks = 0;
     direct = 0;
     smartconfig_start_config_t cfg = SMARTCONFIG_START_CONFIG_DEFAULT();
@@ -204,7 +204,7 @@ static void provision(smartconfig_type_t type)
     // covers DHCP and real lwIP ACK sends without modifying protected RX.
     EventBits_t expected = secure ? JOINED : JOINED | GOT_IP | ACKED;
     EventBits_t bits = xEventGroupWaitBits(result, expected, pdTRUE, pdTRUE, pdMS_TO_TICKS(18000));
-    printf("TEST type=%u events=%u flags=%u broadcast=%u direct=%u\n", type, step,
+    printf("TEST mode=%u sender=%u events=%u flags=%u broadcast=%u direct=%u\n", type, phone, step,
            (unsigned)bits, atomic_load(&acks), atomic_load(&direct));
     assert((bits & expected) == expected && step == (secure ? 3 : 4));
     ESP_ERROR_CHECK(esp_smartconfig_stop());
@@ -236,11 +236,15 @@ void app_main(void)
     assert(count == 1 && !memcmp(record.bssid, (uint8_t[]){0x26,0x0a,0xc4,0,0,1}, 6));
     secure = record.authmode == WIFI_AUTH_WPA2_PSK;
     assert(secure || record.authmode == WIFI_AUTH_OPEN);
-    provision(SC_TYPE_ESPTOUCH);
+    provision(SC_TYPE_ESPTOUCH, SC_TYPE_ESPTOUCH);
     ESP_ERROR_CHECK(esp_wifi_start());
-    provision(SC_TYPE_ESPTOUCH_V2);
+    provision(SC_TYPE_ESPTOUCH_V2, SC_TYPE_ESPTOUCH_V2);
     ESP_ERROR_CHECK(esp_wifi_start());
-    provision(SC_TYPE_AIRKISS);
+    provision(SC_TYPE_AIRKISS, SC_TYPE_AIRKISS);
+    ESP_ERROR_CHECK(esp_wifi_start());
+    provision(SC_TYPE_ESPTOUCH_AIRKISS, SC_TYPE_AIRKISS);
+    ESP_ERROR_CHECK(esp_wifi_start());
+    provision(SC_TYPE_ESPTOUCH_AIRKISS, SC_TYPE_ESPTOUCH);
     ESP_ERROR_CHECK(esp_wifi_deinit());
     puts(secure ? "SMARTCONFIG WPA2 PASS" : "SMARTCONFIG OPEN PASS");
 }

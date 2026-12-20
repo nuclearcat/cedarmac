@@ -15,10 +15,10 @@ def exercise(emu, build, mode, password, marker):
     image = shutil.copyfile(build / "image.bin", build / "flash.bin")
     cmd = [emu, "--chip", "esp32", "--firmware", image, "--net", "user,net=10.0.2.0/24",
            "--wifi-ssid", "fixture", "--wifi-auth", mode, "--wifi-password", password,
-           "--wifi-fw-ap-password", "", "--log-color", "never", "--timeout", "60s",
+           "--wifi-fw-ap-password", "", "--log-color", "never", "--timeout", "100s",
            "--exit-on", marker]
     run = subprocess.run(cmd, cwd=build, stdin=subprocess.DEVNULL, capture_output=True,
-                         timeout=90, text=True, errors="replace")
+                         timeout=120, text=True, errors="replace")
     # esp-emu can exit successfully after a timeout or a guest reset.
     lines = run.stdout.splitlines()
     if run.returncode or lines.count(marker) != 1 or run.stdout.count("Calling app_main()") != 1:
