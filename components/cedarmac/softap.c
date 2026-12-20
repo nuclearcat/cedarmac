@@ -136,6 +136,10 @@ struct softap {
     uint8_t target;
     int64_t inactive_us;
     uint32_t epoch;
+#ifdef CONFIG_CEDARMAC_FRAGMENT_TX
+    uint16_t fragment_threshold;
+    fragment_tx_t *tx_fragment;
+#endif
 #if defined(CONFIG_CEDARMAC_AP_STATS) || defined(CONFIG_CEDARMAC_LINK_QUALITY)
     uint32_t association;
 #endif
@@ -184,6 +188,9 @@ softap_t *softap_create(const softap_config_t *cfg)
         ap->channels = channels;
         ap->secondary = cfg->secondary;
         ap->limit = cfg->max_clients;
+#ifdef CONFIG_CEDARMAC_FRAGMENT_TX
+        ap->fragment_threshold = cfg->fragment_threshold;
+#endif
         ap->inactive_us = IDLE_US;
         ap->beacon_us = (cfg->beacon_interval ? cfg->beacon_interval : SOFTAP_BEACON_TU) * 1024;
         ap->dtim_period = cfg->dtim_period ? cfg->dtim_period : 1;
@@ -431,6 +438,9 @@ void softap_destroy(softap_t *ap)
         for (unsigned i = 0; i < WMAC_AP_BA_SLOTS; ++i) {
             rx_ba_clear(&ap->ba[i], ap->configure_ba);
         }
+#endif
+#ifdef CONFIG_CEDARMAC_FRAGMENT_TX
+        fragment_tx_clear(&ap->tx_fragment);
 #endif
         if (ap->auth) {
             ap_auth_destroy(ap->auth);
@@ -2223,6 +2233,53 @@ int64_t softap_next_beacon(const softap_t *ap)
     return ap->next_beacon;
 }
 
+static size_t payload_tx(softap_t *ap, client_t *c, uint8_t *out, size_t len, softap_tx_t *meta)
+{
+    if (len && ap->auth) {
+        len = ap_auth_encrypt(ap->auth, c ? c->aid : 0, out, len, STA_MAX_TX - STA_FCS,
+                              &meta->key_slot);
+    }
+    if (!len) {
+#ifdef CONFIG_CEDARMAC_FRAGMENT_TX
+        fragment_tx_clear(&ap->tx_fragment);
+#endif
+#ifdef CONFIG_CEDARMAC_AP_STATS
+        if (meta->aid) {
+            ++c->stats.tx_errors;
+        }
+#endif
+        return 0;
+    }
+#ifdef CONFIG_CEDARMAC_AP_AIRTIME
+    if (meta->aid) {
+        meta->wire_len = len + STA_FCS;
+        meta->ac = out[0] == FC_QOS_DATA ? wmm_class(out[HEADER] & 7) : WMM_BEST_EFFORT;
+    }
+#endif
+    return dot11_end(out, out + len);
+}
+
+#ifdef CONFIG_CEDARMAC_FRAGMENT_TX
+size_t softap_next_fragment(softap_t *ap, softap_tx_t *meta, uint8_t out[STA_MAX_TX], bool acked)
+{
+    if (!ap->tx_fragment) {
+        return 0;
+    }
+    if (!acked || meta->epoch != ap->epoch || !meta->aid || meta->aid > ap->limit) {
+        fragment_tx_clear(&ap->tx_fragment);
+        return 0;
+    }
+    client_t *c = &ap->clients[meta->aid - 1];
+    if (!c->online || c->asleep || !same(c->mac, out + RA)) {
+        fragment_tx_clear(&ap->tx_fragment);
+        return 0;
+    }
+    meta->rates = c->rates;
+    size_t n = fragment_tx_next(&ap->tx_fragment, out);
+    return payload_tx(ap, c, out, n, meta);
+}
+#endif
+
 static size_t dequeue(softap_t *ap, packet_t **at, uint8_t *out, softap_tx_t *meta)
 {
     packet_t *p = *at;
@@ -2279,25 +2336,14 @@ static size_t dequeue(softap_t *ap, packet_t **at, uint8_t *out, softap_tx_t *me
     if (!data) {
         return management_tx(ap, c, out, len);
     }
-    if (ap->auth) {
-        len = ap_auth_encrypt(ap->auth, c ? c->aid : 0, out, len, STA_MAX_TX - STA_FCS,
-                              &meta->key_slot);
-        if (!len) {
-#ifdef CONFIG_CEDARMAC_AP_STATS
-            if (meta->aid) {
-                ++c->stats.tx_errors;
-            }
-#endif
-            return 0;
-        }
-    }
-#ifdef CONFIG_CEDARMAC_AP_AIRTIME
-    if (meta->aid) {
-        meta->wire_len = len + STA_FCS;
-        meta->ac = out[0] == FC_QOS_DATA ? wmm_class(out[HEADER] & 7) : WMM_BEST_EFFORT;
+#ifdef CONFIG_CEDARMAC_FRAGMENT_TX
+    // A power save release must fit its one poll or service period.
+    if (meta->aid && !c->asleep) {
+        len = fragment_tx_start(&ap->tx_fragment, out, len, ap->auth != NULL,
+                                ap->fragment_threshold);
     }
 #endif
-    return dot11_end(out, out + len);
+    return payload_tx(ap, c, out, len, meta);
 }
 
 size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap_tx_t *meta)

@@ -355,6 +355,18 @@ static void complete(void)
                       outcome == TX_ACKED, esp_timer_get_time());
 #endif
     softap_tx_complete(ap, &meta, retries, outcome == TX_ACKED);
+#ifdef CONFIG_CEDARMAC_FRAGMENT_TX
+    size_t n = softap_next_fragment(ap, &meta, frame, outcome == TX_ACKED);
+    if (n) {
+        current.len = n;
+        retries = 0;
+        if (!launch()) {
+            ++failures;
+            softap_next_fragment(ap, &meta, frame, false);
+        }
+        return;
+    }
+#endif
 #ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
     if (pair.state.retry_mask) {
         retry_members();
@@ -399,6 +411,9 @@ static void pump(int64_t now)
 #endif
     if (!launch()) {
         ++failures;
+#ifdef CONFIG_CEDARMAC_FRAGMENT_TX
+        softap_next_fragment(ap, &meta, frame, false);
+#endif
         return;
     }
     probes += frame[0] == FC_PROBE_RESP;
@@ -705,6 +720,9 @@ esp_err_t softap_radio_start(uint8_t channel)
     port.worker = xTaskGetCurrentTaskHandle();
     profile.channel = channel;
     profile.observe = observe;
+#ifdef CONFIG_CEDARMAC_FRAGMENT_TX
+    profile.fragment_threshold = CONFIG_CEDARMAC_FRAGMENT_THRESHOLD;
+#endif
 #ifdef CONFIG_CEDARMAC_AP_UAPSD
     profile.uapsd = true;
 #endif

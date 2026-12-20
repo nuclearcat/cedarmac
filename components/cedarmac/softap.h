@@ -34,6 +34,9 @@ typedef struct {
     uint16_t beacon_interval, gtk_rekey_interval; // TU and seconds, respectively.
     uint8_t dtim_period; // Zero selects the default of one beacon.
     bool hidden, wmm, ht20, disable_11b, uapsd;
+#ifdef CONFIG_CEDARMAC_FRAGMENT_TX
+    uint16_t fragment_threshold;
+#endif
 #ifdef CONFIG_CEDARMAC_AP_RELAY
     bool relay;
 #endif
@@ -124,6 +127,11 @@ unsigned softap_receive_phy(softap_t *ap, const uint8_t *frame, size_t len, size
 typedef enum { SOFTAP_TX_DROPPED, SOFTAP_TX_QUEUED, SOFTAP_TX_DEFERRED } softap_tx_result_t;
 softap_tx_result_t softap_ethernet(softap_t *ap, const uint8_t *ethernet, size_t len);
 size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap_tx_t *meta);
+#ifdef CONFIG_CEDARMAC_FRAGMENT_TX
+// Advance the current packet on ACK. Cancel it after a failed launch or
+// final missed ACK. Keep the same frame and metadata until this returns 0.
+size_t softap_next_fragment(softap_t *ap, softap_tx_t *meta, uint8_t out[STA_MAX_TX], bool acked);
+#endif
 #ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
 // Take a second payload only when it is the scheduler's next choice on
 // the same receiver and TID. Both calls use the same service timestamp.

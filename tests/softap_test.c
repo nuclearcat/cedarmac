@@ -733,10 +733,11 @@ static void send_fragments(bool qos, bool secure)
     cfg.pmk = secure ? pmk : NULL;
     cfg.ht20 = cfg.wmm = qos;
     unsigned overhead = (qos ? QOS_HEADER : HEADER) + STA_FCS + (secure ? 16 : 0);
+    cfg.fragment_threshold = overhead + 500;
     softap_t *ap = softap_create(&cfg);
     station_t s;
     join_as(ap, &s, phone, 1000, cfg.pmk, qos ? HT_PEER : LEGACY_PEER);
-    s.fragment_threshold = overhead + 500;
+    s.fragment_threshold = cfg.fragment_threshold;
     if (secure) {
         handshake(ap, &s, true);
     }
@@ -744,25 +745,52 @@ static void send_fragments(bool qos, bool secure)
     for (unsigned i = 14; i < sizeof(eth); ++i) {
         eth[i] = i;
     }
-    memcpy(eth, lab.mac, 6);
-    memcpy(eth + 6, s.mac, 6);
-    size_t n = sta_encapsulate(&s, eth, sizeof(eth), uplink);
-    put16(uplink + SEQUENCE, 0x3a10);
-    for (unsigned i = 0; i < 4; ++i) {
-        bool more = i < 3;
-        assert(n == overhead + (more ? 500 : 1) && !!(uplink[1] & MORE_FRAG) == more);
-        assert(le16(uplink + SEQUENCE) == 0x3a10 + i && !!(uplink[1] & PROTECTED) == secure);
-        assert(softap_receive(ap, uplink, n, 0, 7000 + i) == (more ? 0 : s.aid));
-        if (more) {
-            assert(!delivered.bytes);
+    for (unsigned down = 0; down < 2; ++down) {
+        memcpy(eth, down ? s.mac : lab.mac, 6);
+        memcpy(eth + 6, down ? lab.mac : s.mac, 6);
+        uint8_t *f = down ? downlink : uplink;
+        size_t n;
+        if (down) {
+            assert(softap_ethernet(ap, eth, sizeof(eth)) == SOFTAP_TX_QUEUED);
+            n = next(ap, 8000);
         } else {
-            check_packet(eth, sizeof(eth));
+            n = sta_encapsulate(&s, eth, sizeof(eth), f);
         }
-        uplink[1] |= RETRY;
-        assert(!softap_receive(ap, uplink, n, 0, 7000 + i) && !delivered.bytes);
-        n = sta_next_fragment(&s, uplink);
+        if (!down || !qos) {
+            put16(f + SEQUENCE, 0x3a10);
+        }
+        uint16_t first = le16(f + SEQUENCE);
+        for (unsigned i = 0; i < 4; ++i) {
+            bool more = i < 3;
+            assert(n == overhead + (more ? 500 : 1) && !!(f[1] & MORE_FRAG) == more);
+            assert(le16(f + SEQUENCE) == first + i && !!(f[1] & PROTECTED) == secure);
+            for (unsigned copy = 0; copy < 2; ++copy) {
+                bool done = !more && !copy;
+                if (down) {
+                    assert(sta_receive(&s, f, n, 8 + i) == (done ? STA_DATA : STA_IDLE));
+                } else {
+                    assert(softap_receive(ap, f, n, 0, 7000 + i) == (done ? s.aid : 0));
+                }
+                if (done) {
+                    check_packet(eth, sizeof(eth));
+                } else {
+                    assert(!delivered.bytes);
+                }
+                f[1] |= RETRY;
+            }
+            n = down ? softap_next_fragment(ap, &meta, f, true) : sta_next_fragment(&s, f);
+        }
+        assert(!n && !s.tx_fragment);
     }
-    assert(!n && !s.tx_fragment);
+    // A failed downlink must release its staged bytes before the next packet.
+    assert(softap_ethernet(ap, eth, sizeof(eth)) == SOFTAP_TX_QUEUED);
+    assert(next(ap, 9000) == cfg.fragment_threshold);
+    assert(!softap_next_fragment(ap, &meta, downlink, false));
+    assert(!softap_next_fragment(ap, &meta, downlink, true));
+    assert(softap_ethernet(ap, eth, 64) == SOFTAP_TX_QUEUED);
+    size_t n = next(ap, 9100);
+    assert(n && sta_receive(&s, downlink, n, 14) == STA_DATA);
+    check_packet(eth, 64);
     sta_deinit(&s);
     softap_destroy(ap);
 }
@@ -3415,7 +3443,7 @@ int main(void)
     for (unsigned i = 0; i < 4; ++i) {
         send_fragments(i & 1, i & 2);
     }
-    puts("PASS  Station fragmentation with legacy and QoS traffic on open and CCMP links");
+    puts("PASS  Bidirectional fragmentation with legacy and QoS traffic on open and CCMP links");
 #endif
     puts("PASS  Station and SoftAP reassemble full Ethernet frames in legacy and QoS mode");
 #endif
