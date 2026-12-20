@@ -55,6 +55,13 @@ typedef struct {
     sa_query_t sa_query;
     cedarmac_transition_t transition;
     int64_t transition_until;
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+    uint8_t rm_capabilities;
+    bool pending_rm;
+    int8_t power_dbm;
+    int64_t measure_until;
+    cedarmac_measurement_t measurement;
+#endif
     tx_sequences_t sequences;
 #ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
     uint8_t eligible_tids;
@@ -118,6 +125,9 @@ struct softap {
     neighbor_list_t neighbors;
     bool btm;
     uint8_t btm_token;
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+    uint8_t measure_token;
+#endif
 #ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
     rx_ba_config_t configure_ba;
     rx_ba_t ba[WMAC_AP_BA_SLOTS];
@@ -274,10 +284,34 @@ static unsigned legacy_pending(const softap_t *ap, const client_t *c)
     return n;
 }
 
+static bool pending_action(const client_t *c)
+{
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+    if (c->pending_rm) {
+        return true;
+    }
+#endif
+    return c->pending_btm;
+}
+
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+static bool measuring(client_t *c, int64_t now)
+{
+    if (c->measurement.type && c->measurement.status == CEDARMAC_MEASURE_PENDING) {
+        if (now < c->measure_until) {
+            return true;
+        }
+        c->measurement.status = CEDARMAC_MEASURE_TIMEOUT;
+        c->pending_rm = false;
+    }
+    return false;
+}
+#endif
+
 static bool indicate_traffic(const softap_t *ap, unsigned aid)
 {
     const client_t *c = &ap->clients[aid - 1];
-    if (c->pending_btm) {
+    if (pending_action(c)) {
         return true;
     }
 #ifdef CONFIG_CEDARMAC_AP_UAPSD
@@ -858,6 +892,13 @@ bool softap_switch_due(softap_t *ap, uint8_t channel, uint8_t count, int64_t now
         ap->switch_at = first + (count ? count : 3) * ap->beacon_us;
         ap->target = channel;
         cancel_suggestions(ap);
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+        for (unsigned i = 0; i < ap->limit; ++i) {
+            client_t *c = &ap->clients[i];
+            c->pending_rm = false;
+            c->measurement = (cedarmac_measurement_t){0};
+        }
+#endif
     }
     return ap->target == channel && now >= ap->switch_at;
 }
@@ -908,15 +949,25 @@ bool softap_set_btm(softap_t *ap, bool enabled)
     return true;
 }
 
+static bool radio_measurement(const softap_t *ap)
+{
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+    (void)ap;
+    return true; // Initiate measurements even without a configured neighbor list.
+#else
+    return ap->neighbors.count != 0;
+#endif
+}
+
 static uint16_t capabilities(const softap_t *ap)
 {
-    return ESS | (ap->auth ? PRIVACY : 0) | (ap->neighbors.count ? RM_CAPABLE : 0);
+    return ESS | (ap->auth ? PRIVACY : 0) | (radio_measurement(ap) ? RM_CAPABLE : 0);
 }
 
 static uint8_t *mobility_ies(const softap_t *ap, uint8_t *p)
 {
-    if (ap->neighbors.count) {
-        p = tag(p, RM_CAPABILITIES, (uint8_t[5]){RM_NEIGHBORS}, 5);
+    if (radio_measurement(ap)) {
+        p = tag(p, RM_CAPABILITIES, (uint8_t[5]){ap->neighbors.count ? RM_NEIGHBORS : 0}, 5);
     }
     if (ap->btm) {
         p = tag(p, EXT_CAPS_IE, (uint8_t[]){0, 0, EXT_BSS_TRANSITION}, 3);
@@ -989,6 +1040,9 @@ static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t n
 typedef struct {
     const uint8_t *name, *rsn, *rsnxe, *ht, *ext, *mdie, *ftie, *owe_dh;
     bool wpa, have_rates, have_extended;
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+    const uint8_t *rm;
+#endif
     const uint8_t *wmm;
     uint16_t rates;
 } request_t;
@@ -1051,6 +1105,14 @@ static bool parse(request_t *r, const uint8_t *p, size_t len, bool ft_reassoc)
             }
             r->ftie = ie;
             break;
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+        case RM_CAPABILITIES:
+            if (r->rm || ie[1] != 5) {
+                return false;
+            }
+            r->rm = ie;
+            break;
+#endif
         case EXT_CAPS_IE:
             if (r->ext) {
                 return false;
@@ -1480,6 +1542,9 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
         return;
     }
     c->associated = true;
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+    c->rm_capabilities = (caps & RM_CAPABLE) && r.rm ? r.rm[2] : 0;
+#endif
     c->fast = fast;
     if (fast) {
         c->ft = ft_save(f, len, reply, p - reply, ft_until);
@@ -1770,6 +1835,65 @@ static void block_ack(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
 #endif
 }
 
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+bool softap_measure(softap_t *ap, unsigned aid, cedarmac_measure_type_t type,
+                    int8_t power_dbm, int64_t now)
+{
+    if (!ap || !aid || aid > ap->limit || ap->target) {
+        return false;
+    }
+    client_t *c = &ap->clients[aid - 1];
+    unsigned mask = type == CEDARMAC_MEASURE_LINK ? RM_LINK :
+                    type == CEDARMAC_MEASURE_TABLE ? RM_TABLE :
+                    type == CEDARMAC_MEASURE_PASSIVE ? RM_PASSIVE : 0;
+    if (!c->online || !(c->rm_capabilities & mask) || measuring(c, now) ||
+        (c->transition.token && !c->transition.answered && now < c->transition_until)) {
+        return false;
+    }
+    if (!++ap->measure_token) {
+        ++ap->measure_token;
+    }
+    c->measurement = (cedarmac_measurement_t){.type = type, .token = ap->measure_token};
+    c->power_dbm = power_dbm;
+    c->pending_rm = true;
+    c->measure_until = now + 2000000;
+    return true;
+}
+
+bool softap_measurement(softap_t *ap, unsigned aid, cedarmac_measurement_t *result, int64_t now)
+{
+    if (!ap || !aid || aid > ap->limit || !result) {
+        return false;
+    }
+    client_t *c = &ap->clients[aid - 1];
+    if (!c->online || !c->measurement.type) {
+        return false;
+    }
+    measuring(c, now);
+    *result = c->measurement;
+    return true;
+}
+
+static size_t send_measurement(softap_t *ap, client_t *c, uint8_t *frame)
+{
+    uint8_t *p = header(ap, frame, FC_ACTION, c->mac);
+    if (ap->pending[c->aid]) {
+        frame[1] |= MORE_DATA;
+    }
+    measurement_request_t req = {
+        .type = c->measurement.type,
+        .dialog = c->measurement.token,
+        .token = c->measurement.token,
+    };
+    if (req.type == CEDARMAC_MEASURE_PASSIVE) {
+        unsigned duration = 2 * ap->beacon_us / 1024 + 5;
+        req.duration_tu = duration < RM_MAX_DURATION_TU ? duration : RM_MAX_DURATION_TU;
+    }
+    c->pending_rm = c->polled = false;
+    return HEADER + measurement_request(p, &req, ap->mac, ap->channel, c->power_dbm);
+}
+#endif
+
 static void neighbor_request(softap_t *ap, client_t *c, const uint8_t *body, size_t len)
 {
     if (!ap->neighbors.count || len < 3 || body[1] != RM_REQUEST || !body[2]) {
@@ -1804,6 +1928,11 @@ static bool suggest(softap_t *ap, client_t *c, cedarmac_transition_t request, in
         (c->transition.token && !c->transition.answered && now < c->transition_until)) {
         return false;
     }
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+    if (measuring(c, now)) {
+        return false;
+    }
+#endif
     // Keep one outstanding dialog per AID. The client can be in power
     // save, so announce it in the TIM and build the request at delivery.
     c->transition = request;
@@ -1984,6 +2113,11 @@ unsigned softap_receive_phy(softap_t *ap, const uint8_t *f, size_t len, size_t s
                 associate(ap, c, f, len, now);
             } else if (f[0] == FC_ACTION) {
                 if (c && c->online && len > HEADER && f[HEADER] == RM_ACTION) {
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+                    if (measuring(c, now) && !c->pending_rm) {
+                        measurement_result(&c->measurement, f + HEADER, len - HEADER, ap->mac, ap->channel);
+                    }
+#endif
                     neighbor_request(ap, c, f + HEADER, len - HEADER);
                 } else if (c && c->online && len > HEADER && f[HEADER] == WNM_ACTION) {
                     transition(ap, c, f + HEADER, len - HEADER, now);
@@ -2357,6 +2491,9 @@ size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap
     }
     for (unsigned i = 0; i < ap->limit; ++i) {
         client_t *c = &ap->clients[i];
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+        measuring(c, now);
+#endif
         if (c->pending_btm && now >= c->transition_until) {
             cancel_suggestion(c);
         }
@@ -2374,7 +2511,12 @@ size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap
     for (unsigned i = 0; i < ap->limit; ++i) {
         client_t *c = &ap->clients[i];
         sleepers |= c->asleep;
-        if (c->pending_btm && (!c->asleep || c->polled) && !ap->control) {
+        if (pending_action(c) && (!c->asleep || c->polled) && !ap->control) {
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+            if (c->pending_rm) {
+                return management_tx(ap, c, out, send_measurement(ap, c, out));
+            }
+#endif
             size_t len = send_suggestion(ap, c, out, now);
             return management_tx(ap, c, out, len);
         }
@@ -2391,7 +2533,7 @@ size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap
             return dot11_end(out, end + 2);
         }
 #endif
-        if (c->polled && !c->pending_btm && !legacy_pending(ap, c)) {
+        if (c->polled && !pending_action(c) && !legacy_pending(ap, c)) {
             c->polled = false;
             uint8_t *end = header(ap, out, FC_NULL, c->mac);
             out[1] = FROM_DS;

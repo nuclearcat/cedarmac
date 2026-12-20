@@ -110,6 +110,11 @@ void softap_tx_submission(softap_t *ap, const softap_tx_t *meta, unsigned attemp
 #endif
 // Operates only on current members of this BSS. Zero selects all members.
 bool softap_disconnect(softap_t *ap, unsigned aid);
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+bool softap_measure(softap_t *ap, unsigned aid, cedarmac_measure_type_t type,
+                    int8_t power_dbm, int64_t now);
+bool softap_measurement(softap_t *ap, unsigned aid, cedarmac_measurement_t *result, int64_t now);
+#endif
 bool softap_set_neighbors(softap_t *ap, const cedarmac_neighbor_t *entries, size_t count);
 bool softap_set_btm(softap_t *ap, bool enabled);
 bool softap_transition(softap_t *ap, unsigned aid, int64_t now);

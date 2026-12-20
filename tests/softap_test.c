@@ -200,11 +200,21 @@ enum {
     AP_UAPSD = 512, UAPSD_SHIFT = 10,
 };
 
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+static int8_t test_power(void)
+{
+    return 62; // 15.5 dBm
+}
+#endif
+
 static void join_at(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now,
                     const uint8_t *pmk, peer_mode_t mode, uint8_t basic, unsigned options)
 {
     assert(sta_init(s, addr, lab.ssid, lab.channel));
     s->rrm.enabled = options & USE_RRM;
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+    s->rrm.power_quarter_dbm = test_power;
+#endif
     s->btm.enabled = options & USE_BTM;
     s->ft_enabled = options & USE_FT;
     s->disable_11b = basic == TX_OFDM_6;
@@ -258,7 +268,11 @@ static void join_at(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now
         size_t len = sta_request(s, uplink);
         assert(len);
         if (i) {
-            assert(!!(le16(uplink + HEADER) & RM_CAPABLE) == s->rrm.supported);
+            bool rm = s->rrm.supported;
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+            rm |= s->rrm.capable;
+#endif
+            assert(!!(le16(uplink + HEADER) & RM_CAPABLE) == rm);
         }
         if (i && (options & INTOLERANT)) {
             ie_reader_t r = {uplink + HEADER + 4, len - STA_FCS - HEADER - 4};
@@ -3060,6 +3074,89 @@ static void report(const uint8_t *data, size_t len)
     ++reports;
 }
 
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+static void radio_measurements(bool pmf)
+{
+    const uint8_t key[32] = {10, 18, 42};
+    softap_config_t cfg = lab;
+    cfg.pmk = pmf ? key : NULL;
+    cfg.pmf = pmf ? CEDAR_PMF_REQUIRED : CEDAR_PMF_OFF;
+    cfg.wmm = cfg.ht20 = true;
+    softap_t *ap = softap_create(&cfg);
+    station_t s;
+    cedarmac_measurement_t r;
+    join_at(ap, &s, phone, 1000, cfg.pmk, HT_PEER, TX_CCK_1, USE_RRM | (pmf ? REQUIRE_PMF : 0));
+    assert(s.rrm.capable && !s.rrm.supported);
+    if (pmf) {
+        assert(!softap_measure(ap, s.aid, CEDARMAC_MEASURE_LINK, 14, 4000));
+        handshake(ap, &s, true);
+    }
+    assert(!softap_measurement(ap, s.aid, &r, 8000));
+    assert(!softap_measure(ap, 0, CEDARMAC_MEASURE_LINK, 14, 8000));
+    assert(!softap_measure(ap, s.aid, 0, 14, 8000));
+    rx_phy_t phy = {.rssi = -54};
+    const cedarmac_measure_type_t kinds[] = {
+        CEDARMAC_MEASURE_LINK, CEDARMAC_MEASURE_PASSIVE, CEDARMAC_MEASURE_TABLE,
+    };
+    uint8_t token = 0;
+    int64_t now = 9000;
+    for (unsigned i = 0; i < 3; ++i) {
+        assert(softap_measure(ap, s.aid, kinds[i], 14, now));
+        assert(!softap_measure(ap, s.aid, CEDARMAC_MEASURE_TABLE, 14, now));
+        assert(softap_measurement(ap, s.aid, &r, now) && r.status == CEDARMAC_MEASURE_PENDING);
+        assert(r.token && r.token != token);
+        token = r.token;
+        size_t n = next(ap, now);
+        assert(n && downlink[0] == FC_ACTION && !!(downlink[1] & PROTECTED) == pmf);
+        assert(sta_receive_hw(&s, downlink, n, now / 1000, 0, phy) == STA_IDLE);
+        assert(rrm_busy(&s.rrm));
+        if (kinds[i] == CEDARMAC_MEASURE_PASSIVE) {
+            sta_rrm_step(&s, now / 1000, true);
+            assert(!up);
+            for (unsigned b = 1; b <= 2; ++b) {
+                int64_t t = b * SOFTAP_BEACON_US;
+                n = next(ap, t);
+                assert(n && downlink[0] == FC_BEACON);
+                memcpy(downlink + HEADER, &t, sizeof(t));
+                assert(sta_receive_hw(&s, downlink, n, t / 1000, 0, phy) == STA_IDLE);
+            }
+            now += 210000;
+        }
+        sta_rrm_step(&s, now / 1000, true);
+        assert(up && !rrm_busy(&s.rrm) && !!(uplink[1] & PROTECTED) == pmf);
+        softap_receive(ap, uplink, up, 0, now);
+        up = 0;
+        assert(softap_measurement(ap, s.aid, &r, now) && r.status == CEDARMAC_MEASURE_READY);
+        assert(r.type == kinds[i] && r.token == token && r.rcpi == 112 && r.rsni == 255);
+        if (i == 0) {
+            assert(r.tx_power_dbm == 15 && r.margin_db == 42);
+        } else {
+            assert(r.channel == lab.channel && same(r.bssid, lab.mac));
+            assert(r.duration_tu == (i == 1 ? 205 : 0));
+            assert(r.parent_tsf == (int)i * SOFTAP_BEACON_US);
+        }
+        now += 1000;
+    }
+    size_t n = sta_null_data(&s, uplink, true);
+    softap_receive(ap, uplink, n, 0, now);
+    assert(softap_measure(ap, s.aid, CEDARMAC_MEASURE_LINK, 14, now));
+    assert(!next(ap, now));
+    n = next(ap, 3 * SOFTAP_BEACON_US);
+    assert(n && sta_receive(&s, downlink, n, 308) == STA_IDLE && tim.unicast);
+    assert(!next(ap, 310000));
+    assert(softap_measurement(ap, s.aid, &r, now + 2000000) && r.status == CEDARMAC_MEASURE_TIMEOUT);
+    n = next(ap, now + 2000000);
+    assert(n && sta_receive(&s, downlink, n, now / 1000 + 2000) == STA_IDLE && !tim.unicast);
+    assert(softap_measure(ap, s.aid, CEDARMAC_MEASURE_LINK, 14, now + 2000000));
+    assert(!softap_switch_due(ap, 1, 3, now + 2000000));
+    assert(!softap_measurement(ap, s.aid, &r, now + 2000001));
+    sta_deinit(&s);
+    softap_destroy(ap);
+    puts(pmf ? "PASS  PMF-protected link, passive and table dialogs" :
+               "PASS  Link and beacon dialogs, sleeping client TIM, timeout and channel change");
+}
+#endif
+
 static void neighbor_reports(void)
 {
     const uint8_t key[32] = {10, 18, 42};
@@ -3543,6 +3640,10 @@ int main(void)
     reassociate(false);
     reassociate(true);
     sleeping_transition();
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+    radio_measurements(false);
+    radio_measurements(true);
+#endif
     neighbor_reports();
     mobility_domain();
     ft_sae(false);
