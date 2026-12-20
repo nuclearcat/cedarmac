@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include "sdkconfig.h"
@@ -44,6 +45,32 @@ esp_err_t cedarmac_now_send(const uint8_t *peer, const uint8_t *data, size_t len
 // One report per unicast destination, in addition to the ESP-IDF send
 // callback. Runs on the radio task. Pass NULL to stop reports.
 esp_err_t cedarmac_now_set_report_cb(cedarmac_now_report_cb_t cb);
+#endif
+
+#ifdef CONFIG_CEDARMAC_ESPNOW_RECOVERY
+// Authorize replies to a registered encrypted peer with channel zero.
+// Disabled by default. Changing the peer registration clears permission.
+esp_err_t cedarmac_now_set_responder(const uint8_t *peer, bool enable);
+
+#ifdef CONFIG_CEDARMAC_NOW_ONLY
+typedef enum {
+    CEDARMAC_NOW_FOUND,
+    CEDARMAC_NOW_NOT_FOUND,
+    CEDARMAC_NOW_CANCELLED_SEARCH,
+    CEDARMAC_NOW_SEARCH_ERROR,
+} cedarmac_now_search_status_t;
+
+// Called on the radio task after the search releases the send queue.
+// Channel zero means the radio could not restore the original channel.
+typedef void (*cedarmac_now_search_cb_t)(cedarmac_now_search_status_t status, uint8_t channel);
+
+// Start after a missed application reply. The coordinator must have an
+// encrypted, channel-zero registration. Try home first, then the distinct
+// channels in the copied list (1..11). Dwell 20..500 ms on each.
+esp_err_t cedarmac_now_recover(const uint8_t *coordinator, const uint8_t *channels,
+                               size_t count, uint16_t dwell_ms, cedarmac_now_search_cb_t done);
+esp_err_t cedarmac_now_cancel_recovery(void);
+#endif
 #endif
 
 #ifdef __cplusplus

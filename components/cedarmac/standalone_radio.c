@@ -49,7 +49,7 @@ static void alarm_wake(void *arg)
     wake();
 }
 
-static void report_visit(const now_visit_t *v, bool completed)
+void now_report_visit(const now_visit_t *v, bool completed)
 {
     if (v->tx) {
         wifi_event_action_tx_status_t event = {
@@ -65,52 +65,11 @@ static void report_visit(const now_visit_t *v, bool completed)
         esp_event_post(WIFI_EVENT, WIFI_EVENT_ROC_DONE, &event, sizeof(event), 0);
     }
 }
-
-// This build has no station association or beacon schedule to suspend.
-// The peer table holds the request until the worker returns home.
-static unsigned service_visit(uint8_t *channel, uint8_t home)
-{
-    static int64_t deadline;
-    static unsigned retries;
-    now_visit_t v;
-    if (!now_visit_pending(&v)) {
-        if (*channel != home && esp32_radio_tune(home, 0) == ESP_OK) {
-            *channel = home;
-            now_home(home, true, false);
-        }
-        return 50;
-    }
-    if (!v.cancelled && !deadline &&
-        (*channel == v.channel || esp32_radio_tune(v.channel, 0) == ESP_OK)) {
-        *channel = v.channel;
-        deadline = esp_timer_get_time() + (int64_t)v.duration * 1000;
-        now_visit_start();
-    }
-    int64_t left = deadline - esp_timer_get_time();
-    if (!v.cancelled && left > 0) {
-        return left > 50000 ? 50 : (left + 999) / 1000;
-    }
-    if (!now_visit_drain()) {
-        return 1;
-    }
-    if (*channel != home) {
-        if (esp32_radio_tune(home, 0) == ESP_OK) {
-            *channel = home;
-        } else if (++retries < 3) {
-            return 1;
-        }
-    }
-    bool completed = deadline && *channel == home;
-    deadline = retries = 0;
-    bool cancelled = now_visit_end(*channel == home);
-    report_visit(&v, completed && !cancelled);
-    return 50;
-}
 #endif
 
 static void radio(void *arg)
 {
-    const uint8_t home = (uintptr_t)arg;
+    uint8_t home = (uintptr_t)arg;
     uint8_t channel = home;
     intr_handle_t interrupt;
     ESP_ERROR_CHECK(esp32_radio_init());
@@ -129,7 +88,7 @@ static void radio(void *arg)
         drain(channel);
         unsigned wait = 50;
 #ifdef CONFIG_CEDARMAC_NOW_ONLY
-        wait = service_visit(&channel, home);
+        wait = now_service_visit(&channel, &home);
         now_radio_service(NULL, NULL);
 #endif
         int64_t now = esp_timer_get_time();

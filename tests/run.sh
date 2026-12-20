@@ -190,6 +190,14 @@ country=("$driver"/idf_country.c "$tmp/domains.o")
     "$hardware"/{wmac,keys}.c "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o,cedarmac_wpa.a} \
     -pthread -lcrypto -Wl,--gc-sections -o "$tmp/now_policy"
 "$tmp/now_policy"
+for policy in -UCONFIG_CEDARMAC_ESPNOW_TX_POLICY -DCONFIG_CEDARMAC_ESPNOW_TX_POLICY=1; do
+    "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_NOW_ONLY=1 \
+        -DCONFIG_CEDARMAC_ESPNOW_RECOVERY=1 "$policy" -I"$tmp/driver" tests/now_recovery_test.c \
+        "$driver"/{now,now_visit,now_frame,now_window}.c "$hardware"/{wmac,keys}.c \
+        "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o,cedarmac_wpa.a} \
+        -pthread -lcrypto -Wl,--gc-sections -o "$tmp/now_recovery"
+    "$tmp/now_recovery"
+done
 for capacity in 1 33 256; do
     "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_NOW_ONLY=1 \
         "-DCONFIG_CEDARMAC_ESPNOW_MAX_PEERS=$capacity" tests/now_capacity_test.c \

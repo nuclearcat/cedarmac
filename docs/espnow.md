@@ -337,6 +337,50 @@ The send callback reports the MAC result. The Wi-Fi event reports the
 end of the visit. During either retune, ordinary sends return
 `ESP_ERR_INVALID_STATE`. Wait for the event before deinitializing ESP-NOW.
 
+### Recovering a coordinator
+
+Enable `CONFIG_CEDARMAC_ESPNOW_RECOVERY` on both ends. Register each
+other as encrypted unicast peers with channel zero. On the gateway, call
+`cedarmac_now_set_responder(sensor_addr, true)` after adding the sensor.
+Each permission lasts until that peer is modified or removed. The gateway
+answers on its current home channel, including after a Wi-Fi reconnect.
+
+On a standalone sensor, start recovery after a missed application reply
+and once the send queue is empty. Choose channels permitted at your site.
+
+```c
+#include "cedarmac.h"
+
+esp_err_t find_gateway(const uint8_t gateway[6], cedarmac_now_search_cb_t done)
+{
+    const uint8_t channels[] = {1, 6, 11};
+    return cedarmac_now_recover(gateway, channels, sizeof(channels), 80, done);
+}
+```
+
+The sensor stays awake and tries its current home channel first, then
+each distinct alternative in order. Supply up to 11 entries in the range
+1–11 and allow 20–500 ms per channel. The list is copied. With the example
+above, a sensor starting on channel 6 spends up to 240 ms in the three
+windows, plus tuning and any in-flight transmission. Application sends
+and other visits return `ESP_ERR_INVALID_STATE` until the search ends.
+Call `cedarmac_now_cancel_recovery()` to stop early.
+
+The driver uses encrypted unicast queries and replies. The reserved
+27-byte payload contains the eight ASCII bytes `CedarNOW`, version 1,
+type 1 (query) or 2 (reply), the channel and a fresh 16-byte challenge.
+A MAC ACK alone cannot change the channel. The reply must come from the
+paired coordinator on the current channel and echo that window's
+challenge before its deadline. Internal messages produce no application
+send reports or visit events.
+
+The completion callback runs once on the radio task after the queue is
+released. `CEDARMAC_NOW_FOUND` keeps the confirmed channel until another
+search or restart. A miss or cancellation restores the original channel.
+On `CEDARMAC_NOW_SEARCH_ERROR`, channel zero means restoration failed and
+the worker is still trying to return home. Retry later with a backoff.
+There is no periodic background search or flash write.
+
 ## Keys
 
 Set a 16-byte PMK with `esp_now_set_pmk` before adding an encrypted

@@ -86,6 +86,16 @@ menu "CedarMAC Wi-Fi"
             the queue counts toward the limit. Leave off to omit policy
             storage, timestamps and the extra callback.
 
+    config CEDARMAC_ESPNOW_RECOVERY
+        bool "ESP-NOW coordinator channel recovery"
+        depends on CEDARMAC_ESPNOW
+        default n
+        help
+            Let a standalone node try its previous channel and a bounded
+            list of alternatives. Accept only a fresh encrypted reply from
+            the configured peer. A gateway must explicitly enable replies
+            for that peer. Wi-Fi associations stay on their own channel.
+
     config CEDARMAC_CSI
         bool "Build the Channel State Information API" if CEDARMAC_EXAMPLES
         default n

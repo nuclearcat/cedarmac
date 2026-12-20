@@ -164,10 +164,12 @@ so verify each proposal on the original ESP32.
   [CedarMAC #2](https://github.com/nuclearcat/cedarmac/issues/2) ·
   [esp32-wifi-lib #23](https://github.com/espressif/esp32-wifi-lib/issues/23)
 
-- [ ] **Recover ESP-NOW links after a channel change.** Try the last known
-  channel first, then use [temporary channel visits](docs/espnow.md#temporary-channels)
-  to find the configured coordinator. Test a sleeping sensor that misses
-  a channel change and a gateway that rejoins Wi-Fi on a different channel.
+- [ ] **Recover ESP-NOW links after a channel change.**
+  [Encrypted coordinator recovery](docs/espnow.md#recovering-a-coordinator)
+  passes host tests for home-first visits, fresh replies, missed windows,
+  failed retunes and cancellation. Verify with a sleeping sensor and a
+  gateway that rejoins Wi-Fi on a different channel.
+  [CedarMAC #3](https://github.com/nuclearcat/cedarmac/issues/3) ·
   [ESP-IDF #18997](https://github.com/espressif/esp-idf/issues/18997) ·
   [ESP-IDF #18661](https://github.com/espressif/esp-idf/issues/18661)
 

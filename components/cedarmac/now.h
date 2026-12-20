@@ -31,13 +31,27 @@ typedef struct {
     bool cancel;
 } now_channel_request_t;
 
+#if defined(CONFIG_CEDARMAC_ESPNOW_RECOVERY) && defined(CONFIG_CEDARMAC_NOW_ONLY)
+#define NOW_RECOVERY_CLIENT 1
+typedef enum { NOW_TRY_NEXT, NOW_KEEP_CHANNEL, NOW_RESTORE } now_recovery_action_t;
+now_recovery_action_t now_recovery_advance(uint8_t *home, bool tuned);
+#endif
+
 typedef struct {
     uint8_t id, channel, home;
     unsigned online;
     wifi_interface_t role;
     uint32_t duration;
     bool tx, cancelled;
+#ifdef NOW_RECOVERY_CLIENT
+    bool recovering;
+#endif
 } now_visit_t;
+
+#ifdef CONFIG_CEDARMAC_NOW_ONLY
+unsigned now_service_visit(uint8_t *channel, uint8_t *home);
+void now_report_visit(const now_visit_t *visit, bool completed);
+#endif
 
 esp_err_t now_reserve(const now_channel_request_t *req, uint8_t id, wifi_interface_t *role);
 bool now_visit_pending(now_visit_t *out);

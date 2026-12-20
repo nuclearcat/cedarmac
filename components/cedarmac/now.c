@@ -5,7 +5,7 @@
 #include "now_key.h"
 #include "wifi_rate.h"
 #include "esp_wifi.h"
-#ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
+#if defined(CONFIG_CEDARMAC_ESPNOW_TX_POLICY) || defined(NOW_RECOVERY_CLIENT)
 #include "esp_timer.h"
 #endif
 #include <stdatomic.h>
@@ -53,6 +53,9 @@ static unsigned first_peer(const peer_set_t *set)
 typedef struct {
     bool used;
     uint8_t addr[6], channel, slot;
+#ifdef CONFIG_CEDARMAC_ESPNOW_RECOVERY
+    bool responder;
+#endif
     wifi_interface_t role;
     wifi_phy_rate_t rate;
     void *priv;
@@ -71,8 +74,32 @@ typedef struct {
     cedarmac_now_policy_t policy;
     bool override;
 #endif
+#ifdef CONFIG_CEDARMAC_ESPNOW_RECOVERY
+    bool internal;
+#endif
     uint8_t data[];
 } request_t;
+
+#ifdef CONFIG_CEDARMAC_ESPNOW_RECOVERY
+// This extension travels in the encrypted ESP-NOW application payload.
+// Only peers explicitly authorized for recovery reserve this format.
+typedef struct {
+    uint8_t magic[8], version, type, channel, challenge[16];
+} probe_t;
+static const uint8_t probe_magic[8] = {'C','e','d','a','r','N','O','W'};
+enum { QUERY = 1, REPLY = 2 };
+#endif
+
+#ifdef NOW_RECOVERY_CLIENT
+typedef struct {
+    peer_t *peer;
+    uint8_t channels[11], count, next;
+    int64_t until;
+    probe_t probe;
+    cedarmac_now_search_cb_t done;
+    bool matched, failed;
+} search_t;
+#endif
 
 static struct {
     uint8_t addr[2][6], channel;
@@ -95,6 +122,9 @@ static struct {
     request_t *queue[QUEUE_SIZE];
     unsigned head, count;
     now_visit_t visit;
+#ifdef NOW_RECOVERY_CLIENT
+    search_t search;
+#endif
     bool on_channel;
     bool sending;
     unsigned in_flight;
@@ -334,6 +364,11 @@ static peer_t *find(const uint8_t *addr)
 
 static bool busy(const peer_t *p)
 {
+#ifdef NOW_RECOVERY_CLIENT
+    if (ctx.search.peer == p) {
+        return true;
+    }
+#endif
     unsigned index = p - ctx.peers;
     for (unsigned i = 0; i < ctx.count; ++i) {
         const request_t *r = ctx.queue[(ctx.head + i) % QUEUE_SIZE];
@@ -538,6 +573,11 @@ esp_err_t esp_now_set_pmk(const uint8_t *pmk)
     if (!pmk) {
         return result(ESP_ERR_ESPNOW_ARG);
     }
+#ifdef NOW_RECOVERY_CLIENT
+    if (ctx.visit.recovering) {
+        return result(ESP_ERR_INVALID_STATE);
+    }
+#endif
     if (ctx.count) {
         return result(ESP_ERR_INVALID_STATE);
     }
@@ -579,6 +619,11 @@ esp_err_t esp_now_set_user_oui(uint8_t *oui)
     if (!acquire()) {
         return ESP_ERR_ESPNOW_NOT_INIT;
     }
+#ifdef NOW_RECOVERY_CLIENT
+    if (ctx.visit.recovering) {
+        return result(ESP_ERR_INVALID_STATE);
+    }
+#endif
     if (ctx.count) {
         return result(ESP_ERR_INVALID_STATE);
     }
@@ -752,6 +797,9 @@ static esp_err_t enqueue(const peer_set_t *peers, const uint8_t *data, size_t le
     }
     r->pending = *peers;
     r->len = len;
+#ifdef CONFIG_CEDARMAC_ESPNOW_RECOVERY
+    r->internal = false;
+#endif
 #ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
     r->queued = esp_timer_get_time();
     r->override = policy != NULL;
@@ -767,6 +815,194 @@ static esp_err_t enqueue(const peer_set_t *peers, const uint8_t *data, size_t le
     return ESP_OK;
 }
 
+#ifdef CONFIG_CEDARMAC_ESPNOW_RECOVERY
+static esp_err_t recovery_peer(const uint8_t *addr, peer_t **out)
+{
+    if (!addr) {
+        return ESP_ERR_ESPNOW_ARG;
+    }
+    peer_t *p = find(addr);
+    if (!p) {
+        return ESP_ERR_ESPNOW_NOT_FOUND;
+    }
+    if (p->slot == WMAC_NOW_CLEAR || p->channel) {
+        return ESP_ERR_ESPNOW_ARG;
+    }
+    if (busy(p)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    *out = p;
+    return ESP_OK;
+}
+
+esp_err_t cedarmac_now_set_responder(const uint8_t *addr, bool enable)
+{
+    if (!acquire()) {
+        return ESP_ERR_ESPNOW_NOT_INIT;
+    }
+    peer_t *p;
+    esp_err_t err = recovery_peer(addr, &p);
+    if (err == ESP_OK) {
+        p->responder = enable;
+    }
+    return result(err);
+}
+
+static esp_err_t send_probe(const peer_t *p, const probe_t *probe)
+{
+    peer_set_t peers = {0};
+    include_peer(&peers, p - ctx.peers);
+    unsigned tail = (ctx.head + ctx.count) % QUEUE_SIZE;
+    const cedarmac_now_policy_t policy = {.max_retries = CEDARMAC_NOW_MAX_RETRIES};
+    esp_err_t err = enqueue(&peers, (const uint8_t *)probe, sizeof(*probe), &policy);
+    if (err == ESP_OK) {
+        ctx.queue[tail]->internal = true;
+        radio.wake();
+    }
+    return err;
+}
+
+// Called only after verified decryption, peer, channel and replay checks.
+static bool recovery_message(const peer_t *p, const now_message_t *msg)
+{
+    probe_t probe;
+    if (msg->len != sizeof(probe) || memcmp(msg->data, probe_magic, sizeof(probe_magic))) {
+        return false;
+    }
+    memcpy(&probe, msg->data, sizeof(probe));
+    if (probe.version != 1) {
+        return false;
+    }
+    if (p->responder && probe.type == QUERY) {
+        // Never advertise a temporary channel. Wait for another query
+        // when this peer already has traffic pending.
+        if (!ctx.visit.id && probe.channel == radio.channel && !busy(p)) {
+            probe.type = REPLY;
+            send_probe(p, &probe);
+        }
+        return true;
+    }
+#ifdef NOW_RECOVERY_CLIENT
+    if (ctx.search.peer == p && probe.type == REPLY) {
+        if (ctx.on_channel && !ctx.visit.cancelled && probe.channel == radio.channel &&
+            esp_timer_get_time() < ctx.search.until &&
+            !memcmp(probe.challenge, ctx.search.probe.challenge, sizeof(probe.challenge))) {
+            ctx.search.matched = true;
+        }
+        return true;
+    }
+#endif
+    return false;
+}
+#endif
+
+#ifdef NOW_RECOVERY_CLIENT
+static esp_err_t next_probe(void)
+{
+    search_t *s = &ctx.search;
+    ctx.visit.channel = s->channels[s->next++];
+    s->probe.channel = ctx.visit.channel;
+    random_bytes(s->probe.challenge, sizeof(s->probe.challenge));
+    return send_probe(s->peer, &s->probe);
+}
+
+esp_err_t cedarmac_now_recover(const uint8_t *addr, const uint8_t *channels,
+                               size_t count, uint16_t dwell_ms, cedarmac_now_search_cb_t done)
+{
+    if (!done || count > 11 || (count && !channels) || dwell_ms < 20 || dwell_ms > 500) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!acquire()) {
+        return ESP_ERR_ESPNOW_NOT_INIT;
+    }
+    if (ctx.count || ctx.visit.id || !radio.online || !radio.channel || radio.channel > 11) {
+        return result(ESP_ERR_INVALID_STATE);
+    }
+    peer_t *p;
+    esp_err_t err = recovery_peer(addr, &p);
+    if (err != ESP_OK) {
+        return result(err);
+    }
+    search_t search = {
+        .peer = p, .channels = {radio.channel}, .count = 1, .done = done,
+        .probe = {.version = 1, .type = QUERY},
+    };
+    memcpy(search.probe.magic, probe_magic, sizeof(probe_magic));
+    unsigned seen = 1u << radio.channel;
+    for (size_t i = 0; i < count; ++i) {
+        unsigned ch = channels[i];
+        if (!ch || ch > 11) {
+            return result(ESP_ERR_INVALID_ARG);
+        }
+        if (!(seen & (1u << ch))) {
+            search.channels[search.count++] = ch;
+            seen |= 1u << ch;
+        }
+    }
+    ctx.search = search;
+    ctx.visit = (now_visit_t){
+        .id = 1, .home = radio.channel, .online = radio.online, .duration = dwell_ms,
+        .role = p->role, .tx = true, .recovering = true,
+    };
+    err = next_probe();
+    if (err != ESP_OK) {
+        ctx.visit = (now_visit_t){0};
+        ctx.search = (search_t){0};
+        return result(err);
+    }
+    publish_channel(0, 0);
+    return result(ESP_OK);
+}
+
+esp_err_t cedarmac_now_cancel_recovery(void)
+{
+    if (!acquire()) {
+        return ESP_ERR_ESPNOW_NOT_INIT;
+    }
+    if (!ctx.visit.recovering || ctx.visit.cancelled) {
+        return result(ESP_ERR_INVALID_STATE);
+    }
+    ctx.visit.cancelled = true;
+    radio.wake();
+    return result(ESP_OK);
+}
+
+// Release the reservation before invoking application code.
+static void finish_search(cedarmac_now_search_status_t status, uint8_t channel)
+{
+    cedarmac_now_search_cb_t cb = ctx.search.done;
+    publish_channel(channel, channel ? ctx.visit.online : 0);
+    ctx.search = (search_t){0};
+    ctx.visit = (now_visit_t){0};
+    ctx.on_channel = false;
+    unlock();
+    cb(status, channel);
+}
+
+now_recovery_action_t now_recovery_advance(uint8_t *home, bool tuned)
+{
+    lock();
+    if (!ctx.visit.cancelled) {
+        if (tuned && ctx.search.matched) {
+            *home = ctx.visit.channel;
+            finish_search(CEDARMAC_NOW_FOUND, *home);
+            return NOW_KEEP_CHANNEL;
+        }
+        ctx.search.failed |= !tuned;
+        if (ctx.search.next < ctx.search.count) {
+            if (next_probe() == ESP_OK) {
+                unlock();
+                return NOW_TRY_NEXT;
+            }
+            ctx.search.failed = true;
+            ctx.search.next = ctx.search.count;
+        }
+    }
+    unlock();
+    return NOW_RESTORE;
+}
+#endif
+
 static esp_err_t submit(const uint8_t *dest, const uint8_t *data, size_t len,
                         const cedarmac_now_policy_t *policy)
 {
@@ -776,6 +1012,11 @@ static esp_err_t submit(const uint8_t *dest, const uint8_t *data, size_t len,
     if (!data || !len || len > ESP_NOW_MAX_DATA_LEN_V2) {
         return result(ESP_ERR_ESPNOW_ARG);
     }
+#ifdef NOW_RECOVERY_CLIENT
+    if (ctx.visit.recovering) {
+        return result(ESP_ERR_INVALID_STATE);
+    }
+#endif
     if (ctx.visit.id && (!ctx.on_channel || ctx.visit.cancelled)) {
         return result(ESP_ERR_INVALID_STATE);
     }
@@ -861,6 +1102,11 @@ esp_err_t now_reserve(const now_channel_request_t *req, uint8_t id, wifi_interfa
     if (!acquire()) {
         return ESP_ERR_ESPNOW_NOT_INIT;
     }
+#ifdef NOW_RECOVERY_CLIENT
+    if (ctx.visit.recovering) {
+        return result(ESP_ERR_INVALID_STATE);
+    }
+#endif
     if (req->cancel) {
         if (!ctx.visit.id || ctx.visit.id != *req->id || ctx.visit.cancelled ||
             ctx.visit.tx != (req->tx != NULL)) {
@@ -930,6 +1176,11 @@ void now_visit_start(void)
     if (ctx.visit.id && !ctx.visit.cancelled) {
         publish_channel(ctx.visit.channel, ctx.visit.online);
         ctx.on_channel = true;
+#ifdef NOW_RECOVERY_CLIENT
+        if (ctx.visit.recovering) {
+            ctx.search.until = esp_timer_get_time() + (int64_t)ctx.visit.duration * 1000;
+        }
+#endif
     }
     unlock();
 }
@@ -960,6 +1211,15 @@ bool now_visit_end(bool home)
 {
     lock();
     bool cancelled = ctx.visit.cancelled;
+#ifdef NOW_RECOVERY_CLIENT
+    if (ctx.visit.recovering) {
+        cedarmac_now_search_status_t status = !home ? CEDARMAC_NOW_SEARCH_ERROR :
+            cancelled ? CEDARMAC_NOW_CANCELLED_SEARCH :
+            ctx.search.failed ? CEDARMAC_NOW_SEARCH_ERROR : CEDARMAC_NOW_NOT_FOUND;
+        finish_search(status, home ? ctx.visit.home : 0);
+        return cancelled;
+    }
+#endif
     publish_channel(home ? ctx.visit.home : 0, home ? ctx.visit.online : 0);
     ctx.visit = (now_visit_t){0};
     ctx.on_channel = false;
@@ -1097,8 +1357,18 @@ void now_complete(const now_tx_t *tx, bool acked)
     memcpy(dest, p->addr, 6);
     memcpy(src, radio.addr[p->role], 6);
     esp_now_send_cb_t cb = ctx.sent;
+#ifdef CONFIG_CEDARMAC_ESPNOW_RECOVERY
+    if (r->internal) {
+        cb = NULL;
+    }
+#endif
 #ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
     cedarmac_now_report_cb_t report = dest[0] & 1 ? NULL : ctx.report;
+#ifdef CONFIG_CEDARMAC_ESPNOW_RECOVERY
+    if (r->internal) {
+        report = NULL;
+    }
+#endif
     cedarmac_now_report_t detail;
     if (report) {
         unsigned attempts = tx ? tx->attempts : 0;
@@ -1185,7 +1455,14 @@ bool now_receive(wmac_t *mac, const uint8_t *f, size_t len, size_t stripped,
     esp_now_recv_cb_t cb = ctx.receive;
     peer_t *p = find(f + 10);
     bool secure = f[1] & 0x40;
-    if (!cb || info->channel != radio.channel || !addressed(f + 4, p) ||
+    bool listening = cb != NULL;
+#ifdef CONFIG_CEDARMAC_ESPNOW_RECOVERY
+    listening |= p && p->responder;
+#ifdef NOW_RECOVERY_CLIENT
+    listening |= p && p == ctx.search.peer;
+#endif
+#endif
+    if (!listening || info->channel != radio.channel || !addressed(f + 4, p) ||
         !memcmp(f + 10, radio.addr[0], 6) || !memcmp(f + 10, radio.addr[1], 6) ||
         (p && available(p) != ESP_OK) || secure != (p && p->slot < WMAC_NOW_KEYS)) {
         unlock();
@@ -1223,6 +1500,13 @@ bool now_receive(wmac_t *mac, const uint8_t *f, size_t len, size_t stripped,
     }
     if (secure) {
         p->received = pn;
+#ifdef CONFIG_CEDARMAC_ESPNOW_RECOVERY
+        if (recovery_message(p, &msg) || !cb) {
+            wipe(&msg, sizeof(msg));
+            unlock();
+            return true;
+        }
+#endif
     }
     uint8_t src[6], dest[6];
     memcpy(src, f + 10, 6);
