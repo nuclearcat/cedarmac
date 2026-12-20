@@ -457,6 +457,11 @@ static void lifecycle(void)
     assert(call(IDF_SET_MODE, .value = WIFI_MODE_MAX) == ESP_ERR_INVALID_ARG);
     assert(call(IDF_GET_PROTOCOL, .role = WIFI_IF_AP, .out = &protocol) == ESP_OK && protocol == 7);
     assert(call(IDF_GET_CONFIG, .role = WIFI_IF_AP, .out = &inactive) == ESP_OK);
+    wifi_bandwidth_t width = 0;
+    assert(call(IDF_SET_WIDTH, .role = WIFI_IF_MAX, .value = WIFI_BW20) == ESP_ERR_WIFI_IF);
+    assert(call(IDF_SET_WIDTH, .role = WIFI_IF_AP, .value = WIFI_BW20) == ESP_ERR_INVALID_ARG);
+    assert(call(IDF_GET_WIDTH, .role = WIFI_IF_AP, .out = &width) == ESP_OK && width == WIFI_BW20);
+    assert(call(IDF_SET_PROTOCOL, .role = WIFI_IF_AP, .value = protocol) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_SET_TIMES) == ESP_ERR_WIFI_NOT_STARTED);
     assert(call(IDF_GET_TIMES, .out = &defaults) == ESP_ERR_WIFI_CONN);
     assert(call(IDF_CLIENTS) == ESP_ERR_WIFI_MODE && call(IDF_AP_INFO) == ESP_ERR_WIFI_CONN);
@@ -475,6 +480,8 @@ static void lifecycle(void)
     assert(idf.disable_11b[WIFI_IF_STA] && idf.disable_11b[WIFI_IF_AP]);
     assert(call(IDF_SET_11B, .role = WIFI_IF_AP, .value = 0) == ESP_OK);
     assert(call(IDF_SET_MODE, .value = WIFI_MODE_NULL) == ESP_OK);
+    assert(call(IDF_SET_WIDTH, .role = WIFI_IF_STA, .value = WIFI_BW20) == ESP_ERR_INVALID_ARG);
+    assert(call(IDF_SET_WIDTH, .role = WIFI_IF_AP, .value = WIFI_BW20) == ESP_ERR_INVALID_ARG);
     start_error = ESP_ERR_NO_MEM;
     assert(call(IDF_START) == start_error && !idf.started);
     start_error = ESP_OK;
@@ -571,6 +578,7 @@ static void lifecycle(void)
     assert(call(IDF_STOP) == ESP_OK);
     assert(events[WIFI_EVENT_STA_STOP] == 1 && events[WIFI_EVENT_AP_STOP] == 1);
     assert(call(IDF_SET_MODE, .value = WIFI_MODE_AP) == ESP_OK && call(IDF_START) == ESP_OK);
+    assert(call(IDF_SET_WIDTH, .role = WIFI_IF_STA, .value = WIFI_BW20) == ESP_ERR_INVALID_ARG);
     assert(call(IDF_DYNAMIC_CS, .value = true) == ESP_OK && !idf.dynamic_cs);
     assert(call(IDF_AP_SWITCH, .value = 6) == ESP_ERR_INVALID_ARG);
     assert(call(IDF_AP_NEIGHBORS) == ESP_OK);

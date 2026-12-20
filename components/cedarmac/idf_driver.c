@@ -1090,10 +1090,11 @@ static esp_err_t configure(idf_command_t *cmd)
         memcpy(idf.mac[role], cmd->input, 6);
         return ESP_OK;
     }
-    // Profiles are readable even while the other interface is selected.
+    // ESP-IDF allows reads on an inactive interface. Its bandwidth setters
+    // distinguish an inactive role (invalid argument) from an unknown ID.
     if (!available(role) && cmd->op != IDF_GET_CONFIG && cmd->op != IDF_GET_PROTOCOL &&
         cmd->op != IDF_GET_WIDTH && cmd->op != IDF_GET_INACTIVE) {
-        return ESP_ERR_WIFI_MODE;
+        return cmd->op == IDF_SET_WIDTH ? ESP_ERR_INVALID_ARG : ESP_ERR_WIFI_MODE;
     }
     bool busy = idf.started && (role == WIFI_IF_AP || idf.connecting || idf.connected ||
                                 idf.scanning || idf.transmitting || idf_visit_busy());
