@@ -80,7 +80,7 @@ size_t sta_trigger(const station_t *s, uint8_t *out)
 
 // Ethernet and EAPOL share framing. EAPOL always uses the non-QoS sequence
 // space and can be sent before a pairwise key has been installed.
-static size_t encode(const station_t *s, uint8_t *out, const uint8_t *dest, uint16_t protocol,
+static size_t encode(station_t *s, uint8_t *out, const uint8_t *dest, uint16_t protocol,
                      const uint8_t *payload, size_t n, bool control)
 {
     if (n > STA_MAX_ETHERNET - ETH_HEADER) {
@@ -110,14 +110,36 @@ static size_t encode(const station_t *s, uint8_t *out, const uint8_t *dest, uint
     body[7] = protocol;
     memcpy(body + LLC_HEADER, payload, n);
     size_t used = (body - out) + LLC_HEADER + n;
-    if (s->security && (!control || personal_has_ptk(s->security))) {
+#ifdef CONFIG_CEDARMAC_FRAGMENT_TX
+    if (!control && (!s->security || personal_allows_ht(s->security))) {
+        used = fragment_tx_start(&s->tx_fragment, out, used, s->security != NULL,
+                                 s->fragment_threshold);
+    }
+#endif
+    if (used && s->security && (!control || personal_has_ptk(s->security))) {
         used = personal_encrypt(s->security, out, used, STA_MAX_TX - STA_FCS);
-        if (!used) {
-            return 0;
+    }
+#ifdef CONFIG_CEDARMAC_FRAGMENT_TX
+    if (!used && !control) {
+        fragment_tx_clear(&s->tx_fragment);
+    }
+#endif
+    return used ? dot11_end(out, out + used) : 0;
+}
+
+#ifdef CONFIG_CEDARMAC_FRAGMENT_TX
+size_t sta_next_fragment(station_t *s, uint8_t out[STA_MAX_TX])
+{
+    size_t n = fragment_tx_next(&s->tx_fragment, out);
+    if (n && s->security) {
+        n = personal_encrypt(s->security, out, n, STA_MAX_TX - STA_FCS);
+        if (!n) {
+            fragment_tx_clear(&s->tx_fragment);
         }
     }
-    return dot11_end(out, out + used);
+    return n ? dot11_end(out, out + n) : 0;
 }
+#endif
 
 #ifdef CONFIG_CEDARMAC_TX_AMSDU
 static void write_subframe(uint8_t *p, const uint8_t *eth, size_t len)
@@ -171,7 +193,7 @@ size_t sta_amsdu_pair(const station_t *s, const uint8_t *first, size_t a,
 }
 #endif
 
-size_t sta_encapsulate(const station_t *s, const uint8_t *eth, size_t len, uint8_t out[STA_MAX_TX])
+size_t sta_encapsulate(station_t *s, const uint8_t *eth, size_t len, uint8_t out[STA_MAX_TX])
 {
     if (s->phase != STA_ASSOCIATED || !eth || len < ETH_HEADER || len > STA_MAX_ETHERNET ||
         be16(eth + 12) == EAPOL) {

@@ -1678,8 +1678,8 @@ static esp_err_t light_sleep_test(wifi_ps_type_t policy)
 // Match only the test UDP datagrams. Check the final QoS header after
 // encapsulation, independently of how the scheduler classified the frame.
 static atomic_uint tx_priorities;
-extern size_t __real_sta_encapsulate(const station_t *, const uint8_t *, size_t, uint8_t *);
-size_t __wrap_sta_encapsulate(const station_t *s, const uint8_t *eth, size_t len, uint8_t *out)
+extern size_t __real_sta_encapsulate(station_t *, const uint8_t *, size_t, uint8_t *);
+size_t __wrap_sta_encapsulate(station_t *s, const uint8_t *eth, size_t len, uint8_t *out)
 {
     size_t n = __real_sta_encapsulate(s, eth, len, out);
     if (n && len == 14 + 20 + 8 + 6 && !memcmp(eth + len - 6, "ac-tx", 5) &&

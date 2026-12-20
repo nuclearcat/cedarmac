@@ -384,6 +384,24 @@ menu "CedarMAC Wi-Fi"
             heap for up to 512 ms. Group traffic, four-address uplinks and
             TIDs with active Block ACK agreements remain unfragmented.
 
+    config CEDARMAC_FRAGMENT_TX
+        bool "Fragment large unicast packets"
+        depends on CEDARMAC_FRAGMENT
+        default n
+        help
+            Split data sent to an awake infrastructure peer into separately
+            acknowledged MPDUs. Uses one temporary allocation per transmitter.
+            Replaces transmit aggregation on both roles. Receiving A-MPDUs
+            from other senders remains available.
+
+    config CEDARMAC_FRAGMENT_THRESHOLD
+        int "Maximum unicast MPDU size in bytes"
+        depends on CEDARMAC_FRAGMENT_TX
+        range 256 2346
+        default 512
+        help
+            Include the MAC header, optional CCMP overhead and FCS.
+
     config CEDARMAC_AP_UAPSD
         bool "Offer WMM U-APSD to sleeping SoftAP clients"
         depends on CEDARMAC_AP_WMM || (CEDARMAC_IDF_API && !CEDARMAC_STA_ONLY)
@@ -407,6 +425,7 @@ menu "CedarMAC Wi-Fi"
 
     config CEDARMAC_AP_TX_AMPDU
         bool "Send A-MPDUs to SoftAP clients"
+        depends on !CEDARMAC_FRAGMENT_TX
         depends on CEDARMAC_AP_HT20 || (CEDARMAC_IDF_API && !CEDARMAC_STA_ONLY && CEDARMAC_HT)
         default n
         help
@@ -625,6 +644,7 @@ menu "CedarMAC Wi-Fi"
 
     config CEDARMAC_TX_AMSDU
         bool "Combine two small station packets in one A-MSDU"
+        depends on !CEDARMAC_FRAGMENT_TX
         depends on CEDARMAC_STA_WMM
         default n
         help
@@ -635,6 +655,7 @@ menu "CedarMAC Wi-Fi"
 
     config CEDARMAC_TX_AMPDU
         bool "Aggregate queued data frames for transmission"
+        depends on !CEDARMAC_FRAGMENT_TX
         depends on CEDARMAC_HT
         default y if !CEDARMAC_EXAMPLES
         help

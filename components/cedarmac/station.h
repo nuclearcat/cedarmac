@@ -177,6 +177,10 @@ typedef struct {
     fragment_rx_t *fragment;
     unsigned reassembled;
 #endif
+#ifdef CONFIG_CEDARMAC_FRAGMENT_TX
+    uint16_t fragment_threshold;
+    fragment_tx_t *tx_fragment;
+#endif
     uint16_t last_seq[17]; // sixteen QoS TIDs and one non-QoS stream
     int64_t deadline_ms, retry_after_ms;
     personal_t *security;
@@ -303,5 +307,8 @@ size_t sta_trigger(const station_t *sta, uint8_t *out);
 // share a single station MPDU.
 size_t sta_amsdu_pair(const station_t *sta, const uint8_t *first, size_t a,
                       const uint8_t *second, size_t b, uint8_t out[STA_MAX_TX]);
-size_t sta_encapsulate(const station_t *sta, const uint8_t *ethernet, size_t len,
+#ifdef CONFIG_CEDARMAC_FRAGMENT_TX
+size_t sta_next_fragment(station_t *sta, uint8_t out[STA_MAX_TX]);
+#endif
+size_t sta_encapsulate(station_t *sta, const uint8_t *ethernet, size_t len,
                        uint8_t out[STA_MAX_TX]);

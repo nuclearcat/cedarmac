@@ -446,6 +446,22 @@ static void finish_tx(void)
             (result == TX_ACKED || data_attempt == retry_limit)) {
             update_rate(data_attempt, result == TX_ACKED);
         }
+#ifdef CONFIG_CEDARMAC_FRAGMENT_TX
+        if (sta.tx_fragment) {
+            if (result == TX_ACKED && link_up && sta.phase == STA_ASSOCIATED &&
+                data_epoch == sta.tx_epoch) {
+                data_frame.len = sta_next_fragment(&sta, data_frame.payload);
+                data_frame.rate = data_rates.rate[0];
+                data_attempt = 0;
+                if (data_frame.len && start_tx(TXQ_DATA, &data_frame, 0)) {
+                    ++tx_frames;
+                    continue;
+                }
+                ++tx_failed;
+            }
+            fragment_tx_clear(&sta.tx_fragment);
+        }
+#endif
     }
 }
 
@@ -651,6 +667,9 @@ static void queue_data(void)
             }
 #endif
         } else {
+#ifdef CONFIG_CEDARMAC_FRAGMENT_TX
+            fragment_tx_clear(&sta.tx_fragment);
+#endif
             ++tx_failed;
         }
     }

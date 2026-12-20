@@ -725,6 +725,49 @@ static void handshake(softap_t *ap, station_t *s, bool correct)
     handshake_at(ap, s, correct, 5000);
 }
 
+#ifdef CONFIG_CEDARMAC_FRAGMENT_TX
+static void send_fragments(bool qos, bool secure)
+{
+    const uint8_t pmk[32] = {7, 1, 3};
+    softap_config_t cfg = lab;
+    cfg.pmk = secure ? pmk : NULL;
+    cfg.ht20 = cfg.wmm = qos;
+    unsigned overhead = (qos ? QOS_HEADER : HEADER) + STA_FCS + (secure ? 16 : 0);
+    softap_t *ap = softap_create(&cfg);
+    station_t s;
+    join_as(ap, &s, phone, 1000, cfg.pmk, qos ? HT_PEER : LEGACY_PEER);
+    s.fragment_threshold = overhead + 500;
+    if (secure) {
+        handshake(ap, &s, true);
+    }
+    uint8_t eth[1507] = {[12] = 8}; // LLC payload of 1501, final piece of one byte.
+    for (unsigned i = 14; i < sizeof(eth); ++i) {
+        eth[i] = i;
+    }
+    memcpy(eth, lab.mac, 6);
+    memcpy(eth + 6, s.mac, 6);
+    size_t n = sta_encapsulate(&s, eth, sizeof(eth), uplink);
+    put16(uplink + SEQUENCE, 0x3a10);
+    for (unsigned i = 0; i < 4; ++i) {
+        bool more = i < 3;
+        assert(n == overhead + (more ? 500 : 1) && !!(uplink[1] & MORE_FRAG) == more);
+        assert(le16(uplink + SEQUENCE) == 0x3a10 + i && !!(uplink[1] & PROTECTED) == secure);
+        assert(softap_receive(ap, uplink, n, 0, 7000 + i) == (more ? 0 : s.aid));
+        if (more) {
+            assert(!delivered.bytes);
+        } else {
+            check_packet(eth, sizeof(eth));
+        }
+        uplink[1] |= RETRY;
+        assert(!softap_receive(ap, uplink, n, 0, 7000 + i) && !delivered.bytes);
+        n = sta_next_fragment(&s, uplink);
+    }
+    assert(!n && !s.tx_fragment);
+    sta_deinit(&s);
+    softap_destroy(ap);
+}
+#endif
+
 #ifdef CONFIG_CEDARMAC_KEY_SPLIT
 static void large_ap(void)
 {
@@ -3368,6 +3411,12 @@ int main(void)
 #ifdef CONFIG_CEDARMAC_FRAGMENT
     receive_fragments(false);
     receive_fragments(true);
+#ifdef CONFIG_CEDARMAC_FRAGMENT_TX
+    for (unsigned i = 0; i < 4; ++i) {
+        send_fragments(i & 1, i & 2);
+    }
+    puts("PASS  Station fragmentation with legacy and QoS traffic on open and CCMP links");
+#endif
     puts("PASS  Station and SoftAP reassemble full Ethernet frames in legacy and QoS mode");
 #endif
     multimedia();

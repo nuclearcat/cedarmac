@@ -34,6 +34,9 @@ bool sta_init(station_t *s, const uint8_t mac[6], const char *ssid, unsigned cha
     s->configured_channel = channel;
     s->listen_interval = STA_DEFAULT_LISTEN_INTERVAL;
     s->inactive_ms = STA_LINK_TIMEOUT_MS;
+#ifdef CONFIG_CEDARMAC_FRAGMENT_THRESHOLD
+    s->fragment_threshold = CONFIG_CEDARMAC_FRAGMENT_THRESHOLD;
+#endif
     s->mobility.gain = 8;
     s->mobility.threshold = -75;
     s->next_channel = channel ? channel : 1;
@@ -217,6 +220,9 @@ void sta_deinit(station_t *sta)
 #ifdef CONFIG_CEDARMAC_FRAGMENT
     fragment_clear(&sta->fragment);
 #endif
+#ifdef CONFIG_CEDARMAC_FRAGMENT_TX
+    fragment_tx_clear(&sta->tx_fragment);
+#endif
     discard_key_reply(sta);
     sta_rrm_reset(sta);
     sta_btm_reset(sta);
@@ -277,6 +283,9 @@ static void retire_peer(station_t *s, bool keep_candidates)
     ++s->tx_epoch;
 #ifdef CONFIG_CEDARMAC_FRAGMENT
     fragment_clear(&s->fragment);
+#endif
+#ifdef CONFIG_CEDARMAC_FRAGMENT_TX
+    fragment_tx_clear(&s->tx_fragment);
 #endif
     discard_key_reply(s);
     sta_rrm_reset(s);
