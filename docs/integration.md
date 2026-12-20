@@ -104,6 +104,7 @@ The second row shows the cost of enabling SoftAP in that same application.
 | Full CedarMAC | 515,696 | 77,922 | 53,087 |
 | CedarMAC station, 10 buffers | 443,472 | 65,150 | 53,087 |
 | CedarMAC station, 4 buffers | 443,472 | 46,262 | 53,087 |
+| CedarMAC station, 4 buffers, RX in IRAM | 444,192 | 46,262 | 61,063 |
 
 Compared with stock, the four-buffer station used **33.5% less flash**
 and **34.6% less IRAM**, with **9,356 bytes more static DRAM**. Static DRAM
@@ -127,9 +128,11 @@ to measure free heap under load.
 | `-O2` | Full CedarMAC | 575,216 | 78,071 | 70,883 |
 | `-O2` | CedarMAC station, 10 buffers | 487,232 | 65,299 | 70,023 |
 | `-O2` | CedarMAC station, 4 buffers | 487,248 | 46,411 | 70,047 |
+| `-O2` | CedarMAC station, 4 buffers, RX and TX in flash | 486,272 | 46,411 | 56,243 |
 
 At `-O2`, [both IRAM options](#instruction-ram) default to on.
 The four-buffer build saved 836 bytes of IRAM over full CedarMAC.
+Switching both options off saved a further 13,804 bytes of IRAM.
 The smaller ring can change code generation slightly.
 
 </details>
@@ -165,8 +168,10 @@ source builds and prebuilt libraries.
 
 These are rounded costs for the ESP-IDF v6.1.1 station example at `-O2`.
 Both together used 14.2 KiB. Turn both off to keep these functions in
-flash, or disable one if your application needs more IRAM. Rebuild and
-check your link map for the exact cost. The radio task still needs the
+flash, or disable one if your application needs more IRAM. With four
+buffers and `-Os`, moving just the RX functions to IRAM added 7,976
+bytes of IRAM and 720 bytes to the image. Static DRAM stayed the same.
+Check your link map for the exact cost. The radio task still needs the
 flash cache.
 
 ## Use a prebuilt library

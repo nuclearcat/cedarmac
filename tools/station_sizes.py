@@ -19,7 +19,16 @@ PROFILES = (
 )
 
 
-def measure(build, cedar, ap, buffers, optimization):
+def profiles(optimization):
+    for entry in PROFILES:
+        yield (*entry, None)
+    if optimization == "size":
+        yield ("station-4-rx", True, False, 4, (True, False))
+    elif optimization == "perf":
+        yield ("station-4-flash", True, False, 4, (False, False))
+
+
+def measure(build, cedar, ap, buffers, optimization, iram=None):
     cfg = json.loads((build / "config/sdkconfig.json").read_text())
     expected = {"IDF_TARGET": "esp32", "ESPTOOLPY_FLASHMODE": "dio",
                 "ESPTOOLPY_FLASHSIZE": "4MB", "ESP_WIFI_SOFTAP_SUPPORT": ap,
@@ -27,6 +36,9 @@ def measure(build, cedar, ap, buffers, optimization):
                 "CEDARMAC_IDF_API": cedar, "CEDARMAC_STA_ONLY": cedar and not ap}
     if buffers:
         expected["CEDARMAC_RX_BUFFERS"] = buffers
+    if cedar:
+        rx, tx = iram if iram is not None else (optimization == "perf",) * 2
+        expected.update(CEDARMAC_RX_IRAM_OPT=rx, CEDARMAC_TX_IRAM_OPT=tx)
     for key, value in expected.items():
         if cfg.get(key, False) != value:
             raise RuntimeError(f"{build.name} requires CONFIG_{key}={value}")
@@ -50,14 +62,17 @@ def compare(sdk, out, optimization):
     subprocess.run(["tar", "-x", "-C", app], input=archive, check=True)
     version = subprocess.check_output(["git", "-C", sdk, "describe", "--tags", "--always"], text=True)
     print(f"ESP-IDF {version.strip()}, {optimization}, bytes")
-    print(f"{'Build':<12} {'App image':>10} {'DRAM':>10} {'IRAM':>10}", flush=True)
-    for label, cedar, ap, buffers in PROFILES:
+    print(f"{'Build':<16} {'App image':>10} {'DRAM':>10} {'IRAM':>10}", flush=True)
+    for label, cedar, ap, buffers, iram in profiles(optimization):
         build = out / label
         defaults = out / (label + ".defaults")
         settings = ["ESPTOOLPY_FLASHSIZE_4MB=y", "ESPTOOLPY_FLASHMODE_DIO=y",
                     "COMPILER_OPTIMIZATION_" + optimization.upper() + "=y"]
         if buffers:
             settings.extend(["CEDARMAC_STA_ONLY=y", f"CEDARMAC_RX_BUFFERS={buffers}"])
+        if iram is not None:
+            for path, enabled in zip(("RX", "TX"), iram):
+                settings.append(f"CEDARMAC_{path}_IRAM_OPT={'y' if enabled else 'n'}")
         if not cedar and ap:
             settings.append("ESP_WIFI_SOFTAP_SUPPORT=y")
         defaults.write_text("".join("CONFIG_" + s + "\n" for s in settings))
@@ -73,8 +88,8 @@ def compare(sdk, out, optimization):
                                  stdout=log, stderr=subprocess.STDOUT)
             if run.returncode:
                 raise RuntimeError(f"Build failed. See {log.name}")
-        flash, dram, iram = measure(build, cedar, ap, buffers, optimization)
-        print(f"{label:<12} {flash:10} {dram:10} {iram:10}", flush=True)
+        flash, dram, code = measure(build, cedar, ap, buffers, optimization, iram)
+        print(f"{label:<16} {flash:10} {dram:10} {code:10}", flush=True)
 
 
 def main():

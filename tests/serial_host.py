@@ -9,7 +9,7 @@ from softap_serial import Check
 from serial_lines import read_port
 from monitor_serial import verify as verify_counts
 from espnow_pair import Board, SIZES, pair
-from footprint.run import trial as footprint_trial
+from footprint.run import summary as footprint_summary, trial as footprint_trial
 from wifi_pair import Board as WifiBoard, check_sleep_steps, roam, scan_join, sleep_snapshot, window_timing
 from wpa3_station import results as sae_results, send_profile
 
@@ -90,6 +90,10 @@ def check_footprint():
     assert sta.received.decode().strip() not in str(result)
     assert result["udp8"]["offered_mbps"] == 6.4 and result["udp8"]["loss_pct"] == 0.5
     assert result["tcp"]["mbps"] == 8 and result["traffic"]["minimum"] == 45
+    second = dict(result, udp8=dict(result["udp8"], sent=2500, received=2500, offered_mbps=8))
+    with redirect_stdout(StringIO()) as report:
+        footprint_summary([result, second])
+    assert "lost 10/4500 (0.22%), 500 sender rejections" in report.getvalue()
     for old, bad in [(0, "READY stock 11"), (1, "HEAP before 100 145 90"),
                      (5, "UDP 8 2500 0"), (7, "TCP 3999999 4000000"), (9, "PASS")]:
         sta, ap = console(station[:old] + [bad]), console(sender)

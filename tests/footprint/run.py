@@ -89,14 +89,17 @@ def summary(runs):
     def median(stage, key):
         return statistics.median(r[stage][key] for r in runs)
 
-    print(f"{runs[0]['driver']}, {len(runs)} verified runs, medians")
-    print(f"Free after DHCP {median('joined', 'free'):g} B, largest block "
+    print(f"{runs[0]['driver']}, {len(runs)} verified runs")
+    print(f"Median free after DHCP {median('joined', 'free'):g} B, largest block "
           f"{median('joined', 'largest'):g} B, minimum through traffic {median('traffic', 'minimum'):g} B")
     for key in ("udp8", "udp16"):
-        rejected = sum(r[key]["attempts"] - r[key]["sent"] for r in runs)
-        print(f"UDP offered {median(key, 'offered_mbps'):.2f} Mbit/s, "
-              f"loss {median(key, 'loss_pct'):.2f}%, {rejected} sender rejections total")
-    print(f"TCP received {median('tcp', 'mbps'):.2f} Mbit/s")
+        sent = sum(r[key]["sent"] for r in runs)
+        missing = sent - sum(r[key]["received"] for r in runs)
+        rejected = sum(r[key]["attempts"] for r in runs) - sent
+        print(f"UDP median offered {median(key, 'offered_mbps'):.2f} Mbit/s, "
+              f"lost {missing}/{sent} ({100 * missing / sent:.2f}%), {rejected} sender rejections")
+    rates = [r["tcp"]["mbps"] for r in runs]
+    print(f"TCP median {median('tcp', 'mbps'):.2f} Mbit/s, range {min(rates):.2f}–{max(rates):.2f}")
 
 
 def main():

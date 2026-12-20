@@ -254,7 +254,7 @@ the original requests and credit the people who raised them.
   - [x] Choose [4–10 receive buffers](docs/integration.md#receive-buffers)
     and test wraparound, partial completions and recovery at the old tail.
   - [x] Compare [flash, static DRAM and IRAM](docs/integration.md#compare-build-sizes)
-    across five profiles and three compiler settings on the same example.
+    across three compiler settings, including RX and TX placement options.
   - [ ] Measure heap, TCP throughput and UDP loss against a fixed AP.
 
 ## Power management

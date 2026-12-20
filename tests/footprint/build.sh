@@ -15,20 +15,31 @@ fi
 profile=${1:?usage: build.sh [--m5stickc] profile [idf.py options and actions]}
 shift
 defaults=$PWD/sdkconfig.defaults
+base=$profile
 case "$profile" in
+    stock-core1|full-core1|sta[4-9]-core1|sta10-core1|*-os-core1)
+        base=${profile%-core1}
+        settings+=(CONFIG_ESP_MAIN_TASK_AFFINITY_CPU1=y)
+        ;;
+    full-os-rx|sta*-os-rx)
+        base=${profile%-rx}
+        settings+=(CONFIG_CEDARMAC_RX_IRAM_OPT=y)
+        ;;
+esac
+case "$base" in
     ap) defaults="$defaults;$PWD/sdkconfig.ap.defaults" ;;
     stock|stock-os) settings+=(CONFIG_ESP_WIFI_SOFTAP_SUPPORT=n) ;;
     full|full-os) extra=(-D "EXTRA_COMPONENT_DIRS=$root/components") ;;
     sta[4-9]|sta10|sta[4-9]-os|sta10-os|sta[4-9]-flash|sta10-flash)
         extra=(-D "EXTRA_COMPONENT_DIRS=$root/components")
-        number=${profile#sta}
+        number=${base#sta}
         count=${number%%-*}
         settings+=(CONFIG_CEDARMAC_STA_ONLY=y "CONFIG_CEDARMAC_RX_BUFFERS=$count")
         ;;
     *) echo "Choose ap, stock, full or sta4 through sta10. See tests/footprint/README.md." >&2
        exit 2 ;;
 esac
-case "$profile" in
+case "$base" in
     *-os) settings+=(CONFIG_COMPILER_OPTIMIZATION_SIZE=y) ;;
     *-flash) settings+=(CONFIG_CEDARMAC_RX_IRAM_OPT=n CONFIG_CEDARMAC_TX_IRAM_OPT=n) ;;
 esac

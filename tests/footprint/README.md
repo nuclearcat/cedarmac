@@ -37,6 +37,9 @@ the two boards at exit.
 | `sta10`, `sta6`, `sta4` | Station-only CedarMAC with the specified receive count, 4–10 |
 | `sta4-flash` | Four buffers and both CedarMAC RX/TX IRAM placement options off |
 | `stock-os`, `full-os`, `sta4-os` | Same station profiles optimized for size |
+| `stock-core1`, `full-core1`, `sta4-core1` | Performance builds with the socket reader on CPU 1 |
+| `stock-os-core1`, `full-os-core1`, `sta4-os-core1` | Size builds with the socket reader on CPU 1 |
+| `full-os-rx`, `sta4-os-rx` | Size builds with just the CedarMAC RX functions in IRAM |
 
 The [build script](build.sh) keeps separate configurations under
 `build-footprint/` or `build-footprint-m5stickc/`. For a different permitted
@@ -49,6 +52,8 @@ any temporary network settings.
 
 - The same [station application](main/footprint.c) runs on every driver
   at 160 MHz, HT20, no power saving and `-O2` unless marked `-os`.
+  The station's main task reads the sockets on CPU 0 unless marked
+  `-core1`. That setting leaves Wi-Fi and lwIP task placement unchanged.
   It checks WPA2, the channel, negotiated PHY mode, DHCP and power policy.
   The [reference AP](sdkconfig.ap.defaults) uses 240 MHz, a sender on
   core 1, an eight-frame TX Block ACK window and 11b rates disabled.
@@ -63,7 +68,8 @@ any temporary network settings.
   16 Mbit/s, respectively. The station counts unique sequence numbers.
   Offered load uses only successful socket sends and the actual duration
   of the train, at least three seconds. Loss is missing unique packets
-  divided by successful sends. Sender rejections are separate. Compare
+  divided by successful sends, summed across all runs at each rate.
+  Sender rejections are separate. Compare
   loss only at comparable offered rates.
 - The AP then writes TCP for four seconds. Goodput uses payload bytes
   received and time from the station's request to the last data read.
