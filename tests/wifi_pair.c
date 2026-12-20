@@ -622,14 +622,20 @@ static esp_err_t peer_snapshot(bool online)
 
 static bool ht40_home(wifi_interface_t role)
 {
-    uint8_t home, channel;
-    wifi_second_chan_t second;
-    wifi_bandwidth_t width;
-    return esp_wifi_get_bandwidth(role, &width) == ESP_OK && width == WIFI_BW40 &&
-           esp_wifi_get_channel(&channel, &second) == ESP_OK && channel == CHANNEL &&
-           second == WIFI_SECOND_CHAN_ABOVE &&
-           esp_wifi_get_home_channel(&home, &second) == ESP_OK && home == channel &&
-           second == WIFI_SECOND_CHAN_ABOVE;
+    uint8_t home = 0, channel = 0;
+    wifi_second_chan_t second = WIFI_SECOND_CHAN_NONE, saved = WIFI_SECOND_CHAN_NONE;
+    wifi_bandwidth_t width = WIFI_BW20;
+    esp_err_t bw = esp_wifi_get_bandwidth(role, &width);
+    esp_err_t ch = esp_wifi_get_channel(&channel, &second);
+    esp_err_t hc = esp_wifi_get_home_channel(&home, &saved);
+    if (bw == ESP_OK && width == WIFI_BW40 && ch == ESP_OK && channel == CHANNEL &&
+        second == WIFI_SECOND_CHAN_ABOVE && hc == ESP_OK && home == channel &&
+        saved == WIFI_SECOND_CHAN_ABOVE) {
+        return true;
+    }
+    printf("Pair PHY results %d %d %d width=%u ch=%u/%u home=%u/%u\n",
+           bw, ch, hc, width, channel, second, home, saved);
+    return false;
 }
 
 #ifdef CONFIG_CEDARMAC_AP_HT40
