@@ -672,6 +672,38 @@ static void scan_retry(void)
     puts("PASS  Authentication timeout discards stale offers and probes the last channel again");
 }
 
+#ifdef CONFIG_CEDARMAC_MBO
+static void mbo_offers(void)
+{
+    station_t s;
+    mbo_config_t cfg = {0};
+    uint8_t frame[96] = {0};
+    assert(sta_init(&s, local, "lab", 6));
+    s.mbo.config = &cfg;
+    s.scan_mode = STA_SCAN_ACTIVE;
+    s.submit = capture_probe;
+    assert(sta_tick(&s, 0) == STA_TUNE);
+    probe_len = 0;
+    assert(sta_probe(&s, 1) && probe_len >= MBO_PROBE_LEN + STA_FCS);
+    assert(mbo_ie(probe + probe_len - STA_FCS - MBO_PROBE_LEN));
+    probe_len = 0;
+    beacon(frame);
+    size_t end = 36 + sizeof(elements);
+    memcpy(frame + end, (uint8_t[]){1, 1, 0x82}, 3);
+    end += 3;
+    size_t len = end + mbo_ap(frame + end, CEDARMAC_MBO_DISALLOW_FULL);
+    ignored(&s, frame, len);
+    len = end + mbo_ap(frame + end, CEDARMAC_MBO_ACCEPT);
+    memcpy(cfg.blocked_bssid, ap, 6);
+    cfg.blocked_until_ms = 15;
+    ignored(&s, frame, len);
+    assert(sta_tick(&s, 15) == STA_IDLE && !cfg.blocked_until_ms);
+    assert(sta_receive(&s, frame, len + STA_FCS, 16) == STA_FOUND && s.mbo.capable);
+    sta_deinit(&s);
+    puts("PASS  MBO directed admission, temporary retry delay and automatic expiry");
+}
+#endif
+
 static void offers(void)
 {
     station_t s;
@@ -981,6 +1013,9 @@ int main(void)
     probe_offers();
     hidden();
     scan_retry();
+#ifdef CONFIG_CEDARMAC_MBO
+    mbo_offers();
+#endif
     offers();
     responses();
 }

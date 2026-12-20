@@ -534,6 +534,16 @@ menu "CedarMAC Wi-Fi"
             domain. A handoff then requires the same domain. Enable
             signal-based roaming or BSS transitions to trigger moves.
 
+    config CEDARMAC_MBO
+        bool "Multi-Band Operation (MBO) on 2.4 GHz"
+        depends on CEDARMAC_IDF_API
+        default n
+        help
+            Enable per-profile station MBO, channel preference notifications,
+            AP admission policy and client preference reports. Only operating
+            class 81 is supported. This does not add another radio band.
+            Use config.sta.mbo_enabled and cedarmac_ap_set_mbo at runtime.
+
     config CEDARMAC_RRM_MEASUREMENTS
         bool "802.11k link and serving-BSS beacon measurements"
         depends on CEDARMAC_IDF_API

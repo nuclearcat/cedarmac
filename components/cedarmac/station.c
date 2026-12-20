@@ -289,6 +289,9 @@ static void retire_peer(station_t *s, bool keep_candidates)
 #endif
     discard_key_reply(s);
     sta_rrm_reset(s);
+#ifdef CONFIG_CEDARMAC_MBO
+    s->mbo.capable = false;
+#endif
     s->sa_query = (sa_query_t){0};
     sta_btm_reset(s);
     // An initial join and a roaming survey share the shortlist. Only
@@ -617,6 +620,11 @@ static sta_event_t confirm_candidate(station_t *s, int64_t now)
 
 sta_event_t sta_tick(station_t *s, int64_t now)
 {
+#ifdef CONFIG_CEDARMAC_MBO
+    if (s->mbo.config && now >= s->mbo.config->blocked_until_ms) {
+        s->mbo.config->blocked_until_ms = 0;
+    }
+#endif
 #ifdef CONFIG_CEDARMAC_FRAGMENT
     fragment_expire(&s->fragment, now);
 #endif
@@ -727,6 +735,12 @@ sta_event_t sta_tick(station_t *s, int64_t now)
 
 static sta_event_t accept_offer(station_t *s, const join_offer_t *ap, int64_t now)
 {
+#ifdef CONFIG_CEDARMAC_MBO
+    if (s->mbo.config && (ap->mbo.disallowed || (s->mbo.config->blocked_until_ms > now &&
+        same(ap->peer, s->mbo.config->blocked_bssid)))) {
+        return STA_IDLE;
+    }
+#endif
     uint16_t supported = ap->rates;
     if (s->disable_11b) {
         supported &= TX_OFDM_MASK;
@@ -751,6 +765,13 @@ static sta_event_t accept_offer(station_t *s, const join_offer_t *ap, int64_t no
     s->rrm.capable = s->rrm.enabled && ap->radio_measurement;
 #endif
     s->btm.supported = s->btm.enabled && ap->btm;
+#ifdef CONFIG_CEDARMAC_MBO
+    s->mbo.capable = s->mbo.config && ap->mbo.present &&
+                     (!s->security || personal_negotiated_pmf(s->security));
+    if (s->mbo.capable) {
+        s->mbo.reported = s->mbo.config->revision;
+    }
+#endif
     s->supported_rates = supported;
     uint16_t basic = ap->basic & supported;
     s->rate = tx_basic_rate(basic ? basic : supported);

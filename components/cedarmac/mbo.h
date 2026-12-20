@@ -13,11 +13,17 @@ enum {
 };
 
 typedef struct {
-    bool enabled, capable, pending;
-    uint8_t token;
     cedarmac_mbo_channels_t channels;
+    unsigned revision;
     int64_t blocked_until_ms;
     uint8_t blocked_bssid[6];
+} mbo_config_t;
+
+typedef struct {
+    mbo_config_t *config; // Radio task owns this across reconnects.
+    bool capable;
+    uint8_t token;
+    unsigned reported;
 } sta_mbo_t;
 
 typedef struct {

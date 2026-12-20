@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "dot11.h"
+#ifdef CONFIG_CEDARMAC_MBO
+#include "ie.h"
+#endif
 #include <stdlib.h>
 
 enum { QUERY_MS = 1000, REPLY_MS = 300, SURVEY_MS = 8000 };
@@ -40,6 +43,28 @@ bool sta_btm_query(station_t *s, unsigned reason, const neighbor_list_t *list, i
     return true;
 }
 
+#ifdef CONFIG_CEDARMAC_MBO
+void sta_mbo_step(station_t *s)
+{
+    if (!sta_mbo_pending(s) || s->btm.phase || s->roam.phase || rrm_busy(&s->rrm) ||
+        s->csa.target || s->csa.verify_ms || s->sa_query.until_ms) {
+        return;
+    }
+    sta_mbo_t *m = &s->mbo;
+    uint8_t frame[HEADER + MBO_UPDATE_MAX + STA_FCS];
+    uint8_t *p = dot11_start(s, frame, FC_ACTION, 0, s->bssid);
+    uint8_t token = m->token + 1;
+    if (!token) {
+        ++token;
+    }
+    p += mbo_notify(p, &m->config->channels, token);
+    if (dot11_submit_action(s, frame, dot11_end(frame, p))) {
+        m->reported = m->config->revision;
+        m->token = token;
+    }
+}
+#endif
+
 static void reply(sta_btm_t *b, uint8_t status, int64_t now)
 {
     b->status = status;
@@ -74,6 +99,27 @@ void sta_btm_request(station_t *s, const uint8_t *p, size_t len, int64_t now)
     if (!neighbors_read(&list, p + pos, len - pos) || (!(mode & BTM_LIST) && list.count)) {
         return;
     }
+#ifdef CONFIG_CEDARMAC_MBO
+    if (s->mbo.capable) {
+        ie_reader_t reader = {p + pos, len - pos};
+        const uint8_t *ie;
+        mbo_offer_t offer = {0};
+        bool found = false;
+        while ((ie = ie_next(&reader))) {
+            if (mbo_ie(ie)) {
+                if (found || !mbo_offer(&offer, ie)) {
+                    return;
+                }
+                found = true;
+            }
+        }
+        if (offer.retry && (mode & BTM_IMMINENT) && !(mode & BTM_TERMINATION)) {
+            mbo_config_t *config = s->mbo.config;
+            config->blocked_until_ms = offer.delay ? now + offer.delay * 1000 : 0;
+            memcpy(config->blocked_bssid, s->bssid, 6);
+        }
+    }
+#endif
     b->token = p[2];
     if (mode & (BTM_ESS_LEAVE | 0xe0) || s->shared_channel || s->mobility.pinned ||
         rrm_busy(&s->rrm) || !s->mobility.tune) {
@@ -111,6 +157,19 @@ static bool next_candidate(station_t *s, int64_t now)
     for (unsigned i = 0; i < b->candidates.count; ++i) {
         cedarmac_neighbor_t *n = &b->candidates.entries[i];
         unsigned rank = n->has_preference ? n->preference : 1;
+#ifdef CONFIG_CEDARMAC_MBO
+        if (s->mbo.capable && rank && n->channel <= MBO_CHANNEL_MAX) {
+            // Keep the AP's ordering within each local preference class.
+            const cedarmac_mbo_channels_t *c = &s->mbo.config->channels;
+            if (!(c->reported & (1u << n->channel))) {
+                rank += 256;
+            } else if (!c->preference[n->channel]) {
+                continue;
+            } else if (c->preference[n->channel] == 255) {
+                rank += 512;
+            }
+        }
+#endif
         if (rank > highest && !same(n->bssid, s->bssid) && !same(n->bssid, s->mac) &&
             sta_channel_allowed(s, n->channel)) {
             highest = rank;
@@ -143,6 +202,11 @@ static bool send_action(station_t *s, bool query)
             memcpy(p, b->selected.offer + TA, 6);
             p += 6;
         }
+#ifdef CONFIG_CEDARMAC_MBO
+        else if (s->mbo.capable) {
+            p += mbo_transition(p, true);
+        }
+#endif
     }
     return dot11_submit_action(s, frame, dot11_end(frame, p));
 }

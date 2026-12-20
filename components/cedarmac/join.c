@@ -16,6 +16,9 @@ enum {
 typedef struct {
     const uint8_t *name, *channel, *operation, *tim, *rm, *ext, *ftie;
     bool ambiguous_tim, have_rates, have_extended;
+#ifdef CONFIG_CEDARMAC_MBO
+    const uint8_t *mbo;
+#endif
     uint16_t rates, basic;
     personal_ies_t security;
 } elements_t;
@@ -117,6 +120,11 @@ static bool collect(elements_t *ap, const uint8_t *tags, size_t len, uint8_t cha
             }
             break;
         case VENDOR:
+#ifdef CONFIG_CEDARMAC_MBO
+            if (mbo_ie(ie) && !remember(&ap->mbo, ie)) {
+                return false;
+            }
+#endif
             if (ie[1] >= 4 && !memcmp(ie + 2, "\x00\x50\xf2\x01", 4) &&
                 !remember(&ap->security.wpa, ie)) {
                 return false;
@@ -216,6 +224,12 @@ static bool offer(const station_t *s, const uint8_t *f, size_t len, uint8_t chan
         ap.name[1] > STA_MAX_SSID || (match && !matches_name(s, ap.name))) {
         return false;
     }
+#ifdef CONFIG_CEDARMAC_MBO
+    mbo_offer_t mbo = {0};
+    if (s->mbo.config && ap.mbo && !mbo_offer(&mbo, ap.mbo)) {
+        return false;
+    }
+#endif
     uint16_t interval = le16(body + 8);
     // A delayed response from the last channel must not start a join.
     if (probe && (!interval || !ap.have_rates || !ap.rates || (!ap.channel && !ap.operation))) {
@@ -224,6 +238,9 @@ static bool offer(const station_t *s, const uint8_t *f, size_t len, uint8_t chan
     *out = (join_offer_t){
         .peer = f + TA, .name = ap.name, .security = ap.security, .rates = ap.rates, .basic = ap.basic,
         .interval = interval, .privacy = caps & PRIVACY,
+#ifdef CONFIG_CEDARMAC_MBO
+        .mbo = mbo,
+#endif
         .primary_known = ap.channel || ap.operation,
         .radio_measurement = (caps & RM_CAPABLE) && ap.rm,
         .neighbors = (caps & RM_CAPABLE) && ap.rm && (ap.rm[2] & RM_NEIGHBORS),
@@ -248,6 +265,12 @@ bool join_announcement(const station_t *s, const uint8_t *f, size_t len, join_of
 
 unsigned join_rank(const station_t *s, const join_offer_t *ap)
 {
+#ifdef CONFIG_CEDARMAC_MBO
+    if (s->mbo.config && (ap->mbo.disallowed || (s->mbo.config->blocked_until_ms &&
+        same(ap->peer, s->mbo.config->blocked_bssid)))) {
+        return 0;
+    }
+#endif
 #ifdef CONFIG_CEDARMAC_WDS
     if (s->wds && wds_contains(s->wds, ap->peer)) {
         return false;
@@ -380,6 +403,9 @@ bool join_probe_name(const station_t *s, uint8_t channel, const uint8_t *name, s
     }
     static const uint8_t all[] = {255, 255, 255, 255, 255, 255};
     uint8_t request[HEADER + 2 + STA_MAX_SSID + 2 + sizeof(supported) + 3 +
+#ifdef CONFIG_CEDARMAC_MBO
+                    MBO_PROBE_LEN +
+#endif
                     2 + sizeof(extended) + HT_REQUEST_LEN + STA_FCS];
     uint8_t *body = dot11_start(s, request, FC_PROBE_REQ, 0, all);
     memcpy(request + RA, all, sizeof(all));
@@ -388,6 +414,11 @@ bool join_probe_name(const station_t *s, uint8_t channel, const uint8_t *name, s
         // Discover on the primary. Negotiate channel width during association.
         end += ht_request(end, &(ht_link_t){.short20 = s->allow_sgi});
     }
+#ifdef CONFIG_CEDARMAC_MBO
+    if (s->mbo.config) {
+        end += mbo_station(end, NULL);
+    }
+#endif
     return s->submit(request, dot11_end(request, end));
 }
 
@@ -472,6 +503,11 @@ size_t sta_request(const station_t *s, uint8_t out[STA_MAX_TX])
     if (s->btm.supported) {
         end = append(end, EXT_CAPS_IE, (uint8_t[]){0, 0, EXT_BSS_TRANSITION}, 3);
     }
+#ifdef CONFIG_CEDARMAC_MBO
+    if (s->mbo.capable) {
+        end += mbo_station(end, &s->mbo.config->channels);
+    }
+#endif
     if (s->security) {
         size_t room = STA_MAX_TX - (end - out) - HT_REQUEST_LEN - STA_FCS;
         size_t used = personal_assoc_ie(s->security, end, room);

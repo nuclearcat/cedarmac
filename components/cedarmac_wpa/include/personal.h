@@ -32,6 +32,8 @@ bool personal_uses_sae(const personal_t *p);
 unsigned personal_sae_sequence(const personal_t *p);
 size_t personal_sae_request(const personal_t *p, uint8_t *body, size_t capacity);
 bool personal_sae_response(personal_t *p, unsigned status, const uint8_t *payload, size_t len);
+// Negotiation before the four-way handshake. Use personal_uses_pmf for frames.
+bool personal_negotiated_pmf(const personal_t *p);
 bool personal_uses_pmf(const personal_t *p);
 size_t personal_protect_mgmt(personal_t *p, uint8_t *frame, size_t len, size_t capacity);
 const uint8_t *personal_open_mgmt(personal_t *p, const uint8_t *frame, size_t *len,

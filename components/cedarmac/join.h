@@ -9,6 +9,9 @@ typedef struct {
     personal_ies_t security;
     uint16_t rates, basic, interval;
     bool privacy, primary_known, radio_measurement, neighbors, btm;
+#ifdef CONFIG_CEDARMAC_MBO
+    mbo_offer_t mbo;
+#endif
     ht_link_t ht;
     sta_tim_t tim;
 } join_offer_t;

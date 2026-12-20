@@ -1338,7 +1338,7 @@ static bool power_management(void)
     pending |= aggregate.retry_mask != 0;
 #endif
     if (pending || sta.sa_query.until_ms || sta.csa.target || sta.roam.phase ||
-        sta.btm.phase || rrm_busy(&sta.rrm) ||
+        sta.btm.phase || sta_mbo_pending(&sta) || rrm_busy(&sta.rrm) ||
         policy == CEDARMAC_PS_NONE || !atomic_load(&has_ip) ||
         (tx.busy[TXQ_CTRL] && !null_pending)) {
         ps_activity(&ps, now);
@@ -1456,7 +1456,7 @@ static uint32_t wait_for_work(void)
     }
 #endif
     if (sta.key_reply.frame || sta.sa_query.until_ms || sta.roam.phase ||
-        sta.btm.phase || rrm_busy(&sta.rrm)) {
+        sta.btm.phase || sta_mbo_pending(&sta) || rrm_busy(&sta.rrm)) {
         wait = 1;
     }
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
@@ -1530,7 +1530,7 @@ static void roam_service(int64_t now)
     }
     bool ready = !tx.busy[TXQ_CTRL];
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
-    if (rrm_busy(&sta.rrm) || sta.btm.phase || sta.roam.phase) {
+    if (sta_mbo_pending(&sta) || rrm_busy(&sta.rrm) || sta.btm.phase || sta.roam.phase) {
         ps_activity(&ps, esp_timer_get_time());
         ready &= ps.mode == PS_ACTIVE;
     }
@@ -1540,6 +1540,11 @@ static void roam_service(int64_t now)
     }
 #ifdef CONFIG_CEDARMAC_ESPNOW
     ready &= now_radio_idle();
+#endif
+#ifdef CONFIG_CEDARMAC_MBO
+    if (ready && !tx.busy[TXQ_CTRL]) {
+        sta_mbo_step(&sta);
+    }
 #endif
     if (sta.btm.phase) {
         handle_event(sta_btm_step(&sta, now, available, ready && !tx.busy[TXQ_DATA]));

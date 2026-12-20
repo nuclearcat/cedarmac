@@ -776,9 +776,14 @@ bool personal_has_ptk(const personal_t *p)
     return p->ptk.alg != WPA_ALG_NONE;
 }
 
+bool personal_negotiated_pmf(const personal_t *p)
+{
+    return p && p->pmf;
+}
+
 bool personal_uses_pmf(const personal_t *p)
 {
-    return p && p->pmf && personal_has_ptk(p);
+    return personal_negotiated_pmf(p) && personal_has_ptk(p);
 }
 
 size_t personal_protect_mgmt(personal_t *p, uint8_t *f, size_t len, size_t capacity)

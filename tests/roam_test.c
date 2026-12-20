@@ -259,6 +259,40 @@ static void hints(void)
     puts("PASS  Fresh neighbor hints reorder permitted visits with full fallback and expiry");
 }
 
+#ifdef CONFIG_CEDARMAC_MBO
+static void mbo_transitions(void)
+{
+    station_t s;
+    init(&s);
+    mbo_config_t cfg = {0};
+    s.mbo = (sta_mbo_t){.config = &cfg, .capable = true};
+    s.btm.enabled = s.btm.supported = true;
+    uint8_t body[] = {10, 7, 5, 7, 0, 0, 25,
+                      52, 16, 2, 1, 2, 3, 4, 11, 0, 0, 0, 0, 81, 11, 7, 3, 1, 70,
+                      52, 16, 2, 1, 2, 3, 4, 1, 0, 0, 0, 0, 81, 1, 7, 3, 1, 90,
+                      221, 11, 0x50, 0x6f, 0x9a, 22, 6, 1, 4, 8, 2, 6, 0};
+    assert(mbo_add(&cfg.channels, 81, 1, 1, 1));
+    assert(mbo_add(&cfg.channels, 81, 11, 255, 0));
+    sta_btm_request(&s, body, sizeof(body), 10);
+    assert(cfg.blocked_until_ms == 6010 && same(cfg.blocked_bssid, home));
+    sta_btm_step(&s, 11, true, true);
+    begin_visit(&s, 11, 11);
+    sta_deinit(&s);
+    init(&s);
+    cfg = (mbo_config_t){0};
+    s.mbo = (sta_mbo_t){.config = &cfg, .capable = true};
+    s.btm.enabled = s.btm.supported = true;
+    assert(mbo_add(&cfg.channels, 81, 1, 0, 3));
+    assert(mbo_add(&cfg.channels, 81, 11, 0, 1));
+    body[3] = 3; // Retry delay has no force without imminent disassociation.
+    sta_btm_request(&s, body, sizeof(body), 20);
+    sta_btm_step(&s, 21, true, true);
+    assert(!cfg.blocked_until_ms && !s.roam.phase && status == BTM_NO_TARGET);
+    sta_deinit(&s);
+    puts("PASS  MBO channel priorities, candidate exclusion and imminent-only retry delay");
+}
+#endif
+
 static void requests(void)
 {
     station_t s;
@@ -429,5 +463,8 @@ int main(void)
     single_channel();
     reports();
     hints();
+#ifdef CONFIG_CEDARMAC_MBO
+    mbo_transitions();
+#endif
     requests();
 }

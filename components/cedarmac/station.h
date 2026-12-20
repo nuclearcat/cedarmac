@@ -10,6 +10,9 @@
 #include "channel_switch.h"
 #include "roam.h"
 #include "reports.h"
+#ifdef CONFIG_CEDARMAC_MBO
+#include "mbo.h"
+#endif
 #include "transition.h"
 #include "ht.h"
 #include "rx_ba.h"
@@ -159,6 +162,9 @@ typedef struct {
     roam_scan_t roam;
     sta_rrm_t rrm;
     sta_btm_t btm;
+#ifdef CONFIG_CEDARMAC_MBO
+    sta_mbo_t mbo;
+#endif
     bool scan_sleep;
     uint16_t scan_backoff_ms;
     bool probe_sent, joined_by_probe, retrying_sae;
@@ -237,6 +243,19 @@ void sta_roam_ack(station_t *sta, bool acked, int64_t now);
 bool sta_roam_null(const station_t *sta);
 sta_event_t sta_roam_commit(station_t *sta, roam_scan_t *visit, int64_t now);
 void sta_rrm_reset(station_t *sta);
+static inline bool sta_mbo_pending(const station_t *s)
+{
+#ifdef CONFIG_CEDARMAC_MBO
+    return s->phase == STA_ASSOCIATED && s->mbo.capable && s->mbo.config &&
+           s->mbo.reported != s->mbo.config->revision;
+#else
+    (void)s;
+    return false;
+#endif
+}
+#ifdef CONFIG_CEDARMAC_MBO
+void sta_mbo_step(station_t *s);
+#endif
 bool sta_rrm_request(station_t *sta, int64_t now, bool automatic);
 void sta_rrm_step(station_t *sta, int64_t now, bool ready);
 void sta_rrm_response(station_t *sta, const uint8_t *body, size_t len, int64_t now, int8_t rssi);
