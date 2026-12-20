@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Run the public command state machine with a simulated clock and radio.
 #include "idf_driver.h"
+#include "ap_auth.h"
 #include "dot11.h"
 #include "radio_phy.h"
 #include "wifi_rate.h"
@@ -12,6 +13,18 @@
 
 static unsigned events[WIFI_EVENT_MAX], probes, starts, stops, signals, leaves;
 static bool trace_roles;
+struct ap_ft_local { bool active; };
+static ap_ft_local_t holder;
+
+void ap_ft_local_clear(ap_ft_local_t **slot)
+{
+    if (*slot) {
+        assert(*slot == &holder && holder.active);
+        holder.active = false;
+        *slot = NULL;
+    }
+}
+
 static wifi_event_t role_events[12];
 static size_t role_count;
 static wifi_mode_t staged;
@@ -598,7 +611,7 @@ static void lifecycle(void)
     assert(call(IDF_AP_ISOLATION, .out = &isolated) == ESP_OK && isolated);
     puts("PASS  SoftAP isolation starts enabled, stays fixed while active and resets with the profile");
     idf_profile_clear(&p);
-    puts("PASS  FT domain requires a stopped WPA2 AP and survives only with its current RAM profile");
+    puts("PASS  FT-PSK requires a stopped WPA2 AP and survives only with its current RAM profile");
     assert(call(IDF_RESTORE) == ESP_OK && !idf.profiles[1].ssid[0] && idf.home == 1);
     assert(!idf.disable_11b[WIFI_IF_STA] && !idf.disable_11b[WIFI_IF_AP]);
     puts("PASS  Independent station and SoftAP 11b rate settings across stop, restart and restore");
@@ -739,6 +752,24 @@ static void protection(void)
     assert(idf.profiles[WIFI_IF_AP].pwe && idf.profiles[WIFI_IF_AP].config.ap.pmf_cfg.capable);
     assert(call(IDF_AP_DOMAIN, .input = (uint8_t[2]){1}) == ESP_ERR_NOT_SUPPORTED);
     puts("PASS  WPA3 station and transition AP keep PMF enabled and reject FT-PSK overrides");
+    cfg.ap.authmode = WIFI_AUTH_WPA3_PSK;
+    cfg.ap.pmf_cfg.required = true;
+    assert(idf_profile_prepare(WIFI_IF_AP, &cfg, &p) == ESP_OK);
+    for (unsigned i = 0; i < 3; ++i) {
+        assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &p,
+                    .profile_generation = idf_profile_generation()) == ESP_OK);
+        assert(!holder.active && !idf.ft_local);
+        assert(call(IDF_AP_DOMAIN, .input = (uint8_t[2]){1}) == ESP_OK);
+        assert(call(IDF_START) == ESP_OK);
+        holder.active = true;
+        idf.ft_local = &holder;
+        assert(call(IDF_STOP) == ESP_OK && holder.active && idf.ft_local == &holder);
+        if (!i) {
+            assert(call(IDF_AP_DOMAIN) == ESP_OK && !holder.active && !idf.ft_local);
+        }
+    }
+    assert(call(IDF_RESTORE) == ESP_OK && !holder.active && !idf.ft_local);
+    puts("PASS  FT-SAE domain survives restart and clears on disable, AP replacement and restore");
     idf_profile_clear(&p);
     assert(call(IDF_RESTORE) == ESP_OK);
     puts("PASS  PMF policy, explicit opt-out, compatibility settings and active AP protection");

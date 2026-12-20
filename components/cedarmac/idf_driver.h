@@ -94,6 +94,7 @@ typedef struct {
     idf_profile_t profiles[1];
 #else
     idf_profile_t profiles[2];
+    struct ap_ft_local *ft_local; // Owned by this AP profile, never written to NVS.
 #endif
 #ifdef CONFIG_CEDARMAC_LINK_QUALITY
     cedarmac_link_quality_t quality;

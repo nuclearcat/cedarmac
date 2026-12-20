@@ -113,7 +113,9 @@ esp_err_t cedarmac_ap_set_btm(bool enabled);
 esp_err_t cedarmac_ap_request_transition(uint16_t aid);
 esp_err_t cedarmac_ap_get_transition(uint16_t aid, cedarmac_transition_t *result);
 // Set the two on-air mobility domain bytes after configuring a stopped
-// WPA2 AP. NULL disables FT. Replacing the AP profile clears the setting.
+// WPA2 or WPA3-only AP. The latter shares one local holder across two
+// BSSIDs. Replacing the profile or resetting the domain clears its cache.
+// NULL disables FT. A stop/start with the same profile preserves it.
 esp_err_t cedarmac_ap_set_mobility_domain(const uint8_t domain[2]);
 // Report what the current connection negotiated. AP clients must be online.
 esp_err_t cedarmac_sta_get_ft_status(cedarmac_ft_status_t *status);

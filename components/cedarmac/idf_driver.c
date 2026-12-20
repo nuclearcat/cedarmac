@@ -2,6 +2,9 @@
 // The radio task owns the command state. Callers can read the profile generation.
 #include "idf_driver.h"
 #include "idf_nvs.h"
+#ifndef CONFIG_CEDARMAC_STA_ONLY
+#include "ap_auth.h"
+#endif
 #ifdef CONFIG_CEDARMAC_WDS
 #include "wds.h"
 #endif
@@ -206,6 +209,7 @@ static void clear(void)
     atomic_fetch_add(&profile_generation, 1);
     idf_profile_clear(&idf.profiles[0]);
 #ifndef CONFIG_CEDARMAC_STA_ONLY
+    ap_ft_local_clear(&idf.ft_local);
     idf_profile_clear(&idf.profiles[1]);
 #endif
     idf_vendor_clear();
@@ -1102,6 +1106,11 @@ static esp_err_t configure(idf_command_t *cmd)
             idf.wds = (cedarmac_wds_config_t){0};
         }
 #endif
+#ifndef CONFIG_CEDARMAC_STA_ONLY
+        if (role == WIFI_IF_AP) {
+            ap_ft_local_clear(&idf.ft_local);
+        }
+#endif
         idf_profile_clear(&idf.profiles[role]);
         idf.profiles[role] = *profile;
 #ifdef CONFIG_CEDARMAC_KEY_SPLIT
@@ -1582,9 +1591,10 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
             return ESP_ERR_WIFI_NOT_STOPPED;
         }
         idf_profile_t *p = &idf.profiles[WIFI_IF_AP];
-        if (cmd->input && p->auth != WIFI_AUTH_WPA2_PSK) {
+        if (cmd->input && p->auth != WIFI_AUTH_WPA2_PSK && p->auth != WIFI_AUTH_WPA3_PSK) {
             return ESP_ERR_NOT_SUPPORTED;
         }
+        ap_ft_local_clear(&idf.ft_local);
         p->ap_ft = cmd->input != NULL;
         if (p->ap_ft) {
             memcpy(p->domain, cmd->input, sizeof(p->domain));

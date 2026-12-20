@@ -647,6 +647,7 @@ esp_err_t softap_radio_prepare(void)
         .password = p->pwe ? p->config.ap.password : NULL, .pwe = p->pwe,
         .pmf = idf_profile_pmf(&p->config.ap.pmf_cfg),
         .mobility_domain = p->ap_ft ? p->domain : NULL,
+        .ft_local = p->ap_ft && p->pwe ? &idf.ft_local : NULL,
 #ifdef CONFIG_CEDARMAC_AP_RELAY
         .relay = p->ap_relay,
 #endif
