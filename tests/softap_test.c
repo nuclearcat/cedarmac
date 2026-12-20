@@ -702,6 +702,68 @@ static void queue_ip(softap_t *ap, station_t *s, uint8_t tid)
     assert(softap_ethernet(ap, ip, sizeof(ip)) == SOFTAP_TX_QUEUED);
 }
 
+#ifdef CONFIG_CEDARMAC_AP_AIRTIME
+static void airtime_sharing(void)
+{
+    softap_config_t cfg = lab;
+    cfg.wmm = cfg.ht20 = true;
+    softap_t *ap = softap_create(&cfg);
+    station_t a, b;
+    join_as(ap, &a, phone, 1000, NULL, HT_PEER);
+    join_as(ap, &b, (const uint8_t[]){2, 7, 8, 9, 10, 11}, 2000, NULL, HT_PEER);
+    uint8_t large[1500] = {[12] = 8, [14] = 0x45};
+    memcpy(large, a.mac, 6);
+    memcpy(large + 6, lab.mac, 6);
+    // Keep both peers backlogged with the same access category. A gets
+    // long frames and a retry on its first transmission, B short frames.
+    for (int i = 0; i < 2; ++i) {
+        assert(softap_ethernet(ap, large, sizeof(large)) == SOFTAP_TX_QUEUED);
+        queue_ip(ap, &b, 0);
+    }
+    uint64_t cost_a = 0, cost_b = 0;
+    uint32_t largest = 0;
+    for (int i = 0; i < 192; ++i) {
+        size_t len = next(ap, 3000 + i);
+        assert(len && meta.wire_len == len && meta.ac == WMM_BEST_EFFORT);
+        if (cost_a != cost_b) {
+            assert(meta.aid == (cost_a < cost_b ? a.aid : b.aid));
+        }
+        unsigned retries = !i;
+        uint32_t cost = 0;
+        for (unsigned attempt = 0; attempt <= retries; ++attempt) {
+            uint8_t rate = tx_attempt_rate(meta.rates, attempt, len);
+            cost += tx_airtime_us(rate, false, len);
+            softap_tx_submission(ap, &meta, attempt, true);
+        }
+        softap_tx_complete(ap, &meta, retries, true);
+        if (cost > largest) {
+            largest = cost;
+        }
+        if (meta.aid == a.aid) {
+            cost_a += cost;
+            assert(softap_ethernet(ap, large, sizeof(large)) == SOFTAP_TX_QUEUED);
+        } else {
+            assert(meta.aid == b.aid);
+            cost_b += cost;
+            queue_ip(ap, &b, 0);
+        }
+        assert(cost_a <= cost_b + largest && cost_b <= cost_a + largest);
+    }
+    cedarmac_ap_stats_t first, second;
+    assert(softap_peer_stats(ap, a.aid, &first) && softap_peer_stats(ap, b.aid, &second));
+    assert(first.airtime_us == cost_a && second.airtime_us == cost_b && cost_a && cost_b);
+    assert(first.retries == 1 && !second.retries && second.acked > first.acked * 2);
+    assert(next(ap, 4000));
+    softap_tx_submission(ap, &meta, 0, false);
+    assert(softap_peer_stats(ap, meta.aid, &first) && first.tx_errors == 1);
+    assert(first.airtime_us == (meta.aid == a.aid ? cost_a : cost_b));
+    sta_deinit(&a);
+    sta_deinit(&b);
+    softap_destroy(ap);
+    puts("PASS  SoftAP shares airtime within a class and charges retries but skips failed DMA starts");
+}
+#endif
+
 static void downlink_burst(void)
 {
     softap_t *ap = softap_create(&lab);
@@ -2660,6 +2722,9 @@ int main(void)
     rate_selection();
     ofdm();
     downlink_burst();
+#ifdef CONFIG_CEDARMAC_AP_AIRTIME
+    airtime_sharing();
+#endif
 #ifdef CONFIG_CEDARMAC_KEY_SPLIT
     large_ap();
 #endif

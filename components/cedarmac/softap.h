@@ -46,6 +46,10 @@ typedef struct {
     uint8_t aid, key_slot; // Only unicast payloads train a client's rates.
 #ifdef CONFIG_CEDARMAC_AP_STATS
     uint16_t tim;
+#ifdef CONFIG_CEDARMAC_AP_AIRTIME
+    uint16_t wire_len;
+    uint8_t ac;
+#endif
 #endif
 #if defined(CONFIG_CEDARMAC_AP_STATS) || defined(CONFIG_CEDARMAC_LINK_QUALITY)
     uint32_t association;

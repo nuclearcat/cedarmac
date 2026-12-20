@@ -65,6 +65,9 @@ typedef struct {
     ft_exchange_t *ft;
 #ifdef CONFIG_CEDARMAC_AP_STATS
     cedarmac_ap_stats_t stats;
+#ifdef CONFIG_CEDARMAC_AP_AIRTIME
+    uint64_t finish[WMM_AC_COUNT];
+#endif
 #endif
 #ifdef CONFIG_CEDARMAC_LINK_QUALITY
     cedarmac_link_quality_t quality;
@@ -113,6 +116,9 @@ struct softap {
     uint32_t epoch;
 #if defined(CONFIG_CEDARMAC_AP_STATS) || defined(CONFIG_CEDARMAC_LINK_QUALITY)
     uint32_t association;
+#endif
+#ifdef CONFIG_CEDARMAC_AP_AIRTIME
+    uint64_t floor[WMM_AC_COUNT];
 #endif
     packet_t *queue;
     unsigned control, pending[SOFTAP_MAX_CLIENTS + 1], group_ready, bypasses;
@@ -406,6 +412,30 @@ static cedarmac_ap_stats_t *tx_stats(softap_t *ap, const softap_tx_t *meta)
     return c->online && c->stats.association == meta->association ? &c->stats : NULL;
 }
 
+#ifdef CONFIG_CEDARMAC_AP_AIRTIME
+// Charge each successful DMA launch, including retries at fallback rates.
+// A client returning from idle starts at the current service floor instead
+// of accumulating credit while it had no deliverable frames.
+static uint64_t service_time(const softap_t *ap, unsigned aid, wmm_ac_t ac)
+{
+    uint64_t served = ap->clients[aid - 1].finish[ac];
+    return served < ap->floor[ac] ? ap->floor[ac] : served;
+}
+
+static void charge_airtime(softap_t *ap, const softap_tx_t *meta, unsigned attempt)
+{
+    client_t *c = &ap->clients[meta->aid - 1];
+    uint8_t rate = tx_attempt_rate(meta->rates, attempt, meta->wire_len);
+    uint32_t us = tx_airtime_us(rate, false, meta->wire_len);
+    unsigned ac = meta->ac;
+    if (!attempt) {
+        ap->floor[ac] = service_time(ap, c->aid, ac);
+    }
+    c->finish[ac] = service_time(ap, c->aid, ac) + us;
+    c->stats.airtime_us += us;
+}
+#endif
+
 void softap_tx_submission(softap_t *ap, const softap_tx_t *meta, unsigned attempt, bool started)
 {
     if (started && meta->tim && meta->epoch == ap->epoch) {
@@ -421,6 +451,9 @@ void softap_tx_submission(softap_t *ap, const softap_tx_t *meta, unsigned attemp
         if (started) {
             ++s->attempts;
             s->retries += attempt != 0;
+#ifdef CONFIG_CEDARMAC_AP_AIRTIME
+            charge_airtime(ap, meta, attempt);
+#endif
         } else {
             ++s->tx_errors;
         }
@@ -1619,12 +1652,12 @@ static softap_tx_result_t send_ethernet(softap_t *ap, const uint8_t *eth, size_t
     return result;
 }
 
-// Select among immediately deliverable frames. Preserve FIFO within
-// each class and bound how often priority traffic can pass older data.
+// Select among immediately deliverable frames. Preserve FIFO for each
+// client and class. Bound how often priority traffic can pass older data.
 static packet_t **select_packet(softap_t *ap, bool sleepers)
 {
-    packet_t **first = NULL, **best = NULL;
-    wmm_ac_t priority = WMM_BACKGROUND;
+    packet_t **choice[WMM_AC_COUNT] = {0};
+    wmm_ac_t first = WMM_AC_COUNT, priority = WMM_BACKGROUND;
     for (packet_t **at = &ap->queue; *at; at = &(*at)->next) {
         packet_t *p = *at;
         if (p->kind == AP_CONTROL) {
@@ -1637,21 +1670,29 @@ static packet_t **select_packet(softap_t *ap, bool sleepers)
         if (p->kind == AP_REKEY) {
             return at;
         }
-        if (!first) {
-            first = at;
-        }
         wmm_ac_t ac = p->bytes[0] == FC_QOS_DATA ? wmm_class(p->bytes[HEADER]) : WMM_BEST_EFFORT;
-        if (!best || ac > priority) {
-            best = at;
+        if (first == WMM_AC_COUNT) {
+            first = ac;
+        }
+        if (ac > priority) {
             priority = ac;
         }
+        if (!choice[ac]) {
+            choice[ac] = at;
+        }
+#ifdef CONFIG_CEDARMAC_AP_AIRTIME
+        else if (c && (*choice[ac])->aid &&
+                 service_time(ap, c->aid, ac) < service_time(ap, (*choice[ac])->aid, ac)) {
+            choice[ac] = at;
+        }
+#endif
     }
-    if (first != best && ap->bypasses < DATA_LIMIT - 1) {
+    if (first != WMM_AC_COUNT && first != priority && ap->bypasses < DATA_LIMIT - 1) {
         ++ap->bypasses;
-        return best;
+        return choice[priority];
     }
     ap->bypasses = 0;
-    return first;
+    return first == WMM_AC_COUNT ? NULL : choice[first];
 }
 
 static size_t management_tx(softap_t *ap, client_t *c, uint8_t *out, size_t len)
@@ -1756,6 +1797,12 @@ size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap
                 return 0;
             }
         }
+#ifdef CONFIG_CEDARMAC_AP_AIRTIME
+        if (meta->aid) {
+            meta->wire_len = len + STA_FCS;
+            meta->ac = out[0] == FC_QOS_DATA ? wmm_class(out[HEADER]) : WMM_BEST_EFFORT;
+        }
+#endif
         return dot11_end(out, out + len);
     }
     return 0;

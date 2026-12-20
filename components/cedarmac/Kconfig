@@ -155,6 +155,16 @@ menu "CedarMAC Wi-Fi"
             PS-Poll service and radio outcomes for the current association.
             Read snapshots through the Wi-Fi API without logging addresses.
 
+    config CEDARMAC_AP_AIRTIME
+        bool "Share estimated SoftAP downlink airtime between clients"
+        depends on CEDARMAC_AP_STATS
+        default n
+        help
+            Schedule queued unicast data by estimated transmit airtime
+            within each WMM access category. Count retries at their
+            selected rates. This does not control uplink transmissions,
+            management frames or competition with other radios.
+
     config CEDARMAC_CSI
         bool "Build the Channel State Information API" if CEDARMAC_EXAMPLES
         depends on !CEDARMAC_STA_ONLY

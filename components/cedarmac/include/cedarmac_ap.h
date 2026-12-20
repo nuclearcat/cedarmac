@@ -13,4 +13,7 @@ typedef struct {
     uint8_t depth, peak;
     bool asleep, in_flight;
     uint32_t group_generation; // Successful group key changes since AP start. Zero on open APs.
+#ifdef CONFIG_CEDARMAC_AP_AIRTIME
+    uint64_t airtime_us; // Estimated unicast data PPDU time, including retry attempts.
+#endif
 } cedarmac_ap_stats_t;
