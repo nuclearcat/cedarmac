@@ -30,6 +30,9 @@ typedef struct {
 struct ap_auth {
     struct wpa_authenticator *wpa;
     eloop_timeout_handler renew_group;
+#ifdef CONFIG_CEDARMAC_AP_STATS
+    uint32_t group_generation;
+#endif
     uint8_t pmk[32], mac[6], group_id;
     uint8_t password[63], password_len;
     uint8_t cached[WMAC_AP_CLIENTS][6], evict;
@@ -166,6 +169,11 @@ static int key(void *ctx, int vlan, enum wpa_alg alg, const uint8_t *addr, int i
     forced_memzero(k, sizeof(*k));
     k->alg = alg;
     memcpy(k->material, tk, len);
+#ifdef CONFIG_CEDARMAC_AP_STATS
+    if (flags == KEY_FLAG_GROUP_TX_DEFAULT) {
+        ++a->group_generation;
+    }
+#endif
     return 0;
 }
 
@@ -599,6 +607,13 @@ bool ap_auth_uses_ft(ap_auth_t *a, unsigned aid)
     peer_t *p = peer(a, aid);
     return p && p->sm && wpa_auth_sta_key_mgmt(p->sm) == WPA_KEY_MGMT_FT_PSK;
 }
+
+#ifdef CONFIG_CEDARMAC_AP_STATS
+uint32_t ap_auth_group_generation(const ap_auth_t *a)
+{
+    return a ? a->group_generation : 0;
+}
+#endif
 
 bool ap_auth_uses_pmf(ap_auth_t *a, unsigned aid)
 {

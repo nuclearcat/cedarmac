@@ -46,6 +46,9 @@ void ap_auth_input(ap_auth_t *auth, unsigned aid, const uint8_t *message, size_t
 bool ap_auth_ready(ap_auth_t *auth, unsigned aid);
 bool ap_auth_uses_ft(ap_auth_t *auth, unsigned aid);
 bool ap_auth_uses_sae(ap_auth_t *auth, unsigned aid);
+#ifdef CONFIG_CEDARMAC_AP_STATS
+uint32_t ap_auth_group_generation(const ap_auth_t *auth);
+#endif
 bool ap_auth_uses_pmf(ap_auth_t *auth, unsigned aid);
 size_t ap_auth_protect_mgmt(ap_auth_t *auth, unsigned aid, uint8_t *frame, size_t len,
                             size_t capacity);

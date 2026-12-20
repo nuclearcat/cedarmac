@@ -1288,6 +1288,10 @@ static void periodic_rotation(void)
         exchange(ap, &s, 6000);
         for (unsigned period = 1; period <= 2; ++period) {
             unsigned slot = meta.key_slot;
+#ifdef CONFIG_CEDARMAC_AP_STATS
+            cedarmac_ap_stats_t before, after;
+            assert(softap_peer_stats(ap, s.aid, &before) && before.group_generation);
+#endif
             int64_t us = 7000 * period;
             timer_seconds += 58;
             softap_tick(ap, us);
@@ -1307,6 +1311,10 @@ static void periodic_rotation(void)
             }
             exchange(ap, &s, us + 3000);
             assert((meta.key_slot != slot) == (test != 0));
+#ifdef CONFIG_CEDARMAC_AP_STATS
+            assert(softap_peer_stats(ap, s.aid, &after));
+            assert(after.group_generation == before.group_generation + test);
+#endif
         }
         softap_destroy(ap);
         sta_deinit(&s);

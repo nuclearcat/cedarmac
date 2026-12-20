@@ -391,6 +391,7 @@ bool softap_peer_stats(const softap_t *ap, unsigned aid, cedarmac_ap_stats_t *ou
     const client_t *c = &ap->clients[aid - 1];
     *out = c->stats;
     out->asleep = c->asleep;
+    out->group_generation = ap_auth_group_generation(ap->auth);
     return true;
 }
 

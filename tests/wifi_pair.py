@@ -104,7 +104,7 @@ class Board:
         self.port.flush()
         result = re.fullmatch(field + rb" (-?\d+)", self.wait())
         if not result:
-            raise RuntimeError(f"invalid {self.name} power test report for {op!r}")
+            raise RuntimeError(f"invalid {self.name} measurement for {op!r}")
         return int(result[1])
 
     def vendor_report(self, expected):
@@ -952,6 +952,84 @@ def peer_stats(ap, station):
     ap.command("Q")
 
 
+def member_snapshot(ap):
+    ap.port.write(b"TM\n")
+    line = ap.wait()
+    if not re.fullmatch(rb"MEMBERS(?: \d+){8}", line):
+        raise RuntimeError("Missing live SoftAP member counters")
+    joined, left, _, _ = ap.result("TM")
+    names = ("clients", "association", "generation", "asleep", "buffered", "tim", "acked", "drops")
+    values = dict(zip(names, map(int, line.split()[1:])))
+    if values["clients"] != joined - left:
+        raise RuntimeError("SoftAP member count disagrees with association events")
+    return values
+
+
+def group_delivery(ap, station):
+    station.port.write(b"TG\n")
+    time.sleep(0.25)
+    ap.command("TG")
+    n = re.fullmatch(rb"GROUP (\d+)", station.wait())
+    if not n:
+        raise RuntimeError("Missing broadcast count")
+    station.result("TG")
+    return int(n[1])
+
+
+def ap_timing(ap, station):
+    def beacons():
+        stats = {}
+        ap.command("T2", stats=stats)
+        return stats["traffic"]["beacons"]
+
+    auth = profiles()
+    ap.command("K8")
+    ap.command("a", auth)
+    start = time.monotonic()
+    station.command("m", auth)
+    station.command("C")
+    ap.command("L")
+    initial = member_snapshot(ap)
+    if initial["clients"] != 1 or not initial["generation"]:
+        raise RuntimeError("Missing initial group key")
+    station.command("U")
+    station.command("M")
+    time.sleep(0.6)
+    ap.command("PT")
+    sample = member_snapshot(ap)
+    if not sample["buffered"] or not sample["tim"] or sample["drops"]:
+        raise RuntimeError("Missing sleep queue delivery")
+    first = beacons()
+    then = time.monotonic()
+    sleeping = group_delivery(ap, station)
+    station.command("M0")
+    awake = group_delivery(ap, station)
+    print(f"AP broadcasts received awake {awake}/8, maximum sleep {sleeping}/8", flush=True)
+    if awake != 8:
+        raise RuntimeError("Group delivery failed with continuous receive")
+    while time.monotonic() - start < 70:
+        sample = member_snapshot(ap)
+        if sample["clients"] != 1 or initial["association"] != sample["association"]:
+            raise RuntimeError("Station rejoined during AP timing test")
+        if sample["generation"] != initial["generation"]:
+            break
+        time.sleep(1)
+    elapsed = time.monotonic() - start
+    count = beacons() - first
+    tu = (time.monotonic() - then) / max(1, count) / 0.001024
+    if not 195 <= tu <= 205 or not 58 <= elapsed < 70 or sample["generation"] != initial["generation"] + 1:
+        raise RuntimeError(f"Unexpected beacon interval or group key change at {elapsed:.1f}s, {tu:.1f} TU")
+    station.command("U")
+    if group_delivery(ap, station) != 8:
+        raise RuntimeError("Broadcast loss after periodic group rekey")
+    station.command("D")
+    ap.command("E")
+    station.command("Q")
+    ap.command("Q")
+    print(f"PASS  {count} beacons, mean {tu:.1f} TU, DTIM 3, rekey at {elapsed:.1f}s, "
+          "broadcast and unicast on the original association", flush=True)
+
+
 def ht_bursts(ap, station):
     def snapshot():
         stats = {}
@@ -1102,6 +1180,8 @@ def run(cedar, reference, case, country_code=None):
         if case == "vendor":
             vendor(cedar, reference)
             vendor(reference, cedar)
+        if case == "ap-timing":
+            ap_timing(cedar, reference)
         if case == "ht-burst":
             ht_bursts(reference, cedar)
         if case == "stats":
@@ -1137,7 +1217,7 @@ def main():
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
-                                           "stats", "quality", "peer-stats", "ht-burst", "key-split", "ibss",
+                                           "stats", "quality", "peer-stats", "ht-burst", "ap-timing", "key-split", "ibss",
                                            "multi-scan", "scan-connect", "ofdm", "strongest",
                                            "country", "power", "carrier", "pmf",
                                            "wpa3", "wpa3-station", "wpa3-ap", "wpa3-cache", "wpa3-stress", "offchannel",

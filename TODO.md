@@ -13,7 +13,7 @@ Keep the numbers stable so discussions can refer to this list. The
 - [ ] **2.** Resolve [unicast loss during HT20 bursts with maximum modem sleep](docs/sleep.md#packet-loss-after-joining).
 - [ ] **3.** Complete the [14 open Wi-Fi verification checks](docs/cve-status.md#more-evidence-needed) and update [security status](SECURITY.md).
 - [ ] **4.** Close [ESP-IDF behavior gaps](docs/idf-behavior.md) in supported options, event order, parameters and error returns.
-- [ ] **5.** Verify [SoftAP reliability](docs/softap.md) with multiple physical clients, sleeping clients, group rekey after departure and all slots occupied.
+- [x] **5.** [SoftAP reliability with two physical clients](docs/softap.md#two-client-test), both configured slots occupied, sleep delivery, group rekey and slot reuse.
 
 ### 🟠 P1 — Applications and compatibility
 
@@ -23,7 +23,7 @@ Keep the numbers stable so discussions can refer to this list. The
 - [ ] **9.** Manual light sleep with station restart on wake.
 - [ ] **10.** WPA2/WPA3-Enterprise with 802.1X/EAP.
 - [ ] **11.** Enhanced Open with Opportunistic Wireless Encryption (OWE).
-- [ ] **12.** Configurable SoftAP beacon interval, DTIM period and group rekey interval.
+- [x] **12.** [Configurable SoftAP beacon interval, DTIM period and group rekey interval](docs/softap.md#ap-timing).
 - [ ] **13.** Station connection retry count and security-based AP selection.
 
 ### 🟡 P2 — MAC, power saving and roaming
@@ -121,11 +121,11 @@ The following proposals still need a feasibility check on the original ESP32.
 ### 🧪 Hardware validation
 
 - [x] [NVS restart and reset](docs/api.md#test-with-a-disposable-partition) on two M5StickC Plus2 boards, with full and station-only firmware.
-- [ ] Exercise all SoftAP slots together, including a sleeping client and group rekey (item 5).
+- [x] Filled both SoftAP slots in a two-slot key split, including a sleeping client and group rekey (item 5).
 - [ ] Validate TKIP on the ESP32
 - [x] Test discovery, reconnect and modem sleep with a physical hidden AP
 - [ ] Test simultaneous encrypted ESP-NOW peers.
-- [ ] Verify [SoftAP isolation](docs/softap.md#client-isolation) with two physical clients under both policies.
+- [x] Verified [SoftAP isolation](docs/softap.md#two-client-test) and opt-in forwarding with two physical clients.
 - [ ] Verify APSTA routing and NAT (item 24) with a physical client, including DNS, return traffic and an upstream reconnect.
 - [ ] Verify [HT40 and STBC CSI](docs/csi.md) with an independent receiver.
 - [ ] Repeat [ESP-NOW recovery](docs/espnow.md#recovering-a-coordinator) when a gateway rejoins an AP on another channel.
@@ -538,9 +538,8 @@ The [radio tests](docs/api.md#two-board-radio-test) cover raw frames,
 temporary channel changes, action responses and cancellation. Both
 stations also kept a WPA2 association through a 400 ms channel visit.
 
-- Test multiple physical clients together, including a sleeping client,
-  group rekey after departure and recovery when all slots are occupied.
-  Hardware tests so far used one phone or one ESP-IDF station at a time.
+- Repeat the [two-slot hardware test](docs/softap.md#two-client-test) with
+  four physical clients at the default split and with larger key splits.
 - Verify legacy and HT20 clients together on the radio and measure
   beacon timing with mixed traffic.
 - Test attached monitoring with multiple AP clients on hardware. Verify

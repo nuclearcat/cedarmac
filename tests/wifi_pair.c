@@ -24,6 +24,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "ping/ping_sock.h"
+#include "lwip/sockets.h"
 #ifndef CONFIG_CEDARMAC_IDF_API
 #include "espnow_peer/main/ht_burst.h"
 #endif
@@ -353,7 +354,7 @@ static esp_err_t set_profiles(const char *line)
         return ESP_ERR_NOT_SUPPORTED;
     }
 #endif
-    mode = strchr("SOK8tigd5679T", line[0]) ? WIFI_MODE_STA :
+    mode = strchr("SOK8tigd5679Tm", line[0]) ? WIFI_MODE_STA :
            line[0] == 'B' ? WIFI_MODE_APSTA : WIFI_MODE_AP;
     neighbor_channel = staged ? CHANNEL : 11;
     esp_err_t err = esp_wifi_set_mode(mode);
@@ -385,8 +386,24 @@ static esp_err_t set_profiles(const char *line)
         cfg.ap.channel = CHANNEL;
         cfg.ap.csa_count = 5;
         cfg.ap.ssid_hidden = line[0] == 'H';
-        cfg.ap.max_connection = 1;
+        bool multiple = line[0] == 'a' || line[0] == 'r';
+        cfg.ap.max_connection = multiple ? 2 : 1;
+        if (multiple) {
+            cfg.ap.beacon_interval = 200;
+            cfg.ap.dtim_period = 3;
+            cfg.ap.gtk_rekey_interval = 60;
+        }
         err = esp_wifi_set_config(WIFI_IF_AP, &cfg);
+#ifdef CONFIG_CEDARMAC_IDF_API
+        if (err == ESP_OK && multiple) {
+            bool isolated;
+            err = cedarmac_ap_set_isolation(line[0] == 'a');
+            if (err == ESP_OK && (cedarmac_ap_get_isolation(&isolated) != ESP_OK ||
+                                  isolated != (line[0] == 'a'))) {
+                err = ESP_ERR_INVALID_RESPONSE;
+            }
+        }
+#endif
 #ifdef CONFIG_CEDARMAC_IDF_API
         if (err == ESP_OK && domain_ap) {
             err = cedarmac_ap_set_mobility_domain(domain);
@@ -421,7 +438,7 @@ static esp_err_t set_profiles(const char *line)
         cfg.sta.scan_method = line[0] == 'O' ? WIFI_ALL_CHANNEL_SCAN : WIFI_FAST_SCAN;
         cfg.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
         cfg.sta.channel = CHANNEL;
-        cfg.sta.listen_interval = line[0] == 'T' ? 10 : 8;
+        cfg.sta.listen_interval = line[0] == 'T' ? 10 : line[0] == 'm' ? 3 : 8;
         cfg.sta.ft_enabled = line[0] == 't' || line[0] == 'i';
         cfg.sta.rm_enabled = line[0] == '8' || line[0] == 'K' || line[0] == 't';
         cfg.sta.btm_enabled = cfg.sta.rm_enabled;
@@ -475,6 +492,37 @@ static esp_err_t check_quality(bool online)
 #endif
 
 #ifdef CONFIG_CEDARMAC_AP_STATS
+// The stock board always gets the first lease in the two-client case.
+static uint32_t first_client_ip;
+static uint16_t first_client_aid;
+
+static esp_err_t member_snapshot(void)
+{
+    wifi_sta_list_t list;
+    if (esp_wifi_ap_get_sta_list(&list) != ESP_OK || list.num > 2) {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    unsigned occupied = 0;
+    cedarmac_ap_stats_t first = {0};
+    for (unsigned i = 0; i < list.num; ++i) {
+        uint16_t aid;
+        cedarmac_ap_stats_t s;
+        if (esp_wifi_ap_get_sta_aid(list.sta[i].mac, &aid) != ESP_OK || !aid || aid > 2 ||
+            (occupied & (1u << aid)) || cedarmac_ap_get_peer_stats(aid, &s) != ESP_OK ||
+            !s.association || !s.group_generation || s.no_memory || s.tx_errors) {
+            return ESP_ERR_INVALID_RESPONSE;
+        }
+        occupied |= 1u << aid;
+        if (aid == first_client_aid) {
+            first = s;
+        }
+    }
+    printf("WIRE MEMBERS %u %u %u %u %u %u %u %u\n", list.num, (unsigned)first.association,
+           (unsigned)first.group_generation, (unsigned)first.asleep, (unsigned)first.buffered,
+           (unsigned)first.tim_beacons, (unsigned)first.acked, (unsigned)first.dropped_full);
+    return ESP_OK;
+}
+
 static esp_err_t peer_snapshot(bool online)
 {
     static uint16_t aid;
@@ -781,6 +829,10 @@ static esp_err_t client(void)
         !list.sta[0].phy_11n || esp_wifi_ap_get_sta_aid(list.sta[0].mac, &aid) != ESP_OK || !aid) {
         return ESP_FAIL;
     }
+#ifdef CONFIG_CEDARMAC_AP_STATS
+    first_client_aid = aid;
+    first_client_ip = client_ip;
+#endif
     return ESP_OK;
 }
 
@@ -1442,6 +1494,59 @@ static esp_err_t light_sleep_test(wifi_ps_type_t policy)
 }
 #endif
 
+// Check that a retained client can still decrypt group traffic. Restrict
+// the destination and payload to this fixture's private test network.
+static esp_err_t group_datagrams(bool sender)
+{
+    enum { COUNT = 8, PORT = 40713 };
+    esp_netif_ip_info_t ip;
+    if (esp_netif_get_ip_info(sender ? ap : station, &ip) != ESP_OK ||
+        ip.gw.addr != ESP_IP4TOADDR(192, 168, 4, 1)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    int fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (fd < 0) {
+        return ESP_ERR_NO_MEM;
+    }
+    struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(PORT)};
+    struct timeval timeout = {.tv_sec = 1};
+    unsigned seen = 0;
+    esp_err_t result = ESP_FAIL;
+    int enable = 1;
+    if (sender) {
+        if (setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &enable, sizeof(enable))) {
+            goto done;
+        }
+        addr.sin_addr.s_addr = ESP_IP4TOADDR(192, 168, 4, 255);
+        for (uint8_t i = 0; i < COUNT; ++i) {
+            uint8_t packet[] = {'c','e','d','a','r', i};
+            if (sendto(fd, packet, sizeof(packet), 0, (struct sockaddr *)&addr, sizeof(addr)) != sizeof(packet)) {
+                goto done;
+            }
+            vTaskDelay(pdMS_TO_TICKS(225));
+        }
+    } else {
+        if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) ||
+            bind(fd, (struct sockaddr *)&addr, sizeof(addr))) {
+            goto done;
+        }
+        int64_t end = esp_timer_get_time() + 5000000;
+        while (esp_timer_get_time() < end && seen != (1u << COUNT) - 1) {
+            uint8_t packet[8];
+            socklen_t len = sizeof(addr);
+            int n = recvfrom(fd, packet, sizeof(packet), 0, (struct sockaddr *)&addr, &len);
+            if (n == 6 && addr.sin_addr.s_addr == ip.gw.addr && !memcmp(packet, "cedar", 5) && packet[5] < COUNT) {
+                seen |= 1u << packet[5];
+            }
+        }
+        printf("WIRE GROUP %u\n", (unsigned)__builtin_popcount(seen));
+    }
+    result = ESP_OK;
+done:
+    close(fd);
+    return result;
+}
+
 static esp_err_t command(const char *line)
 {
 #ifdef CONFIG_CEDARMAC_IBSS
@@ -1453,7 +1558,7 @@ static esp_err_t command(const char *line)
     }
 #endif
 #ifdef CONFIG_CEDARMAC_KEY_SPLIT
-    if (!running && line[0] == 'K' && line[1] && !line[2] && strchr("69A", line[1])) {
+    if (!running && line[0] == 'K' && line[1] && !line[2] && strchr("689A", line[1])) {
         return reserve_keys(line[1] == 'A' ? 10 : line[1] - '0');
     }
 #endif
@@ -1539,7 +1644,7 @@ static esp_err_t command(const char *line)
         disable_b = line[1] - '0';
         return ESP_OK;
     }
-    if (strlen(line) == 57 && strchr("STHABOK80ftijGgd12345679", line[0])) {
+    if (strlen(line) == 57 && strchr("STHABOK80ftijGgd12345679arm", line[0])) {
         return start(line);
     }
     if (!strcmp(line, "Z")) {
@@ -1550,6 +1655,26 @@ static esp_err_t command(const char *line)
         return check_quality(line[1] == 'Q');
     }
 #endif
+#ifdef CONFIG_CEDARMAC_AP_STATS
+    if (running && !strcmp(line, "TM")) {
+        return member_snapshot();
+    }
+    if (running && !strcmp(line, "PT")) {
+        return first_client_ip ? ping_host(true, first_client_ip) : ESP_ERR_INVALID_STATE;
+    }
+#endif
+    if (running && !strcmp(line, "TG")) {
+        return group_datagrams(mode == WIFI_MODE_AP);
+    }
+    if (running && !strcmp(line, "TI") && mode == WIFI_MODE_STA) {
+        esp_netif_ip_info_t ip;
+        if (esp_netif_get_ip_info(station, &ip) != ESP_OK ||
+            ip.gw.addr != ESP_IP4TOADDR(192, 168, 4, 1)) {
+            return ESP_ERR_INVALID_STATE;
+        }
+        printf("WIRE HOST %u\n", (unsigned)(ntohl(ip.ip.addr) & 255));
+        return ESP_OK;
+    }
 #ifdef CONFIG_CEDARMAC_AP_STATS
     if (running && (!strcmp(line, "TA") || !strcmp(line, "Ta"))) {
         return peer_snapshot(line[1] == 'A');

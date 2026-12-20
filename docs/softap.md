@@ -350,6 +350,46 @@ hourly renewal on a new API profile. The [host tests](../tests/softap_test.c)
 check missed beacon deadlines, buffered group delivery and two simulated
 60-second rotations, plus departure with periodic renewal disabled.
 
+## Two-client test
+
+Use the [two-board application](api.md#two-board-wi-fi-test) on two
+ESP32s. For the CedarMAC build add `CONFIG_CEDARMAC_AP_RELAY=y` to
+the test defaults before first configuration. Keep the paired test's
+key split and per-client statistics enabled. Use a Linux computer with
+a spare, disconnected NetworkManager Wi-Fi interface, Python 3.10 or
+later, pyserial, python-dbus, iproute2 and ping. The test needs an
+unused `192.168.4.0/24` subnet. Replace the device names below.
+
+```sh
+python3 tests/softap_multi.py --cedar /dev/ttyACM0 --reference /dev/ttyACM1 --wifi-device wlan0
+python3 tests/wifi_pair.py --case ap-timing --cedar /dev/ttyACM0 --reference /dev/ttyACM1
+```
+
+The first command reserves eight of ten shared keys for ESP-NOW, leaving
+two pairwise SoftAP slots. A stock ESP32 joins first. Linux uses a
+volatile profile with no default route or DNS change. It joins and
+leaves twice per policy. The test uses throwaway names and passwords
+and deactivates the Linux profile on exit. It requires the same ESP32
+association throughout each policy, both slots in use, successful AP
+pings, a buffered downlink with traffic indications, a new group key
+after departure and eight unique broadcast datagrams after each change.
+
+On two M5StickC Plus2 boards with ESP-IDF v6.1.1, all four cycles passed
+with WPA2-CCMP on channel 6. The Linux client received three of three
+AP replies on every check. Pings from Linux to the ESP32 returned 0/3
+in each isolated cycle and 3/3 in each forwarding cycle. The remaining
+client received all 32 broadcasts following the four departures. This
+fills the configured two slots. The default four-client configuration
+and larger splits still need simultaneous physical clients.
+
+The second command requires only the boards. At 200 TU and DTIM 3 the
+AP counted 249 beacon submissions over the sample, averaging 199.3 TU.
+The first periodic key change was observed at 60.4 seconds for a
+60-second setting. The client received 8/8 broadcasts awake, 8/8 at
+maximum sleep with a listen interval of three beacons and 8/8 awake
+after renewal. A listen interval matching the DTIM period does not
+measure delivery across skipped DTIMs.
+
 ## Verification
 
 The board tests used an ESP32-PICO-D4 with 4 MB flash, ESP-IDF v6.1.1
@@ -393,6 +433,6 @@ the first phone joined. This counter includes discovery traffic.
 Run `./tests/run.sh` for [station-to-AP tests in memory](../tests/softap_test.c).
 They cover four open clients, simultaneous protected clients, wrong keys,
 replay and integrity checks, group key changes after departure, power-save
-delivery, mixed 11b/g/n rates, slot reuse and reconnects. Multi-client
-radio operation still needs on-board testing. The [hidden AP case](api.md#hardware-results)
+delivery, mixed 11b/g/n rates, slot reuse and reconnects. See also the
+[two-client hardware test](#two-client-test). The [hidden AP case](api.md#hardware-results)
 occasionally missed discovery on the first try.

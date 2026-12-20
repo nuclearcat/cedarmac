@@ -889,7 +889,10 @@ buffered frames discarded when the forwarding source disconnects.
 count DMA submissions. `acked`, `failed` and `tx_errors` distinguish
 ACKs, failed radio completions and local preparation or launch failures.
 Compare `association` before subtracting two snapshots for the same AID.
-The sequence restarts when the AP is recreated.
+The sequence restarts when the AP is recreated. `group_generation` is
+shared across all clients of this AP. It advances on each new group
+key install and is zero on an open AP. Compare it across a departure
+or [periodic renewal](softap.md#two-client-test) without reading key data.
 
 ### IPv4 startup traffic
 
@@ -1023,6 +1026,7 @@ python tests/wifi_pair.py --case vendor
 python tests/wifi_pair.py --case stats
 python tests/wifi_pair.py --case quality
 python tests/wifi_pair.py --case peer-stats
+python tests/wifi_pair.py --case ap-timing
 python tests/wifi_pair.py --case key-split
 python tests/wifi_pair.py --case multi-scan
 python tests/wifi_pair.py --case scan-connect
