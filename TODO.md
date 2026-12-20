@@ -2,6 +2,12 @@
 
 ## Progress checklist
 
+**20 of 29 numbered items are complete.** Eight remain open and the
+Arduino package (6) is deferred. All nine P2 items are complete.
+The [hardware checks](#-hardware-validation) and
+[power measurements](#power-measurements-to-collect) below track additional
+tests beyond the numbered items.
+
 Check off each item after [verification](#verification-for-each-change).
 Keep the numbers stable so discussions can refer to this list. The
 [earlier milestones](#power-and-connection-milestones) and
@@ -10,18 +16,44 @@ Keep the numbers stable so discussions can refer to this list. The
 ### 🔴 P0 — Production readiness
 
 - [x] **1.** [Flash-backed Wi-Fi configuration](docs/api.md#flash-storage) with opt-in NVS persistence, RAM selection and reset. Verified on the host, in QEMU and on two ESP32s.
-- [ ] **2.** Resolve [unicast loss during HT20 bursts with maximum modem sleep](docs/sleep.md#packet-loss-after-joining).
-- [ ] **3.** Complete the [14 open Wi-Fi verification checks](docs/cve-status.md#more-evidence-needed) and update [security status](SECURITY.md).
-- [ ] **4.** Close [ESP-IDF behavior gaps](docs/idf-behavior.md) in supported options, event order, parameters and error returns.
+- [ ] **2.** Resolve [HT20 burst loss with maximum modem sleep](docs/sleep.md#packet-loss-after-joining).
+  Increasing the wait for TX queue space addressed one source of loss.
+  The [paired test](docs/sleep.md#paired-ht20-burst-test) returned 720/720
+  replies with sleep off and 720/720 with maximum sleep. Repeat that
+  comparison on the original external AP. Record
+  ESP-NETIF drops, TX queue waits, missed acknowledgments and skipped receive
+  positions for each burst. The [core affinity results](docs/sleep.md#core-affinity)
+  do not establish a scheduling cause.
+- [ ] **3.** Complete the [14 open Wi-Fi verification checks](docs/cve-status.md#more-evidence-needed)
+  and keep [security status](SECURITY.md) in sync with the evidence.
+  Update the register's feature coverage for optional [fragment reassembly](docs/ht.md#fragmentation-and-reassembly).
+  The functional tests for item 22 leave the security checks open.
+- [ ] **4.** Resolve the remaining [ESP-IDF v6.1.1 behavior differences](docs/idf-behavior.md).
+  In the [saved comparison](tests/idf_behavior/esp32.txt), 306 of 319 paired
+  calls matched. The differences cover the initial mode, default bandwidth
+  and the return code for an explicit TX rate on a stopped station. All 22
+  event stages match in count and order, with secondary-channel fields
+  differing in five. Recheck the trace after each change and document any
+  deliberate differences.
 - [x] **5.** [SoftAP reliability with two physical clients](docs/softap.md#two-client-test), both configured slots occupied, sleep delivery, group rekey and slot reuse.
 
 ### 🟠 P1 — Applications and compatibility
 
-- [ ] **6.** Package the [Arduino library and WiFiMulti integration](https://github.com/nuclearcat/cedarmac/issues/13). Test visible and hidden networks, one-pass discovery and reconnects.
-- [ ] **7.** Wi-Fi and Bluetooth coexistence. [One BLE link with station traffic and restarts](docs/integration.md#bluetooth-le) verified. [Classic Bluetooth](docs/integration.md#classic-bluetooth) still loses Wi-Fi traffic.
+- [ ] **6.** **Deferred** — Package the [Arduino library and WiFiMulti integration](https://github.com/nuclearcat/cedarmac/issues/13).
+  Test visible and hidden networks, one-pass discovery and reconnects.
+- [ ] **7.** Resolve [Classic Bluetooth coexistence](docs/integration.md#classic-bluetooth).
+  [One BLE link](docs/integration.md#bluetooth-le) passed Wi-Fi restarts and
+  1,440/1,440 burst echoes. Starting Classic first can prevent Wi-Fi from
+  joining. Starting Wi-Fi first can lead to lost replies once L2CAP is active.
+  Compare both startup orders with the stock controls. Verify that L2CAP
+  survives each Wi-Fi restart and that the 480-echo Wi-Fi burst passes.
 - [x] **8.** [Deep sleep with fast reconnection](docs/sleep.md#timer-sleep-and-reconnection) and a fallback scan after channel changes.
 - [x] **9.** [Manual light sleep with station restart](docs/sleep.md#timer-sleep-and-reconnection) on wake.
-- [ ] **10.** WPA2/WPA3-Enterprise with 802.1X/EAP.
+- [ ] **10.** Add WPA2/WPA3-Enterprise station authentication with 802.1X/EAP.
+  The proposed first method is EAP-TLS with client certificates and checks
+  on the server name, trust chain and certificate dates. Test WPA2-Enterprise
+  and WPA3-Enterprise 128-bit separately, including DHCP, traffic and reconnects.
+  Enterprise authentication is currently unavailable.
 - [x] **11.** [Enhanced Open](docs/api.md#enhanced-open) with Opportunistic Wireless Encryption (OWE). Both roles verified against ESP-IDF with group 19 and required PMF.
 - [x] **12.** [Configurable SoftAP beacon interval, DTIM period and group rekey interval](docs/softap.md#ap-timing).
 - [x] **13.** [Station connection retry count and security-based AP selection](docs/scan.md#candidate-retries).
@@ -40,13 +72,21 @@ Keep the numbers stable so discussions can refer to this list. The
 
 ### 🟢 P3 — Bridges, ad-hoc networking and proposals
 
-- [ ] **23.** Validate the [four-address Ethernet bridge (WDS)](docs/wds.md) on hardware with a compatible AP and two wired clients.
+- [ ] **23.** Validate the [four-address Ethernet bridge (WDS)](docs/wds.md#volunteer-hardware-check)
+  on an ESP32 with Ethernet, a compatible AP and two wired clients.
+  The host simulation passes. Confirm simultaneous upstream DHCP leases,
+  acknowledgments and gateway traffic before and after reconnecting.
 - [x] **24.** [Optional APSTA IPv4 routing and NAT](docs/softap.md#ipv4-routing-and-nat) through lwIP. Default isolation, routing and NAT verified in QEMU.
-- [ ] **25.** Verify [IBSS interoperability with Linux](docs/ibss.md#volunteer-hardware-check) in both startup orders.
-
-The following proposals target the original ESP32.
-
-- [ ] **26.** Multiple virtual SoftAP networks with separate SSIDs.
+- [ ] **25.** Verify [IBSS interoperability with Linux](docs/ibss.md#volunteer-hardware-check).
+  [Two ESP32s](docs/ibss.md#two-esp32-boards) passed both startup orders
+  and all 20 pings. The tested Linux ath12k adapter did not advertise IBSS.
+  Use an IBSS-capable adapter and check beacon timing, acknowledgments,
+  bidirectional pings and peer expiry with each side creating the network.
+- [ ] **26.** Explore multiple virtual SoftAP networks with separate SSIDs.
+  Start with two BSSIDs on one channel. Check receiver filters, beacon
+  scheduling and key slots on the original ESP32. Verify that each network
+  can serve its own clients and keep their traffic isolated. Record which
+  resources remain available for a simultaneous station.
 - [x] **27.** [Per-client downlink limits and airtime scheduling](docs/softap.md#per-client-downlink-limits-and-airtime). Saturated sharing verified on the host, limits on hardware.
 - [x] **28.** [Optional multicast-to-unicast conversion](docs/softap.md#multicast-to-unicast). IPv4 delivery verified on hardware, IPv6 and relaying on the host.
 - [x] **29.** [Optional station protocols](docs/integration.md#station-protocol-costs) with flash, DRAM, IRAM, heap and throughput measured on two ESP32s.
@@ -86,6 +126,8 @@ The following proposals target the original ESP32.
 - [x] [Channel Switch Announcements (CSA)](docs/scan.md#channel-switches)
 - [x] [Roaming between APs](docs/scan.md#roaming)
 - [x] [802.11k neighbor reports](docs/scan.md#80211k-neighbor-reports)
+- [x] [802.11k link and serving-beacon measurements](docs/scan.md#80211k-measurements)
+- [x] [MBO admission and channel preferences on 2.4 GHz](docs/api.md#multi-band-operation)
 - [x] [802.11v BSS transition management](docs/scan.md#80211v-bss-transitions)
 - [x] [802.11r fast BSS transitions](docs/scan.md#80211r-fast-bss-transitions)
 
@@ -98,6 +140,8 @@ The following proposals target the original ESP32.
 - [x] A-MPDU reception with a configurable reorder window
 - [x] Optional per-TID A-MPDU transmission with selective retries
 - [x] Up to eight queued frames per A-MPDU within the negotiated window
+- [x] [U-APSD with legacy fallback](docs/sleep.md#u-apsd)
+- [x] [Unicast fragmentation and reassembly](docs/ht.md#fragmentation-and-reassembly)
 
 ### 🧩 [Modes and APIs](#operating-modes-and-apis)
 
@@ -124,12 +168,20 @@ The following proposals target the original ESP32.
 
 - [x] [NVS restart and reset](docs/api.md#test-with-a-disposable-partition) on two M5StickC Plus2 boards, with full and station-only firmware.
 - [x] Filled both SoftAP slots in a two-slot key split, including a sleeping client and group rekey (item 5).
+- [ ] Repeat the [two-slot test](docs/softap.md#two-client-test) with four
+  simultaneous physical clients at the default split and with larger key splits.
+- [ ] Verify legacy and HT20 clients together and measure beacon timing under mixed traffic.
+- [ ] Test attached monitoring with multiple AP clients. Compare long A-MPDUs and control traffic with an independent receiver.
+- [ ] Check [airtime sharing](docs/softap.md#paired-downlink-tests) with two saturated physical clients (item 27).
+- [ ] Repeat [multicast forwarding](docs/softap.md#two-client-test) with two physical clients and a reliable peer (item 28). The Linux forwarding run stalled during discovery or DHCP.
 - [ ] Validate TKIP on the ESP32
 - [x] Test discovery, reconnect and modem sleep with a physical hidden AP
 - [ ] Test simultaneous encrypted ESP-NOW peers.
 - [x] Verified [SoftAP isolation](docs/softap.md#two-client-test) and opt-in forwarding with two physical clients.
 - [ ] Verify APSTA routing and NAT (item 24) with a physical client, including DNS, return traffic and an upstream reconnect.
-- [ ] Verify [HT40 and STBC CSI](docs/csi.md) with an independent receiver.
+- [ ] Verify [HT40 and STBC CSI](docs/csi.md) on hardware. Compare
+  subcarrier order and scaling with an independent receiver. Current live
+  checks cover legacy OFDM and HT20.
 - [ ] Repeat [ESP-NOW recovery](docs/espnow.md#recovering-a-coordinator) when a gateway rejoins an AP on another channel.
 - [ ] Measure broadcast and multicast loss when maximum modem sleep skips DTIMs
 
@@ -236,8 +288,10 @@ the original requests and credit the people who raised them.
   [ESP-IDF #13781](https://github.com/espressif/esp-idf/issues/13781) ·
   [ESP-IDF #19427](https://github.com/espressif/esp-idf/issues/19427) ·
   [ESP-IDF #19584](https://github.com/espressif/esp-idf/issues/19584)
-  - [ ] Test two clients with each policy. Check access to AP services,
-    ARP, unicast and multicast between clients before and after reconnecting.
+  - [x] [Two physical clients](docs/softap.md#two-client-test) verified AP
+    reachability, isolation and opt-in unicast forwarding across reconnects.
+  - [ ] Verify client-to-client ARP and multicast forwarding on hardware
+    before and after reconnecting. Multicast forwarding has host coverage.
 
 - [x] **[Shared SoftAP and ESP-NOW key slots](docs/api.md#sharing-pairwise-keys).**
   All eleven partitions of the ten pairwise slots have host coverage,
@@ -477,7 +531,10 @@ same network by signal strength or BSSID. The paired test measures
 the gap between replies across a move and checks the original lease.
 
 [802.11k neighbor reports](docs/scan.md#80211k-neighbor-reports) give
-the station channel hints. A SoftAP can publish a list for its clients.
+the station channel hints. A SoftAP can publish a list for its clients
+and request [link and serving-beacon reports](docs/scan.md#80211k-measurements).
+[MBO](docs/api.md#multi-band-operation) adds admission control and
+channel preferences within 2.4 GHz.
 
 The station and SoftAP support [802.11v transition management](docs/api.md#bss-transition-management).
 Both CedarMAC and ESP-IDF stations declined an unavailable target on
@@ -518,9 +575,10 @@ See [HT negotiation and aggregation](docs/ht.md) and
 
 Station mode uses ESP-NETIF and lwIP. [SoftAP](docs/softap.md)
 supports WPA2-CCMP, an explicit open test mode, an optional hidden SSID,
-1–4 clients, per-client rate selection, WMM, HT20, DHCP and a local
-HTTP page. The API also accepts WPA3-only and WPA2/WPA3 transition AP
-profiles. The [combined mode](docs/softap.md#simultaneous-station-and-ap)
+four clients by default, per-client rate selection, WMM, HT20, DHCP and a
+local HTTP page. The API also accepts WPA3-only, WPA2/WPA3 transition
+and OWE-only AP profiles. AP-only mode supports [optional HT40](docs/softap.md#ht40).
+The [combined mode](docs/softap.md#simultaneous-station-and-ap)
 uses one radio and keeps the AP on the same channel
 during station reconnects. The [passive monitor](docs/monitor.md)
 runs standalone or alongside either or both roles. It supports ESP-IDF
@@ -547,16 +605,9 @@ The [radio tests](docs/api.md#two-board-radio-test) cover raw frames,
 temporary channel changes, action responses and cancellation. Both
 stations also kept a WPA2 association through a 400 ms channel visit.
 
-- Repeat the [two-slot hardware test](docs/softap.md#two-client-test) with
-  four physical clients at the default split and with larger key splits.
-- Verify legacy and HT20 clients together on the radio and measure
-  beacon timing with mixed traffic.
-- Test attached monitoring with multiple AP clients on hardware. Verify
-  long A-MPDUs and control traffic against an independent receiver.
-- Exercise multiple physical ESP-NOW peers at once.
-- Verify HT40 and STBC CSI on hardware. Compare subcarrier order and
-  scaling against an independent receiver. Current live checks cover
-  legacy OFDM and HT20.
+See [hardware validation](#-hardware-validation) for the remaining
+multi-client, ESP-NOW, monitoring and CSI tests.
+
 - [x] Compare the stock ESP32 driver and CedarMAC in the [same test
   application](tests/idf_behavior). Record [return codes, output fields
   and ordered events](tests/idf_behavior/esp32.txt) for ESP-IDF v6.1.1.
@@ -564,7 +615,7 @@ stations also kept a WPA2 association through a 400 ms channel visit.
   overlapping scans and [running role changes](docs/api.md#changing-roles-while-running).
   Recheck the [comparison](docs/idf-behavior.md) on five emulator boots
   per driver and test live role changes on two boards.
-- [ ] Track the remaining default mode, bandwidth, APSTA start and
+- [ ] Track default mode, bandwidth, secondary-channel event fields and
   rate configuration differences under item 4. Keep the
   [link check](cmake/verify_wifi.cmake) that excludes stock Wi-Fi MAC
   and supplicant archives.
