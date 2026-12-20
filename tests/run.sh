@@ -42,7 +42,7 @@ lwip_src=("$lwip"/src/core/{def,init,inet_chksum,ip,mem,memp,netif,pbuf,raw,stat
           "$lwip"/src/core/ipv4/{acd,dhcp,etharp,icmp,ip4,ip4_addr,ip4_frag}.c
           "$lwip"/src/netif/ethernet.c)
 "$cc" "${flags[@]}" -Wall -Wextra "${lwip_flags[@]}" \
-    tests/client_test.c "${station[@]}" "${lwip_src[@]}" \
+    -DCONFIG_CEDARMAC_STA_WMM=1 tests/client_test.c "$driver"/wmm.c "${station[@]}" "${lwip_src[@]}" \
     "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections -o "$tmp/client_test"
 "$tmp/client_test"
 "$cc" "${flags[@]}" -Wall -Wextra "${lwip_flags[@]}" \
@@ -118,6 +118,10 @@ python3 tests/benchmark_test.py "$tmp/benchmark_host"
 
 "$cc" "${flags[@]}" -Wall -Wextra tests/tx_test.c "$driver"/tx_control.c -o "$tmp/tx_test"
 "$tmp/tx_test"
+
+"$cc" "${flags[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_STA_WMM=1 tests/traffic_test.c \
+    "$driver"/{traffic,wmm,tx_control}.c -o "$tmp/traffic_test"
+"$tmp/traffic_test"
 
 "$cc" "${flags[@]}" -Wall -Wextra tests/power_save_test.c "$driver"/power_save.c -o "$tmp/power_save_test"
 "$tmp/power_save_test"

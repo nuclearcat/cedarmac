@@ -9,6 +9,8 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "esp_netif.h"
+#include "traffic.h"
+#include "freertos/semphr.h"
 
 // Hold two default receive windows of replies. A larger RX agreement
 // must not increase the memory available to an unrelated TX backlog.
@@ -23,16 +25,14 @@ typedef struct {
     esp_netif_t *iface;
     TaskHandle_t worker;
     QueueHandle_t queue;
+#ifdef CONFIG_CEDARMAC_STA_WMM
+    SemaphoreHandle_t slots;
+    traffic_t traffic;
+#endif
     TickType_t max_wait;
     atomic_uint drops, waits;
     atomic_uint wait_peak_us, wait_timeouts, no_memory, input_no_memory;
 } net_port_t;
-
-// The queue transfers one allocation per Ethernet frame to the radio task.
-typedef struct {
-    size_t length;
-    uint8_t bytes[];
-} net_packet_t;
 
 typedef enum { NET_PORT_STA, NET_PORT_AP } net_role_t;
 #ifdef CONFIG_CEDARMAC_IDF_API
@@ -49,6 +49,8 @@ esp_err_t net_port_open(net_port_t *port, net_role_t role, const uint8_t mac[6],
                         unsigned depth, TickType_t max_wait);
 // The caller frees the returned packet after consuming its contents.
 net_packet_t *net_port_take(net_port_t *port);
+net_packet_t *net_port_take_data(net_port_t *port, const wmm_edca_t *edca, int tid);
+unsigned net_port_depth(const net_port_t *port);
 // Queue a copy. Never waits for a free slot when called by the radio task.
 esp_err_t net_port_send(net_port_t *port, const void *data, size_t length);
 bool net_port_pending(const net_port_t *port);

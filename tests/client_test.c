@@ -565,6 +565,17 @@ static void bridge_dhcp(void)
     memcpy(data + 6, cfg.clients[0], 6);
     data[12] = 8;
     assert(sta_encapsulate(&sta, data, STA_MAX_ETHERNET, tx) == STA_MAX_ETHERNET + 28);
+#ifdef CONFIG_CEDARMAC_STA_WMM
+    ht_link_t orig = sta.ht;
+    sta.ht.mcs = 255;
+    sta.ht.edca[WMM_VOICE] = (wmm_edca_t){2, 2, 3};
+    data[14] = 0x45;
+    data[15] = 6 << 5;
+    assert(sta_encapsulate(&sta, data, STA_MAX_ETHERNET, tx) == STA_MAX_ETHERNET + 30);
+    assert(!memcmp(tx + 24, cfg.clients[0], 6) && tx[30] == 6 && !tx[31]);
+    data[14] = data[15] = 0;
+    sta.ht = orig;
+#endif
     assert(!sta_encapsulate(&sta, data, sizeof(data), tx));
     assert(!sta_encapsulate(&sta, data, 13, tx));
     for (unsigned i = 0; i < 4; ++i) {
@@ -869,6 +880,25 @@ static void ht_association(void)
     memcpy(payload + 6, mac, 6);
     assert(sta_encapsulate(&sta, payload, sizeof(payload), tx) == 1538);
     assert(tx[0] == 0x88 && tx[1] == 1 && !memcmp(tx + 24, "\0\0\xaa\xaa\3", 5));
+#ifdef CONFIG_CEDARMAC_STA_WMM
+    for (unsigned tid = 0; tid < 8; ++tid) {
+        // VLAN PCP overrides the inner IPv4 traffic class.
+        payload[12] = 0x81;
+        payload[13] = 0;
+        payload[14] = tid << 5;
+        payload[16] = 8;
+        payload[18] = 0x45;
+        payload[19] = (7 - tid) << 5;
+        assert(sta_encapsulate(&sta, payload, sizeof(payload), tx) == 1538 && tx[24] == tid);
+        payload[12] = 0x86;
+        payload[13] = 0xdd;
+        payload[14] = 0x60 | (tid << 1);
+        assert(sta_encapsulate(&sta, payload, sizeof(payload), tx) == 1538 && tx[24] == tid);
+    }
+    sta.ht.edca[WMM_VOICE].aifsn = 0;
+    assert(sta_encapsulate(&sta, payload, sizeof(payload), tx) == 1538 && !tx[24]);
+    puts("PASS  Station VLAN and IPv6 priority, voice admission fallback and QoS header offsets");
+#endif
 
     tx_len = 0;
     header(frame, 0xd0, mac);

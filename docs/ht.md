@@ -63,8 +63,8 @@ python tools/benchmark.py --seconds 6 --repeat 3 --udp-size 1200 --udp-mbps 8 16
 
 [HT parsing](../components/cedarmac/ht.c) checks HT Capabilities, HT Operation and WMM
 Parameters in both the beacon and association response. The AP's receive
-MCS mask constrains local transmissions. Best-effort uses TID 0 and the
-AP's AIFSN and contention window. Management and EAPOL use a basic rate.
+MCS mask constrains local transmissions. The station uses the AP's
+AIFSN and contention window for each [access category](#station-priorities). Management and EAPOL use a basic rate.
 The HT path requires an open network or WPA2/WPA3 with pairwise CCMP.
 
 Initial unprotected EAPOL-Key replies use their own MAC retry counter.
@@ -99,6 +99,35 @@ use the basic rate then. The last attempt always uses the basic rate.
 Legacy data keeps its three retries. The `data rate` log shows the
 current first-attempt PHY rate in Mbps.
 The laptop measures application payload delivered per second.
+
+### Station priorities
+
+`CONFIG_CEDARMAC_STA_WMM` enables four [software queues](../components/cedarmac/traffic.c)
+on an HT link. The station uses the outer VLAN priority code point or
+the top three bits of the IPv4 or IPv6 traffic class as the QoS TID.
+Unmarked traffic uses TID 0. The AP can update its contention parameters
+in beacons. If a category requires admission or its contention window
+does not fit the ESP32, the station sends new traffic on TID 0 instead.
+Unusable best-effort parameters prevent HT negotiation.
+
+| Traffic | TIDs | Frames per round with all four queues backlogged |
+| --- | --- | ---: |
+| Voice | 6, 7 | 8 |
+| Video | 4, 5 | 4 |
+| Best effort | 0, 3 | 2 |
+| Background | 1, 2 | 1 |
+
+The radio serves the highest eligible category first and preserves arrival
+order within each category. A new round starts when no backlogged queue
+has credit left. This limits starvation by packet count. Frame sizes,
+retries and contention still affect airtime and latency. All four queues
+share 16 slots with the submission queue. The scheduler chooses a frame
+before assigning a packet number. An aggregate stops at a change of TID.
+Retries complete before the next batch. The ESP32 still uses a single
+hardware data slot and makes one transmission per channel access.
+
+Disable the setting to keep one FIFO and TID 0 on HT links. Legacy
+traffic, EAPOL and management frames retain their original treatment.
 
 ## Receive path
 

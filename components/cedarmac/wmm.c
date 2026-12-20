@@ -58,6 +58,12 @@ wmm_ac_t wmm_class(uint8_t tid)
     return tid < 8 ? classes[tid] : WMM_BEST_EFFORT;
 }
 
+uint8_t wmm_uplink(const wmm_edca_t *edca, const uint8_t *ethernet, size_t len)
+{
+    uint8_t tid = wmm_tid(ethernet, len);
+    return edca && edca[wmm_class(tid)].aifsn ? tid : 0;
+}
+
 uint32_t wmm_access(uint8_t tid, unsigned attempt, uint32_t random)
 {
     wmm_ac_t ac = wmm_class(tid);

@@ -122,6 +122,35 @@ static void exchange(endpoint_t *client, endpoint_t *server, bool nat)
     printf("APSTA PASS forwarding=%d napt=%d\n", IP_FORWARD, nat);
 }
 
+#ifdef CONFIG_CEDARMAC_STA_WMM
+static void shared_slots(net_port_t *port)
+{
+    wmm_edca_t edca[WMM_AC_COUNT] = {{7, 4, 10}, {3, 4, 10}, {2, 3, 4}, {2, 2, 3}};
+    uint8_t packet[34] = {[12] = 8, [14] = 0x45};
+    for (unsigned round = 0; round < 3; ++round) {
+        for (unsigned i = 0; i < NET_PORT_STA_DEPTH; ++i) {
+            packet[0] = i;
+            packet[15] = (i & 7) << 5;
+            ESP_ERROR_CHECK(net_port_send(port, packet, sizeof(packet)));
+        }
+        // Staging all entries in the scheduler must not release any
+        // capacity. The worker can never block waiting for itself.
+        CHECK(!net_port_take_data(port, edca, 0));
+        CHECK(net_port_depth(port) == NET_PORT_STA_DEPTH);
+        CHECK(net_port_send(port, packet, sizeof(packet)) == ESP_ERR_NO_MEM);
+        CHECK(port->drops == round + 1 && !port->waits);
+        net_packet_t *voice = net_port_take_data(port, edca, -1);
+        CHECK(voice && voice->bytes[0] == 6);
+        free(voice);
+        ESP_ERROR_CHECK(net_port_send(port, packet, sizeof(packet)));
+        CHECK(net_port_depth(port) == NET_PORT_STA_DEPTH);
+        net_port_flush(port);
+        CHECK(!net_port_pending(port));
+    }
+    puts("APSTA PASS shared WMM capacity, nonblocking worker, flush and reuse");
+}
+#endif
+
 void app_main(void)
 {
     ESP_ERROR_CHECK(esp_netif_init());
@@ -157,6 +186,9 @@ void app_main(void)
         ESP_ERROR_CHECK(esp_netif_napt_disable(ap));
         exchange(&client, &server, false);
     }
+#ifdef CONFIG_CEDARMAC_STA_WMM
+    shared_slots(server.port);
+#endif
     esp_netif_action_disconnected(sta, NULL, 0, NULL);
     esp_netif_action_stop(sta, NULL, 0, NULL);
     esp_netif_action_stop(ap, NULL, 0, NULL);

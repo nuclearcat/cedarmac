@@ -269,9 +269,10 @@ ESP32 DMA layout, rate selection, Block ACK handling and test results.
 
 The default build requests HT20 on open and WPA2-CCMP networks advertising
 HT and WMM. It uses one spatial stream, MCS 0–7 and a short guard interval
-when supported. HT data gets up to four retries using a long guard
-interval or a legacy rate. Legacy data gets up to three retries.
-The station sends ordinary data as best-effort QoS (TID 0). Management
+when supported. Station HT data gets up to six retries using a long
+guard interval or a legacy rate. Legacy data gets up to three retries.
+The [station WMM queues](ht.md#station-priorities) use VLAN and IP
+priority marks, with best effort for unmarked traffic. Management
 and EAPOL still use a basic rate. Disable **Enable 802.11n** in
 menuconfig for a b/g comparison. WPA, pairwise TKIP and APs without the
 required capabilities use b/g automatically.

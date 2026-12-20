@@ -21,6 +21,7 @@
 
 #include "cedarmac.h"
 #include "dot11.h"
+#include "data_header.h"
 #ifdef CONFIG_CEDARMAC_ESPNOW
 #include "now_radio.h"
 #elif defined(CONFIG_CEDARMAC_DISCONNECTED_SLEEP)
@@ -467,10 +468,10 @@ static bool submit_protocol(const uint8_t *frame, size_t len)
     return sent;
 }
 
-static bool next_data(tx_frame_t *frame, uint8_t *buf)
+static bool next_data(tx_frame_t *frame, uint8_t *buf, int tid)
 {
     net_packet_t *packet;
-    while ((packet = net_port_take(&port))) {
+    while ((packet = net_port_take_data(&port, sta.ht.mcs ? sta.ht.edca : NULL, tid))) {
         size_t len = sta_encapsulate(&sta, packet->bytes, packet->length, buf + TX_DELIMITER);
         free(packet);
         if (len) {
@@ -511,7 +512,7 @@ static bool send_aggregate(void)
     members[0] = data_frame;
     while (count < sta.tx_ba.window && count < TX_BA_LIMIT &&
            tx_dma_room(&packing, &members[count - 1], &sta.ht, sizeof(data_buf), STA_MAX_TX) &&
-           next_data(&members[count], data_buf + packing.used)) {
+           next_data(&members[count], data_buf + packing.used, 0)) {
         ++count;
     }
     if (count == 1) {
@@ -559,8 +560,8 @@ static bool recover_aggregate(void)
 }
 #endif
 
-// One best-effort queue preserves packet number order. Other packets remain
-// in the lwIP handoff queue until the completion interrupt wakes this task.
+// Schedule before encryption so priority changes preserve packet number
+// order. Complete any retries before starting another batch.
 static void queue_data(void)
 {
     if (tx.busy[TXQ_DATA] || tx.busy[TXQ_CTRL]) {
@@ -583,11 +584,12 @@ static void queue_data(void)
         return;
     }
 #endif
-    if (next_data(&data_frame, data_buf)) {
+    if (next_data(&data_frame, data_buf, -1)) {
         data_epoch = sta.tx_epoch;
         data_attempt = 0;
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
-        if (sta.tx_ba.state == BA_ACTIVE && send_aggregate()) {
+        if (sta.tx_ba.state == BA_ACTIVE &&
+            !(data_frame.payload[data_address_end(data_frame.payload)] & 15) && send_aggregate()) {
             return;
         }
 #endif
@@ -1921,7 +1923,7 @@ void idf_radio_stats(idf_stats_t *s)
     s->channel = tuned_channel;
     s->secondary = tuned_secondary;
     if (idf_station()) {
-        s->sta_queue = uxQueueMessagesWaiting(port.queue);
+        s->sta_queue = net_port_depth(&port);
         s->sta_drops = atomic_load(&port.drops);
         s->sta_waits = atomic_load(&port.waits);
         s->sta_wait_peak_us = atomic_load(&port.wait_peak_us);

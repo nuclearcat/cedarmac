@@ -5,9 +5,27 @@
 #include <stdlib.h>
 #include <string.h>
 
+static bool submit_packet(net_port_t *port, net_packet_t *packet, TickType_t wait)
+{
+#ifdef CONFIG_CEDARMAC_STA_WMM
+    if (port->slots) {
+        if (xSemaphoreTake(port->slots, wait) != pdPASS) {
+            return false;
+        }
+        // A reserved slot always has room in the submission queue.
+        if (xQueueSendToBack(port->queue, &packet, 0) != pdPASS) {
+            xSemaphoreGive(port->slots);
+            return false;
+        }
+        return true;
+    }
+#endif
+    return xQueueSendToBack(port->queue, &packet, wait) == pdPASS;
+}
+
 static bool enqueue(net_port_t *port, net_packet_t *packet)
 {
-    if (xQueueSendToBack(port->queue, &packet, 0) == pdPASS) {
+    if (submit_packet(port, packet, 0)) {
         return true;
     }
     // Only another task can wait for the radio to free a slot.
@@ -16,7 +34,7 @@ static bool enqueue(net_port_t *port, net_packet_t *packet)
     }
     atomic_fetch_add_explicit(&port->waits, 1, memory_order_relaxed);
     int64_t started = esp_timer_get_time();
-    bool queued = xQueueSendToBack(port->queue, &packet, port->max_wait) == pdPASS;
+    bool queued = submit_packet(port, packet, port->max_wait);
     unsigned elapsed = esp_timer_get_time() - started;
     unsigned peak = atomic_load_explicit(&port->wait_peak_us, memory_order_relaxed);
     while (elapsed > peak && !atomic_compare_exchange_weak_explicit(&port->wait_peak_us,
@@ -82,10 +100,27 @@ bool net_port_input(net_port_t *port, uint8_t *buffer, size_t length)
     return err == ESP_OK;
 }
 
-net_packet_t *net_port_take(net_port_t *port)
+net_packet_t *net_port_take_data(net_port_t *port, const wmm_edca_t *edca, int tid)
 {
     net_packet_t *packet;
+#ifdef CONFIG_CEDARMAC_STA_WMM
+    if (port->slots) {
+        while (xQueueReceive(port->queue, &packet, 0) == pdPASS) {
+            traffic_put(&port->traffic, packet, edca);
+        }
+        packet = traffic_take(&port->traffic, edca, tid);
+        if (packet) {
+            xSemaphoreGive(port->slots);
+        }
+        return packet;
+    }
+#endif
     return xQueueReceive(port->queue, &packet, 0) == pdPASS ? packet : NULL;
+}
+
+net_packet_t *net_port_take(net_port_t *port)
+{
+    return net_port_take_data(port, NULL, -1);
 }
 
 void net_port_flush(net_port_t *port)
@@ -96,9 +131,18 @@ void net_port_flush(net_port_t *port)
     }
 }
 
+unsigned net_port_depth(const net_port_t *port)
+{
+    unsigned depth = uxQueueMessagesWaiting(port->queue);
+#ifdef CONFIG_CEDARMAC_STA_WMM
+    depth += port->traffic.count;
+#endif
+    return depth;
+}
+
 bool net_port_pending(const net_port_t *port)
 {
-    return uxQueueMessagesWaiting(port->queue) != 0;
+    return net_port_depth(port) != 0;
 }
 
 void net_port_close(net_port_t *port)
@@ -112,6 +156,12 @@ void net_port_close(net_port_t *port)
         vQueueDelete(port->queue);
         port->queue = NULL;
     }
+#ifdef CONFIG_CEDARMAC_STA_WMM
+    if (port->slots) {
+        vSemaphoreDelete(port->slots);
+        port->slots = NULL;
+    }
+#endif
 }
 
 esp_err_t net_port_open(net_port_t *port, net_role_t role, const uint8_t mac[6],
@@ -139,6 +189,15 @@ esp_err_t net_port_open(net_port_t *port, net_role_t role, const uint8_t mac[6],
     if (!port->queue) {
         return ESP_ERR_NO_MEM;
     }
+#ifdef CONFIG_CEDARMAC_STA_WMM
+    if (role == NET_PORT_STA) {
+        port->slots = xSemaphoreCreateCounting(depth, depth);
+        if (!port->slots) {
+            net_port_close(port);
+            return ESP_ERR_NO_MEM;
+        }
+    }
+#endif
     port->max_wait = max_wait;
     const esp_netif_driver_ifconfig_t ops = {
         .handle = port,

@@ -481,8 +481,18 @@ menu "CedarMAC Wi-Fi"
         bool "Enable 802.11n on compatible access points"
         default y
         help
-            Negotiate single-stream HT and best-effort WMM on open or
-            WPA2-CCMP links. Disable for a legacy b/g comparison.
+            Negotiate single-stream HT and WMM on open or
+            WPA2/WPA3-CCMP links. Disable for a legacy b/g comparison.
+
+    config CEDARMAC_STA_WMM
+        bool "Prioritize voice, video, best effort and background station traffic"
+        depends on CEDARMAC_HT
+        default y
+        help
+            Classify VLAN priority and IP traffic class on HT connections.
+            Share the 16 station queue slots across four software FIFOs.
+            Use best effort when the requested category needs admission.
+            Disable to keep all station traffic in a single FIFO on TID 0.
 
     config CEDARMAC_SHORT_GI
         bool "Allow a short guard interval"

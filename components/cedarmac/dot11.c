@@ -88,6 +88,11 @@ static size_t encode(const station_t *s, uint8_t *out, const uint8_t *dest, uint
         }
     }
 #endif
+#ifdef CONFIG_CEDARMAC_STA_WMM
+    if (type == FC_QOS_DATA) {
+        body[-2] = wmm_uplink(s->ht.edca, dest, ETH_HEADER + n);
+    }
+#endif
     memcpy(body, rfc1042, sizeof(rfc1042));
     body[6] = protocol >> 8;
     body[7] = protocol;
