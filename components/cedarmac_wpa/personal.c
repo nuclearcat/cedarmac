@@ -146,6 +146,11 @@ static int set_key(void *arg, int link, enum wpa_alg alg, const uint8_t *addr, i
 personal_t *personal_create(personal_mode_t mode, const uint8_t pmk[32], bool allow_ft,
                             personal_send_t send, void *ctx)
 {
+#ifndef CONFIG_IEEE80211R
+    if (allow_ft) {
+        return NULL;
+    }
+#endif
     if (!send || (unsigned)mode > PERSONAL_WPA3 ||
         (mode == PERSONAL_WPA3 && allow_ft) || (mode != PERSONAL_WPA3 && !pmk)) {
         return NULL;
@@ -241,9 +246,13 @@ static size_t ie_size(const uint8_t *ie)
 
 static bool ft_suites(const personal_t *p, const personal_ies_t *ies, const struct wpa_ie_data *rsn)
 {
+#ifndef CONFIG_IEEE80211R
+    return false;
+#else
     return p->allow_ft && rsn->proto == WPA_PROTO_RSN && ies->mdie && ies->mdie[1] == 3 &&
            (rsn->key_mgmt & WPA_KEY_MGMT_FT_PSK) && (rsn->pairwise_cipher & WPA_CIPHER_CCMP) &&
            rsn->group_cipher == WPA_CIPHER_CCMP;
+#endif
 }
 
 static bool can_protect(cedar_pmf_t policy, const struct wpa_ie_data *rsn)
@@ -320,8 +329,10 @@ unsigned personal_rank(const personal_t *p, const personal_ies_t *ies)
     struct wpa_ie_data parsed;
     if (!p || !ies || !parse_suites(p, ies, &parsed) ||
         (p->pmf && !can_protect(p->pmf_policy, &parsed)) ||
+#ifdef CONFIG_IEEE80211R
         (p->ft && (p->pmf != can_protect(p->pmf_policy, &parsed) || !ft_suites(p, ies, &parsed) ||
                    !wpa_sm_has_ft_keys(p->sm, ies->mdie + 2))) ||
+#endif
         (p->pairwise == WPA_CIPHER_CCMP && !(parsed.pairwise_cipher & WPA_CIPHER_CCMP)) ||
         (p->group == WPA_CIPHER_CCMP && parsed.group_cipher != WPA_CIPHER_CCMP)) {
         return 0;
@@ -337,6 +348,7 @@ bool personal_compatible(const personal_t *p, const personal_ies_t *ies)
     return personal_rank(p, ies) != 0;
 }
 
+#ifdef CONFIG_IEEE80211R
 static int ft_elements(void *ctx, const uint8_t *domain, const uint8_t *ies, size_t len)
 {
     personal_t *p = ctx;
@@ -348,6 +360,7 @@ static int ft_elements(void *ctx, const uint8_t *domain, const uint8_t *ies, siz
     p->ie_len = len;
     return 0;
 }
+#endif
 
 static bool set_ap_ies(personal_t *p, const personal_ies_t *ies)
 {
@@ -356,6 +369,7 @@ static bool set_ap_ies(personal_t *p, const personal_ies_t *ies)
            !wpa_sm_set_ap_rsnxe(p->sm, ies->rsnxe, ie_size(ies->rsnxe));
 }
 
+#ifdef CONFIG_IEEE80211R
 bool personal_ft_start(personal_t *p, const personal_ies_t *target, const uint8_t bssid[6])
 {
     if (!p || !p->ft || !personal_ready(p) || !personal_compatible(p, target) ||
@@ -393,6 +407,17 @@ bool personal_ft_authenticated(personal_t *p, const uint8_t *ies, size_t len)
     p->state = WPA_ASSOCIATING;
     return true;
 }
+#else
+bool personal_ft_start(personal_t *p, const personal_ies_t *target, const uint8_t bssid[6])
+{
+    return false;
+}
+
+bool personal_ft_authenticated(personal_t *p, const uint8_t *ies, size_t len)
+{
+    return false;
+}
+#endif
 
 static void resume_sae(personal_t *p, const uint8_t mac[6], const uint8_t *ssid, size_t len)
 {
@@ -495,7 +520,9 @@ bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t ma
         .get_network_ctx = network, .get_bssid = bssid, .ether_send = send_eapol,
         .get_beacon_ie = get_beacon, .cancel_auth_timeout = cancel_timeout,
         .alloc_eapol = alloc_eapol, .mlme_setprotection = protection,
+#ifdef CONFIG_IEEE80211R
         .update_ft_ies = ft_elements,
+#endif
     };
     p->sm = wpa_sm_init(cb);
     if (!p->sm) {
@@ -545,6 +572,7 @@ bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t ma
             return false;
         }
     }
+#ifdef CONFIG_IEEE80211R
     if (p->ft) {
         if (wpa_sm_set_ft_params(p->sm, ies->mdie, ie_size(ies->mdie)) ||
             wpa_ft_add_mdie(p->sm, p->assoc_ie + p->ie_len, sizeof(p->assoc_ie) - p->ie_len,
@@ -554,6 +582,7 @@ bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t ma
         }
         p->ie_len += 5;
     }
+#endif
     return true;
 }
 
@@ -624,6 +653,7 @@ bool personal_associated(personal_t *p, const uint8_t *ies, size_t len)
         }
         wpa_sm_set_pmk(p->sm, p->pending_sae.pmk, sizeof(p->pending_sae.pmk), NULL, NULL);
     }
+#ifdef CONFIG_IEEE80211R
     if (p->ft) {
         struct wpa_ft_ies info = {0};
         if (wpa_ft_parse_ies(ies, len, &info, WPA_KEY_MGMT_FT_PSK, false)) {
@@ -639,6 +669,7 @@ bool personal_associated(personal_t *p, const uint8_t *ies, size_t len)
             return false;
         }
     }
+#endif
     p->state = WPA_ASSOCIATED;
     wpa_sm_notify_assoc(p->sm, p->ap);
     if (p->transitioning) {

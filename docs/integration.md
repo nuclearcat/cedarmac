@@ -48,7 +48,12 @@ CedarMAC Wi-Fi → Build only the ESP-IDF Wi-Fi station** or add
 the first build. Keep using `WIFI_INIT_CONFIG_DEFAULT()` and `WIFI_MODE_STA`.
 The normal build still includes all roles.
 
-The station keeps WPA, WPA2, WPA3, scanning, roaming, HT and power saving.
+By default the station keeps WPA, WPA2, WPA3, scanning, roaming, HT and power saving.
+Enable `CONFIG_CEDARMAC_STA_NO_FT=y` in a station-only build to omit
+the 802.11r supplicant. A configuration with `sta.ft_enabled` then
+returns `ESP_ERR_NOT_SUPPORTED`. Use an ordinary association on networks
+that also advertise a supported non-FT authentication method.
+
 You can still enable [link quality](api.md#live-link-quality),
 [multi-SSID scanning](api.md#multi-ssid-scans) and
 [joining from a scan](api.md#connect-from-a-scan-result). The DHCP client

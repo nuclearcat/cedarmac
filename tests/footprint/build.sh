@@ -27,6 +27,12 @@ case "$profile" in
         ;;
 esac
 case "$base" in
+    sta4-noft-os)
+        base=sta4-os
+        settings+=(CONFIG_CEDARMAC_STA_NO_FT=y)
+        ;;
+esac
+case "$base" in
     ap) defaults="$defaults;$PWD/sdkconfig.ap.defaults" ;;
     stock|stock-os) settings+=(CONFIG_ESP_WIFI_SOFTAP_SUPPORT=n) ;;
     full|full-os) extra=(-D "EXTRA_COMPONENT_DIRS=$root/components") ;;

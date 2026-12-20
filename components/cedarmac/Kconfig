@@ -202,6 +202,15 @@ menu "CedarMAC Wi-Fi"
             raw TX and off-channel queues. Wi-Fi calls for unavailable
             features return errors. ESP-NOW entry points are omitted.
 
+    config CEDARMAC_STA_NO_FT
+        bool "Omit 802.11r fast transition support"
+        depends on CEDARMAC_STA_ONLY
+        default n
+        help
+            Leave out the fast transition supplicant and reject profiles
+            that set ft_enabled. Standard WPA2 and WPA3 associations and
+            roaming without a fast transition are still available.
+
     config CEDARMAC_RX_BUFFERS
         int "Station receive DMA buffers"
         depends on CEDARMAC_STA_ONLY

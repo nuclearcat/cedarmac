@@ -8,11 +8,15 @@
 #define CONFIG_SHA256
 #define CONFIG_ECC
 #define CONFIG_SAE
-#define CONFIG_IEEE80211R
-#define CONFIG_IEEE80211R_AP
-
 #ifdef ESP_PLATFORM
 #include "sdkconfig.h"
+#endif
+#ifndef CONFIG_CEDARMAC_STA_NO_FT
+#define CONFIG_IEEE80211R
+#define CONFIG_IEEE80211R_AP
+#endif
+
+#ifdef ESP_PLATFORM
 #include <sys/param.h>
 #include <endian.h>
 #include <byteswap.h>

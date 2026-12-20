@@ -222,6 +222,21 @@ EOF
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/idf_profile_test.c "$driver"/idf_profile.c \
     "$tmp"/{profile_key.o,sha1-pbkdf2.o,cedarmac_wpa.a} -lcrypto -Wl,--gc-sections -o "$tmp/idf_profile"
 "$tmp/idf_profile"
+compact=(-DCONFIG_CEDARMAC_STA_ONLY=1 -DCONFIG_CEDARMAC_STA_NO_FT=1)
+(
+    mkdir "$tmp/compact"
+    cd "$tmp/compact"
+    selected=()
+    for file in "${sources[@]}"; do
+        if [[ $file != rsn_supp/wpa_ft.c ]]; then selected+=("$src/$file"); fi
+    done
+    "$cc" "${flags[@]}" "${compact[@]}" "${upstream[@]}" -c "${selected[@]}" \
+        "$base"/{personal,protect,ccmp,pmf,sae_exchange,port}.c
+)
+"$cc" "${flags[@]}" "${compact[@]}" "${wifi[@]}" -Wall -Wextra tests/compact_test.c \
+    "$driver"/idf_profile.c "$tmp"/compact/*.o "$tmp"/{profile_key.o,sha1-pbkdf2.o,ec.o} \
+    -lcrypto -Wl,--gc-sections -o "$tmp/compact_test"
+"$tmp/compact_test"
 "$cc" "${flags[@]}" "${wifi[@]}" -c "$idf/esp_wifi/regulatory/esp_wifi_regulatory.c" -o "$tmp/domains.o"
 country=("$driver"/idf_country.c "$tmp/domains.o")
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/idf_scan_test.c "$driver"/{idf_scan,idf_profile}.c "${country[@]}" \

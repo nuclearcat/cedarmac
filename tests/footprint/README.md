@@ -39,6 +39,7 @@ the two boards at exit.
 | `stock-os`, `full-os`, `sta4-os` | Same station profiles optimized for size |
 | `stock-core1`, `full-core1`, `sta10-core1`, `sta4-core1` | Performance builds with the socket reader on CPU 1 |
 | `stock-os-core1`, `full-os-core1`, `sta4-os-core1` | Size builds with the socket reader on CPU 1 |
+| `sta4-noft-os-core1` | Four-buffer size build on CPU 1 with 802.11r omitted |
 | `full-os-rx`, `sta4-os-rx` | Size builds with just the CedarMAC RX functions in IRAM |
 
 The [build script](build.sh) keeps separate configurations under

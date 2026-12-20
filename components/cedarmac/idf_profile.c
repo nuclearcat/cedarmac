@@ -61,6 +61,11 @@ static esp_err_t station(idf_profile_t *p, const wifi_sta_config_t *in)
     if (in->bssid_set && !idf_unicast(in->bssid)) {
         return ESP_ERR_WIFI_MAC;
     }
+#ifdef CONFIG_CEDARMAC_STA_NO_FT
+    if (in->ft_enabled) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+#endif
     if ((in->pmf_cfg.required && (!in->password[0] || in->threshold.authmode == WIFI_AUTH_WPA_PSK)) ||
         in->owe_enabled || in->sae_pk_mode == WPA3_SAE_PK_MODE_ONLY || in->sae_h2e_identifier[0] ||
         (in->ft_enabled && (!in->password[0] || in->threshold.authmode == WIFI_AUTH_WPA_PSK)) ||

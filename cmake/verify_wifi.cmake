@@ -14,6 +14,9 @@ if(STA_ONLY)
     set(unused softap_create softap_receive ap_auth_create wpa_init wpa_receive
                esp_now_init now_receive now_take now_radio_service rx_services_read
                csi_receive promiscuous_receive idf_tx_submit idf_visit_tick ibss_receive)
+    if(NO_FT)
+        list(APPEND unused wpa_ft_prepare_auth_request wpa_sm_has_ft_keys wpa_ft_process_response)
+    endif()
     list(JOIN unused "|" excluded)
     file(STRINGS "${MAP}" unexpected REGEX "^ +0x[0-9a-fA-F]+ +(${excluded})$")
     if(unexpected)
