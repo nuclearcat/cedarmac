@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 // The radio task owns the command state. Callers can read the profile generation.
 #include "idf_driver.h"
+#ifdef CONFIG_CEDARMAC_SMARTCONFIG
+#include "smartconfig.h"
+#endif
 #include "idf_nvs.h"
 #ifndef CONFIG_CEDARMAC_STA_ONLY
 #include "ap_auth.h"
@@ -365,6 +368,11 @@ void idf_join_dwell(station_t *sta, int64_t now, bool active)
 
 unsigned idf_scan_wait(int64_t now)
 {
+#ifdef CONFIG_CEDARMAC_SMARTCONFIG
+    if (sc_listening()) {
+        return sc_wait(now);
+    }
+#endif
     if (!idf.scanning) {
         return UINT_MAX;
     }
@@ -401,6 +409,12 @@ static void scan_next_probe(int64_t now)
 
 void idf_scan_tick(int64_t now)
 {
+#ifdef CONFIG_CEDARMAC_SMARTCONFIG
+    sc_tick(now, idf.connected ? association.ap.bssid : NULL);
+    if (sc_listening()) {
+        return;
+    }
+#endif
 #ifdef CONFIG_CEDARMAC_MULTI_SCAN
     if (idf.scanning && survey.pending) {
         scan_next_probe(now);
@@ -466,6 +480,11 @@ static void signal_strength(int8_t rssi)
 
 bool idf_receive(station_t *sta, const uint8_t *f, size_t n, int8_t rssi)
 {
+#ifdef CONFIG_CEDARMAC_SMARTCONFIG
+    if (sc_listening()) {
+        return false;
+    }
+#endif
     if (n < 2) {
         return false;
     }
@@ -910,6 +929,9 @@ static esp_err_t stop(void)
     if (idf.wake_locks || !idf_now_detach()) {
         return ESP_ERR_WIFI_STATE;
     }
+#ifdef CONFIG_CEDARMAC_SMARTCONFIG
+    sc_stop();
+#endif
     end_scan(ESP_ERR_WIFI_NOT_STARTED);
     idf_visit_abort();
     leave_station(WIFI_REASON_ASSOC_LEAVE, true);
@@ -1416,7 +1438,20 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         return ESP_ERR_WIFI_STATE;
     }
 #endif
+#ifdef CONFIG_CEDARMAC_SMARTCONFIG
+    if (sc_listening() && (cmd->op == IDF_SCAN || cmd->op == IDF_CANCEL)) {
+        return ESP_ERR_WIFI_STATE;
+    }
+#endif
     switch (cmd->op) {
+#ifdef CONFIG_CEDARMAC_SMARTCONFIG
+    case IDF_SC_START:
+    case IDF_SC_STOP:
+    case IDF_SC_TYPE:
+    case IDF_SC_FAST:
+    case IDF_SC_RESERVED:
+        return sc_command(cmd);
+#endif
 #ifdef CONFIG_CEDARMAC_WDS
     case IDF_WDS_CONFIG: {
         if (idf.started) {

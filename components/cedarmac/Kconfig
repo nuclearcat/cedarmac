@@ -252,6 +252,16 @@ menu "CedarMAC Wi-Fi"
         select CEDARMAC_CSI
         select CEDARMAC_ESPNOW
 
+    config CEDARMAC_SMARTCONFIG
+        bool "SmartConfig provisioning with ESPTouch"
+        depends on CEDARMAC_FULL_API && LWIP_IPV4
+        default n
+        help
+            Enable the esp_smartconfig.h API for provisioning a disconnected
+            station. Reception starts only on esp_smartconfig_start(). Use
+            a short, user-initiated setup window on a trusted network.
+            ESPTouch v1 sends Wi-Fi settings without encryption.
+
     config CEDARMAC_SOFTAP
         bool "Run as a standalone Wi-Fi access point"
         depends on !CEDARMAC_IDF_API

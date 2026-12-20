@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "rx_services.h"
+#ifdef CONFIG_CEDARMAC_SMARTCONFIG
+#include "smartconfig.h"
+#endif
 #ifdef CONFIG_CEDARMAC_IDF_API
 #include "idf_offchannel.h"
 #include "rx_dma.h"
@@ -79,6 +82,9 @@ void rx_services_read(uint8_t **bytes, size_t *len, uint8_t channel, uint8_t sec
 {
 #ifdef CONFIG_CEDARMAC_CSI
     csi_receive(bytes, len, channel, secondary);
+#endif
+#ifdef CONFIG_CEDARMAC_SMARTCONFIG
+    sc_receive(*bytes, *len, channel);
 #endif
 #ifdef CONFIG_CEDARMAC_IDF_API
     // A foreign broadcast can arrive only through the monitor bank.

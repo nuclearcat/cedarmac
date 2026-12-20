@@ -19,7 +19,8 @@ def declared(build, sdk, wifi):
     args = entry.get("arguments") or shlex.split(entry["command"])
     flags = [a for a in args if a.startswith(("-D", "-I"))]
     # Retain line markers to count each SDK header independently.
-    headers = {h: sdk / "components/esp_wifi/include" / h for h in ("esp_wifi.h", "esp_now.h")}
+    headers = {h: sdk / "components/esp_wifi/include" / h
+               for h in ("esp_wifi.h", "esp_now.h", "esp_smartconfig.h")}
     for name in ("esp_rrm.h", "esp_wnm.h"):
         headers[name] = sdk / "components/wpa_supplicant/esp_supplicant/include" / name
     source = subprocess.check_output(
@@ -45,7 +46,7 @@ def provided(build, driver):
     if not archive.is_file():
         archive = build / "esp-idf/cedarmac/libcedarmac.a"
     symbols = subprocess.check_output(["xtensa-esp32-elf-nm", "--defined-only", str(archive)], text=True)
-    return set(re.findall(r"\bT (esp_(?:wifi|now|rrm|wnm)_\w+)$", symbols, re.M))
+    return set(re.findall(r"\bT (esp_(?:wifi|now|rrm|wnm|smartconfig|esptouch)_\w+)$", symbols, re.M))
 
 
 def main():
@@ -62,6 +63,9 @@ def main():
     actual = provided(args.build, Path(info["cedarmac"]["dir"]))
     sdk = headers.pop("esp_wifi.h")
     config = json.loads((args.build / "config/sdkconfig.json").read_text())
+    if not config.get("CEDARMAC_SMARTCONFIG"):
+        if headers.pop("esp_smartconfig.h") & actual:
+            raise SystemExit("SmartConfig was linked despite being disabled")
     if config.get("CEDARMAC_STA_ONLY"):
         if headers.pop("esp_now.h") & actual:
             raise SystemExit("ESP-NOW was linked into the station-only archive")

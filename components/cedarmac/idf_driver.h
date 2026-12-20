@@ -31,6 +31,9 @@
 // state. Blocking scans have a separate completion so stop can cancel one.
 typedef enum {
     IDF_INIT, IDF_DEINIT, IDF_START, IDF_STOP, IDF_RESTORE,
+#ifdef CONFIG_CEDARMAC_SMARTCONFIG
+    IDF_SC_START, IDF_SC_STOP, IDF_SC_TYPE, IDF_SC_FAST, IDF_SC_RESERVED,
+#endif
 #ifdef CONFIG_CEDARMAC_IBSS
     IDF_IBSS_START, IDF_IBSS_STATUS,
 #endif

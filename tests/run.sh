@@ -162,6 +162,12 @@ wifi=(-DCONFIG_IDF_TARGET_ESP32=1 -DCONFIG_SOC_WIFI_ENABLED=1
       -DESP_EVENT_H_ -D_ESP_WIFI_DEFAULT_H -I"$tmp/phy"
       -I"$idf/esp_common/include" -I"$idf/esp_event/include"
       -I"$idf/esp_wifi/include" -I"$idf/esp_wifi/include/local")
+"$cc" "${flags[@]}" -Wall -Wextra "${wifi[@]}" tests/esptouch_test.c \
+    "$driver/esptouch.c" -o "$tmp/esptouch_test"
+"$tmp/esptouch_test"
+"$cc" "${flags[@]}" -Wall -Wextra "${wifi[@]}" -DCONFIG_CEDARMAC_SMARTCONFIG=1 \
+    tests/smartconfig_test.c "$driver"/{smartconfig,esptouch,rx_info}.c -o "$tmp/smartconfig_test"
+"$tmp/smartconfig_test"
 mkdir "$tmp/sleep"
 cat > "$tmp/sleep/esp_sleep.h" <<'EOF'
 #pragma once

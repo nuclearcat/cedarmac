@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: MIT
+// Model the radio clock and a backpressured application event loop.
+#include "smartconfig.h"
+#include "esptouch_ack.h"
+#include "esptouch_vectors.h"
+#include "rx_dma.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+idf_runtime_t idf;
+static int64_t now;
+static unsigned posts[4], acks;
+static bool monitor, busy, queue_full, fail_tune;
+static smartconfig_event_got_ssid_pswd_t settings;
+
+#define call(operation, ...) sc_command(&(idf_command_t){.op = (operation), __VA_ARGS__})
+
+int64_t idf_clock_us(void) { return now * 1000; }
+bool idf_visit_busy(void) { return busy; }
+bool idf_now_busy(void) { return false; }
+void idf_radio_listen(bool enable) { monitor = enable; }
+
+esp_err_t idf_radio_tune(uint8_t channel)
+{
+    assert(sta_in_channels(idf.channels, channel));
+    return fail_tune ? ESP_FAIL : ESP_OK;
+}
+
+bool sc_post(smartconfig_event_t event, const void *data, size_t size, bool log)
+{
+    assert(!log && event <= SC_EVENT_SEND_ACK_DONE);
+    if (queue_full) {
+        return false;
+    }
+    if (event == SC_EVENT_GOT_SSID_PSWD) {
+        assert(size == sizeof(settings) && posts[SC_EVENT_FOUND_CHANNEL] == 1);
+        assert(idf.current == idf.home);
+        memcpy(&settings, data, size);
+    } else {
+        assert(!size && !data);
+    }
+    ++posts[event];
+    return true;
+}
+
+void sc_ack_cancel(void) { acks = 0; }
+
+bool sc_ack_poll(const sc_ack_t *ack)
+{
+    assert(ack->token == settings.token && !memcmp(ack->phone, settings.cellphone_ip, 4));
+    ++acks;
+    return true;
+}
+
+static void tick(int64_t ms, const uint8_t *ap)
+{
+    now = ms;
+    sc_tick(now, ap);
+}
+
+static void receive(const uint16_t *p, size_t count, uint8_t channel, uint8_t error)
+{
+    uint8_t b[RX_PREFIX + 1200] = {0};
+    uint8_t *word = b + RX_PREFIX;
+    memcpy(word + 4, (uint8_t[24]){8,1,0,0, 2,0,0,0,0,1, 2,0,0,0,0,2, 1,0,94,0,0,1}, 24);
+    word[3] = error;
+    for (size_t i = 0; i < count; ++i) {
+        unsigned wire = p[i] + 64;
+        word[0] = wire;
+        word[1] = wire >> 8;
+        sc_receive(b, RX_PREFIX + ((wire + 3) & ~3u), channel);
+    }
+}
+
+int main(void)
+{
+    smartconfig_start_config_t cfg = SMARTCONFIG_START_CONFIG_DEFAULT();
+    assert(esp_esptouch_set_timeout(14) == ESP_ERR_INVALID_ARG);
+    assert(esp_esptouch_set_timeout(15) == ESP_OK);
+    assert(esp_esptouch_set_timeout(255) == ESP_OK);
+    assert(esp_esptouch_set_timeout(15) == ESP_OK);
+    assert(call(IDF_SC_TYPE, .value = SC_TYPE_AIRKISS) == ESP_ERR_NOT_SUPPORTED);
+    assert(call(IDF_SC_TYPE, .value = SC_TYPE_ESPTOUCH_AIRKISS) == ESP_ERR_NOT_SUPPORTED);
+    assert(call(IDF_SC_TYPE, .value = -1) == ESP_ERR_INVALID_ARG);
+    assert(call(IDF_SC_START, .input = &cfg) == ESP_ERR_WIFI_NOT_STARTED);
+    idf = (idf_runtime_t){.mode = WIFI_MODE_AP, .started = true, .home = 6, .current = 6,
+                          .channels = (1 << 1) | (1 << 6) | (1 << 13)};
+    assert(call(IDF_SC_START, .input = &cfg) == ESP_ERR_WIFI_MODE);
+    idf.mode = WIFI_MODE_STA;
+    busy = true;
+    assert(call(IDF_SC_START, .input = &cfg) == ESP_ERR_WIFI_STATE);
+    busy = false;
+    idf.connected = true;
+    assert(call(IDF_SC_START, .input = &cfg) == ESP_ERR_WIFI_STATE);
+    idf.connected = false;
+    assert(call(IDF_SC_START, .input = &cfg) == ESP_OK && monitor && idf.scanning);
+    assert(call(IDF_SC_START, .input = &cfg) == ESP_FAIL);
+    assert(call(IDF_SC_TYPE, .value = SC_TYPE_ESPTOUCH) == ESP_FAIL);
+    tick(0, NULL);
+    assert(idf.current == 1 && sc_wait(10) == 110);
+    tick(120, NULL);
+    assert(idf.current == 6);
+    tick(240, NULL);
+    assert(idf.current == 13 && !posts[SC_EVENT_SCAN_DONE]);
+    queue_full = true;
+    tick(360, NULL);
+    assert(!posts[SC_EVENT_SCAN_DONE]);
+    queue_full = false;
+    tick(380, NULL);
+    assert(posts[SC_EVENT_SCAN_DONE] == 1 && idf.current == 1);
+    receive(v1_test, 4, 6, 0);
+    receive(v1_test, 4, 1, 1);
+    tick(381, NULL);
+    assert(!posts[SC_EVENT_FOUND_CHANNEL]);
+    receive(v1_test, 4, 1, 0);
+    tick(382, NULL);
+    assert(posts[SC_EVENT_FOUND_CHANNEL] == 1);
+    queue_full = true;
+    receive(v1_test + 4, sizeof(v1_test) / sizeof(*v1_test) - 4, 1, 0);
+    tick(383, NULL);
+    assert(!posts[SC_EVENT_GOT_SSID_PSWD] && idf.current == 6);
+    queue_full = false;
+    tick(403, NULL);
+    assert(posts[SC_EVENT_GOT_SSID_PSWD] == 1 && !monitor && !idf.scanning);
+    assert(!strcmp((char *)settings.ssid, "cedar.test"));
+    tick(600, NULL);
+    tick(800, (const uint8_t[6]){2,0,0,0,0,9});
+    assert(!acks);
+    for (unsigned i = 0; i < 31; ++i) {
+        tick(1000 + i * 100, settings.bssid);
+    }
+    assert(acks == 30 && posts[SC_EVENT_SEND_ACK_DONE] == 1);
+    assert(call(IDF_SC_START, .input = &cfg) == ESP_FAIL);
+    assert(sc_stop() == ESP_OK && sc_stop() == ESP_OK);
+    puts("PASS SmartConfig station reservation, ordered events, queue retry and ACK lifetime");
+
+    idf.mode = WIFI_MODE_APSTA;
+    assert(call(IDF_SC_FAST, .value = true) == ESP_OK);
+    assert(call(IDF_SC_START, .input = &cfg) == ESP_OK);
+    tick(5000, NULL);
+    tick(5120, NULL);
+    assert(sc_wait(5120) == 100 && idf.current == 6);
+    tick(65120, NULL);
+    tick(65240, NULL);
+    assert(posts[SC_EVENT_SCAN_DONE] == 3 && idf.current == 6);
+    assert(sc_stop() == ESP_OK);
+    idf.mode = WIFI_MODE_STA;
+    assert(call(IDF_SC_START, .input = &cfg) == ESP_OK);
+    tick(70000, NULL);
+    assert(idf.current == 1 && sc_stop() == ESP_OK && idf.current == 6);
+    fail_tune = true;
+    assert(call(IDF_SC_START, .input = &cfg) == ESP_OK);
+    tick(71000, NULL);
+    assert(!monitor && !sc_listening() && !idf.scanning);
+    puts("PASS SmartConfig timeout, APSTA home channel, cancellation and retune failure");
+}

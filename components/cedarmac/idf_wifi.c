@@ -8,6 +8,9 @@
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_rrm.h"
+#ifdef CONFIG_CEDARMAC_SMARTCONFIG
+#include "smartconfig.h"
+#endif
 #ifdef CONFIG_CEDARMAC_MBO
 #include "esp_mbo.h"
 #endif
@@ -345,6 +348,40 @@ esp_err_t esp_wifi_init(const wifi_init_config_t *c)
 esp_err_t esp_wifi_deinit(void) { return run(IDF_DEINIT); }
 esp_err_t esp_wifi_start(void) { return run(IDF_START); }
 esp_err_t esp_wifi_stop(void) { return run(IDF_STOP); }
+
+#ifdef CONFIG_CEDARMAC_SMARTCONFIG
+ESP_EVENT_DEFINE_BASE(SC_EVENT);
+
+bool sc_post(smartconfig_event_t event, const void *data, size_t size, bool log)
+{
+    // Handlers can call the Wi-Fi API. Retry a full queue on the next
+    // radio tick without delaying reception or reordering the events.
+    if (esp_event_post(SC_EVENT, event, data, size, 0) != ESP_OK) {
+        return false;
+    }
+    if (log) {
+        ESP_LOGI("cedarmac", "SmartConfig event %d", (int)event);
+    }
+    return true;
+}
+
+esp_err_t esp_smartconfig_start(const smartconfig_start_config_t *config)
+{
+    return config ? submit((idf_command_t){.op = IDF_SC_START, .input = config}) : ESP_ERR_INVALID_ARG;
+}
+
+esp_err_t esp_smartconfig_stop(void) { return run(IDF_SC_STOP); }
+esp_err_t esp_smartconfig_set_type(smartconfig_type_t type) { return set(IDF_SC_TYPE, type); }
+esp_err_t esp_smartconfig_fast_mode(bool enable) { return set(IDF_SC_FAST, enable); }
+
+esp_err_t esp_smartconfig_get_rvd_data(uint8_t *data, uint8_t len)
+{
+    if (!data || !len) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return submit((idf_command_t){.op = IDF_SC_RESERVED, .out = data, .value = len});
+}
+#endif
 esp_err_t esp_wifi_restore(void) { return run(IDF_RESTORE); }
 esp_err_t esp_wifi_connect(void) { return run(IDF_CONNECT); }
 #ifdef CONFIG_CEDARMAC_SCAN_CONNECT
