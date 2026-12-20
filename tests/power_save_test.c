@@ -276,8 +276,91 @@ static void failures(void)
     puts("PASS  Failed PM acknowledgements, missed beacons, stale completions and late entry");
 }
 
+#ifdef CONFIG_CEDARMAC_UAPSD
+static power_save_t trigger(uint8_t mask, bool unicast, int64_t at)
+{
+    power_save_t p = buffered();
+    p.uapsd = mask;
+    sta_tim_t announcement = dtim;
+    announcement.unicast = unicast;
+    ps_beacon(&p, announcement, 1, at);
+    assert(ps_poll(&p, at, &wake) == PS_SEND_TRIGGER && !wake && p.triggers == 1);
+    assert(ps_poll(&p, at, &wake) == PS_WAIT && p.triggering && p.service_until);
+    return p;
+}
+
+static void service_periods(void)
+{
+    int64_t at = t + 204800;
+    power_save_t p = trigger(WMM_UAPSD_ALL, true, at);
+    assert(p.buffered == 1);
+    ps_complete(&p, true, at + 100);
+    assert(ps_poll(&p, at + 200, &wake) == PS_WAIT && !wake);
+    assert(ps_delivery(&p, WMM_UAPSD_VI, false, true, false, at + 300));
+    assert(ps_poll(&p, at + 400, &wake) == PS_WAIT);
+    assert(ps_delivery(&p, WMM_UAPSD_BE, true, true, false, at + 500));
+    assert(ps_poll(&p, at + 600, &wake) == PS_SEND_TRIGGER && p.triggers == 2);
+    // RX can deliver EOSP before TX completion, even with a lost ACK.
+    assert(ps_delivery(&p, WMM_UAPSD_BE, true, false, false, at + 700));
+    ps_complete(&p, false, at + 800);
+    assert(ps_poll(&p, at + 900, &wake) == PS_DOZE && wake == at + 93400);
+    assert(!p.failures && p.ended == 2 && p.delivered == 3 && !p.recoveries);
+
+    p = trigger(WMM_UAPSD_VO, false, at);
+    ps_complete(&p, true, at + 1);
+    assert(!ps_delivery(&p, WMM_UAPSD_BE, true, false, false, at + 2));
+    assert(ps_poll(&p, at + 3, &wake) == PS_WAIT);
+    assert(ps_delivery(&p, WMM_UAPSD_VO, true, false, true, at + 4));
+    assert(ps_poll(&p, at + 5, &wake) == PS_DOZE && !p.delivered && p.ended == 1);
+    p = buffered();
+    p.uapsd = WMM_UAPSD_VO;
+    sta_tim_t legacy = dtim;
+    legacy.unicast = true;
+    ps_beacon(&p, legacy, 1, at);
+    assert(ps_poll(&p, at, &wake) == PS_SEND_WAKE && !p.triggers);
+    p = buffered();
+    p.uapsd = WMM_UAPSD_ALL;
+    ps_beacon(&p, dtim, 1, at);
+    assert(ps_poll(&p, at, &wake) == PS_DOZE && !p.triggers);
+    puts("PASS  U-APSD EOSP, follow-up triggers, mixed legacy TIM and early RX completion");
+}
+
+static void service_recovery(void)
+{
+    int64_t at = t + 204800;
+    power_save_t p = trigger(WMM_UAPSD_ALL, true, at);
+    ps_complete(&p, false, at + 100);
+    assert(ps_poll(&p, at + 200, &wake) == PS_SEND_WAKE && p.failures == 1 && p.recoveries == 1);
+    p = trigger(WMM_UAPSD_ALL, true, at);
+    ps_complete(&p, true, at + 100);
+    int64_t limit = p.service_until;
+    assert(ps_poll(&p, limit - 1, &wake) == PS_WAIT);
+    assert(ps_poll(&p, limit, &wake) == PS_SEND_WAKE && p.recoveries == 1);
+    p = trigger(WMM_UAPSD_ALL, true, at);
+    ps_complete(&p, true, at + 100);
+    assert(ps_delivery(&p, WMM_UAPSD_VO, true, false, true, at + 200));
+    assert(ps_poll(&p, at + 300, &wake) == PS_SEND_WAKE && p.recoveries == 1);
+    p = trigger(WMM_UAPSD_ALL, true, at);
+    ps_activity(&p, at + 10);
+    ps_complete(&p, true, at + 20);
+    assert(ps_poll(&p, at + 30, &wake) == PS_SEND_WAKE && !p.service_until);
+    p = trigger(WMM_UAPSD_ALL, true, at);
+    for (int i = 1; i <= 4; ++i) {
+        ps_complete(&p, true, at + 100 * i);
+        assert(ps_delivery(&p, WMM_UAPSD_BE, true, true, false, at + 100 * i + 10));
+        assert(ps_poll(&p, at + 100 * i + 20, &wake) == (i == 4 ? PS_SEND_WAKE : PS_SEND_TRIGGER));
+    }
+    assert(p.recoveries == 1 && p.triggers == 4);
+    puts("PASS  U-APSD wakes for missed ACK, missing EOSP, management, local work and long bursts");
+}
+#endif
+
 int main(void)
 {
+#ifdef CONFIG_CEDARMAC_UAPSD
+    service_periods();
+    service_recovery();
+#endif
     schedules();
     maximum();
     bounds();
