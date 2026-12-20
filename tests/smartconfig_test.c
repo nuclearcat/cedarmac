@@ -154,4 +154,42 @@ int main(void)
     tick(71000, NULL);
     assert(!monitor && !sc_listening() && !idf.scanning);
     puts("PASS SmartConfig timeout, APSTA home channel, cancellation and retune failure");
+
+    fail_tune = false;
+    memset(posts, 0, sizeof(posts));
+    uint8_t extra[65] = {0};
+    assert(call(IDF_SC_TYPE, .value = SC_TYPE_ESPTOUCH_V2) == ESP_OK);
+    cfg.esp_touch_v2_enable_crypt = true;
+    assert(call(IDF_SC_START, .input = &cfg) == ESP_ERR_INVALID_ARG);
+    cfg.esp_touch_v2_key = "short";
+    assert(call(IDF_SC_START, .input = &cfg) == ESP_ERR_INVALID_ARG);
+    char key[] = "example-test-key";
+    cfg.esp_touch_v2_key = key;
+    assert(call(IDF_SC_START, .input = &cfg) == ESP_OK);
+    memset(key, 0, sizeof(key)); // The driver must own its copy.
+    assert(call(IDF_SC_RESERVED, .out = extra, .value = 4) == ESP_FAIL);
+    for (int i = 0; i <= 3; ++i) {
+        tick(72000 + i * 120, NULL);
+    }
+    // A normal fast dwell is shorter than the sender's four slow guides.
+    for (unsigned i = 0; i < 4; ++i) {
+        tick(72450 + i * 100, NULL);
+        assert(idf.current == 1);
+        receive(v2_random + i, 1, 1, 0);
+    }
+    tick(72850, NULL);
+    assert(posts[SC_EVENT_FOUND_CHANNEL] == 1);
+    receive(v2_random + 4, sizeof(v2_random) / sizeof(*v2_random) - 4, 1, 0);
+    tick(72900, NULL);
+    assert(posts[SC_EVENT_GOT_SSID_PSWD] == 1 && settings.type == SC_TYPE_ESPTOUCH_V2);
+    assert(!strcmp((char *)settings.password, "only-a-test"));
+    assert(call(IDF_SC_RESERVED, .out = extra, .value = 65) == ESP_ERR_INVALID_SIZE);
+    memset(extra, 0xcc, sizeof(extra));
+    assert(call(IDF_SC_RESERVED, .out = extra, .value = 3) == ESP_OK);
+    assert(!memcmp(extra, "sam", 3) && extra[3] == 0xcc);
+    assert(call(IDF_SC_RESERVED, .out = extra, .value = 64) == ESP_OK);
+    assert(!memcmp(extra, "sample", 7) && !extra[63] && extra[64] == 0xcc);
+    assert(sc_stop() == ESP_OK);
+    assert(call(IDF_SC_RESERVED, .out = extra, .value = 3) == ESP_FAIL);
+    puts("PASS SmartConfig v2 setup key lifetime and bounded reserved data until stop");
 }

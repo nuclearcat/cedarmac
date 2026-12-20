@@ -260,7 +260,9 @@ menu "CedarMAC Wi-Fi"
             Enable the esp_smartconfig.h API for provisioning a disconnected
             station. Reception starts only on esp_smartconfig_start(). Use
             a short, user-initiated setup window on a trusted network.
-            ESPTouch v1 sends Wi-Fi settings without encryption.
+            ESPTouch v1 sends Wi-Fi settings without encryption. For
+            ESPTouch v2, the application can require a 16-byte setup key
+            and a sender using mode 2 (a fresh IV for each setup).
 
     config CEDARMAC_SOFTAP
         bool "Run as a standalone Wi-Fi access point"

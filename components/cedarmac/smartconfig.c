@@ -18,11 +18,13 @@ typedef struct {
     int64_t deadline, expires;
     uint16_t allowed, remaining, seen;
     uint8_t phase, sent, bssid[6];
-    bool fast, log, preferred, found, complete;
+    bool fast, log, preferred, extended, found, complete, encrypted;
+    uint8_t key[16], reserved[TOUCH_RESERVED];
     sc_ack_t ack;
 } session_t;
 
 static session_t *session;
+static smartconfig_type_t protocol;
 static bool fast_mode;
 static atomic_uint timeout_s = 15;
 
@@ -36,7 +38,7 @@ static void wipe(void *data, size_t n)
 
 const char *esp_smartconfig_get_version(void)
 {
-    return "CedarMAC ESPTouch v1";
+    return "CedarMAC ESPTouch v1/v2";
 }
 
 esp_err_t esp_esptouch_set_timeout(uint8_t seconds)
@@ -103,8 +105,10 @@ static esp_err_t start(const smartconfig_start_config_t *cfg)
         idf.transmitting || idf_visit_busy() || idf_now_busy() || idf.current != idf.home) {
         return ESP_ERR_WIFI_STATE;
     }
-    if (cfg->esp_touch_v2_enable_crypt) {
-        return ESP_ERR_NOT_SUPPORTED;
+    if (cfg->esp_touch_v2_enable_crypt &&
+        (protocol != SC_TYPE_ESPTOUCH_V2 || !cfg->esp_touch_v2_key ||
+         strnlen(cfg->esp_touch_v2_key, 16) != 16)) {
+        return ESP_ERR_INVALID_ARG;
     }
     session = calloc(1, sizeof(*session));
     if (!session) {
@@ -112,6 +116,10 @@ static esp_err_t start(const smartconfig_start_config_t *cfg)
     }
     session->log = cfg->enable_log;
     session->fast = fast_mode;
+    session->encrypted = cfg->esp_touch_v2_enable_crypt;
+    if (session->encrypted) {
+        memcpy(session->key, cfg->esp_touch_v2_key, sizeof(session->key));
+    }
     session->allowed = idf_ap() ? 1u << idf.home : idf.channels;
     session->remaining = session->allowed;
     // Reserve the same radio resources as an application scan, without
@@ -135,12 +143,23 @@ esp_err_t sc_command(const idf_command_t *cmd)
         if ((unsigned)cmd->value > SC_TYPE_ESPTOUCH_V2) {
             return ESP_ERR_INVALID_ARG;
         }
-        return cmd->value == SC_TYPE_ESPTOUCH ? ESP_OK : ESP_ERR_NOT_SUPPORTED;
+        if (cmd->value != SC_TYPE_ESPTOUCH && cmd->value != SC_TYPE_ESPTOUCH_V2) {
+            return ESP_ERR_NOT_SUPPORTED;
+        }
+        protocol = cmd->value;
+        return ESP_OK;
     case IDF_SC_FAST:
         fast_mode = cmd->value;
         return ESP_OK;
     case IDF_SC_RESERVED:
-        return ESP_FAIL;
+        if (!session || session->phase < ACK || protocol != SC_TYPE_ESPTOUCH_V2) {
+            return ESP_FAIL;
+        }
+        if ((unsigned)cmd->value > sizeof(session->reserved)) {
+            return ESP_ERR_INVALID_SIZE;
+        }
+        memcpy(cmd->out, session->reserved, cmd->value);
+        return ESP_OK;
     default:
         return ESP_ERR_INVALID_ARG;
     }
@@ -168,7 +187,12 @@ void sc_receive(const uint8_t *bytes, size_t len, uint8_t channel)
             continue;
         }
         touch_result_t result = esptouch_rx(&s->touch, f, wire);
-        if (result == TOUCH_LOCK || result == TOUCH_PROGRESS) {
+        if (result == TOUCH_HINT && !s->extended) {
+            // The Android v2 sender slows to 100 ms per packet. Allow its
+            // remaining three guide packets once per dwell, even in fast mode.
+            s->extended = true;
+            s->deadline = idf_clock_us() / 1000 + 400;
+        } else if (result == TOUCH_LOCK || result == TOUCH_PROGRESS) {
             s->phase = LOCKED;
             s->deadline = idf_clock_us() / 1000 + LOCK_MS;
         } else if (result == TOUCH_COMPLETE) {
@@ -206,6 +230,7 @@ static void next_channel(session_t *s, int64_t now)
         sc_stop();
         return;
     }
+    s->extended = false;
     s->deadline = now + (s->phase == SURVEY ? SWEEP_MS : s->fast ? 100 : 200);
 }
 
@@ -252,7 +277,12 @@ void sc_tick(int64_t now, const uint8_t *connected_ap)
         release_radio();
         memcpy(s->bssid, e->bssid, 6);
         s->ack.token = e->token;
+        s->ack.v2 = e->type == SC_TYPE_ESPTOUCH_V2;
+        if (s->ack.v2) {
+            memcpy(s->reserved, s->touch.v2.reserved, sizeof(s->reserved));
+        }
         memcpy(s->ack.phone, e->cellphone_ip, 4);
+        wipe(s->key, sizeof(s->key));
         wipe(&s->touch, sizeof(s->touch));
         s->phase = ACK;
         s->deadline = now;
@@ -261,6 +291,8 @@ void sc_tick(int64_t now, const uint8_t *connected_ap)
     bool restart = s->phase != SURVEY && now >= s->expires;
     if (restart || now >= s->deadline) {
         wipe(&s->touch, sizeof(s->touch));
+        s->touch.type = protocol;
+        s->touch.key = s->encrypted ? s->key : NULL;
         s->found = false;
         if (restart) {
             s->phase = SURVEY;

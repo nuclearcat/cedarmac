@@ -56,7 +56,68 @@ static void v1(void)
     puts("PASS ESPTouch v1 Android vectors, loss, repeats, AP and sender binding");
 }
 
+static const uint8_t test_key[] = "example-test-key";
+static const uint8_t different[] = "another-test-key";
+
+static esptouch_t v2_setup(const uint8_t *key)
+{
+    return (esptouch_t){.type = SC_TYPE_ESPTOUCH_V2, .key = key};
+}
+
+static void v2(void)
+{
+    esptouch_t s = v2_setup(NULL);
+    assert(feed(&s, downlink, v2_open, COUNT(v2_open)) == TOUCH_COMPLETE);
+    assert(s.event.type == SC_TYPE_ESPTOUCH_V2 && s.event.token == 1);
+    assert(!strcmp((char *)s.event.ssid, "fixture") && !s.event.password[0]);
+    s = v2_setup(NULL);
+    assert(feed(&s, uplink, v2_text, COUNT(v2_text)) == TOUCH_COMPLETE);
+    assert(s.event.token == 0 && !strcmp((char *)s.event.ssid, "cedar.test"));
+    assert(!strcmp((char *)s.event.password, "only-a-test"));
+    assert(!memcmp(s.v2.reserved, "sample", 7));
+    s = v2_setup(NULL);
+    assert(feed(&s, uplink, v2_utf8, COUNT(v2_utf8)) == TOUCH_COMPLETE);
+    assert(!strcmp((char *)s.event.ssid, "cèdre.test"));
+    assert(!memcmp(s.v2.reserved, (uint8_t[]){0,255,1,2,3,4,5}, 7));
+    puts("PASS ESPTouch v2 Android text, UTF-8 and binary reserved data");
+
+    s = v2_setup(test_key);
+    assert(feed(&s, uplink, v2_fixed, COUNT(v2_fixed)) != TOUCH_COMPLETE);
+    assert(!s.event.password[0] && !s.event.ssid[0]);
+    s = v2_setup(test_key);
+    assert(feed(&s, downlink, v2_random, COUNT(v2_random)) == TOUCH_COMPLETE);
+    assert(s.event.token == 3 && !strcmp((char *)s.event.password, "only-a-test"));
+    assert(!memcmp(s.v2.reserved, "sample", 7));
+    s = v2_setup(test_key);
+    assert(feed(&s, uplink, v2_max, COUNT(v2_max)) == TOUCH_COMPLETE);
+    for (unsigned i = 0; i < 64; ++i) {
+        assert(!s.v2.reserved[i]);
+        assert(s.event.password[i] == "0123456789abcdef"[i % 16]);
+        assert(s.event.ssid[i % 32] == s.event.password[i]);
+    }
+    puts("PASS ESPTouch v2 AES-CBC, rejection of legacy fixed IV, full-size fields and padding");
+
+    s = v2_setup(test_key);
+    assert(feed(&s, uplink, v2_text, COUNT(v2_text)) != TOUCH_COMPLETE);
+    assert(!s.event.password[0]);
+    s = v2_setup(NULL);
+    assert(feed(&s, downlink, v2_random, COUNT(v2_random)) != TOUCH_COMPLETE);
+    s = v2_setup(different);
+    assert(feed(&s, uplink, v2_random, COUNT(v2_random)) != TOUCH_COMPLETE);
+    assert(!s.event.password[0] && !s.event.ssid[0]);
+    uint16_t damaged[COUNT(v2_random)];
+    memcpy(damaged, v2_random, sizeof(damaged));
+    damaged[15] ^= 4;
+    s = v2_setup(test_key);
+    assert(feed(&s, uplink, damaged, COUNT(damaged)) != TOUCH_COMPLETE);
+    // Only the header and the previously corrupt block need repeating.
+    assert(feed(&s, uplink, v2_random, 23) == TOUCH_COMPLETE);
+    assert(!strcmp((char *)s.event.password, "only-a-test"));
+    puts("PASS ESPTouch v2 encryption policy, incorrect test key and damaged block recovery");
+}
+
 int main(void)
 {
     v1();
+    v2();
 }

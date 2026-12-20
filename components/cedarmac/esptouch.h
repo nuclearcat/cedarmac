@@ -8,7 +8,7 @@
 typedef struct {
     uint8_t phone[6], ap[6];
     uint16_t sequence, first;
-    uint8_t matched;
+    uint8_t matched, blocks;
 } touch_guide_t;
 
 typedef struct {
@@ -17,17 +17,45 @@ typedef struct {
     uint8_t high, index, step;
 } touch_v1_t;
 
+// Each field is padded separately. A 32-byte SSID uses seven binary
+// blocks (35 bytes) or six text blocks (36 bytes). The widest layout
+// and the layout with the most blocks are different.
+enum {
+    TOUCH_V2_BLOCKS = 29 + 4 + 7, // ciphertext, IV and binary SSID
+    TOUCH_V2_BYTES = 145 + 20 + 36,
+    TOUCH_RESERVED = 64,
+};
+
+typedef struct {
+    uint8_t offset, width, count;
+} touch_field_t;
+
+typedef struct {
+    uint8_t header[6], symbols[8], planes, sequence;
+    bool valid;
+    touch_field_t fields[3];
+    uint64_t present;
+    uint8_t data[TOUCH_V2_BYTES], reserved[TOUCH_RESERVED];
+} touch_v2_t;
+
 typedef struct {
     touch_guide_t guides[2];
     uint8_t direction, overhead;
-    touch_v1_t v1;
+    smartconfig_type_t type;
+    const uint8_t *key;
+    union {
+        touch_v1_t v1;
+        touch_v2_t v2;
+    };
     smartconfig_event_got_ssid_pswd_t event;
 } esptouch_t;
 
 typedef enum {
-    TOUCH_IGNORE, TOUCH_LOCK, TOUCH_PROGRESS, TOUCH_COMPLETE,
+    TOUCH_IGNORE, TOUCH_HINT, TOUCH_LOCK, TOUCH_PROGRESS, TOUCH_COMPLETE,
 } touch_result_t;
 
 // The caller supplies a validated MAC header and the original MPDU size.
 // Neither protocol uses the frame payload.
 touch_result_t esptouch_rx(esptouch_t *s, const uint8_t *header, unsigned wire);
+uint8_t esptouch_crc(const uint8_t *data, unsigned n);
+touch_result_t esptouch_v2(esptouch_t *s, unsigned length, const touch_guide_t *g);

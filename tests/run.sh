@@ -27,7 +27,7 @@ mapfile -t sources < "$base/sources.txt"
 (
     cd "$tmp"
     "$cc" "${flags[@]}" "${upstream[@]}" -c "${sources[@]/#/$src/}" \
-        "$src"/crypto/sha{384,512}{,-internal,-kdf,-prf}.c
+        "$src"/crypto/sha{384,512}{,-internal,-kdf,-prf}.c "$src"/crypto/aes-cbc.c
     # Exercise the same SAE and OWE code as the ESP32. Keep only the
     # elliptic curve and bignum interface from the host OpenSSL backend.
     "$cc" "${flags[@]}" "${upstream[@]}" -Wno-deprecated-declarations \
@@ -35,7 +35,7 @@ mapfile -t sources < "$base/sources.txt"
     objcopy --wildcard --keep-global-symbol='crypto_bignum_*' \
         --keep-global-symbol='crypto_ec_*' --keep-global-symbol='crypto_ecdh_*' openssl.full ec.o
     "$cc" "${flags[@]}" "${upstream[@]}" -Wall -Wextra -Wno-unused-parameter \
-        -c "$base"/{personal,protect,ccmp,pmf,sae_exchange,port}.c
+        -c "$base"/{personal,protect,ccmp,pmf,sae_exchange,port,esptouch_key}.c
     ar rcs cedarmac_wpa.a ./*.o
 )
 "$cc" "${flags[@]}" -Wall -Wextra tests/sae_test.c \
@@ -162,11 +162,12 @@ wifi=(-DCONFIG_IDF_TARGET_ESP32=1 -DCONFIG_SOC_WIFI_ENABLED=1
       -DESP_EVENT_H_ -D_ESP_WIFI_DEFAULT_H -I"$tmp/phy"
       -I"$idf/esp_common/include" -I"$idf/esp_event/include"
       -I"$idf/esp_wifi/include" -I"$idf/esp_wifi/include/local")
+esptouch=("$driver"/{esptouch,esptouch_v2}.c "$tmp/cedarmac_wpa.a" -Wl,--gc-sections)
 "$cc" "${flags[@]}" -Wall -Wextra "${wifi[@]}" tests/esptouch_test.c \
-    "$driver/esptouch.c" -o "$tmp/esptouch_test"
+    "${esptouch[@]}" -o "$tmp/esptouch_test"
 "$tmp/esptouch_test"
 "$cc" "${flags[@]}" -Wall -Wextra "${wifi[@]}" -DCONFIG_CEDARMAC_SMARTCONFIG=1 \
-    tests/smartconfig_test.c "$driver"/{smartconfig,esptouch,rx_info}.c -o "$tmp/smartconfig_test"
+    tests/smartconfig_test.c "$driver"/{smartconfig,rx_info}.c "${esptouch[@]}" -o "$tmp/smartconfig_test"
 "$tmp/smartconfig_test"
 mkdir "$tmp/sleep"
 cat > "$tmp/sleep/esp_sleep.h" <<'EOF'

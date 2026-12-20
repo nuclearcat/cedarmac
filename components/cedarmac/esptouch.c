@@ -3,7 +3,7 @@
 #include "esptouch.h"
 #include <string.h>
 
-static uint8_t checksum(const uint8_t *data, unsigned n)
+uint8_t esptouch_crc(const uint8_t *data, unsigned n)
 {
     uint8_t crc = 0;
     while (n--) {
@@ -33,7 +33,7 @@ static bool v1_complete(esptouch_t *s, const uint8_t *ap)
     }
     unsigned len = total - 9 - password;
     const uint8_t *ssid = p + 9 + password;
-    if (check || checksum(ssid, len) != p[2] || checksum(ap, 6) != p[3] ||
+    if (check || esptouch_crc(ssid, len) != p[2] || esptouch_crc(ap, 6) != p[3] ||
         memchr(p + 9, 0, total - 9)) {
         return false;
     }
@@ -63,7 +63,7 @@ static touch_result_t v1_data(esptouch_t *s, unsigned length, const uint8_t *ap)
     }
     if (v->step == 2) {
         uint8_t pair[] = {(uint8_t)((v->high << 4) | (symbol & 15)), v->index};
-        if (checksum(pair, 2) == ((v->high & 0xf0) | (symbol >> 4))) {
+        if (esptouch_crc(pair, 2) == ((v->high & 0xf0) | (symbol >> 4))) {
             v->step = 0;
             v->data[v->index] = pair[0];
             v->present[v->index / 8] |= 1u << (v->index % 8);
@@ -75,16 +75,30 @@ static touch_result_t v1_data(esptouch_t *s, unsigned length, const uint8_t *ap)
     return TOUCH_IGNORE;
 }
 
-static bool guide(touch_guide_t *g, unsigned wire)
+static bool guide(touch_guide_t *g, unsigned wire, bool v2)
 {
-    // The four descending sizes measure the link overhead, including
-    // any security header, trailer and FCS on this particular path.
-    if (!g->matched || wire + g->matched != g->first) {
-        g->first = wire;
-        g->matched = wire >= 515 + 60 && wire <= 515 + 112;
-        return false;
+    // Measure overhead on the chosen path. V1 uses four descending sizes,
+    // v2 repeats a sync and a length describing the number of blocks.
+    if (g->matched) {
+        if (v2 && g->matched == 1) {
+            unsigned blocks = wire - g->first - (1071 - 1048);
+            if (blocks >= 2 && blocks <= 1 + TOUCH_V2_BLOCKS) {
+                g->blocks = blocks;
+                g->matched = 2;
+                return false;
+            }
+        } else {
+            unsigned next = v2 ? g->first + (g->matched == 3 ? 23 + g->blocks : 0) :
+                                 g->first - g->matched;
+            if (wire == next) {
+                return ++g->matched == 4;
+            }
+        }
     }
-    return ++g->matched == 4;
+    unsigned base = v2 ? 1048 : 515;
+    g->first = wire;
+    g->matched = wire >= base + 60 && wire <= base + 112;
+    return false;
 }
 
 touch_result_t esptouch_rx(esptouch_t *s, const uint8_t *f, unsigned wire)
@@ -116,15 +130,17 @@ touch_result_t esptouch_rx(esptouch_t *s, const uint8_t *f, unsigned wire)
         return TOUCH_IGNORE;
     }
     g->sequence = sequence;
+    bool v2 = s->type == SC_TYPE_ESPTOUCH_V2;
     if (!s->direction) {
-        if (!guide(g, wire)) {
-            return TOUCH_IGNORE;
+        if (!guide(g, wire, v2)) {
+            return v2 && g->matched == 1 ? TOUCH_HINT : TOUCH_IGNORE;
         }
         s->direction = ds;
-        s->overhead = g->first - 515;
+        s->overhead = g->first - (v2 ? 1048 : 515);
         return TOUCH_LOCK;
     }
-    touch_result_t result = v1_data(s, wire - s->overhead, ap);
+    unsigned length = wire - s->overhead;
+    touch_result_t result = v2 ? esptouch_v2(s, length, g) : v1_data(s, length, ap);
     if (result == TOUCH_COMPLETE) {
         s->event.bssid_set = true;
         memcpy(s->event.bssid, ap, 6);

@@ -65,7 +65,7 @@ endif()
 
 if(CONFIG_CEDARMAC_IDF_API)
     if(CONFIG_CEDARMAC_SMARTCONFIG)
-        list(APPEND role esptouch.c smartconfig.c esptouch_ack.c)
+        list(APPEND role esptouch.c esptouch_v2.c esptouch_ack.c smartconfig.c)
     endif()
     if(CONFIG_CEDARMAC_NVS)
         list(APPEND role idf_nvs.c)
