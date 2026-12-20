@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Exercise a CedarMAC SoftAP with a stock ESP32 and a spare Linux Wi-Fi adapter."""
 import argparse
+import ipaddress
 import os
 import re
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import time
@@ -11,7 +13,7 @@ import time
 import dbus
 import serial
 
-from wifi_lab import NETWORK, check_routes, wait_until, wireless_client
+from wifi_lab import NETWORK, check_routes, routes, wait_until, wireless_client
 from wifi_pair import Board, group_delivery, member_snapshot, profiles
 
 
@@ -26,7 +28,62 @@ def ping(interface, address, expect=True):
         raise RuntimeError(f"Unexpected ping delivery {result.stdout.splitlines()[-2:]!r}, expected reachability {expect}")
 
 
-def run(ap, station, interface, relay):
+def multicast_delivery(ap, station, interface, relay):
+    group, port = "239.255.4.13", 40713
+    addresses = {r["prefsrc"] for r in routes()
+                 if r.get("dev") == interface and r.get("dst") == str(NETWORK) and r.get("prefsrc")}
+    if len(addresses) != 1 or ipaddress.ip_address(next(iter(addresses))) not in NETWORK:
+        raise RuntimeError("Missing the Linux test interface address")
+    local = socket.inet_aton(addresses.pop())
+
+    def listen(command):
+        station.port.write(command.encode() + b"\n")
+        if station.wait() != b"LISTENING":
+            raise RuntimeError("The ESP32 client did not join the multicast group")
+
+    def received(command, expected):
+        if station.wait() != f"GROUP {expected}".encode():
+            raise RuntimeError(f"Expected {expected} distinct multicast packets at the ESP32 client")
+        station.result(command)
+
+    station.command("M0")
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.bind((group, port))
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, socket.inet_aton(group) + local)
+        sock.settimeout(1)
+        listen("TGm")
+        before = member_snapshot(ap)
+        ap.command("TGm")
+        received("TGm", 8)
+        seen = set()
+        deadline = time.monotonic() + 3
+        while len(seen) < 8 and time.monotonic() < deadline:
+            try:
+                data, (source, _) = sock.recvfrom(32)
+            except socket.timeout:
+                continue
+            if source == str(NETWORK[1]) and len(data) == 6 and data[:5] == b"cedar" and data[5] < 8:
+                seen.add(data[5])
+        if len(seen) != 8:
+            raise RuntimeError(f"Linux received {len(seen)}/8 multicast packets")
+        after = member_snapshot(ap)
+        if after["acked"] < before["acked"] + 8 or after["drops"] != before["drops"]:
+            raise RuntimeError("Missing individual unicast acknowledgements for multicast")
+
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.bind((socket.inet_ntoa(local), 0))
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, local)
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 0)
+        listen("TGr")
+        for i in range(8):
+            sock.sendto(b"cedar" + bytes([i]), (group, port))
+            time.sleep(0.225)
+        received("TGr", 8 if relay else 0)
+    print(f"PASS  AP multicast 8/8 to both clients, Linux to ESP32 {8 if relay else 0}/8", flush=True)
+
+
+def run(ap, station, interface, relay, multicast=False):
     ap.boot()
     station.boot()
     auth = profiles()
@@ -55,6 +112,8 @@ def run(ap, station, interface, relay):
             wait_until(lambda: members(2, generation), 6, "Failed to occupy both AP slots")
             ping(interface, NETWORK[1])
             ping(interface, NETWORK[last], relay)
+            if multicast:
+                multicast_delivery(ap, station, interface, relay)
             before = member_snapshot(ap)
             station.command("M")
             wait_until(lambda: member_snapshot(ap)["asleep"], 4, "Missing client power-save transition")
@@ -86,6 +145,7 @@ def main():
     parser.add_argument("--reference", required=True)
     parser.add_argument("--wifi-device", required=True, help="idle NetworkManager Wi-Fi interface")
     parser.add_argument("--policy", choices=("isolation", "forwarding", "both"), default="both")
+    parser.add_argument("--multicast", action="store_true", help="verify CONFIG_CEDARMAC_AP_MULTICAST_UNICAST")
     args = parser.parse_args()
     if Path(args.cedar).resolve() == Path(args.reference).resolve():
         parser.error("choose two distinct serial ports")
@@ -96,7 +156,7 @@ def main():
         try:
             for policy in ("isolation", "forwarding"):
                 if args.policy in (policy, "both"):
-                    run(ap, station, args.wifi_device, policy == "forwarding")
+                    run(ap, station, args.wifi_device, policy == "forwarding", args.multicast)
         finally:
             for board in (ap, station):
                 if board.ready:

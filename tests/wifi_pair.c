@@ -1660,7 +1660,7 @@ done:
 
 // Check that a retained client can still decrypt group traffic. Restrict
 // the destination and payload to this fixture's private test network.
-static esp_err_t group_datagrams(bool sender)
+static esp_err_t group_datagrams(bool sender, char mode)
 {
     enum { COUNT = 8, PORT = 40713 };
     esp_netif_ip_info_t ip;
@@ -1677,11 +1677,12 @@ static esp_err_t group_datagrams(bool sender)
     unsigned seen = 0;
     esp_err_t result = ESP_FAIL;
     int enable = 1;
+    const uint32_t group = ESP_IP4TOADDR(239, 255, 4, 13);
     if (sender) {
-        if (setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &enable, sizeof(enable))) {
+        if (mode == 'r' || (!mode && setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &enable, sizeof(enable)))) {
             goto done;
         }
-        addr.sin_addr.s_addr = ESP_IP4TOADDR(192, 168, 4, 255);
+        addr.sin_addr.s_addr = mode ? group : ESP_IP4TOADDR(192, 168, 4, 255);
         for (uint8_t i = 0; i < COUNT; ++i) {
             uint8_t packet[] = {'c','e','d','a','r', i};
             if (sendto(fd, packet, sizeof(packet), 0, (struct sockaddr *)&addr, sizeof(addr)) != sizeof(packet)) {
@@ -1694,12 +1695,25 @@ static esp_err_t group_datagrams(bool sender)
             bind(fd, (struct sockaddr *)&addr, sizeof(addr))) {
             goto done;
         }
+        if (mode) {
+            struct ip_mreq membership = {
+                .imr_multiaddr.s_addr = group, .imr_interface.s_addr = ip.ip.addr,
+            };
+            if (setsockopt(fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &membership, sizeof(membership))) {
+                goto done;
+            }
+            puts("WIRE LISTENING");
+            fflush(stdout);
+        }
         int64_t end = esp_timer_get_time() + 5000000;
         while (esp_timer_get_time() < end && seen != (1u << COUNT) - 1) {
             uint8_t packet[8];
             socklen_t len = sizeof(addr);
             int n = recvfrom(fd, packet, sizeof(packet), 0, (struct sockaddr *)&addr, &len);
-            if (n == 6 && addr.sin_addr.s_addr == ip.gw.addr && !memcmp(packet, "cedar", 5) && packet[5] < COUNT) {
+            uint32_t source = addr.sin_addr.s_addr;
+            bool peer = mode == 'r' ? (source & htonl(0xffffff00)) == ESP_IP4TOADDR(192, 168, 4, 0) &&
+                        source != ip.gw.addr && source != ip.ip.addr : source == ip.gw.addr;
+            if (n == 6 && peer && !memcmp(packet, "cedar", 5) && packet[5] < COUNT) {
                 seen |= 1u << packet[5];
             }
         }
@@ -1937,8 +1951,8 @@ static esp_err_t command(const char *line)
         (mode == WIFI_MODE_STA || mode == WIFI_MODE_AP)) {
         return priority_datagrams(mode == WIFI_MODE_STA, line[1] == 'D');
     }
-    if (running && !strcmp(line, "TG")) {
-        return group_datagrams(mode == WIFI_MODE_AP);
+    if (running && (!strcmp(line, "TG") || !strcmp(line, "TGm") || !strcmp(line, "TGr"))) {
+        return group_datagrams(mode == WIFI_MODE_AP, line[2]);
     }
     if (running && !strcmp(line, "TI") && mode == WIFI_MODE_STA) {
         esp_netif_ip_info_t ip;
