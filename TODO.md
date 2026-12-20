@@ -12,7 +12,7 @@ Keep the numbers stable so discussions can refer to this list. The
 - [x] **1.** [Flash-backed Wi-Fi configuration](docs/api.md#flash-storage) with opt-in NVS persistence, RAM selection and reset. Verified on the host and in QEMU.
 - [ ] **2.** Resolve [unicast loss during HT20 bursts with maximum modem sleep](docs/sleep.md#packet-loss-after-joining).
 - [ ] **3.** Complete the [14 open Wi-Fi verification checks](docs/cve-status.md#more-evidence-needed) and update [security status](SECURITY.md).
-- [ ] **4.** Close [ESP-IDF behavior gaps](docs/api.md#remaining-gaps) in supported options, event order, parameters and error returns.
+- [ ] **4.** Close [ESP-IDF behavior gaps](docs/idf-behavior.md) in supported options, event order, parameters and error returns.
 - [ ] **5.** Verify [SoftAP reliability](docs/softap.md) with multiple physical clients, sleeping clients, group rekey after departure and all slots occupied.
 
 ### 🟠 P1 — Applications and compatibility
@@ -549,10 +549,14 @@ stations also kept a WPA2 association through a 400 ms channel visit.
 - Verify HT40 and STBC CSI on hardware. Compare subcarrier order and
   scaling against an independent receiver. Current live checks cover
   legacy OFDM and HT20.
-- Extend [API coverage](docs/api.md#remaining-gaps) and compare event
-  order, parameters and error handling with ESP-IDF. Keep the
-  [link check](cmake/verify_wifi.cmake) that excludes stock Wi-Fi MAC
-  and supplicant archives.
+- [x] Compare the stock ESP32 driver and CedarMAC in the [same test
+  application](tests/idf_behavior). Record [return codes, output fields
+  and ordered events](tests/idf_behavior/esp32.txt) for ESP-IDF v6.1.1.
+- [ ] Resolve the [behavior differences](docs/idf-behavior.md) in lifecycle
+  errors, station and AP stop events, channel changes, overlapping scans
+  and live mode changes. Track profile options under items 12 and 13.
+  Recheck the event sequences on hardware. Keep the [link check](cmake/verify_wifi.cmake)
+  that excludes stock Wi-Fi MAC and supplicant archives.
 
 ## Verification for each change
 

@@ -922,6 +922,11 @@ measures link compatibility. Some settings return `ESP_ERR_NOT_SUPPORTED`.
 Enterprise authentication and OWE remain outside the supported subset.
 [Flash storage](#flash-storage) requires an explicit build option.
 
+The [ESP-IDF behavior comparison](idf-behavior.md) checks return codes,
+selected output fields and callback order against the stock driver.
+Set the mode explicitly before start, serialize scans and wait for both
+stop events in APSTA. These paths differ between the drivers.
+
 ## Two-board radio test
 
 The [test firmware](../tests/radio_api.c) exchanges fixed payloads
