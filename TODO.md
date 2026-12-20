@@ -142,80 +142,83 @@ driver on the same board before tuning it.
 
 ## Implementing community wishes
 
-The list suggests an order for optional extensions. Keep current defaults
-for existing applications. Some reports concern other ESP32 variants,
-so verify each proposal on the original ESP32.
+Each checked feature has host tests and an ESP32 build. The indented
+checkboxes track the remaining hardware tests on the original ESP32.
+Optional behavior stays off by default. The ESP-NOW peer table still
+defaults to 20 entries.
 
-- [ ] **Let applications limit ESP-NOW retries and set packet deadlines.**
-  [Implemented and host-tested](docs/espnow.md#retry-limits-and-packet-deadlines).
-  Hardware verification is pending.
-  Let a peer or packet override the [default retry policy](docs/espnow.md#using-the-api),
-  including zero retries. Queue a time-sensitive update behind a packet
-  for an unreachable peer. Verify that the driver skips expired packets
-  and reports the retry count and elapsed time once per accepted unicast.
+To help verify a feature, open its CedarMAC issue and report your board
+model, ESP-IDF version, enabled options and results. Leave out network
+names, device addresses, credentials and full logs. The issues link to
+the original requests and credit the people who raised them.
+
+- [x] **[ESP-NOW retry limits and packet deadlines](docs/espnow.md#retry-limits-and-packet-deadlines).**
+  Peer and packet overrides include zero retries. Deadlines include queue time.
   [CedarMAC #1](https://github.com/nuclearcat/cedarmac/issues/1) ·
   [ESP-IDF #9383](https://github.com/espressif/esp-idf/issues/9383)
+  - [ ] Send to a reachable peer, then turn it off and queue an update
+    with a short deadline behind another send. Check retry counts,
+    elapsed time and one final report per accepted unicast.
 
-- [ ] **Support more than 20 ESP-NOW peers.**
-  [Configurable from 1 to 256](docs/espnow.md#peer-capacity) with RAM
-  costs measured in ESP32 builds. Host tests cover full tables, independent
-  encryption limits and queue snapshots across 32-bit boundaries. Verify
-  sends above index 31 and slot reuse on the original ESP32.
+- [x] **[Configurable ESP-NOW peer capacity](docs/espnow.md#peer-capacity).**
+  Choose 1–256 entries independently of hardware keys. The guide lists
+  static RAM and queue costs.
   [CedarMAC #2](https://github.com/nuclearcat/cedarmac/issues/2) ·
   [esp32-wifi-lib #23](https://github.com/espressif/esp32-wifi-lib/issues/23)
+  - [ ] Register at least 33 peers, send to an active peer above index
+    31, remove it and repeat after reusing its slot.
 
-- [ ] **Recover ESP-NOW links after a channel change.**
-  [Encrypted coordinator recovery](docs/espnow.md#recovering-a-coordinator)
-  passes host tests for home-first visits, fresh replies, missed windows,
-  failed retunes and cancellation. Verify with a sleeping sensor and a
-  gateway that rejoins Wi-Fi on a different channel.
+- [x] **[ESP-NOW channel recovery](docs/espnow.md#recovering-a-coordinator).**
+  A standalone sensor checks its home channel first and changes channel
+  only after a fresh encrypted reply from its configured gateway.
   [CedarMAC #3](https://github.com/nuclearcat/cedarmac/issues/3) ·
   [ESP-IDF #18997](https://github.com/espressif/esp-idf/issues/18997) ·
   [ESP-IDF #18661](https://github.com/espressif/esp-idf/issues/18661)
+  - [ ] Move the gateway's Wi-Fi connection to a new channel while its
+    sensor sleeps. Verify recovery, cancellation and a missing gateway.
 
-- [ ] **Explain delayed and dropped packets.** Optional
-  [per-peer counters](docs/api.md#per-peer-delivery-counters) pass host
-  checks for queue pressure, retries, completion, callbacks and AID reuse.
-  Compare against ESP-NOW delivery and the beacon indications, PS-Polls
-  and acknowledgments of a sleeping SoftAP client on hardware.
+- [x] **[Per-peer delivery counters](docs/api.md#per-peer-delivery-counters).**
+  ESP-NOW and SoftAP snapshots can be enabled independently.
   [CedarMAC #4](https://github.com/nuclearcat/cedarmac/issues/4) ·
   [ESP-IDF #19269](https://github.com/espressif/esp-idf/issues/19269) ·
   [ESP-IDF #18882](https://github.com/espressif/esp-idf/issues/18882)
+  - [ ] Compare ESP-NOW counts with callbacks. Check buffering, TIM
+    indications, PS-Polls and ACKs for a sleeping AP client. Reconnect
+    and verify the new association's counters start fresh.
 
-- [ ] **Make SoftAP client isolation an explicit policy.** The
-  [default isolated policy](docs/softap.md#client-isolation) and optional
-  local forwarding have host coverage with two stations, WPA2, group
-  traffic, aggregates, sleep and AID reuse. Repeat AP service and
-  inter-client traffic checks on two physical clients after reconnecting.
+- [x] **[SoftAP client isolation](docs/softap.md#client-isolation).**
+  Clients stay isolated by default. Trusted networks can opt into forwarding.
   [CedarMAC #5](https://github.com/nuclearcat/cedarmac/issues/5) ·
   [ESP-IDF #13781](https://github.com/espressif/esp-idf/issues/13781) ·
   [ESP-IDF #19427](https://github.com/espressif/esp-idf/issues/19427) ·
   [ESP-IDF #19584](https://github.com/espressif/esp-idf/issues/19584)
+  - [ ] Test two clients with each policy. Check access to AP services,
+    ARP, unicast and multicast between clients before and after reconnecting.
 
-- [ ] **Share hardware key slots between SoftAP and ESP-NOW at startup.**
-  [Select the split while stopped](docs/api.md#sharing-pairwise-keys).
-  Host tests cover all eleven allocations, ten WPA2 clients, independent
-  key cleanup and rejected live changes. Verify reassigned slots, restart
-  and simultaneous traffic on hardware.
+- [x] **[Shared SoftAP and ESP-NOW key slots](docs/api.md#sharing-pairwise-keys).**
+  All eleven partitions of the ten pairwise slots have host coverage,
+  including cleanup and refusal of live changes.
   [CedarMAC #6](https://github.com/nuclearcat/cedarmac/issues/6) ·
   [ESP-IDF #11697](https://github.com/espressif/esp-idf/issues/11697)
+  - [ ] Run protected AP and ESP-NOW traffic alongside a station.
+    Stop Wi-Fi, change the split and verify traffic on reassigned slots.
 
-- [ ] **Prototype transparent four-address bridging (WDS).** The
-  [opt-in station bridge](docs/wds.md) passes two independent lwIP
-  leases, forwarding checks and WPA2 rekey tests in memory. Verify
-  radio reception, ACKs and wired DHCP on a compatible Linux or OpenWrt AP
-  with the [hardware procedure](docs/wds.md#volunteer-hardware-check).
+- [x] **[Four-address station bridge prototype](docs/wds.md).**
+  Two simulated wired clients retain separate upstream DHCP leases.
+  Full-size WPA2 traffic passes before and after key renewal.
   [CedarMAC #7](https://github.com/nuclearcat/cedarmac/issues/7) ·
   [esp-iot-bridge #16](https://github.com/espressif/esp-iot-bridge/issues/16) ·
   [ESP-IDF #16094](https://github.com/espressif/esp-idf/issues/16094)
+  - [ ] Follow the [two-client procedure](docs/wds.md#volunteer-hardware-check)
+    to verify radio reception, ACKs and wired DHCP with a compatible AP.
 
-- [ ] **Prototype 802.11 ad-hoc mode (IBSS).** The
-  [open IBSS prototype](docs/ibss.md) passes simulated beacon timing,
-  peer expiry and bidirectional lwIP pings with either peer creating
-  the network. Verify timing, ACKs and IP traffic on the original ESP32
-  with a [Linux peer](docs/ibss.md#volunteer-hardware-check).
+- [x] **[Open ad-hoc networking prototype (IBSS)](docs/ibss.md).**
+  Two simulated lwIP peers exchange ARP and pings with either peer
+  creating the network. Tests also cover beacon timing and peer expiry.
   [CedarMAC #8](https://github.com/nuclearcat/cedarmac/issues/8) ·
   [ESP-IDF #989](https://github.com/espressif/esp-idf/issues/989)
+  - [ ] Follow the [Linux peer procedure](docs/ibss.md#volunteer-hardware-check)
+    to verify timing, ACKs and bidirectional pings in both startup orders.
 
 ## Power management
 

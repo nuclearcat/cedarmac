@@ -2,8 +2,8 @@
 
 **Open-source Wi-Fi and ESP-NOW for the original ESP32.** CedarMAC replaces
 Espressif’s precompiled Wi-Fi MAC and ESP-NOW libraries. Your app still calls
-[`esp_wifi_connect()`](components/cedarmac/idf_wifi.c#L288).
-Now you can follow it [into the driver](components/cedarmac/idf_driver.c#L740).
+[`esp_wifi_connect()`](https://github.com/nuclearcat/cedarmac/blob/e6b6e5dc686397d4648a7ec68f2b2351cf59fb20/components/cedarmac/idf_wifi.c#L294).
+Now you can follow it [into the driver](https://github.com/nuclearcat/cedarmac/blob/e6b6e5dc686397d4648a7ec68f2b2351cf59fb20/components/cedarmac/idf_driver.c#L897-L907).
 
 [Build](#build-your-project) · [Features](#feature-comparison) · [Benchmarks](#benchmarks) · [Why CedarMAC?](#why-cedarmac) · [Sponsor a feature](#support-development)
 
@@ -120,6 +120,10 @@ on the original ESP32 with ESP-IDF v6.1.1. Notes under each feature describe Ced
 | [FTM ranging](docs/api.md#fine-timing-measurement)<br>*Original ESP32, compatibility calls only* | ❌ | ❌ |
 | [Wi-Fi API](docs/api.md#api-inventory)<br>*89 of 89 `esp_wifi.h` functions, [some options differ](docs/api.md#remaining-gaps)* | 🟡 | ✅ |
 | [Flash-backed profiles](docs/api.md#behavior-and-limits)<br>*Use RAM storage in your app* | ❌ | ✅ |
+
+[Eight optional extensions](TODO.md#implementing-community-wishes) have host tests and need board verification.
+They include [ESP-NOW deadlines](docs/espnow.md#retry-limits-and-packet-deadlines),
+[four-address bridging](docs/wds.md) and [ad-hoc Wi-Fi](docs/ibss.md).
 
 [Hardware tests](docs/api.md#hardware-results) · [Driver internals](docs/guide.md#what-runs-on-the-board) · [Roadmap](TODO.md)
 
