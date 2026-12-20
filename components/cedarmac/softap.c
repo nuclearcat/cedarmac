@@ -67,6 +67,8 @@ typedef struct {
     cedarmac_ap_stats_t stats;
 #ifdef CONFIG_CEDARMAC_AP_AIRTIME
     uint64_t finish[WMM_AC_COUNT];
+    int64_t refill_us;
+    uint32_t credit;
 #endif
 #endif
 #ifdef CONFIG_CEDARMAC_LINK_QUALITY
@@ -118,6 +120,7 @@ struct softap {
     uint32_t association;
 #endif
 #ifdef CONFIG_CEDARMAC_AP_AIRTIME
+    int64_t (*clock_us)(void);
     uint64_t floor[WMM_AC_COUNT];
 #endif
     packet_t *queue;
@@ -161,6 +164,9 @@ softap_t *softap_create(const softap_config_t *cfg)
         ap->hidden = cfg->hidden;
 #ifdef CONFIG_CEDARMAC_AP_RELAY
         ap->relay = cfg->relay;
+#endif
+#ifdef CONFIG_CEDARMAC_AP_AIRTIME
+        ap->clock_us = cfg->clock_us;
 #endif
         ap->wmm = cfg->wmm;
         ap->ht20 = cfg->ht20 && cfg->wmm;
@@ -413,6 +419,47 @@ static cedarmac_ap_stats_t *tx_stats(softap_t *ap, const softap_tx_t *meta)
 }
 
 #ifdef CONFIG_CEDARMAC_AP_AIRTIME
+// One kbit/s earns one thousandth of a bit per microsecond. Limit
+// accumulated credit to four maximum Ethernet packets, matching the
+// per-client queue. A debit happens only after successful admission.
+enum { BYTE_COST = 8000, BURST = DATA_LIMIT * STA_MAX_ETHERNET * BYTE_COST };
+
+bool softap_peer_limit(softap_t *ap, unsigned aid, uint32_t association, uint32_t kbps)
+{
+    if (!ap || !ap->clock_us || !aid || aid > ap->limit) {
+        return false;
+    }
+    client_t *c = &ap->clients[aid - 1];
+    if (!c->online || c->stats.association != association) {
+        return false;
+    }
+    if (kbps != c->stats.limit_kbps) {
+        if (!c->stats.limit_kbps) {
+            c->credit = BURST;
+        }
+        c->stats.limit_kbps = kbps;
+        c->refill_us = ap->clock_us();
+    }
+    return true;
+}
+
+static bool allow_payload(client_t *c, int64_t now, size_t len)
+{
+    if (now > c->refill_us) {
+        uint64_t elapsed = now - c->refill_us;
+        // Bound elapsed before multiplying, even at UINT32_MAX kbit/s.
+        uint64_t available = elapsed >= BURST ? BURST :
+                             elapsed * c->stats.limit_kbps + c->credit;
+        c->credit = available > BURST ? BURST : available;
+        c->refill_us = now;
+    }
+    if (c->credit < len * BYTE_COST) {
+        ++c->stats.limited;
+        return false;
+    }
+    return true;
+}
+
 // Charge each successful DMA launch, including retries at fallback rates.
 // A client returning from idle starts at the current service floor instead
 // of accumulating credit while it had no deliverable frames.
@@ -1557,6 +1604,11 @@ static softap_tx_result_t queue_ethernet(softap_t *ap, client_t *c, const uint8_
 {
     unsigned aid = c ? c->aid : 0;
     if (c) {
+#ifdef CONFIG_CEDARMAC_AP_AIRTIME
+        if (c->stats.limit_kbps && !allow_payload(c, ap->clock_us(), len)) {
+            return SOFTAP_TX_DROPPED;
+        }
+#endif
         // A TX completion frees space for an awake client. A sleeping
         // client must never stall the interface waiting for a PS-Poll.
         if (ap->pending[aid] >= DATA_LIMIT) {
@@ -1592,6 +1644,11 @@ static softap_tx_result_t queue_ethernet(softap_t *ap, client_t *c, const uint8_
 #ifdef CONFIG_CEDARMAC_AP_STATS
     if (c) {
         if (queued) {
+#ifdef CONFIG_CEDARMAC_AP_AIRTIME
+            if (c->stats.limit_kbps) {
+                c->credit -= len * BYTE_COST;
+            }
+#endif
             ++c->stats.accepted;
             c->stats.buffered += c->asleep;
             if (++c->stats.depth > c->stats.peak) {

@@ -703,6 +703,67 @@ static void queue_ip(softap_t *ap, station_t *s, uint8_t tid)
 }
 
 #ifdef CONFIG_CEDARMAC_AP_AIRTIME
+static int64_t admission_time;
+
+static int64_t test_clock(void)
+{
+    return admission_time;
+}
+
+static void rate_limits(void)
+{
+    softap_config_t cfg = lab;
+    cfg.clock_us = test_clock;
+    softap_t *ap = softap_create(&cfg);
+    station_t a, b;
+    join(ap, &a, phone, 1000, NULL);
+    join(ap, &b, (const uint8_t[]){2, 7, 8, 9, 10, 11}, 2000, NULL);
+    cedarmac_ap_stats_t stats;
+    assert(softap_peer_stats(ap, a.aid, &stats));
+    uint32_t session = stats.association;
+    assert(!softap_peer_limit(ap, 0, session, 128) &&
+           !softap_peer_limit(ap, b.aid, session, 128));
+    admission_time = 3000;
+    assert(softap_peer_limit(ap, a.aid, session, 128));
+    uint8_t packet[STA_MAX_ETHERNET] = {[12] = 8};
+    memcpy(packet, a.mac, 6);
+    memcpy(packet + 6, lab.mac, 6);
+    for (int i = 0; i < 4; ++i) {
+        assert(softap_ethernet(ap, packet, sizeof(packet)) == SOFTAP_TX_QUEUED);
+        assert(next(ap, 3000 + i) && meta.aid == a.aid);
+    }
+    assert(softap_ethernet(ap, packet, 64) == SOFTAP_TX_DROPPED);
+    queue_ip(ap, &b, 0);
+    assert(next(ap, 4000) && meta.aid == b.aid);
+    // 64 bytes at 128 kbit/s need exactly 4 ms. A repeated setting
+    // cannot replenish the burst, and failed admissions take no credit.
+    admission_time += 3999;
+    assert(softap_peer_limit(ap, a.aid, session, 128));
+    assert(softap_ethernet(ap, packet, 64) == SOFTAP_TX_DROPPED);
+    ++admission_time;
+    assert(softap_ethernet(ap, packet, 64) == SOFTAP_TX_QUEUED);
+    assert(next(ap, 7000) && meta.aid == a.aid);
+    assert(softap_peer_stats(ap, a.aid, &stats) && stats.limit_kbps == 128 &&
+           stats.limited == 2 && stats.accepted == 5 && !stats.dropped_full && !stats.deferred);
+    assert(softap_peer_limit(ap, a.aid, session, UINT32_MAX));
+    admission_time = INT64_MAX;
+    assert(softap_ethernet(ap, packet, sizeof(packet)) == SOFTAP_TX_QUEUED);
+    assert(next(ap, 8000) && meta.aid == a.aid);
+    assert(softap_peer_limit(ap, a.aid, session, 0));
+    assert(softap_peer_limit(ap, a.aid, session, 1));
+    unsigned old = a.aid;
+    assert(softap_disconnect(ap, old));
+    assert(next(ap, 9000) && downlink[0] == FC_DEAUTH);
+    assert(!softap_peer_limit(ap, old, session, 0));
+    join(ap, &a, phone, 10000, NULL);
+    assert(a.aid == old && !softap_peer_limit(ap, old, session, 128));
+    assert(softap_peer_stats(ap, old, &stats) && !stats.limit_kbps && !stats.limited);
+    sta_deinit(&a);
+    sta_deinit(&b);
+    softap_destroy(ap);
+    puts("PASS  Per-association downlink cap, bounded burst, exact refill, independent peer and AID reuse");
+}
+
 static void airtime_sharing(void)
 {
     softap_config_t cfg = lab;
@@ -2724,6 +2785,7 @@ int main(void)
     downlink_burst();
 #ifdef CONFIG_CEDARMAC_AP_AIRTIME
     airtime_sharing();
+    rate_limits();
 #endif
 #ifdef CONFIG_CEDARMAC_KEY_SPLIT
     large_ap();

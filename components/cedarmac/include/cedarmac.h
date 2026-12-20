@@ -98,6 +98,11 @@ esp_err_t cedarmac_ap_get_link_quality(uint16_t aid, cedarmac_link_quality_t *ou
 #include "cedarmac_ap.h"
 // Current unicast counters for an online client. A reused AID starts fresh.
 esp_err_t cedarmac_ap_get_peer_stats(uint16_t aid, cedarmac_ap_stats_t *stats);
+#ifdef CONFIG_CEDARMAC_AP_AIRTIME
+// Cap Ethernet downlink traffic for one live association, in decimal
+// kbit/s. Supply its current stats.association. Zero disables the cap.
+esp_err_t cedarmac_ap_set_peer_limit(uint16_t aid, uint32_t association, uint32_t kbps);
+#endif
 #endif
 // Set the current SoftAP's neighbor reports. A count of zero disables
 // reporting. A stopped AP discards its list.

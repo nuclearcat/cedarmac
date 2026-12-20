@@ -529,6 +529,17 @@ esp_err_t cedarmac_ap_get_peer_stats(uint16_t aid, cedarmac_ap_stats_t *stats)
     }
     return submit((idf_command_t){.op = IDF_AP_PEER_STATS, .value = aid, .out = stats});
 }
+
+#ifdef CONFIG_CEDARMAC_AP_AIRTIME
+esp_err_t cedarmac_ap_set_peer_limit(uint16_t aid, uint32_t association, uint32_t kbps)
+{
+    if (!aid || !association) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    idf_ap_limit_t limit = {.association = association, .kbps = kbps};
+    return submit((idf_command_t){.op = IDF_AP_PEER_LIMIT, .value = aid, .input = &limit});
+}
+#endif
 #endif
 
 esp_err_t cedarmac_ap_set_neighbors(const cedarmac_neighbor_t *entries, size_t count)

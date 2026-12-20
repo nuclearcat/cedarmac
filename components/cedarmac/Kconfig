@@ -162,7 +162,8 @@ menu "CedarMAC Wi-Fi"
         help
             Schedule queued unicast data by estimated transmit airtime
             within each WMM access category. Count retries at their
-            selected rates. This does not control uplink transmissions,
+            selected rates. Allow an optional downlink rate limit per
+            association. This does not control uplink transmissions,
             management frames or competition with other radios.
 
     config CEDARMAC_CSI

@@ -257,6 +257,14 @@ esp_err_t idf_ap_quality(unsigned aid, cedarmac_link_quality_t *quality)
 #endif
 
 #ifdef CONFIG_CEDARMAC_AP_STATS
+#ifdef CONFIG_CEDARMAC_AP_AIRTIME
+esp_err_t idf_ap_peer_limit(unsigned aid, const idf_ap_limit_t *limit)
+{
+    assert(limit->kbps == 128);
+    return aid == 1 && limit->association == 17 ? ESP_OK : ESP_ERR_NOT_FOUND;
+}
+#endif
+
 esp_err_t idf_ap_peer_stats(unsigned aid, cedarmac_ap_stats_t *stats)
 {
     if (aid != 1) {
@@ -571,6 +579,12 @@ static void lifecycle(void)
     assert(call(IDF_AP_PEER_STATS, .value = 1, .out = &peer_stats) == ESP_OK);
     assert(peer_stats.asleep && peer_stats.depth == 2);
     assert(call(IDF_AP_PEER_STATS, .value = 2, .out = &peer_stats) == ESP_ERR_NOT_FOUND);
+#ifdef CONFIG_CEDARMAC_AP_AIRTIME
+    idf_ap_limit_t limit = {.kbps = 128, .association = 17};
+    assert(call(IDF_AP_PEER_LIMIT, .value = 1, .input = &limit) == ESP_OK);
+    ++limit.association;
+    assert(call(IDF_AP_PEER_LIMIT, .value = 1, .input = &limit) == ESP_ERR_NOT_FOUND);
+#endif
 #endif
     assert(call(IDF_STOP) == ESP_OK && idf.profiles[1].ap_ft);
     assert(call(IDF_AP_ISOLATION, .out = &active_policy) == ESP_OK && active_policy == isolated);

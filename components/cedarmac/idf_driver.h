@@ -50,6 +50,9 @@ typedef enum {
 #endif
 #ifdef CONFIG_CEDARMAC_AP_STATS
     IDF_AP_PEER_STATS,
+#ifdef CONFIG_CEDARMAC_AP_AIRTIME
+    IDF_AP_PEER_LIMIT,
+#endif
 #endif
     IDF_SET_TIMES, IDF_GET_TIMES, IDF_SCAN, IDF_CANCEL, IDF_COUNT, IDF_RECORDS, IDF_CLEAR,
     IDF_AP_INFO, IDF_STA_AID, IDF_PHY_MODE, IDF_RSSI, IDF_RSSI_THRESHOLD,
@@ -194,6 +197,12 @@ esp_err_t idf_ap_transition(unsigned aid, cedarmac_transition_t *result);
 esp_err_t idf_ap_ft(unsigned aid, cedarmac_ft_status_t *status);
 #ifdef CONFIG_CEDARMAC_AP_STATS
 esp_err_t idf_ap_peer_stats(unsigned aid, cedarmac_ap_stats_t *out);
+#ifdef CONFIG_CEDARMAC_AP_AIRTIME
+typedef struct {
+    uint32_t association, kbps;
+} idf_ap_limit_t;
+esp_err_t idf_ap_peer_limit(unsigned aid, const idf_ap_limit_t *limit);
+#endif
 #endif
 void idf_radio_leave(void);
 esp_err_t idf_radio_tune(uint8_t channel);

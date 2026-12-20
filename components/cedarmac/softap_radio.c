@@ -391,6 +391,13 @@ esp_err_t idf_ap_peer_stats(unsigned aid, cedarmac_ap_stats_t *out)
 {
     return softap_peer_stats(ap, aid, out) ? ESP_OK : ESP_ERR_NOT_FOUND;
 }
+
+#ifdef CONFIG_CEDARMAC_AP_AIRTIME
+esp_err_t idf_ap_peer_limit(unsigned aid, const idf_ap_limit_t *limit)
+{
+    return softap_peer_limit(ap, aid, limit->association, limit->kbps) ? ESP_OK : ESP_ERR_NOT_FOUND;
+}
+#endif
 #endif
 
 void idf_ap_stats(idf_stats_t *s)
@@ -504,6 +511,9 @@ esp_err_t softap_radio_prepare(void)
         .hidden = p->config.ap.ssid_hidden, .wmm = true,
         .ht20 = idf.protocol[WIFI_IF_AP] & WIFI_PROTOCOL_11N,
         .disable_11b = idf.disable_11b[WIFI_IF_AP],
+#ifdef CONFIG_CEDARMAC_AP_AIRTIME
+        .clock_us = esp_timer_get_time,
+#endif
         .deliver = deliver, .event = client_event, .on_probe = probe_event,
     };
     memcpy(profile.mac, idf.mac[WIFI_IF_AP], 6);

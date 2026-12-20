@@ -35,6 +35,9 @@ typedef struct {
 #ifdef CONFIG_CEDARMAC_AP_RELAY
     bool relay;
 #endif
+#ifdef CONFIG_CEDARMAC_AP_AIRTIME
+    int64_t (*clock_us)(void);
+#endif
     sta_deliver_t deliver;
     void (*event)(softap_event_t event, unsigned aid);
     void (*on_probe)(const uint8_t mac[6]);
@@ -82,6 +85,9 @@ void softap_quality_tx(softap_t *ap, const softap_tx_t *meta, uint8_t rate,
 #endif
 #ifdef CONFIG_CEDARMAC_AP_STATS
 bool softap_peer_stats(const softap_t *ap, unsigned aid, cedarmac_ap_stats_t *out);
+#ifdef CONFIG_CEDARMAC_AP_AIRTIME
+bool softap_peer_limit(softap_t *ap, unsigned aid, uint32_t association, uint32_t kbps);
+#endif
 void softap_tx_submission(softap_t *ap, const softap_tx_t *meta, unsigned attempt, bool started);
 #endif
 // Operates only on current members of this BSS. Zero selects all members.
