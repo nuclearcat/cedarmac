@@ -162,6 +162,11 @@ static bool null_pending;
 
 static cedarmac_ps_t effective_policy(void)
 {
+#ifdef CONFIG_CEDARMAC_IBSS
+    if (idf.ibss) {
+        return CEDARMAC_PS_NONE;
+    }
+#endif
 #ifdef CONFIG_CEDARMAC_RX_INFO
     if (rx_services_active()) {
         return CEDARMAC_PS_NONE;
@@ -279,6 +284,24 @@ static void finish_aggregate(tx_result_t result, uint32_t info, uint32_t low, ui
 }
 #endif
 
+#ifdef CONFIG_CEDARMAC_IBSS
+static void finish_ibss(ibss_t *s, tx_queue_t queue, uint32_t pmd, bool failed)
+{
+    bool control = queue == TXQ_CTRL;
+    tx_result_t result = ibss_tx_complete(s, control ? control_frame.payload : data_frame.payload,
+                                          control ? control_epoch : data_epoch,
+                                          control ? 0 : data_attempt, pmd, failed);
+    if (result == TX_RETRY) {
+        if (start_tx(TXQ_DATA, &data_frame, ++data_attempt)) {
+            ++tx_retries;
+            return;
+        }
+        ++s->status.unicast_failed;
+    }
+    tx_failed += result != TX_ACKED;
+}
+#endif
+
 // A completion only means DMA finished. Read the per-queue status before
 // clearing it to tell a received ACK from a timeout.
 static void finish_tx(void)
@@ -298,6 +321,12 @@ static void finish_tx(void)
         tx_collisions += status.collision;
         tx_timeouts += status.timeout;
         bool failed = status.collision || status.timeout;
+#ifdef CONFIG_CEDARMAC_IBSS
+        if (idf.ibss) {
+            finish_ibss(idf.ibss, queue, status.pmd, failed);
+            continue;
+        }
+#endif
         if (queue == TXQ_CTRL) {
             tx_result_t result = tx_result(status.pmd, failed, control_attempt, TX_RETRY_LIMIT,
                                            control_epoch, sta.tx_epoch);
@@ -928,9 +957,40 @@ static void observe_data(const uint8_t *payload, rx_phy_t phy)
     }
 }
 
+#ifdef CONFIG_CEDARMAC_IBSS
+static void ibss_link(const ibss_t *s)
+{
+    if (link_up == s->status.active) {
+        return;
+    }
+    link_up = s->status.active;
+    wmac_filter(ESP32_WMAC, s->mac, link_up ? s->status.bssid : NULL);
+    if (link_up) {
+        net_port_flush(&port);
+        esp_netif_action_connected(port.iface, NULL, 0, NULL);
+    } else {
+        esp_netif_action_disconnected(port.iface, NULL, 0, NULL);
+        net_port_flush(&port);
+    }
+}
+#endif
+
 static void receive_mpdu(rx_phy_t phy, const uint8_t *payload,
                          size_t len, size_t stripped)
 {
+#ifdef CONFIG_CEDARMAC_IBSS
+    if (idf.ibss) {
+        if (phy.interfaces & 1 && !stripped && !phy.aggregate) {
+            ++rx_frames;
+            sta_ethernet_t eth = ibss_receive(idf.ibss, payload, len, esp_timer_get_time());
+            ibss_link(idf.ibss);
+            if (eth.bytes) {
+                deliver(eth);
+            }
+        }
+        return;
+    }
+#endif
 #ifdef CONFIG_CEDARMAC_IDF_API
     // Only the independent receive services follow a temporary retune.
     if (idf_visit_paused() && idf.current != idf.home) {
@@ -1711,8 +1771,75 @@ bool idf_probe(const uint8_t *frame, size_t len)
     return submit_protocol(frame, len);
 }
 
+#ifdef CONFIG_CEDARMAC_IBSS
+static void send_ibss(ibss_t *s, int64_t now)
+{
+    if (!link_up || tx.busy[TXQ_CTRL] || tx.busy[TXQ_DATA]) {
+        return;
+    }
+    size_t n = ibss_control(s, now, control_buf);
+    if (n) {
+        control_frame = (tx_frame_t){.payload = control_buf, .len = n, .rate = TX_CCK_1};
+        control_epoch = s->generation;
+        if (!start_tx(TXQ_CTRL, &control_frame, 0)) {
+            ++tx_failed;
+            s->last_beacon = false;
+        }
+        return;
+    }
+    if (s->beacon_us) {
+        return; // Defer new data while competing for this beacon.
+    }
+    for (unsigned i = 0; i < TX_DEPTH; ++i) {
+        net_packet_t *p = net_port_take(&port);
+        if (!p) {
+            return;
+        }
+        n = ibss_encapsulate(s, p->bytes, p->length, data_buf);
+        free(p);
+        if (n) {
+            data_frame = (tx_frame_t){.payload = data_buf, .len = n, .rate = TX_CCK_1};
+            data_epoch = s->generation;
+            data_attempt = 0;
+            ++tx_frames;
+            tx_failed += !start_tx(TXQ_DATA, &data_frame, 0);
+            return;
+        }
+        ++tx_failed;
+    }
+}
+
+static void ibss_radio_step(ibss_t *s)
+{
+    rx_services_sync(ESP32_WMAC);
+    finish_tx();
+    drain_rx();
+    int64_t now = esp_timer_get_time();
+    ibss_tick(s, now, esp_random());
+    ibss_link(s);
+    send_ibss(s, now);
+    if (now >= next_noise_us) {
+        esp32_radio_check_noise(NULL);
+        next_noise_us = now + noise_period_us(IBSS_BEACON_TU);
+    }
+    int64_t edge = ibss_deadline(s);
+    if (edge && edge <= now && (tx.busy[TXQ_CTRL] || tx.busy[TXQ_DATA])) {
+        edge = now + 1000; // A DMA completion normally wakes us first.
+    }
+    uint32_t cause = 0;
+    radio_wait_on(wake_timer, edge, pdMS_TO_TICKS(25) + 1, &cause);
+    esp32_radio_handle_irq(cause);
+}
+#endif
+
 void idf_radio_step(void)
 {
+#ifdef CONFIG_CEDARMAC_IBSS
+    if (idf.ibss) {
+        ibss_radio_step(idf.ibss);
+        return;
+    }
+#endif
     radio_step();
 }
 
@@ -1827,6 +1954,15 @@ esp_err_t idf_radio_start(void)
     next_noise_us = esp_timer_get_time() + noise_period_us(SOFTAP_BEACON_TU);
     atomic_store(&radio_worker, xTaskGetCurrentTaskHandle());
     rx_services_init(notify_radio);
+#ifdef CONFIG_CEDARMAC_IBSS
+    if (idf.ibss) {
+        link_up = false;
+        if (idf.ibss->config.create) {
+            idf.ibss->create_us = esp_timer_get_time() + IBSS_SURVEY_US;
+        }
+        return ESP_OK;
+    }
+#endif
     if (idf_station() || idf_ap()) {
         now_attach(idf_station() ? idf.mac[WIFI_IF_STA] : NULL,
                    idf_ap() ? idf.mac[WIFI_IF_AP] : NULL, notify_radio);
@@ -1838,8 +1974,20 @@ esp_err_t idf_radio_start(void)
     return ESP_OK;
 }
 
+#ifdef CONFIG_CEDARMAC_IBSS
+static void drain_station_tx(void);
+#endif
+
 esp_err_t idf_radio_stop(void)
 {
+#ifdef CONFIG_CEDARMAC_IBSS
+    if (idf.ibss) {
+        ++idf.ibss->generation;
+        idf.ibss->status.active = false;
+        ibss_link(idf.ibss);
+        drain_station_tx();
+    }
+#endif
     rx_services_deinit();
     atomic_store(&radio_worker, NULL);
     now_keys(ESP32_WMAC);

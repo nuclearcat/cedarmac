@@ -52,7 +52,16 @@ if(APSTA OR IDF_API)
     list(APPEND required wmac_ap_filter softap_radio_service)
 endif()
 if(IDF_API)
-    list(APPEND required esp_wifi_init esp_wifi_start idf_dispatch
+    if(IBSS)
+        list(APPEND required ibss_receive ibss_control ibss_encapsulate)
+        file(STRINGS "${MAP}" started REGEX "^ +0x[0-9a-fA-F]+ +(esp_wifi_start|cedarmac_ibss_start)$")
+        if(NOT started)
+            message(FATAL_ERROR "No Wi-Fi or IBSS startup entry point linked")
+        endif()
+    else()
+        list(APPEND required esp_wifi_start)
+    endif()
+    list(APPEND required esp_wifi_init idf_dispatch
                          idf_scan_record join_offer tx_dma_start wpa_sm_rx_eapol personal_decrypt
                          bip_verify ap_auth_prepare cedar_sae_start sae_check_confirm
                          sae_derive_pt sae_prepare_commit_pt crypto_ec_init cedar_ec_release)

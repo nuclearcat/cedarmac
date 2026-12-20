@@ -487,6 +487,12 @@ static int64_t tsf_time(wifi_interface_t role)
     // The SoftAP timestamps its beacons with the local timer. For a
     // station estimate the AP clock between successfully received beacons.
     int64_t now = idf_clock_us();
+#ifdef CONFIG_CEDARMAC_IBSS
+    if (idf.ibss && role == WIFI_IF_STA) {
+        uint64_t tsf = ibss_status(idf.ibss, now).tsf_us;
+        return tsf <= INT64_MAX ? (int64_t)tsf : 0;
+    }
+#endif
     if (role == WIFI_IF_AP) {
         return idf_ap() ? now : 0;
     }
@@ -627,6 +633,71 @@ static esp_err_t start(void)
     return ESP_OK;
 }
 
+#ifdef CONFIG_CEDARMAC_IBSS
+static void release_ibss(void)
+{
+    if (idf.ibss) {
+        free(idf.ibss);
+        idf.ibss = NULL;
+        idf.home = idf.current = idf.previous_home;
+    }
+}
+
+static esp_err_t start_ibss(const idf_command_t *cmd)
+{
+    if (idf.started || idf_now_busy()) {
+        return ESP_ERR_WIFI_NOT_STOPPED;
+    }
+    if (idf.mode != WIFI_MODE_STA) {
+        return ESP_ERR_WIFI_MODE;
+    }
+#ifdef CONFIG_CEDARMAC_WDS
+    if (idf.wds.count) {
+        return ESP_ERR_WIFI_MODE;
+    }
+#endif
+    if (idf.disable_11b[WIFI_IF_STA]) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    const cedarmac_ibss_config_t *cfg = cmd->input;
+    if (!cfg || !sta_in_channels(idf.channels, cfg->channel)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    ibss_t *s = malloc(sizeof(*s));
+    if (!s) {
+        return ESP_ERR_NO_MEM;
+    }
+    if (!ibss_init(s, cfg, idf.mac[WIFI_IF_STA], cmd->extra, idf_clock_us())) {
+        free(s);
+        return ESP_ERR_INVALID_ARG;
+    }
+    idf.ibss = s;
+    idf.previous_home = idf.home;
+    idf.home = cfg->channel;
+    esp_err_t err = start();
+    if (err != ESP_OK) {
+        release_ibss();
+    }
+    return err;
+}
+
+// The ad-hoc worker owns the channel and uses no AP association, scan,
+// saved credentials, ESP-NOW peers or modem sleep.
+static bool ibss_command(idf_op_t op)
+{
+    switch (op) {
+    case IDF_INIT: case IDF_DEINIT: case IDF_RESTORE: case IDF_STOP:
+    case IDF_GET_MODE: case IDF_GET_MAC: case IDF_GET_CHANNEL: case IDF_GET_HOME:
+    case IDF_GET_COUNTRY: case IDF_GET_COUNTRY_CODE: case IDF_GET_POWER:
+    case IDF_SET_POWER: case IDF_GET_STATS: case IDF_GET_TSF:
+    case IDF_GET_BAND: case IDF_GET_BAND_MODE: case IDF_GET_EVENT_MASK:
+        return true;
+    default:
+        return false;
+    }
+}
+#endif
+
 static esp_err_t stop(void)
 {
     if (!idf.started) {
@@ -641,6 +712,9 @@ static esp_err_t stop(void)
     cedar_pmksa_clear(&idf.profiles[WIFI_IF_STA].session);
     idf.dynamic_cs = false;
     esp_err_t result = idf_radio_stop();
+#ifdef CONFIG_CEDARMAC_IBSS
+    release_ibss();
+#endif
     idf.ap_target = 0;
     idf_scan_clear(&survey.records);
     idf.started = false;
@@ -948,6 +1022,21 @@ static esp_err_t station_command(idf_command_t *cmd)
 
 esp_err_t idf_dispatch(idf_command_t *cmd)
 {
+#ifdef CONFIG_CEDARMAC_IBSS
+    if (cmd->op == IDF_IBSS_START) {
+        return start_ibss(cmd);
+    }
+    if (cmd->op == IDF_IBSS_STATUS) {
+        if (!idf.ibss) {
+            return ESP_ERR_WIFI_STATE;
+        }
+        *(cedarmac_ibss_status_t *)cmd->out = ibss_status(idf.ibss, idf_clock_us());
+        return ESP_OK;
+    }
+    if (idf.ibss && !ibss_command(cmd->op)) {
+        return ESP_ERR_WIFI_STATE;
+    }
+#endif
     switch (cmd->op) {
 #ifdef CONFIG_CEDARMAC_WDS
     case IDF_WDS_CONFIG: {

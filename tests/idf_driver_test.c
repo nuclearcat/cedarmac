@@ -1710,6 +1710,75 @@ static void wds_commands(void)
 }
 #endif
 
+#ifdef CONFIG_CEDARMAC_IBSS
+static void ibss_commands(void)
+{
+    assert(call(IDF_INIT) == ESP_OK);
+    cedarmac_ibss_config_t cfg = {
+        .ssid = {'n','e','t'}, .ssid_len = 3, .channel = 6, .create = true,
+        .bssid = {2, 1, 0, 0, 1, 1},
+    };
+    cedarmac_ibss_status_t status;
+    assert(call(IDF_IBSS_STATUS, .out = &status) == ESP_ERR_WIFI_STATE);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == ESP_OK);
+    assert(call(IDF_IBSS_START, .input = &cfg) == ESP_ERR_WIFI_MODE);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_STA) == ESP_OK);
+    assert(call(IDF_SET_11B, .value = 1) == ESP_OK);
+    assert(call(IDF_IBSS_START, .input = &cfg) == ESP_ERR_NOT_SUPPORTED);
+    assert(call(IDF_SET_11B, .value = 0) == ESP_OK);
+    cfg.channel = 12;
+    assert(call(IDF_IBSS_START, .input = &cfg) == ESP_ERR_INVALID_ARG);
+    cfg.channel = 6;
+    wifi_config_t c = {0};
+    memcpy(c.sta.ssid, "test", 4);
+    idf_profile_t p;
+    assert(idf_profile_prepare(WIFI_IF_STA, &c, &p) == ESP_OK);
+    assert(call(IDF_SET_CONFIG, .input = &p, .profile_generation = idf_profile_generation()) == ESP_OK);
+#ifdef CONFIG_CEDARMAC_WDS
+    cedarmac_wds_config_t bridge = {
+        .clients = {{2, 4, 6, 0, 0, 1}}, .count = 1, .receive = wired_receive,
+    };
+    assert(call(IDF_WDS_CONFIG, .input = &bridge) == ESP_OK);
+    assert(call(IDF_IBSS_START, .input = &cfg) == ESP_ERR_WIFI_MODE);
+    assert(call(IDF_WDS_CONFIG) == ESP_OK);
+#endif
+    uint8_t original = idf.home;
+    start_error = ESP_ERR_NO_MEM;
+    assert(call(IDF_IBSS_START, .input = &cfg) == start_error);
+    assert(!idf.started && !idf.ibss && idf.current == original && idf.home == original);
+    start_error = ESP_OK;
+    unsigned joined = events[WIFI_EVENT_STA_CONNECTED];
+    unsigned started = events[WIFI_EVENT_STA_START];
+    assert(call(IDF_IBSS_START, .input = &cfg) == ESP_OK && idf.started);
+    assert(events[WIFI_EVENT_STA_START] == started + 1 && idf.current == 6);
+    cfg.channel = 1;
+    cfg.ssid[0] = 0;
+    assert(call(IDF_IBSS_STATUS, .out = &status) == ESP_OK && !status.active);
+    assert(status.channel == 6 && idf.ibss->config.ssid[0] == 'n');
+    assert(call(IDF_IBSS_START, .input = &cfg) == ESP_ERR_WIFI_NOT_STOPPED);
+    assert(call(IDF_DEINIT) == ESP_ERR_WIFI_NOT_STOPPED);
+    assert(call(IDF_START) == ESP_ERR_WIFI_STATE && call(IDF_CONNECT) == ESP_ERR_WIFI_STATE);
+    assert(call(IDF_SCAN) == ESP_ERR_WIFI_STATE && call(IDF_ROC) == ESP_ERR_WIFI_STATE);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_AP) == ESP_ERR_WIFI_STATE);
+    assert(call(IDF_SET_CHANNEL, .value = 1) == ESP_ERR_WIFI_STATE && idf.home == 6);
+    clock_us += IBSS_SURVEY_US;
+    ibss_tick(idf.ibss, clock_us, 0);
+    clock_us += 1234;
+    assert(call(IDF_IBSS_STATUS, .out = &status) == ESP_OK && status.active && status.created);
+    int64_t tsf;
+    assert(call(IDF_GET_TSF, .out = &tsf) == ESP_OK && tsf == 1234);
+    assert(events[WIFI_EVENT_STA_CONNECTED] == joined && !idf.connected && !idf.connecting);
+    assert(call(IDF_STOP) == ESP_OK && !idf.ibss && idf.home == original);
+    assert(call(IDF_IBSS_STATUS, .out = &status) == ESP_ERR_WIFI_STATE);
+    assert(!strcmp(idf.profiles[0].ssid, "test"));
+    assert(call(IDF_START) == ESP_OK && !idf.ibss && idf.current == original);
+    assert(call(IDF_IBSS_START, .input = &cfg) == ESP_ERR_WIFI_NOT_STOPPED);
+    assert(call(IDF_CONNECT) == ESP_OK && idf.connecting);
+    assert(call(IDF_STOP) == ESP_OK && call(IDF_DEINIT) == ESP_OK);
+    puts("PASS  IBSS startup rollback, channel ownership, clock queries and return to normal STA");
+}
+#endif
+
 int main(void)
 {
     lifecycle();
@@ -1726,6 +1795,9 @@ int main(void)
     peer_visits();
 #ifdef CONFIG_CEDARMAC_WDS
     wds_commands();
+#endif
+#ifdef CONFIG_CEDARMAC_IBSS
+    ibss_commands();
 #endif
 #ifdef CONFIG_CEDARMAC_KEY_SPLIT
     key_allocations();

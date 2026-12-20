@@ -125,6 +125,16 @@ menu "CedarMAC Wi-Fi"
             and a receive callback before starting Wi-Fi. This requires
             an open or CCMP network and a separate Ethernet driver.
 
+    config CEDARMAC_IBSS
+        bool "Experimental open ad-hoc networking (IBSS)"
+        depends on CEDARMAC_IDF_API
+        default n
+        help
+            Add cedarmac_ibss_start() for direct IP traffic on a single
+            2.4 GHz channel without an access point. This separate mode
+            uses no authentication or encryption. Use an isolated lab
+            network. Ordinary Wi-Fi starts never select ad-hoc mode.
+
     config CEDARMAC_AP_STATS
         bool "SoftAP delivery counters per client"
         depends on CEDARMAC_IDF_API

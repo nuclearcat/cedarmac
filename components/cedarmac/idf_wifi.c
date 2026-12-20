@@ -10,6 +10,9 @@
 #include "esp_rrm.h"
 #include "esp_wnm.h"
 #include "esp_timer.h"
+#ifdef CONFIG_CEDARMAC_IBSS
+#include "esp_random.h"
+#endif
 #include "net_port.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -374,6 +377,23 @@ esp_err_t cedarmac_get_key_split(unsigned *ap, unsigned *now)
         return ESP_ERR_INVALID_ARG;
     }
     return submit((idf_command_t){.op = IDF_KEY_SPLIT, .out = ap, .extra = now});
+}
+#endif
+
+#ifdef CONFIG_CEDARMAC_IBSS
+esp_err_t cedarmac_ibss_start(const cedarmac_ibss_config_t *config)
+{
+    if (!config) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    uint8_t seed[6];
+    esp_fill_random(seed, sizeof(seed));
+    return submit((idf_command_t){.op = IDF_IBSS_START, .input = config, .extra = seed});
+}
+
+esp_err_t cedarmac_ibss_get_status(cedarmac_ibss_status_t *status)
+{
+    return get(IDF_IBSS_STATUS, status);
 }
 #endif
 

@@ -37,13 +37,19 @@ mapfile -t sources < "$base/sources.txt"
 "$cc" "${flags[@]}" -Wall -Wextra tests/sae_test.c \
     "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections -o "$tmp/sae_test"
 "$tmp/sae_test"
-"$cc" "${flags[@]}" -Wall -Wextra \
-    -Itests -I"$lwip/src/include" -I"$lwip/contrib/ports/unix/port/include" \
-    tests/client_test.c "${station[@]}" \
-    "$lwip"/src/core/{def,init,inet_chksum,ip,mem,memp,netif,pbuf,raw,stats,udp}.c \
-    "$lwip"/src/core/ipv4/{acd,dhcp,etharp,icmp,ip4,ip4_addr,ip4_frag}.c \
-    "$lwip"/src/netif/ethernet.c "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections -o "$tmp/client_test"
+lwip_flags=(-Itests -I"$lwip/src/include" -I"$lwip/contrib/ports/unix/port/include")
+lwip_src=("$lwip"/src/core/{def,init,inet_chksum,ip,mem,memp,netif,pbuf,raw,stats,udp}.c
+          "$lwip"/src/core/ipv4/{acd,dhcp,etharp,icmp,ip4,ip4_addr,ip4_frag}.c
+          "$lwip"/src/netif/ethernet.c)
+"$cc" "${flags[@]}" -Wall -Wextra "${lwip_flags[@]}" \
+    tests/client_test.c "${station[@]}" "${lwip_src[@]}" \
+    "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections -o "$tmp/client_test"
 "$tmp/client_test"
+"$cc" "${flags[@]}" -Wall -Wextra "${lwip_flags[@]}" \
+    tests/ibss_test.c "$driver"/{ibss,dot11,tx_control,tx_dma,wmm}.c \
+    "$hardware"/{wmac,keys}.c "${lwip_src[@]}" \
+    -Wl,--gc-sections -o "$tmp/ibss_test"
+"$tmp/ibss_test"
 
 "$cc" "${flags[@]}" -Wall -Wextra tests/join_test.c "${station[@]}" \
     "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections -o "$tmp/join_test"
@@ -189,7 +195,8 @@ country=("$driver"/idf_country.c "$tmp/domains.o")
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_HT=1 -DCONFIG_CEDARMAC_MODEM_SLEEP=1 \
     -DCONFIG_CEDARMAC_HT40=1 -DCONFIG_CEDARMAC_IDF_API=1 -DCONFIG_CEDARMAC_AP_STATS=1 \
     -DCONFIG_CEDARMAC_AP_RELAY=1 -DCONFIG_CEDARMAC_KEY_SPLIT=1 \
-    tests/idf_driver_test.c "$driver"/{idf_driver,idf_scan,idf_profile,idf_vendor,idf_btm,idf_tx,idf_offchannel}.c "${station[@]}" "${country[@]}" \
+    -DCONFIG_CEDARMAC_IBSS=1 tests/idf_driver_test.c "$driver"/ibss.c \
+    "$driver"/{idf_driver,idf_scan,idf_profile,idf_vendor,idf_btm,idf_tx,idf_offchannel}.c "${station[@]}" "${country[@]}" \
     "$driver"/{now,now_frame,now_window}.c "$hardware"/{wmac,keys}.c "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o} \
     "$tmp"/{scan_auth.o,profile_key.o,sha1-pbkdf2.o,cedarmac_wpa.a} -pthread -lcrypto -Wl,--gc-sections -o "$tmp/idf_driver"
 "$tmp/idf_driver"

@@ -2,3 +2,16 @@
 config CEDARMAC_EXAMPLES
     bool
     default y
+
+config CEDARMAC_IBSS_EXAMPLE
+    bool "Run the open IBSS lab example"
+    depends on CEDARMAC_IBSS
+    default n
+    help
+        Use a separate open lab network on channel 6 and static IPv4
+        addresses. The ordinary example remains a passive scan.
+
+config CEDARMAC_IBSS_EXAMPLE_CREATE
+    bool "Create the IBSS if no peer is found"
+    depends on CEDARMAC_IBSS_EXAMPLE
+    default n

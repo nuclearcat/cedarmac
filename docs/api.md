@@ -114,6 +114,13 @@ idf.py -B build-life -D SDKCONFIG="$PWD/sdkconfig.life" \
   as well. `WIFI_STORAGE_FLASH` is unsupported. A credential compiled into
   an application remains readable from the firmware.
 
+### Ad-hoc networking
+
+The [IBSS prototype and Linux test](ibss.md) connect devices directly
+on a single channel. Enable `CONFIG_CEDARMAC_IBSS` and call
+`cedarmac_ibss_start()` on a stopped station. This separate mode is
+open and intended for isolated lab use. Hardware verification is pending.
+
 ### Four-address station
 
 The [experimental Ethernet bridge](wds.md) lets registered wired clients

@@ -12,6 +12,7 @@
 !/sdkconfig.espnow.defaults
 !/sdkconfig.csi.defaults
 !/sdkconfig.api.defaults
+!/sdkconfig.ibss.defaults
 !/sdkconfig.pair.defaults
 /managed_components/
 /dependencies.lock

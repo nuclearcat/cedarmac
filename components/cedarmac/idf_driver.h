@@ -9,6 +9,9 @@
 #include "idf_btm.h"
 #include "idf_stats.h"
 #include "idf_vendor.h"
+#ifdef CONFIG_CEDARMAC_IBSS
+#include "ibss.h"
+#endif
 #ifdef CONFIG_CEDARMAC_AP_STATS
 #include "cedarmac_ap.h"
 #endif
@@ -19,6 +22,9 @@
 // state. Blocking scans have a separate completion so stop can cancel one.
 typedef enum {
     IDF_INIT, IDF_DEINIT, IDF_START, IDF_STOP, IDF_RESTORE,
+#ifdef CONFIG_CEDARMAC_IBSS
+    IDF_IBSS_START, IDF_IBSS_STATUS,
+#endif
 #ifdef CONFIG_CEDARMAC_KEY_SPLIT
     IDF_KEY_SPLIT,
 #endif
@@ -73,6 +79,10 @@ typedef struct {
     bool transmitting;
     wifi_scan_default_params_t times;
     idf_profile_t profiles[2];
+#ifdef CONFIG_CEDARMAC_IBSS
+    ibss_t *ibss;
+    uint8_t previous_home;
+#endif
 #ifdef CONFIG_CEDARMAC_WDS
     cedarmac_wds_config_t wds;
 #endif

@@ -17,6 +17,7 @@ FILES = (
     "components/cedarmac/linker.lf",
     "components/cedarmac/include/cedarmac.h",
     "components/cedarmac/include/cedarmac_ap.h",
+    "components/cedarmac/include/cedarmac_ibss.h",
     "components/cedarmac/include/cedarmac_now.h",
     "components/cedarmac/include/cedarmac_wds.h",
     "components/cedarmac/include/neighbor.h",

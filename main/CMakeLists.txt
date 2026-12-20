@@ -2,6 +2,8 @@ if(CONFIG_CEDARMAC_IDF_API)
     # An application can supply app_main without modifying the driver.
     if(CEDARMAC_IDF_APP)
         list(APPEND role "${CEDARMAC_IDF_APP}")
+    elseif(CONFIG_CEDARMAC_IBSS_EXAMPLE)
+        list(APPEND role "ibss_example.c")
     else()
         list(APPEND role "idf_example.c")
     endif()

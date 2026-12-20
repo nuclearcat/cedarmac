@@ -48,6 +48,14 @@ esp_err_t cedarmac_set_power_save(cedarmac_ps_t policy);
 esp_err_t cedarmac_set_modem_sleep(bool enabled);
 #else
 #include "neighbor.h"
+#ifdef CONFIG_CEDARMAC_IBSS
+#include "cedarmac_ibss.h"
+// Start an open IBSS in place of esp_wifi_start() on a stopped STA.
+// Wait for status.active before sending IP traffic. Use esp_wifi_stop()
+// to leave the network and discard its configuration.
+esp_err_t cedarmac_ibss_start(const cedarmac_ibss_config_t *config);
+esp_err_t cedarmac_ibss_get_status(cedarmac_ibss_status_t *status);
+#endif
 #ifdef CONFIG_CEDARMAC_WDS
 #include "cedarmac_wds.h"
 // Configure after setting the STA profile and before starting Wi-Fi.

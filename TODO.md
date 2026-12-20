@@ -209,9 +209,12 @@ so verify each proposal on the original ESP32.
   [esp-iot-bridge #16](https://github.com/espressif/esp-iot-bridge/issues/16) ·
   [ESP-IDF #16094](https://github.com/espressif/esp-idf/issues/16094)
 
-- [ ] **Prototype 802.11 ad-hoc mode (IBSS).** Join a compatible Linux
-  peer without an AP, verify beacon synchronization and exchange IP
-  traffic in both directions. Repeat with CedarMAC creating the network.
+- [ ] **Prototype 802.11 ad-hoc mode (IBSS).** The
+  [open IBSS prototype](docs/ibss.md) passes simulated beacon timing,
+  peer expiry and bidirectional lwIP pings with either peer creating
+  the network. Verify timing, ACKs and IP traffic on the original ESP32
+  with a [Linux peer](docs/ibss.md#volunteer-hardware-check).
+  [CedarMAC #8](https://github.com/nuclearcat/cedarmac/issues/8) ·
   [ESP-IDF #989](https://github.com/espressif/esp-idf/issues/989)
 
 ## Power management
