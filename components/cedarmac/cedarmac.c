@@ -73,7 +73,7 @@ static _Atomic(TaskHandle_t) radio_worker;
 #define CLIENT_TAG "cedarmac"
 #define DMA_BUFFER_SIZE 1600
 // Let lwIP enqueue two Block ACK windows of replies while the MAC
-// finishes a pair or retries an earlier MPDU. Queue entries own pointers.
+// finishes a burst or retries an earlier MPDU. Queue entries own pointers.
 #define TX_DEPTH (2 * RX_WINDOW)
 #define TX_WAIT_MS 50
 
@@ -98,12 +98,15 @@ _Static_assert(TEST_CHANNEL <= STA_SCAN_CHANNELS,
 static WORD_ALIGNED_ATTR rx_queue_t rx_queue;
 static DMA_ATTR tx_dma_t tx;
 static WORD_ALIGNED_ATTR uint8_t control_buf[DMA_BUFFER_SIZE];
-static WORD_ALIGNED_ATTR uint8_t data_buf[TX_DELIMITER + DMA_BUFFER_SIZE];
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
-static WORD_ALIGNED_ATTR uint8_t second_buf[TX_DELIMITER + DMA_BUFFER_SIZE];
-static DMA_ATTR mac_desc_t second_desc;
-static tx_frame_t second_frame;
-static tx_pairs_t pair;
+// Two full slots also accommodate up to eight small frames. The
+// descriptors and payloads stay valid until all retries have finished.
+static WORD_ALIGNED_ATTR uint8_t data_buf[2 * (TX_DELIMITER + DMA_BUFFER_SIZE)];
+static WORD_ALIGNED_ATTR mac_desc_t data_tail[TX_BA_LIMIT - 1];
+static tx_frame_t members[TX_BA_LIMIT];
+static tx_ampdu_t aggregate;
+#else
+static WORD_ALIGNED_ATTR uint8_t data_buf[TX_DELIMITER + DMA_BUFFER_SIZE];
 #endif
 static tx_frame_t control_frame, data_frame;
 static tx_rates_t data_rates;
@@ -246,27 +249,28 @@ static void update_rate(unsigned attempt, bool acked)
 }
 
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
-static void finish_pair(tx_result_t result, uint32_t info, uint32_t low, uint32_t high)
+static void finish_aggregate(tx_result_t result, uint32_t info, uint32_t low, uint32_t high)
 {
     if (data_epoch != sta.tx_epoch || !link_up) {
         result = TX_FAILED;
     }
-    unsigned acked = tx_pair_complete(&pair, result, info, low, high);
+    unsigned acked = tx_ampdu_complete(&aggregate, result, info, low, high);
     if (result == TX_FAILED) {
-        tx_failed += 2;
+        tx_failed += aggregate.count;
         return;
     }
     ht_acked += acked;
-    ht_missed += 2 - acked;
+    ht_missed += aggregate.count - acked;
     if (acked) {
-        if (pair.acked == acked) {
-            ESP_LOGI(CLIENT_TAG, "TX A-MPDU Block ACK received for %u of 2 members", acked);
+        if (aggregate.acked == acked) {
+            ESP_LOGI(CLIENT_TAG, "TX A-MPDU Block ACK received for %u of %u members",
+                     acked, aggregate.count);
         }
         ht_tx_mcs |= 1u << (data_frame.rate & 7);
         for (unsigned i = 0; i < acked; ++i) {
             update_rate(0, true);
         }
-    } else if (pair.misses == TX_PAIR_SLOW_DOWN) {
+    } else if (aggregate.misses == TX_AMPDU_SLOW_DOWN) {
         // A brief run of lost Block ACKs is common at the top MCS.
         // Try the lowest supported MCS before closing the agreement.
         feedback = (tx_feedback_t){0};
@@ -339,8 +343,8 @@ static void finish_tx(void)
         tx_result_t result = tx_result(status.pmd, failed, data_attempt, retry_limit,
                                        data_epoch, sta.tx_epoch);
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
-        if (pair.in_flight) {
-            finish_pair(result, status.ba_info, status.ba_low, status.ba_high);
+        if (aggregate.in_flight) {
+            finish_aggregate(result, status.ba_info, status.ba_low, status.ba_high);
             continue;
         }
 #endif
@@ -434,29 +438,42 @@ static bool next_data(tx_frame_t *frame, uint8_t *buf)
 }
 
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
-static void send_pair(void)
+static bool send_aggregate(void)
 {
-    pair.first_seq = tx.seq.qos[0];
-    if (tx_dma_pair(ESP32_WMAC, &tx, &second_desc, &data_frame, &second_frame,
-                    &sta.ht, esp_random())) {
-        sta.tx_ba.last_ms = now_ms();
-        pair.in_flight = true;
-        ++pair.sent;
-        tx_frames += 2;
-    } else {
-        tx_failed += 2;
+    // Never wait for another packet. Reserve enough space for an MTU
+    // before taking the next entry, since it may be larger than the last.
+    tx_packing_t packing = {0};
+    unsigned count = 1;
+    members[0] = data_frame;
+    while (count < sta.tx_ba.window && count < TX_BA_LIMIT &&
+           tx_dma_room(&packing, &members[count - 1], &sta.ht, sizeof(data_buf), STA_MAX_TX) &&
+           next_data(&members[count], data_buf + packing.used)) {
+        ++count;
     }
+    if (count == 1) {
+        return false;
+    }
+    aggregate.count = count;
+    aggregate.first_seq = tx.seq.qos[0];
+    if (tx_dma_aggregate(ESP32_WMAC, &tx, data_tail, members, count, &sta.ht, esp_random())) {
+        sta.tx_ba.last_ms = now_ms();
+        aggregate.in_flight = true;
+        ++aggregate.sent;
+        aggregate.members += count;
+        tx_frames += count;
+    } else {
+        tx_failed += count;
+    }
+    return true;
 }
 
-static bool recover_pair(void)
+static bool recover_aggregate(void)
 {
-    // Drain holes in sequence order, before allocating any new CCMP PN.
-    // Neither member is re-encapsulated. Drop stale copies after EAPOL.
+    // Drain holes in sequence order before allocating any new CCMP PN.
+    // Retry the original MPDU and discard stale copies after a key change.
     unsigned member;
-    while ((member = tx_pair_retry(&pair, data_epoch, sta.tx_epoch))) {
-        if (member == 2) {
-            data_frame = second_frame;
-        }
+    while ((member = tx_ampdu_retry(&aggregate, data_epoch, sta.tx_epoch))) {
+        data_frame = members[member - 1];
         data_attempt = 1;
         data_frame.rate = tx_attempt_rate(data_rates, data_attempt, data_frame.len);
         if (start_tx(TXQ_DATA, &data_frame, data_attempt)) {
@@ -477,10 +494,10 @@ static void queue_data(void)
         return;
     }
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
-    if (recover_pair() || sta.tx_ba.state == BA_WAIT) {
+    if (recover_aggregate() || sta.tx_ba.state == BA_WAIT) {
         return;
     }
-    if (pair.misses >= TX_PAIR_STOP && sta.tx_ba.state == BA_ACTIVE) {
+    if (aggregate.misses >= TX_AMPDU_STOP && sta.tx_ba.state == BA_ACTIVE) {
         ESP_LOGW(CLIENT_TAG, "TX Block ACK missing, reverting to individual data frames");
         sta_stop_tx_ba(&sta);
         return;
@@ -497,8 +514,7 @@ static void queue_data(void)
         data_epoch = sta.tx_epoch;
         data_attempt = 0;
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
-        if (sta.tx_ba.state == BA_ACTIVE && next_data(&second_frame, second_buf)) {
-            send_pair();
+        if (sta.tx_ba.state == BA_ACTIVE && send_aggregate()) {
             return;
         }
 #endif
@@ -524,7 +540,7 @@ typedef struct {
     unsigned ampdu, amsdu, window, delayed, duplicate, skipped, no_memory;
     unsigned chains, invalid, netif_drops;
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
-    tx_pairs_t pair;
+    tx_ampdu_t aggregate;
 #endif
 } radio_report_t;
 
@@ -547,8 +563,9 @@ static void print_report(void *arg, esp_event_base_t base, int32_t id, void *dat
              "netif drops %u", r->ampdu, r->amsdu, r->window, r->delayed, r->duplicate,
              r->skipped, r->no_memory, r->chains, r->invalid, r->netif_drops);
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
-    ESP_LOGI(CLIENT_TAG, "TX A-MPDU pairs %u, members acknowledged %u, partial %u, missed %u",
-             r->pair.sent, r->pair.acked, r->pair.partial, r->pair.missed);
+    ESP_LOGI(CLIENT_TAG, "TX A-MPDU bursts %u, members %u, acknowledged %u, partial %u, missed %u",
+             r->aggregate.sent, r->aggregate.members, r->aggregate.acked,
+             r->aggregate.partial, r->aggregate.missed);
 #endif
 }
 #endif
@@ -584,7 +601,7 @@ static void maintain_phy(void)
             .skipped = w->skipped, .no_memory = w->no_memory, .chains = rx_chains,
             .invalid = rx_invalid, .netif_drops = rx_netif_drops,
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
-            .pair = pair,
+            .aggregate = aggregate,
 #endif
         };
         // Skip this snapshot if the event loop is full.
@@ -651,7 +668,7 @@ static void roam_selected(const uint8_t *frame, size_t len, int8_t rssi)
     scan_started_ms = now_ms();
     scan_probes = 0;
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
-    pair = (tx_pairs_t){0};
+    aggregate = (tx_ampdu_t){0};
 #endif
 #ifdef CONFIG_CEDARMAC_IDF_API
     idf_reassociating(&sta, frame, len, rssi);
@@ -794,7 +811,7 @@ static void handle_event(sta_event_t event)
         ht_acked = ht_missed = ht_rx = ht_rx_mcs = ht_tx_mcs = 0;
         feedback = (tx_feedback_t){0};
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
-        memset(&pair, 0, sizeof(pair));
+        memset(&aggregate, 0, sizeof(aggregate));
 #endif
         rx_ampdu = rx_amsdu = rx_netif_drops = 0;
 #ifndef CONFIG_CEDARMAC_IDF_API
@@ -1038,7 +1055,7 @@ static bool power_management(void)
     bool pending = net_port_pending(&port) || sta.ba.window.queued ||
                    sta.tx_ba.state == BA_WAIT || tx.busy[TXQ_DATA];
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
-    pending |= pair.retry_mask != 0;
+    pending |= aggregate.retry_mask != 0;
 #endif
     if (pending || sta.sa_query.until_ms || sta.csa.target || sta.roam.phase ||
         sta.btm.phase || sta.rrm.queued || sta.rrm.pending ||

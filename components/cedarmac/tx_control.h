@@ -35,29 +35,31 @@ uint8_t tx_feedback(tx_feedback_t *f, uint8_t mask, uint8_t current,
 uint32_t tx_plcp0_flags(uint8_t code, bool unicast);
 // Decode the ESP32 compressed Block ACK registers for a TID 0 MPDU.
 bool tx_ba_acked(uint16_t seq, uint32_t info, uint32_t low, uint32_t high);
+// One immediate Block ACK agreement on TID 0. The pending mask has
+// one bit for each possible member of an outgoing aggregate.
+enum { TX_BA_LIMIT = 8, TX_AMPDU_SLOW_DOWN = 3, TX_AMPDU_STOP = 8 };
 typedef struct {
-    uint32_t prefix[2]; // ESP32 DMA metadata, replaced by delimiters on air
-    uint16_t length;    // PPDU payload including delimiters and any padding
-} tx_pair_t;
-tx_pair_t tx_pair_layout(uint16_t first, uint16_t last, uint16_t seq,
-                         uint8_t code, const ht_link_t *link);
+    uint32_t prefix; // ESP32 metadata, replaced by a delimiter on air
+    uint16_t span;   // Member, delimiter and any required spacing
+} tx_member_t;
+tx_member_t tx_member_layout(uint16_t length, uint16_t seq, uint8_t code,
+                             const ht_link_t *link, bool last);
 uint32_t tx_ht_duration(uint8_t code, bool block_ack);
 
 typedef enum { TX_ACKED, TX_RETRY, TX_FAILED } tx_result_t;
 tx_result_t tx_result(uint32_t pmd, bool queue_error, unsigned attempt, unsigned retry_limit,
                       uint32_t frame_epoch, uint32_t link_epoch);
 bool tx_clear_key_reply(const uint8_t *frame, size_t len);
-enum { TX_PAIR_SLOW_DOWN = 3, TX_PAIR_STOP = 8 };
 typedef struct {
     bool in_flight;
-    uint8_t retry_mask, misses;
+    uint8_t count, retry_mask, misses;
     uint16_t first_seq;
-    unsigned sent, acked, partial, missed;
-} tx_pairs_t;
-unsigned tx_pair_complete(tx_pairs_t *pair, tx_result_t result, uint32_t info,
-                          uint32_t low, uint32_t high);
-// Return 1 or 2 for the oldest unacknowledged member, 0 if none is pending.
-unsigned tx_pair_retry(tx_pairs_t *pair, uint32_t frame_epoch, uint32_t link_epoch);
+    unsigned sent, members, acked, partial, missed;
+} tx_ampdu_t;
+unsigned tx_ampdu_complete(tx_ampdu_t *a, tx_result_t result, uint32_t info,
+                           uint32_t low, uint32_t high);
+// One-based member index, in sequence order. Zero means nothing to retry.
+unsigned tx_ampdu_retry(tx_ampdu_t *a, uint32_t frame_epoch, uint32_t link_epoch);
 typedef struct {
     uint16_t legacy, qos[16];
 } tx_sequences_t;

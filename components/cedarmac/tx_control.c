@@ -53,29 +53,27 @@ unsigned tx_tenths_mbps(uint8_t code, bool wide)
     return (100 * symbol_bits(code, wide) + duration / 2) / duration;
 }
 
-tx_pair_t tx_pair_layout(uint16_t first, uint16_t last, uint16_t seq,
-                         uint8_t code, const ht_link_t *link)
+tx_member_t tx_member_layout(uint16_t length, uint16_t seq, uint8_t code,
+                             const ht_link_t *link, bool last)
 {
-    // Both lengths include FCS. An 802.11n receiver can request up to
-    // 16 us between MPDU starts. Round *up* to whole 4-byte delimiters.
+    // The length includes the FCS. A final member has no trailing padding.
     if (code < TX_HT || code >= 32 || !(link->mcs & (1u << (code & 7))) ||
-        first < 30 || last < 30 || first > 2040 || last > 2040) {
-        return (tx_pair_t){0};
+        length < 30 || length > 2040) {
+        return (tx_member_t){0};
     }
+    uint32_t prefix = length | ((uint32_t)seq << 24);
+    if (last) {
+        return (tx_member_t){.prefix = prefix, .span = 4 + length};
+    }
+    // Round the peer's minimum MPDU start spacing up to whole delimiters.
     unsigned density = (link->ampdu_params >> 2) & 7;
     unsigned quarters = density ? 1u << (density - 1) : 0;
     unsigned numerator = quarters * 10 * symbol_bits(code, link->secondary != 0);
     unsigned divisor = 4 * 32 * (code & 8 ? 36 : 40);
     unsigned min_words = (numerator + divisor - 1) / divisor;
-    unsigned words = 1 + (first + 3) / 4;
+    unsigned words = 1 + (length + 3) / 4;
     unsigned empty = min_words > words ? min_words - words : 0;
-    // The final MPDU has no trailing padding. Two MTU-sized MPDUs fit
-    // both the smallest advertised limit (8191) and the 12-bit PLCP1.
-    return (tx_pair_t){
-        .prefix = {first | (empty << 12) | ((uint32_t)seq << 24),
-                   last | ((uint32_t)(seq + 1) << 24)},
-        .length = 4 * (words + empty) + 4 + last,
-    };
+    return (tx_member_t){.prefix = prefix | (empty << 12), .span = 4 * (words + empty)};
 }
 
 uint32_t tx_ht_duration(uint8_t code, bool block_ack)
@@ -182,7 +180,7 @@ uint8_t tx_attempt_rate(tx_rates_t rates, unsigned attempt, size_t wire_len)
     }
     // A 1 KiB MPDU needs over 8 ms at 1 Mbps before contention and ACK.
     // For large HT data, repeat the AP-supported 6 Mbps fallback if it
-    // is already in the retry chain. A second member can be waiting too.
+    // is already in the retry chain. Other members can be waiting too.
     if (attempt == TX_RETRY_LIMIT && rates.rate[0] >= TX_HT && wire_len >= 1024 &&
         rates.rate[attempt] == TX_CCK_1 && rates.rate[attempt - 1] == TX_OFDM_6) {
         return TX_OFDM_6;
@@ -262,39 +260,43 @@ bool tx_ba_acked(uint16_t seq, uint32_t info, uint32_t low, uint32_t high)
     return (offset < 32 ? low : high) & (1u << (offset & 31));
 }
 
-unsigned tx_pair_complete(tx_pairs_t *p, tx_result_t result, uint32_t info,
-                          uint32_t low, uint32_t high)
+unsigned tx_ampdu_complete(tx_ampdu_t *a, tx_result_t result, uint32_t info,
+                           uint32_t low, uint32_t high)
 {
-    p->in_flight = false;
-    p->retry_mask = 0;
+    _Static_assert(TX_BA_LIMIT <= 8, "one retry bit per A-MPDU member");
+    a->in_flight = false;
+    a->retry_mask = 0;
     if (result == TX_FAILED) {
         return 0;
     }
     // After an ACK timeout or queue error the bitmap may still describe
     // a previous exchange. Only trust it for a successful completion.
     unsigned count = 0;
-    for (unsigned i = 0; i < 2; ++i) {
-        if (result == TX_ACKED && tx_ba_acked(p->first_seq + i, info, low, high)) {
+    for (unsigned i = 0; i < a->count; ++i) {
+        if (result == TX_ACKED && tx_ba_acked(a->first_seq + i, info, low, high)) {
             ++count;
         } else {
-            p->retry_mask |= 1u << i;
+            a->retry_mask |= 1u << i;
         }
     }
-    p->acked += count;
-    p->partial += count == 1;
-    p->missed += !count;
-    p->misses = count ? 0 : p->misses + 1;
+    a->acked += count;
+    a->partial += count && count < a->count;
+    a->missed += !count;
+    a->misses = count ? 0 : a->misses + 1;
     return count;
 }
 
-unsigned tx_pair_retry(tx_pairs_t *p, uint32_t frame_epoch, uint32_t link_epoch)
+unsigned tx_ampdu_retry(tx_ampdu_t *a, uint32_t frame_epoch, uint32_t link_epoch)
 {
     if (frame_epoch != link_epoch) {
-        p->retry_mask = 0;
+        a->retry_mask = 0;
     }
-    unsigned next = p->retry_mask & 1 ? 1 : p->retry_mask & 2;
-    p->retry_mask &= ~next;
-    return next;
+    if (!a->retry_mask) {
+        return 0;
+    }
+    unsigned index = __builtin_ctz((unsigned)a->retry_mask);
+    a->retry_mask &= a->retry_mask - 1;
+    return index + 1;
 }
 
 tx_result_t tx_result(uint32_t pmd, bool queue_error, unsigned attempt, unsigned retry_limit,

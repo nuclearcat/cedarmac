@@ -291,10 +291,11 @@ space for up to eight MPDUs, checks their integrity and releases them to
 the network stack in sequence. Disable **Receive A-MPDUs with immediate
 Block ACK** to run HT without receive aggregation.
 
-**Aggregate pairs of queued data frames for transmission** is optional.
+**Aggregate queued data frames for transmission** is optional.
 The station negotiates a separate Block ACK agreement for TID 0 in an idle
-gap. It groups two packets only when both are already queued. Missing
-members are retried individually. After repeated missed Block ACKs it
+gap. It groups up to eight queued packets, subject to the peer's window
+and space in the transmit buffer. A lone packet goes out immediately.
+Missing members are retried individually. After repeated missed Block ACKs it
 reduces the rate, then returns to individual frames for this association.
 
 The [project defaults](../sdkconfig.defaults) select **Optimize for performance**
@@ -409,7 +410,7 @@ Use `--require ht` for evidence of HT data in both directions. Use
 `--require ampdu` to also require at least one delivered A-MPDU member
 since association. `--require both-ampdu` additionally checks for a Block
 ACK confirming an outgoing member. Enable both aggregation options for
-that test. TCP acknowledgements usually produce pairs while a UDP-only
+that test. TCP acknowledgements often form bursts while a UDP-only
 run may send too few replies. Add `--require-width 20` or `--require-width 40`
 to fail a comparison if the station negotiated another width. This checks
 the association. Individual frames can still use a narrower channel.

@@ -39,10 +39,18 @@ def radio_event(radio, line):
         radio.update(ba_tid=int(match[1]), ba_window=int(match[2]))
     elif match := re.search(r"TX Block ACK TID 0, window (\d+), spacing code (\d+)", line):
         radio.update(tx_ba_window=int(match[1]), tx_spacing_code=int(match[2]))
-    elif re.search(r"TX A-MPDU Block ACK received for [12] of 2 members", line):
-        radio["tx_ampdu"] = True
+    elif match := re.search(r"TX A-MPDU Block ACK received for ([1-8]) of ([2-8]) members", line):
+        if int(match[1]) <= int(match[2]):
+            radio["tx_ampdu"] = True
+    elif match := re.search(r"TX A-MPDU bursts (\d+), members (\d+), acknowledged (\d+), "
+                            r"partial (\d+), missed (\d+)", line):
+        radio.update(tx_bursts=int(match[1]), tx_members=int(match[2]), tx_members_acked=int(match[3]),
+                     tx_bursts_partial=int(match[4]), tx_bursts_missed=int(match[5]))
     elif match := re.search(r"TX A-MPDU pairs (\d+), members acknowledged (\d+), partial (\d+), missed (\d+)", line):
-        radio.update(tx_pairs=int(match[1]), tx_members_acked=int(match[2]),
+        # Accept output from firmware that only sent pairs.
+        radio.update(tx_bursts=int(match[1]), tx_members=2 * int(match[1]),
+                     tx_bursts_partial=int(match[3]), tx_bursts_missed=int(match[4]),
+                     tx_pairs=int(match[1]), tx_members_acked=int(match[2]),
                      tx_pairs_partial=int(match[3]), tx_pairs_missed=int(match[4]))
     elif "RX A-MPDU member delivered" in line:
         radio["rx_ampdu"] = True

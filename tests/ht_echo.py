@@ -96,7 +96,7 @@ def check_status(port, radio, final=False):
         if "cedarmac: ESP32 station " in line or "resuming scan" in line:
             raise RuntimeError("Station restarted or disconnected during the echo test")
         if final:
-            if "TX A-MPDU pairs " in line:
+            if "TX A-MPDU bursts " in line or "TX A-MPDU pairs " in line:
                 return
         elif not port.in_waiting:
             return
@@ -125,7 +125,7 @@ def run(args):
         if radio.get("tx_members_acked", 0) <= before:
             raise RuntimeError("No additional outgoing A-MPDU members acknowledged")
         print(f"Radio reported {radio['tx_members_acked']} members acknowledged "
-              f"in {radio['tx_pairs']} outgoing pairs since association")
+              f"in {radio['tx_bursts']} outgoing bursts since association")
         print("Latest counters", {key: radio[key] for key in (
             "ht_rx", "skipped", "no_memory", "rx_invalid", "netif_drops",
             "tx_frames", "tx_retries", "tx_unconfirmed", "tx_drops", "tx_waits") if key in radio})

@@ -54,10 +54,10 @@ See the [proposed implementation order](#proposed-implementation-order) for prio
 - [x] Automatic rate adaptation and legacy fallback
 - [x] A-MSDU reception and validation
 - [x] A-MPDU reception with an eight-frame reorder window
-- [x] Optional A-MPDU transmission in pairs on TID 0
+- [x] Optional A-MPDU transmission on TID 0 with selective retries
+- [x] Up to eight queued frames per A-MPDU within the negotiated window
 - [ ] A-MSDU transmission
 - [ ] A-MPDU receive windows larger than eight frames
-- [ ] A-MPDU transmission with more than two frames per aggregate
 - [ ] Multiple simultaneous Block ACK agreements per direction
 - [ ] WMM queues for voice, video and background traffic
 - [ ] 802.11 fragmentation and reassembly
@@ -317,13 +317,13 @@ and across channels while retaining the station's DHCP lease.
 The station supports 802.11b/g/n with single-stream HT20, optional HT40,
 MCS 0–7, short guard intervals, automatic rate adaptation and legacy
 fallback. HT requires WMM and an open, WPA2-CCMP or WPA3-CCMP link. The receiver
-validates each A-MSDU before delivering its subframes.
+validates each A-MSDU before delivering its subframes. The station can
+[aggregate up to eight queued frames](docs/ht.md#transmit-path) on TID 0
+and retry missing members individually.
 
 - Add A-MSDU transmission.
 - Extend A-MPDU reception beyond the current eight-frame reorder
   window. Check memory use, gap recovery and sequence wraparound.
-- Extend optional A-MPDU transmission beyond pairs on TID 0 while
-  preserving selective retries.
 - Support multiple simultaneous Block ACK agreements per direction.
   The current driver supports one RX and one TX agreement concurrently.
 - Extend best-effort WMM to voice, video and background traffic

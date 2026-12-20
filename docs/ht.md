@@ -127,10 +127,20 @@ The laptop measures application payload delivered per second.
 An optional, independent ADDBA exchange requests immediate Block ACKs for
 TID 0. An explicit refusal keeps individual transmissions. An unanswered
 request can be retried twice, with a fresh dialog token and current
-starting sequence. The [radio task](../components/cedarmac/cedarmac.c) submits a pair only
-when both packets are already queued. It processes missing members in
-sequence order before admitting new data. Each retry retains the original
-sequence and CCMP packet number. Three consecutive pairs with no confirmed
+starting sequence.
+
+The [radio task](../components/cedarmac/cedarmac.c) sends the first frame
+immediately if nothing else is queued. It can pack up to eight queued
+frames into an A-MPDU on TID 0, bounded by the negotiated window. Two
+full-size frames fit in the same space as a longer burst of short TCP
+acknowledgments. Before taking another packet, the driver reserves room
+for a maximum-size frame and checks both the DMA buffer and the ESP32's
+12-bit aggregate length. The latter includes delimiters and any spacing
+the peer requests.
+
+The station retries missing members individually, in sequence order,
+before admitting new data. Each retry retains its original sequence
+and CCMP packet number. Three consecutive bursts with no confirmed
 members reduce the rate. Eight close the agreement.
 
 The following hardware details were checked against ESP-IDF v6.1.1

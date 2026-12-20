@@ -21,49 +21,56 @@ int main(void)
     }
     puts("PASS  Compressed Block ACK bitmap across all 4096 starting sequences and both words");
 
-    for (unsigned bitmap = 0; bitmap < 4; ++bitmap) {
-        tx_pairs_t state = {.first_seq = 4095, .in_flight = true};
-        // Place a pair spanning sequence rollover on bits 31 and 32.
-        unsigned acked = tx_pair_complete(&state, TX_ACKED, 4095 - 31, bitmap << 31, bitmap >> 1);
-        assert(!state.in_flight && acked == (bitmap & 1) + (bitmap >> 1));
-        assert(state.acked == acked && state.partial == (acked == 1) && state.missed == !acked);
-        if (!(bitmap & 1)) {
-            assert(tx_pair_retry(&state, 3, 3) == 1);
+    // Cover every selective retry mask. Cross both the sequence and
+    // the hardware bitmap word boundary in the same aggregate.
+    for (unsigned width = 2; width <= TX_BA_LIMIT; ++width) {
+        for (unsigned bits = 0; bits < (1u << width); ++bits) {
+            tx_ampdu_t a = {.count = width, .first_seq = 4095, .in_flight = true};
+            unsigned acked = tx_ampdu_complete(&a, TX_ACKED, 4095 - 31, bits << 31, bits >> 1);
+            assert(!a.in_flight && acked == (unsigned)__builtin_popcount(bits));
+            assert(a.acked == acked && a.partial == (acked && acked < width) && a.missed == !acked);
+            for (unsigned i = 0; i < width; ++i) {
+                if (!(bits & (1u << i))) {
+                    assert(tx_ampdu_retry(&a, 3, 3) == i + 1);
+                }
+            }
+            assert(!tx_ampdu_retry(&a, 3, 3));
         }
-        if (!(bitmap & 2)) {
-            assert(tx_pair_retry(&state, 3, 3) == 2);
-        }
-        assert(!tx_pair_retry(&state, 3, 3));
     }
-    tx_pairs_t loss = {0};
-    for (unsigned i = 1; i <= TX_PAIR_STOP; ++i) {
-        assert(!tx_pair_complete(&loss, TX_RETRY, 0, 3, 0)); // stale bitmap after lost BA
-        assert(loss.misses == i && tx_pair_retry(&loss, 9, 9) == 1);
-        assert(!tx_pair_retry(&loss, 9, 10) && !loss.retry_mask); // intervening EAPOL
+    tx_ampdu_t loss = {.count = TX_BA_LIMIT};
+    for (unsigned i = 1; i <= TX_AMPDU_STOP; ++i) {
+        assert(!tx_ampdu_complete(&loss, TX_RETRY, 0, 255, 0)); // stale bitmap after lost BA
+        assert(loss.misses == i && tx_ampdu_retry(&loss, 9, 9) == 1);
+        assert(!tx_ampdu_retry(&loss, 9, 10) && !loss.retry_mask); // intervening EAPOL
     }
-    assert(tx_pair_complete(&loss, TX_ACKED, 0, 3, 0) == 2 && !loss.misses);
-    assert(!tx_pair_complete(&loss, TX_FAILED, 0, 0, 0) && !loss.retry_mask);
-    puts("PASS  TX aggregate selective retries, missing Block ACK, stale bitmap and key rollover");
+    assert(tx_ampdu_complete(&loss, TX_ACKED, 0, 255, 0) == TX_BA_LIMIT && !loss.misses);
+    assert(!tx_ampdu_complete(&loss, TX_FAILED, 0, 0, 0) && !loss.retry_mask);
+    puts("PASS  TX aggregate selective retries for two to eight members, stale bitmap and key rollover");
 
     ht_link_t link = {.mcs = 255, .secondary = 3};
-    tx_pair_t pair = tx_pair_layout(94, 94, 4095, 0x15, &link);
-    assert(pair.length == 198 && pair.prefix[0] == 0xff00005e && pair.prefix[1] == 94);
-    assert(!tx_pair_layout(94, 94, 1, 9, &link).length);
-    assert(!tx_pair_layout(26, 94, 1, 0x10, &link).length);
-    assert(!tx_pair_layout(94, 2041, 1, 0x10, &link).length);
+    tx_member_t first = tx_member_layout(94, 4095, 0x15, &link, false);
+    tx_member_t last = tx_member_layout(94, 4096, 0x15, &link, true);
+    assert(first.span + last.span == 198 && first.prefix == 0xff00005e && last.prefix == 94);
+    assert(!tx_member_layout(94, 1, 9, &link, false).span);
+    assert(!tx_member_layout(26, 1, 0x10, &link, false).span);
+    assert(!tx_member_layout(2041, 1, 0x10, &link, true).span);
     link.ampdu_params = 7 << 2;
-    pair = tx_pair_layout(94, 94, 256, 0x1f, &link); // 16 us at 150 Mbps
-    assert(pair.length == 398 && pair.prefix[0] == (50 << 12) + 94 && pair.prefix[1] == 0x0100005e);
-    for (unsigned first = 30; first <= 1556; ++first) {
+    first = tx_member_layout(94, 256, 0x1f, &link, false); // 16 us at 150 Mbps
+    last = tx_member_layout(94, 257, 0x1f, &link, true);
+    assert(first.span + last.span == 398 && first.prefix == (50 << 12) + 94);
+    assert(last.prefix == 0x0100005e && last.span == 98);
+    for (unsigned len = 30; len <= 1556; ++len) {
         for (unsigned density = 0; density < 8; ++density) {
             link.ampdu_params = density << 2;
             unsigned bytes = density ? (150 * (1 << (density - 1)) + 31) / 32 : 0;
-            pair = tx_pair_layout(first, 1556, 512, 0x1f, &link);
-            unsigned start = pair.length - 1560;
-            assert(start >= first + 4 && start >= bytes && !(start & 3));
-            assert(start < first + 8 || start < bytes + 4);
-            assert((pair.prefix[0] & 4095) == first && pair.length <= 4095);
-            assert(start == 4 * ((first + 3) / 4 + 1 + ((pair.prefix[0] >> 12) & 127)));
+            first = tx_member_layout(len, 512, 0x1f, &link, false);
+            unsigned start = first.span;
+            assert(start >= len + 4 && start >= bytes && !(start & 3));
+            assert(start < len + 8 || start < bytes + 4);
+            assert((first.prefix & 4095) == len && start + 1560 <= 4095);
+            assert(start == 4 * ((len + 3) / 4 + 1 + ((first.prefix >> 12) & 127)));
+            last = tx_member_layout(len, 512, 0x1f, &link, true);
+            assert(last.span == 4 + len && last.prefix == len);
         }
     }
     assert(tx_ht_duration(0x16, false) == 0x002c002c);

@@ -152,26 +152,57 @@ bool tx_dma_ap(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f,
     return true;
 }
 
-bool tx_dma_pair(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_frame_t *first,
-                 const tx_frame_t *last, const ht_link_t *link, uint32_t random)
+bool tx_dma_room(tx_packing_t *p, const tx_frame_t *last, const ht_link_t *link,
+                 size_t capacity, size_t max_frame)
 {
-    if (tx->busy[TXQ_DATA] || !valid(first) || !valid(last) || first->rate != last->rate ||
-        first->payload[0] != 0x88 || last->payload[0] != 0x88 ||
-        (first->payload[24] & 15) || (last->payload[24] & 15) ||
-        ((first->payload[1] ^ last->payload[1]) & 0x40)) {
+    // The MAC needs scratch space after every DMA payload. On the air
+    // the same member needs delimiters and padding instead. Check both
+    // limits before removing a packet from the network queue.
+    if (last->len > max_frame || max_frame > 2040 || p->wire > DMA_CAPACITY_MASK) {
         return false;
     }
-    tx_pair_t layout = tx_pair_layout(first->len, last->len, tx->seq.qos[0], first->rate, link);
-    if (!layout.length || layout.length > DMA_CAPACITY_MASK) {
+    tx_member_t member = tx_member_layout(last->len, 0, last->rate, link, false);
+    size_t used = TX_DELIMITER + ((last->len + 3) & ~(size_t)3) + TX_TAILROOM;
+    size_t next = TX_DELIMITER + max_frame;
+    if (!member.span || p->used > capacity || used + next + TX_TAILROOM > capacity - p->used ||
+        p->wire + member.span + next > DMA_CAPACITY_MASK) {
         return false;
     }
-    // Do not consume either sequence until the whole pair is valid.
-    tx_sequence(first->payload, &tx->seq, 0);
-    tx_sequence(last->payload, &tx->seq, 0);
-    describe(tail, last, NULL, layout.prefix[1]);
-    describe(&tx->head[TXQ_DATA], first, tail, layout.prefix[0]);
-    launch(mac, tx, TXQ_DATA, first, tx_access(link, 0, random), link->secondary != 0,
-           layout.length, WMAC_PAIRWISE_SLOT, 0, false);
+    p->used += used;
+    p->wire += member.span;
+    return true;
+}
+
+bool tx_dma_aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_frame_t *frames,
+                      unsigned count, const ht_link_t *link, uint32_t random)
+{
+    if (!tail || !frames || !link || tx->busy[TXQ_DATA] || count < 2 || count > TX_BA_LIMIT) {
+        return false;
+    }
+    uint32_t prefix[TX_BA_LIMIT];
+    unsigned length = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        const tx_frame_t *f = &frames[i];
+        if (!valid(f) || f->rate != frames[0].rate || f->payload[0] != 0x88 ||
+            (f->payload[24] & 15) || ((f->payload[1] ^ frames[0].payload[1]) & 0x40)) {
+            return false;
+        }
+        tx_member_t member = tx_member_layout(f->len, tx->seq.qos[0] + i, f->rate,
+                                              link, i + 1 == count);
+        if (!member.span || length + member.span > DMA_CAPACITY_MASK) {
+            return false;
+        }
+        prefix[i] = member.prefix;
+        length += member.span;
+    }
+    // Assign sequence numbers only after the entire chain is valid.
+    for (unsigned i = 0; i < count; ++i) {
+        tx_sequence(frames[i].payload, &tx->seq, 0);
+        mac_desc_t *d = i ? &tail[i - 1] : &tx->head[TXQ_DATA];
+        describe(d, &frames[i], i + 1 == count ? NULL : &tail[i], prefix[i]);
+    }
+    launch(mac, tx, TXQ_DATA, frames, tx_access(link, 0, random), link->secondary != 0,
+           length, WMAC_PAIRWISE_SLOT, 0, false);
     return true;
 }
 

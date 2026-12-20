@@ -41,15 +41,22 @@ typedef struct {
 } tx_completion_t;
 
 // The radio task owns all state. A retry reuses the original payload,
-// sequence and packet number, including retries of individual pair members.
+// sequence and packet number, including individual retries from a burst.
 bool tx_dma_start(wmac_t *mac, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *frame,
                   const ht_link_t *link, unsigned attempt, uint32_t random);
 // AP MPDUs share a single queue, in order. Select the peer's hardware
 // slot explicitly since each destination has a different temporal key.
 bool tx_dma_ap(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *frame,
                unsigned key_slot, unsigned attempt, uint32_t random);
-bool tx_dma_pair(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_frame_t *first,
-                 const tx_frame_t *last, const ht_link_t *link, uint32_t random);
+// Pack completed frames into one DMA area. Leave headroom for the next
+// delimiter and a full-sized frame before taking another queue entry.
+typedef struct {
+    size_t used, wire;
+} tx_packing_t;
+bool tx_dma_room(tx_packing_t *p, const tx_frame_t *last, const ht_link_t *link,
+                 size_t capacity, size_t max_frame);
+bool tx_dma_aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_frame_t *frames,
+                      unsigned count, const ht_link_t *link, uint32_t random);
 tx_events_t tx_dma_events(wmac_t *mac);
 tx_events_t tx_dma_ap_events(wmac_t *mac);
 #ifdef CONFIG_CEDARMAC_ESPNOW

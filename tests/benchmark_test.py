@@ -107,6 +107,9 @@ def check_echo_status():
     assert radio["tx_members_acked"] == 6
     check_status(SerialLog("other output", stats(5)), radio, final=True)
     assert radio["tx_members_acked"] == 10
+    burst = "cedarmac: TX A-MPDU bursts 6, members 19, acknowledged 17, partial 1, missed 0"
+    check_status(SerialLog("other output", burst), radio, final=True)
+    assert radio["tx_members_acked"] == 17 and radio["tx_bursts"] == 6
     for fault in ("cedarmac: ESP32 station reboot", "cedarmac: Link lost", "resuming scan"):
         try:
             check_status(SerialLog(stats(6), fault), radio)
@@ -181,6 +184,7 @@ def check_radio():
     radio_event(radio, "TX Block ACK TID 0, window 8, spacing code 0")
     radio_event(radio, "TX A-MPDU pairs 1, members acknowledged 0, partial 0, missed 1")
     assert radio["tx_ba_window"] == 8 and radio["tx_pairs_missed"] == 1
+    assert radio["tx_bursts"] == 1 and radio["tx_members"] == 2
     try:
         require_mode(radio, "both-ampdu")
     except RuntimeError:
@@ -192,6 +196,12 @@ def check_radio():
     radio_event(radio, "cedarmac: Found test")
     assert not radio
     assert "No HT" in radio_summary(radio)
+    radio_event(radio, "TX A-MPDU Block ACK received for 5 of 3 members")
+    assert "tx_ampdu" not in radio
+    radio_event(radio, "TX A-MPDU Block ACK received for 5 of 6 members")
+    radio_event(radio, "TX A-MPDU bursts 4, members 20, acknowledged 15, partial 1, missed 1")
+    assert radio["tx_ampdu"] and radio["tx_bursts"] == 4 and radio["tx_members"] == 20
+    assert radio["tx_members_acked"] == 15 and radio["tx_bursts_partial"] == radio["tx_bursts_missed"] == 1
     print("PASS  Benchmark requires observed HT and A-MPDU data on the current association")
 
 

@@ -99,7 +99,7 @@ on the original ESP32 with ESP-IDF v6.1.1. Notes under each feature describe Ced
 | --- | :---: | :---: |
 | [Station, SoftAP and APSTA](docs/softap.md)<br>*Up to four AP clients on one shared channel* | ✅ | ✅ |
 | [802.11b/g/n](docs/ht.md)<br>*Station HT20/HT40, AP HT20* | ✅ | ✅ |
-| [A-MPDU / A-MSDU](docs/ht.md#receive-path)<br>*Eight-frame RX window, paired A-MPDU TX, A-MSDU RX only* | 🟡 | ✅ |
+| [A-MPDU / A-MSDU](docs/ht.md#receive-path)<br>*Up to eight MPDUs per TX and RX window, A-MSDU RX only* | 🟡 | ✅ |
 | [Active, passive and hidden scans](docs/scan.md)<br>*Optional directed probes* | ✅ | ✅ |
 | [Roaming](docs/scan.md#roaming)<br>*802.11k neighbor reports, 11v BTM, 11r FT-PSK* | 🟡 | ✅ |
 | Open, WPA and WPA2-Personal<br>*Legacy WPA on station only* | ✅ | ✅ |

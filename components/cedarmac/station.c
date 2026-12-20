@@ -13,7 +13,7 @@ enum {
     KEY_MS = 12000, REJECT_MS = 2000, KEY_RETRY_MS = 5000,
     SCAN_MIN_MS = 1000, SCAN_MAX_MS = 8000,
     HT_COOLDOWN_MS = 60000,
-    ADDBA_WAIT_MS = 200, ADDBA_RETRY_MS = 1000, ADDBA_ATTEMPTS = 3, TX_BA_LIMIT = 8,
+    ADDBA_WAIT_MS = 200, ADDBA_RETRY_MS = 1000, ADDBA_ATTEMPTS = 3,
 };
 
 static bool release_mpdu(void *ctx, const rx_mpdu_t *frame, int64_t now);

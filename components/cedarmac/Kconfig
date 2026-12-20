@@ -314,14 +314,15 @@ menu "CedarMAC Wi-Fi"
             Leave disabled to stay on the 20 MHz primary.
 
     config CEDARMAC_TX_AMPDU
-        bool "Aggregate pairs of queued data frames for transmission"
+        bool "Aggregate queued data frames for transmission"
         depends on CEDARMAC_HT
         default y if !CEDARMAC_EXAMPLES
         help
             Request an immediate Block ACK agreement for TID 0 after
-            an acknowledged HT transmission. Send queued pairs together
-            and retry missing members individually. Uses one additional
-            1600 byte DMA buffer. Disable to send individual MPDUs.
+            an acknowledged HT transmission. Combine up to eight queued
+            frames within the peer's window and retry missing members
+            individually. Reserves space for two full-size frames.
+            Disable to send individual MPDUs.
 
     config CEDARMAC_RX_AMPDU
         bool "Receive A-MPDUs with immediate Block ACK"
