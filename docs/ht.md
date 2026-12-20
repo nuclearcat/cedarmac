@@ -129,6 +129,21 @@ hardware data slot and makes one transmission per channel access.
 Disable the setting to keep one FIFO and TID 0 on HT links. Legacy
 traffic, EAPOL and management frames retain their original treatment.
 
+Run the [paired test](api.md#two-board-wi-fi-test) with
+`python tests/wifi_pair.py --case wmm`. The station sends four bursts
+of eight UDP datagrams marked with all eight IPv4 precedences. A
+test-only wrapper checks the QoS fields of the encapsulated frames.
+The ESP-IDF AP independently checks the eight payload IDs in each
+burst. Two consecutive runs on M5StickC Plus2 boards with ESP-IDF
+v6.1.1 and the scheduler in `97c5407` returned 64/64 across all TIDs.
+The HT20 station included DFS and the AP used the burst defaults.
+
+[Host tests](../tests/traffic_test.c) check ordering with all queues
+backlogged. The [QEMU forwarding test](../tests/apsta_forward.c)
+also fills, stages and drains all 16 slots three times. It checks
+that the radio cannot wait for a 17th slot, including with IPv4
+routing and NAT enabled.
+
 ## Receive path
 
 * [DMA collection](../components/cedarmac/rx_dma.c) follows the original ESP32's EOF bit

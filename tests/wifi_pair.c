@@ -1579,6 +1579,80 @@ static esp_err_t light_sleep_test(wifi_ps_type_t policy)
 }
 #endif
 
+#ifdef CONFIG_CEDARMAC_STA_WMM
+// Match only the test UDP datagrams. Check the final QoS header after
+// encapsulation, independently of how the scheduler classified the frame.
+static atomic_uint tx_priorities;
+extern size_t __real_sta_encapsulate(const station_t *, const uint8_t *, size_t, uint8_t *);
+size_t __wrap_sta_encapsulate(const station_t *s, const uint8_t *eth, size_t len, uint8_t *out)
+{
+    size_t n = __real_sta_encapsulate(s, eth, len, out);
+    if (n && len == 14 + 20 + 8 + 6 && !memcmp(eth + len - 6, "ac-tx", 5) &&
+        eth[len - 1] < 8 && out[0] == 0x88 && out[24] == eth[len - 1]) {
+        atomic_fetch_or(&tx_priorities, 1u << eth[len - 1]);
+    }
+    return n;
+}
+#endif
+
+static esp_err_t priority_datagrams(bool sender)
+{
+    esp_netif_ip_info_t ip;
+    if (esp_netif_get_ip_info(sender ? station : ap, &ip) != ESP_OK ||
+        ip.gw.addr != ESP_IP4TOADDR(192, 168, 5, 1)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    int fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (fd < 0) {
+        return ESP_ERR_NO_MEM;
+    }
+    struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(40715)};
+    esp_err_t result = ESP_FAIL;
+    if (sender) {
+#ifdef CONFIG_CEDARMAC_STA_WMM
+        atomic_store(&tx_priorities, 0);
+        addr.sin_addr.s_addr = ip.gw.addr;
+        for (uint8_t i = 0; i < 8; ++i) {
+            uint8_t packet[] = {'a', 'c', '-', 't', 'x', i};
+            int tos = i << 5;
+            if (setsockopt(fd, IPPROTO_IP, IP_TOS, &tos, sizeof(tos)) ||
+                sendto(fd, packet, sizeof(packet), 0, (struct sockaddr *)&addr, sizeof(addr)) != sizeof(packet)) {
+                goto done;
+            }
+        }
+        for (int i = 0; i < 100 && atomic_load(&tx_priorities) != 255; ++i) {
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+        printf("WIRE PRIORITY %u\n", atomic_load(&tx_priorities));
+#else
+        result = ESP_ERR_NOT_SUPPORTED;
+        goto done;
+#endif
+    } else {
+        struct timeval timeout = {.tv_sec = 2};
+        if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) ||
+            bind(fd, (struct sockaddr *)&addr, sizeof(addr))) {
+            goto done;
+        }
+        unsigned seen = 0;
+        for (int i = 0; i < 8; ++i) {
+            uint8_t packet[8];
+            socklen_t len = sizeof(addr);
+            int n = recvfrom(fd, packet, sizeof(packet), 0, (struct sockaddr *)&addr, &len);
+            if (n != 6 || memcmp(packet, "ac-tx", 5) || packet[5] >= 8 ||
+                (addr.sin_addr.s_addr & htonl(0xffffff00)) != ESP_IP4TOADDR(192, 168, 5, 0)) {
+                break;
+            }
+            seen |= 1u << packet[5];
+        }
+        printf("WIRE PRIORITY %u\n", seen);
+    }
+    result = ESP_OK;
+done:
+    close(fd);
+    return result;
+}
+
 // Check that a retained client can still decrypt group traffic. Restrict
 // the destination and payload to this fixture's private test network.
 static esp_err_t group_datagrams(bool sender)
@@ -1849,6 +1923,9 @@ static esp_err_t command(const char *line)
         return first_client_ip ? ping_host(true, first_client_ip) : ESP_ERR_INVALID_STATE;
     }
 #endif
+    if (running && !strcmp(line, "TW") && (mode == WIFI_MODE_STA || mode == WIFI_MODE_AP)) {
+        return priority_datagrams(mode == WIFI_MODE_STA);
+    }
     if (running && !strcmp(line, "TG")) {
         return group_datagrams(mode == WIFI_MODE_AP);
     }

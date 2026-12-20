@@ -31,7 +31,7 @@ Keep the numbers stable so discussions can refer to this list. The
 - [ ] **14.** Multiple simultaneous Block ACK agreements per direction.
 - [x] **15.** [A-MPDU receive windows of 8, 16 or 32 frames](docs/ht.md#receive-window-size).
 - [ ] **16.** A-MSDU transmission.
-- [ ] **17.** Separate WMM queues and station priorities for voice, video, best effort and background traffic.
+- [x] **17.** [Separate WMM queues and station priorities](docs/ht.md#station-priorities) for voice, video, best effort and background traffic.
 - [ ] **18.** WMM unscheduled automatic power save delivery (U-APSD).
 - [ ] **19.** SoftAP HT40 and A-MPDU support.
 - [ ] **20.** WPA3 fast roaming with FT-SAE.
@@ -103,6 +103,7 @@ The following proposals still need a feasibility check on the original ESP32.
 - [x] Station mode with ESP-NETIF and lwIP
 - [x] Standalone SoftAP with WPA2, DHCP and an optional HTTP test page
 - [x] SoftAP per-client rate selection
+- [x] [Station WMM queues and traffic priorities](docs/ht.md#station-priorities)
 - [x] SoftAP WMM
 - [x] SoftAP HT20
 - [x] Simultaneous SoftAP and station mode
@@ -499,8 +500,6 @@ and retry missing members individually.
 - Add A-MSDU transmission.
 - Support multiple simultaneous Block ACK agreements per direction.
   The current driver supports one RX and one TX agreement concurrently.
-- Extend best-effort WMM to voice, video and background traffic
-  with separate queues and contention parameters.
 - Implement 802.11 fragmentation and reassembly.
 - Integrate Wi-Fi and Bluetooth coexistence and test simultaneous use.
 

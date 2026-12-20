@@ -1158,6 +1158,36 @@ def burst_snapshot(station):
     return {key: value for group in stats.values() for key, value in group.items()}
 
 
+def priorities(ap, station):
+    auth = profiles()
+    ap.command("A", auth)
+    station.command("T", auth)
+    station.command("s")
+    station.command("C")
+    ap.command("L")
+    station.command("M0")
+    station.command("U")
+    before = burst_snapshot(station)
+    for _ in range(4):
+        ap.port.write(b"TW\n")
+        time.sleep(0.15)
+        station.port.write(b"TW\n")
+        for board in (station, ap):
+            mask = re.fullmatch(rb"PRIORITY (\d+)", board.wait())
+            if not mask or int(mask[1]) != 255:
+                raise RuntimeError(f"Missing priority at {board.name}, mask {mask and mask[1]}")
+            board.result("TW")
+    after = burst_snapshot(station)
+    if after["sta_drops"] != before["sta_drops"] or after["ht_acked"] <= before["ht_acked"]:
+        raise RuntimeError("Priority traffic needs HT confirmations and no handoff drops")
+    station.command("TK")
+    station.command("D")
+    ap.command("E")
+    station.command("Q")
+    ap.command("Q")
+    print("PASS  32 station datagrams on eight QoS TIDs delivered to the ESP-IDF AP", flush=True)
+
+
 def ht_bursts(ap, station, rx_window=None):
     auth = profiles()
     ap.command("A", auth)
@@ -1317,6 +1347,8 @@ def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=N
             timer_reconnect(reference, cedar)
         if case == "ap-timing":
             ap_timing(cedar, reference)
+        if case == "wmm":
+            priorities(reference, cedar)
         if case == "ht-burst":
             ht_bursts(reference, cedar, rx_window)
         if case == "stats":
@@ -1352,7 +1384,7 @@ def main():
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor", "live-roles",
-                                           "stats", "quality", "peer-stats", "ht-burst", "ap-timing", "key-split", "ibss",
+                                           "stats", "quality", "peer-stats", "ht-burst", "wmm", "ap-timing", "key-split", "ibss",
                                            "multi-scan", "scan-connect", "ofdm", "strongest", "security-sort",
                                            "timer", "timer-idf", "country", "power", "carrier", "pmf",
                                            "wpa3", "wpa3-station", "wpa3-ap", "wpa3-cache", "wpa3-stress", "offchannel",
