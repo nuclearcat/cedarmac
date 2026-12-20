@@ -32,7 +32,7 @@ Keep the numbers stable so discussions can refer to this list. The
 - [x] **15.** [A-MPDU receive windows of 8, 16 or 32 frames](docs/ht.md#receive-window-size).
 - [x] **16.** [Paired A-MSDU transmission](docs/ht.md#transmit-a-msdus) on the station.
 - [x] **17.** [Separate WMM queues and station priorities](docs/ht.md#station-priorities) for voice, video, best effort and background traffic.
-- [ ] **18.** WMM unscheduled automatic power save delivery (U-APSD).
+- [x] **18.** [WMM unscheduled automatic power save delivery (U-APSD)](docs/sleep.md#u-apsd) with all or selected access categories and legacy fallback.
 - [x] **19.** [SoftAP HT40](docs/softap.md#ht40) with [RX](docs/softap.md#receiving-a-mpdus) and [TX](docs/softap.md#sending-a-mpdus) A-MPDUs verified together on two ESP32s.
 - [ ] **20.** WPA3 fast roaming with FT-SAE.
 - [ ] **21.** 802.11k link and beacon measurements and Multi-Band Operation (MBO).
@@ -330,7 +330,7 @@ and PHY transitions in both builds.
 | [ESP-NOW receive windows](docs/espnow.md#scheduled-receive-windows) | Standalone or station, with interval events | Optional |
 | Manual light sleep with driver stop and restart | Timer example | Reconnect on wake |
 | Deep sleep with fast reconnection | Timer example with scan fallback | Reconnect after boot |
-| WMM unscheduled automatic power save delivery (U-APSD) | Missing | Kept by design |
+| [WMM U-APSD](docs/sleep.md#u-apsd) | Optional with modem sleep and a supporting AP | Kept |
 
 The [sleep policy](components/cedarmac/power_save.c) waits for at least 50 ms of
 unicast inactivity after DHCP. The AP must acknowledge a Null Data
@@ -347,7 +347,7 @@ uses the listen interval within 5 seconds and can skip DTIMs. Both wake
 9 ms early. With 102.4 ms beacons, DTIM 2 and ten beacon periods,
 the scheduled wake after a DTIM is **195.8 ms** in minimum mode and
 **1,015 ms** in maximum mode. A local transmission can wake the radio
-earlier. Buffered unicast prompts a return to active mode. Group traffic
+earlier. Legacy buffered unicast prompts a return to active mode. Group traffic
 extends a 15 ms listening window. Invalid or missed beacons trigger
 recovery. See [sleep timing, counters and hardware tests](docs/sleep.md).
 
@@ -377,9 +377,9 @@ recovery. See [sleep timing, counters and hardware tests](docs/sleep.md).
   the last working channel, fall back to the configured scan policy,
   negotiate fresh session keys and restore network connectivity.
   See [ESP32 sleep modes and wake sources](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/system/sleep_modes.html).
-- **WMM U-APSD.** Negotiate delivery per access category, handle
-  trigger frames and service periods, and retain legacy power saving
-  for APs without support.
+- **[WMM U-APSD](docs/sleep.md#u-apsd).** Both roles negotiate delivery
+  per access category. Two boards verified trigger delivery, mixed
+  categories and legacy power saving with U-APSD disabled on the AP.
 
 ### Power measurements to collect
 

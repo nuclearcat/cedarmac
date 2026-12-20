@@ -70,6 +70,32 @@ attempted service periods, `service_frames` counts received data frames,
 `service_ends` counts EOSP and `service_wakes` counts recovery wakes.
 The [SoftAP](softap.md#u-apsd) reports the corresponding release counters.
 
+### Two-board service period check
+
+Use the [paired test application](api.md#two-board-wi-fi-test) on both
+boards. Enable modem sleep, station WMM and U-APSD on `--cedar`. Enable
+`CONFIG_CEDARMAC_AP_STATS=y` and `CONFIG_CEDARMAC_AP_UAPSD=y` on the
+CedarMAC AP on `--reference`. Run `python tests/wifi_pair.py --case uapsd`.
+Repeat with only voice and video requested. Rebuild the AP without
+U-APSD and use `--case uapsd-legacy` for the final row.
+
+Two M5StickC Plus2 boards running ESP-IDF v6.1.1 used WPA2-CCMP,
+maximum modem sleep and an eight-beacon listen interval. The test sent
+two bursts of four UDP packets per category and compared AP releases
+with station deliveries on the same association.
+
+| Station request | AP | UDP received over three runs | Frames via U-APSD | Triggers / EOSP |
+| --- | --- | --- | --- | --- |
+| All four (`0xf`) | Enabled | 96/96 | 96 | 48 / 48 |
+| Voice and video (`0x3`) | Enabled | 96/96 | 48 | 27 / 27 |
+| Voice and video (`0x3`) | Disabled | 96/96 | 0 | 0 / 0 |
+
+In the mixed runs, each station also received one empty EOSP. An earlier
+run started during local address announcements. Four of 32 packets
+arrived during a full wake. The test now lets startup traffic settle,
+requires a confirmed sleeping client, then checks every payload ID and
+the service counters. These runs used CedarMAC at both ends.
+
 ## Application control
 
 After initializing ESP-NETIF and the default event loop, choose one
