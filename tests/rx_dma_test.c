@@ -28,10 +28,10 @@ static void accept_open(rx_phy_t phy, const uint8_t *f,
 }
 
 // Model the hardware's packed writes, including owner bits retained at EOF.
-static unsigned fill(rx_queue_t *q, const uint8_t *raw, size_t total)
+static unsigned fill_from(mac_desc_t *first, const uint8_t *raw, size_t total)
 {
     unsigned count = 0;
-    for (mac_desc_t *d = q->head; total; d = d->next) {
+    for (mac_desc_t *d = first; total; d = d->next) {
         assert(d && dma_idle(d));
         size_t n = total > RX_BUFFER_SIZE ? RX_BUFFER_SIZE : total;
         memcpy(d->buffer, raw, n);
@@ -41,6 +41,56 @@ static unsigned fill(rx_queue_t *q, const uint8_t *raw, size_t total)
         ++count;
     }
     return count;
+}
+
+static unsigned fill(rx_queue_t *q, const uint8_t *raw, size_t total)
+{
+    return fill_from(q->head, raw, total);
+}
+
+static void pending_burst(void)
+{
+    uint8_t first[RX_DMA_MAX], next[RX_DMA_MAX], *bytes;
+    size_t len;
+    memset(first, 0x31, sizeof(first));
+    memset(next, 0xd2, sizeof(next));
+    for (unsigned start = 0; start < RX_POOL; ++start) {
+        rx_queue_t q;
+        rx_queue_init(&q);
+        if (start) {
+            assert(!rx_rearm(&q, start));
+        }
+        unsigned used = fill(&q, first, sizeof(first));
+        assert(used == RX_MAX_SLOTS && used < RX_POOL);
+        mac_desc_t *pending = q.head;
+        for (unsigned i = 0; i < used; ++i) {
+            pending = pending->next;
+        }
+        // With a small ring the radio can reach the old tail partway
+        // through the next receive. Append the consumed chain, resume
+        // from the old tail and keep the partial completion intact.
+        mac_desc_t *old_tail = q.tail;
+        unsigned spare = RX_POOL - used;
+        bool partial = spare < used;
+        size_t prefix = partial ? spare * RX_BUFFER_SIZE : sizeof(next);
+        assert(fill_from(pending, next, prefix) == (partial ? spare : used));
+        if (partial) {
+            old_tail->control &= ~DMA_END;
+        }
+        assert(rx_collect(&q, &bytes, &len) == used && len == sizeof(first));
+        assert(!memcmp(bytes, first, len));
+        assert(!rx_rearm(&q, used) && q.head == pending);
+        if (partial) {
+            assert(!rx_collect(&q, &bytes, &len) && !bytes && !len);
+            mac_desc_t *resume = rx_successor(&q, (uintptr_t)old_tail);
+            assert(resume && fill_from(resume, next + prefix, sizeof(next) - prefix) == used - spare);
+        }
+        assert(rx_collect(&q, &bytes, &len) == used && len == sizeof(next));
+        assert(!memcmp(bytes, next, len));
+        assert(!rx_rearm(&q, used));
+        assert(!rx_collect(&q, &bytes, &len) && !bytes && !len);
+    }
+    printf("PASS  Back-to-back maximum bursts at all positions with %u RX buffers\n", RX_POOL);
 }
 
 static void open_burst(void)
@@ -265,6 +315,7 @@ int main(void)
     puts("PASS  ESP32 split DMA burst, EOF, packed members, truncation and per-MPDU integrity");
     open_burst();
     wrap();
+    pending_burst();
     recycle();
     legacy();
 }

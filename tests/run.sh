@@ -88,6 +88,11 @@ authenticator=("$src"/ap/{wpa_auth,wpa_auth_ie,wpa_auth_ft,pmksa_cache_auth}.c
 "$cc" "${flags[@]}" -Wall -Wextra \
     tests/rx_dma_test.c "$driver"/rx_dma.c -o "$tmp/rx_dma_test"
 "$tmp/rx_dma_test"
+for buffers in 4 6; do
+    "$cc" "${flags[@]}" -UCONFIG_CEDARMAC_WDS -Wall -Wextra -DCONFIG_CEDARMAC_STA_ONLY=1 \
+        -DCONFIG_CEDARMAC_RX_BUFFERS=$buffers tests/rx_dma_test.c "$driver"/rx_dma.c -o "$tmp/rx_small"
+    "$tmp/rx_small"
+done
 
 "$cc" "${flags[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_LINK_QUALITY=1 tests/link_quality_test.c \
     "$driver"/{link_quality,rx_dma,tx_control}.c -o "$tmp/link_quality_test"
@@ -211,6 +216,7 @@ country=("$driver"/idf_country.c "$tmp/domains.o")
 "$tmp/idf_driver"
 "$cc" "${flags[@]}" -UCONFIG_CEDARMAC_WDS -I"$PWD/components/esp_wifi/include" "${wifi[@]}" \
     -Wall -Wextra -DCONFIG_CEDARMAC_IDF_API=1 -DCONFIG_CEDARMAC_STA_ONLY=1 \
+    -DCONFIG_CEDARMAC_RX_BUFFERS=4 \
     -DCONFIG_CEDARMAC_HT=1 -DCONFIG_CEDARMAC_MODEM_SLEEP=1 -DCONFIG_CEDARMAC_LINK_QUALITY=1 \
     tests/sta_only_test.c "$driver"/{idf_driver,idf_scan,idf_profile,idf_vendor,idf_btm,idf_sta_only}.c \
     "${station[@]}" "${country[@]}" "$tmp"/{scan_auth.o,profile_key.o,sha1-pbkdf2.o,cedarmac_wpa.a} \

@@ -190,6 +190,18 @@ menu "CedarMAC Wi-Fi"
             raw TX and off-channel queues. Wi-Fi calls for unavailable
             features return errors. ESP-NOW entry points are omitted.
 
+    config CEDARMAC_RX_BUFFERS
+        int "Station receive DMA buffers"
+        depends on CEDARMAC_STA_ONLY
+        range 4 10
+        default 10
+        help
+            Each buffer and descriptor use 3148 bytes of internal RAM
+            (3156 with four-address frames). A maximum-length receive
+            completion spans three buffers. Four buffers can hold one
+            such completion plus a short frame. Keep ten for bursty
+            traffic or if the radio task may be delayed.
+
     config CEDARMAC_FULL_API
         bool
         default y if CEDARMAC_IDF_API && !CEDARMAC_STA_ONLY

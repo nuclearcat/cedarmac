@@ -251,7 +251,8 @@ the original requests and credit the people who raised them.
   [ESP-IDF #11753](https://github.com/espressif/esp-idf/issues/11753)
   - [x] Verify WPA3, DHCP, disconnect, reconnect and shutdown with both
     SAE methods and a transition AP on two original M5StickCs.
-  - [ ] Make the receive buffer count configurable and test wraparound.
+  - [x] Choose [4–10 receive buffers](docs/integration.md#receive-buffers)
+    and test wraparound, partial completions and recovery at the old tail.
   - [ ] Compare flash, static DRAM and IRAM with the same station example.
   - [ ] Measure heap, TCP throughput and UDP loss against a fixed AP.
 

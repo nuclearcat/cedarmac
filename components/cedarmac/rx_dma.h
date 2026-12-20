@@ -8,10 +8,15 @@
 #include "mac_dma.h"
 #include "rx_window.h"
 
-// Two full MTUs fit in a slot. Even with CSI the ring can hold
-// three maximum-length completions at the same time.
+// Two full MTUs fit in a slot. Only a station-only build can opt
+// into fewer slots. The largest accepted frame stays the same.
 enum {
-    RX_POOL = 10, RX_PREFIX = 24, RX_MAX_PPDU = RX_PREFIX + 8192,
+#ifdef CONFIG_CEDARMAC_RX_BUFFERS
+    RX_POOL = CONFIG_CEDARMAC_RX_BUFFERS,
+#else
+    RX_POOL = 10,
+#endif
+    RX_PREFIX = 24, RX_MAX_PPDU = RX_PREFIX + 8192,
 #ifdef CONFIG_CEDARMAC_WDS
     RX_BUFFER_SIZE = RX_PREFIX + 2 * 1560,
 #else
@@ -34,8 +39,14 @@ enum {
 enum { RX_ARENA_SIZE = RX_POOL * RX_BUFFER_SIZE };
 _Static_assert(RX_BUFFER_SIZE <= DMA_CAPACITY_MASK && RX_BUFFER_SIZE % 4 == 0,
                "RX descriptors require a word-aligned 12-bit capacity");
-_Static_assert(RX_POOL >= 3 * ((RX_DMA_MAX + RX_BUFFER_SIZE - 1) / RX_BUFFER_SIZE),
+enum { RX_MAX_SLOTS = (RX_DMA_MAX + RX_BUFFER_SIZE - 1) / RX_BUFFER_SIZE };
+#ifdef CONFIG_CEDARMAC_STA_ONLY
+_Static_assert(RX_POOL >= RX_MAX_SLOTS + 1,
+               "Station RX needs a maximum completion and a spare descriptor");
+#else
+_Static_assert(RX_POOL >= 3 * RX_MAX_SLOTS,
                "RX ring must hold three maximum completions");
+#endif
 
 typedef struct {
     mac_desc_t descriptors[RX_POOL];

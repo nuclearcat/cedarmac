@@ -65,6 +65,26 @@ Run `python tests/idf_api_check.py build-cedar` from the CedarMAC checkout
 with the path to the application's build directory. It checks the public
 symbols, including the absence of ESP-NOW in this configuration.
 
+### Receive buffers
+
+`CONFIG_CEDARMAC_RX_BUFFERS` selects 4–10 DMA buffers in a station-only
+build. The default is 10. Keep `static_rx_buf_num` at the value set by
+`WIFI_INIT_CONFIG_DEFAULT()`. Changing it at runtime cannot resize the
+DMA ring.
+
+| Buffers | Static DRAM saved vs. 10 | Back-to-back maximum completions |
+| ---: | ---: | ---: |
+| 10 | 0 B | 3 |
+| 6 | 12,592 B | 2 |
+| 4 | 18,888 B | 1 |
+
+Each slot uses 3,136 bytes plus a 12-byte descriptor. Four-address
+frames add 8 bytes per slot. A maximum receive completion occupies
+three slots, so even four slots leave the maximum frame size unchanged.
+Fewer slots leave less time to drain a burst before hardware runs out
+of space. Keep ten if other tasks can delay the driver. Test a smaller
+ring with your expected traffic and worst-case CPU load.
+
 ## Compare build sizes
 
 Use [ESP-IDF’s station example](https://github.com/espressif/esp-idf/tree/v6.1.1/examples/wifi/getting_started/station)
