@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The same test application runs on CedarMAC and on an isolated IDF
 // reference peer. The host test runners provide temporary test data.
+#include <stdlib.h>
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -15,6 +16,10 @@
 #endif
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#if defined(CONFIG_CEDARMAC_MBO) || defined(CONFIG_ESP_WIFI_MBO_SUPPORT)
+#include "esp_mbo.h"
+#define PAIR_MBO
+#endif
 #ifdef CEDARMAC_PAIR_BLE
 #include "ble_link.h"
 #elif defined(CEDARMAC_PAIR_CLASSIC)
@@ -401,7 +406,7 @@ static esp_err_t set_profiles(const char *line)
         return ESP_ERR_NOT_SUPPORTED;
     }
 #endif
-    mode = strchr("SOK8tigd5679TmpXqV", line[0]) ? WIFI_MODE_STA :
+    mode = strchr("SOK8tigd5679TmpXqVe", line[0]) ? WIFI_MODE_STA :
            line[0] == 'B' ? WIFI_MODE_APSTA : WIFI_MODE_AP;
     neighbor_channel = staged ? CHANNEL : 11;
     esp_err_t err = esp_wifi_set_mode(mode);
@@ -482,6 +487,11 @@ static esp_err_t set_profiles(const char *line)
     if (err == ESP_OK && mode != WIFI_MODE_AP) {
         // Two copies of this exact CedarMAC image can also be paired.
         unsigned peer = line[0] == '8' || line[0] == 't' || ft_sae ? LOCAL : OTHER;
+#ifdef CONFIG_CEDARMAC_IDF_API
+        if (line[0] == 'e') {
+            peer = LOCAL;
+        }
+#endif
         if (line[0] == 'p') {
             // Compare both station drivers on the same physical board
             // against the same stock AP. Only a channel crosses resets.
@@ -518,6 +528,10 @@ static esp_err_t set_profiles(const char *line)
         cfg.sta.ft_enabled = line[0] == 't' || line[0] == 'i' || ft_sae;
         cfg.sta.rm_enabled = line[0] == '8' || line[0] == 'K' || line[0] == 't';
         cfg.sta.btm_enabled = cfg.sta.rm_enabled;
+        cfg.sta.mbo_enabled = line[0] == 'e'; // Implies RM and BTM.
+        if (cfg.sta.mbo_enabled) {
+            cfg.sta.pmf_cfg.required = true;
+        }
         if (line[0] == 'q') {
             memset(cfg.sta.password, 0, sizeof(cfg.sta.password));
             cfg.sta.owe_enabled = true;
@@ -726,6 +740,66 @@ static esp_err_t check_ht20(void)
         vTaskDelay(pdMS_TO_TICKS(50));
     }
     return ESP_ERR_TIMEOUT;
+}
+#endif
+
+#ifdef PAIR_MBO
+static esp_err_t preference_test(unsigned step)
+{
+    if (mode == WIFI_MODE_STA) {
+        if (step == 3) {
+            return esp_mbo_update_non_pref_chan(NULL) ? ESP_FAIL : ESP_OK;
+        }
+        struct non_pref_chan_s *list = calloc(1, sizeof(*list) + 2 * sizeof(*list->chan));
+        if (!list) {
+            return ESP_ERR_NO_MEM;
+        }
+        list->non_pref_chan_num = step == 1 ? 2 : 1;
+        list->chan[0] = (struct non_pref_chan){
+            .oper_class = 81, .chan = 1, .preference = step == 1 ? 0 : 1,
+            .reason = NON_PREF_CHAN_REASON_EXT_INTERFERENCE,
+        };
+        list->chan[1] = (struct non_pref_chan){
+            .oper_class = 81, .chan = 11, .preference = 1, .reason = NON_PREF_CHAN_REASON_RSSI,
+        };
+        int err = esp_mbo_update_non_pref_chan(list);
+        free(list);
+        return err ? ESP_FAIL : ESP_OK;
+    }
+#if defined(CONFIG_CEDARMAC_MBO) && defined(CONFIG_CEDARMAC_AP_STATS)
+    if (mode == WIFI_MODE_AP) {
+        if (!step) {
+            return cedarmac_ap_set_mbo(CEDARMAC_MBO_ACCEPT);
+        }
+        static uint8_t last;
+        for (int i = 0; i < 50; ++i) {
+            cedarmac_mbo_peer_t peer;
+            esp_err_t err = cedarmac_ap_get_mbo(first_client_aid, &peer);
+            if (err != ESP_OK) {
+                return err;
+            }
+            if (peer.cellular != 3) {
+                return ESP_ERR_INVALID_RESPONSE;
+            }
+            const cedarmac_mbo_channels_t *c = &peer.channels;
+            if (step == 1 && !peer.token && c->reported == 0x802 && !c->preference[1] &&
+                c->reason[1] == 2 && c->preference[11] == 1 && c->reason[11] == 1) {
+                last = 0;
+                return cedarmac_ap_set_mbo(CEDARMAC_MBO_DISALLOW_FULL);
+            }
+            if (step == 2 && peer.token && c->reported == 2 && c->preference[1] == 1 && c->reason[1] == 2) {
+                last = peer.token;
+                return ESP_OK;
+            }
+            if (step == 3 && peer.token && peer.token != last && !c->reported) {
+                return cedarmac_ap_set_mbo(CEDARMAC_MBO_ACCEPT);
+            }
+            vTaskDelay(pdMS_TO_TICKS(40));
+        }
+        return ESP_ERR_TIMEOUT;
+    }
+#endif
+    return ESP_ERR_NOT_SUPPORTED;
 }
 #endif
 
@@ -2042,6 +2116,11 @@ static esp_err_t command(const char *line)
         return classic_link_command(line + 1);
     }
 #endif
+#ifdef PAIR_MBO
+    if (running && !strncmp(line, "TM", 2) && strlen(line) == 3 && strchr("0123", line[2])) {
+        return preference_test(line[2] - '0');
+    }
+#endif
 #ifdef CONFIG_CEDARMAC_AP_HT40
     if (running && !strcmp(line, "WN")) {
         return request_ht20();
@@ -2195,7 +2274,7 @@ static esp_err_t command(const char *line)
         disable_b = line[1] - '0';
         return ESP_OK;
     }
-    if (strlen(line) == 57 && strchr("STHABOK80ftijGgd12345679armopXqyFV", line[0])) {
+    if (strlen(line) == 57 && strchr("STHABOK80ftijGgd12345679armopXqyFVe", line[0])) {
         return start(line);
     }
     if (!strcmp(line, "Z")) {

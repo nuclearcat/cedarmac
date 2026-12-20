@@ -540,6 +540,27 @@ def transmit_power(ap, station):
     print(f"PASS  {ap.name} AP power limits, peer RSSI, restoration and pings at all levels", flush=True)
 
 
+def mbo(ap, station):
+    auth = profiles()
+    ap.command("G", auth)
+    ap.command("TM0")
+    station.command("e", auth)
+    station.command("TM1")
+    station.command("C")
+    ap.command("L")
+    ap.command("TM1")
+    station.command("U")
+    for op in ("TM2", "TM3"):
+        station.command(op)
+        ap.command(op)
+    station.command("U")
+    ap.command("P")
+    station.command("D")
+    station.command("Q")
+    ap.command("Q")
+    print(f"PASS  {station.name} MBO admission, preferences at join, protected updates, clearing and pings", flush=True)
+
+
 def measurements(ap, station):
     auth = profiles()
     ap.command("G", auth)
@@ -1762,6 +1783,10 @@ def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=N
         if case == "ft-btm":
             assisted_transition(reference, cedar, query=True)
             assisted_transition(reference, cedar, query=False)
+        if case == "mbo":
+            mbo(reference, cedar)
+        if case == "mbo-idf":
+            mbo(cedar, reference)
         if case == "measurements":
             measurements(reference, cedar)
         if case == "measurements-idf":
@@ -1850,7 +1875,8 @@ def main():
                                            "wpa3", "wpa3-station", "wpa3-ap", "wpa3-cache", "wpa3-stress", "offchannel",
                                            "offchannel-repeat", "disconnect", "light-sleep", "light-sleep-idf",
                                            "wake", "wake-idf", "wake-light-sleep", "csa", "csa-cedar",
-                                           "roam", "roam-busy", "roam-repeat", "measurements", "measurements-idf", "rrm", "rrm-idf", "btm", "btm-idf",
+                                           "roam", "roam-busy", "roam-repeat", "mbo", "mbo-idf", "measurements", "measurements-idf",
+                                           "rrm", "rrm-idf", "btm", "btm-idf",
                                            "ft", "ft-sae", "ft-idf", "ft-stress", "ft-btm", "all"),
                         default="all")
     parser.add_argument("--country-code", help="local two-letter country for --case country")
@@ -1870,7 +1896,7 @@ def main():
             return Board(stack.enter_context(serial.Serial(port, 115200, timeout=0.25,
                                                             exclusive=True)), name)
         paired = ("fragments", "uapsd", "uapsd-legacy", "ap-ampdu", "ap-ampdu-both", "ap-ht40", "ap-ht40-mixed", "ap-ht40-narrow",
-                  "csa-cedar", "roam", "roam-busy", "roam-repeat", "measurements", "rrm", "btm", "ft", "ft-sae", "ft-btm", "ibss")
+                  "csa-cedar", "roam", "roam-busy", "roam-repeat", "mbo", "measurements", "rrm", "btm", "ft", "ft-sae", "ft-btm", "ibss")
         peer = "cedar" if args.case in paired else "idf"
         stock_pair = ("light-sleep-idf", "timer-idf", "classic-idf", "classic-first-idf")
         first = "idf" if args.case in stock_pair else "cedar"
