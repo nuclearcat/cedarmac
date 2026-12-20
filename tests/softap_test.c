@@ -207,11 +207,18 @@ static int8_t test_power(void)
 }
 #endif
 
+#ifdef CONFIG_CEDARMAC_MBO
+static mbo_config_t *mbo_profile;
+#endif
+
 static void join_at(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now,
                     const uint8_t *pmk, peer_mode_t mode, uint8_t basic, unsigned options)
 {
     assert(sta_init(s, addr, lab.ssid, lab.channel));
     s->rrm.enabled = options & USE_RRM;
+#ifdef CONFIG_CEDARMAC_MBO
+    s->mbo.config = mbo_profile;
+#endif
 #ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
     s->rrm.power_quarter_dbm = test_power;
 #endif
@@ -3157,6 +3164,62 @@ static void radio_measurements(bool pmf)
 }
 #endif
 
+#ifdef CONFIG_CEDARMAC_MBO
+static void preferences(void)
+{
+    softap_config_t cfg = lab;
+    const uint8_t key[32] = {12, 34, 56};
+    cfg.pmk = key;
+    cfg.ht20 = cfg.wmm = true;
+    softap_t *ap = softap_create(&cfg);
+    assert(ap && !softap_set_mbo(ap, CEDARMAC_MBO_ACCEPT));
+    softap_destroy(ap);
+    cfg.pmf = CEDAR_PMF_REQUIRED;
+    ap = softap_create(&cfg);
+    assert(ap && softap_set_mbo(ap, CEDARMAC_MBO_ACCEPT));
+    station_t s;
+    mbo_config_t config = {0};
+    assert(mbo_add(&config.channels, 81, 1, 1, 2));
+    assert(mbo_add(&config.channels, 81, 11, 0, 1));
+    mbo_profile = &config;
+    join_at(ap, &s, phone, 1000, cfg.pmk, HT_PEER, TX_CCK_1, USE_RRM | USE_BTM | REQUIRE_PMF);
+    mbo_profile = NULL;
+    cedarmac_mbo_peer_t peer;
+    assert(s.mbo.capable && !softap_get_mbo(ap, s.aid, &peer));
+    handshake(ap, &s, true);
+    assert(softap_get_mbo(ap, s.aid, &peer) && !peer.token && peer.cellular == 3);
+    assert(peer.channels.reported == 0x802 && peer.channels.preference[1] == 1);
+    assert(!sta_mbo_pending(&s));
+    assert(softap_set_mbo(ap, CEDARMAC_MBO_DISALLOW_FULL));
+    config.channels = (cedarmac_mbo_channels_t){0};
+    assert(mbo_add(&config.channels, 81, 13, 255, 0));
+    ++config.revision;
+    assert(sta_mbo_pending(&s));
+    s.rrm.queued = true;
+    sta_mbo_step(&s);
+    assert(!up && sta_mbo_pending(&s));
+    s.rrm.queued = false;
+    sta_mbo_step(&s);
+    assert(up && !sta_mbo_pending(&s) && (uplink[1] & PROTECTED));
+    softap_receive(ap, uplink, up, 0, 9000);
+    up = 0;
+    assert(softap_get_mbo(ap, s.aid, &peer) && peer.token == 1);
+    assert(peer.channels.reported == 0x2000 && peer.channels.preference[13] == 255);
+    config.channels = (cedarmac_mbo_channels_t){0};
+    ++config.revision;
+    sta_mbo_step(&s);
+    assert(up && (uplink[1] & PROTECTED));
+    softap_receive(ap, uplink, up, 0, 10000);
+    up = 0;
+    assert(softap_get_mbo(ap, s.aid, &peer) && peer.token == 2 && !peer.channels.reported);
+    assert(softap_set_mbo(ap, CEDARMAC_MBO_DISABLED));
+    assert(!softap_get_mbo(ap, s.aid, &peer));
+    sta_deinit(&s);
+    softap_destroy(ap);
+    puts("PASS  MBO preferences at association, protected replacement and clearing during admission pause");
+}
+#endif
+
 static void neighbor_reports(void)
 {
     const uint8_t key[32] = {10, 18, 42};
@@ -3643,6 +3706,9 @@ int main(void)
 #ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
     radio_measurements(false);
     radio_measurements(true);
+#endif
+#ifdef CONFIG_CEDARMAC_MBO
+    preferences();
 #endif
     neighbor_reports();
     mobility_domain();

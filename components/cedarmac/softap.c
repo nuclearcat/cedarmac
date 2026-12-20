@@ -14,7 +14,12 @@ enum {
     PS_POLL = 0xa4, ESS = 1, PRIVACY = 0x10, EAPOL = 0x888e,
     AUTH_US = 5000000, IDLE_US = 300000000,
     REASON_PREVIOUS_AUTH = 2, REASON_LEAVING = 3, REASON_INACTIVE = 4, REASON_KEY_TIMEOUT = 15,
-    CONTROL_LIMIT = 12, DATA_LIMIT = 4, MAX_RSN = 80, MGMT_LEN = 288, KEY_US = 12000000,
+#ifdef CONFIG_CEDARMAC_MBO
+    MBO_SPACE = MBO_AP_LEN,
+#else
+    MBO_SPACE = 0,
+#endif
+    CONTROL_LIMIT = 12, DATA_LIMIT = 4, MAX_RSN = 80, MGMT_LEN = 288 + MBO_SPACE, KEY_US = 12000000,
     BTM_VALID_BEACONS = 50,
     PUBLIC_ACTION = 4, BSS_COEX = 0, BSS_COEX_IE = 72, COEX_INTOLERANT = 2, COEX_REQUEST_20 = 4,
 };
@@ -27,7 +32,7 @@ static const uint8_t snap[] = {0xaa, 0xaa, 3, 0, 0, 0};
 // Fixed fields, SSID, rates, DS, TIM, Country, CSA, ERP, RSN, extended rates and WMM.
 _Static_assert(HEADER + 12 + 2 + STA_MAX_SSID + 2 + sizeof(rates) + 3 + 7 + 8 + 5 + 3 +
                MAX_RSN + 2 + sizeof(extended) + 1 + HT_BSS_LEN + RM_IE_LEN + BTM_IE_LEN +
-               WMM_PARAM_LEN <= MGMT_LEN,
+               WMM_PARAM_LEN + MBO_SPACE <= MGMT_LEN,
                "AP management frame too large");
 _Static_assert(HEADER + 7 + CEDARMAC_MAX_NEIGHBORS * NEIGHBOR_MAX_LEN <= MGMT_LEN,
                "AP neighbor report too large");
@@ -54,6 +59,9 @@ typedef struct {
     bool associated, online, asleep, polled, wmm, btm, fast, pending_btm;
     sa_query_t sa_query;
     cedarmac_transition_t transition;
+#ifdef CONFIG_CEDARMAC_MBO
+    cedarmac_mbo_peer_t mbo;
+#endif
     int64_t transition_until;
 #ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
     uint8_t rm_capabilities;
@@ -123,6 +131,10 @@ struct softap {
     size_t rsn_len;
     client_t clients[SOFTAP_MAX_CLIENTS];
     neighbor_list_t neighbors;
+#ifdef CONFIG_CEDARMAC_MBO
+    cedarmac_mbo_policy_t mbo;
+    bool mbo_allowed;
+#endif
     bool btm;
     uint8_t btm_token;
 #ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
@@ -227,6 +239,9 @@ softap_t *softap_create(const softap_config_t *cfg)
         ap->observe = cfg->observe;
         ap->deliver = cfg->deliver;
         ap->event = cfg->event;
+#ifdef CONFIG_CEDARMAC_MBO
+        ap->mbo_allowed = (!cfg->pmk && !cfg->pwe && !cfg->owe) || cfg->pmf == CEDAR_PMF_REQUIRED;
+#endif
         ap->on_probe = cfg->on_probe;
         ap->pwe = cfg->pwe;
         ap->sae_only = cfg->pwe && !cfg->pmk;
@@ -925,6 +940,36 @@ void softap_switched(softap_t *ap, bool tuned)
     ap->switch_at = 0;
 }
 
+#ifdef CONFIG_CEDARMAC_MBO
+bool softap_set_mbo(softap_t *ap, cedarmac_mbo_policy_t policy)
+{
+    if (!ap || (unsigned)policy > CEDARMAC_MBO_DISALLOW_RSSI ||
+        (!ap->mbo_allowed && policy != CEDARMAC_MBO_DISABLED)) {
+        return false;
+    }
+    ap->mbo = policy;
+    if (policy == CEDARMAC_MBO_DISABLED) {
+        for (unsigned i = 0; i < ap->limit; ++i) {
+            ap->clients[i].mbo = (cedarmac_mbo_peer_t){0};
+        }
+    }
+    return true;
+}
+
+bool softap_get_mbo(softap_t *ap, unsigned aid, cedarmac_mbo_peer_t *peer)
+{
+    if (!ap || !aid || aid > ap->limit || !peer) {
+        return false;
+    }
+    const client_t *c = &ap->clients[aid - 1];
+    if (!c->online || !c->mbo.cellular) {
+        return false;
+    }
+    *peer = c->mbo;
+    return true;
+}
+#endif
+
 bool softap_set_neighbors(softap_t *ap, const cedarmac_neighbor_t *entries, size_t count)
 {
     if (!ap || !neighbors_set(&ap->neighbors, entries, count, ap->mac)) {
@@ -969,6 +1014,9 @@ static uint8_t *mobility_ies(const softap_t *ap, uint8_t *p)
     if (radio_measurement(ap)) {
         p = tag(p, RM_CAPABILITIES, (uint8_t[5]){ap->neighbors.count ? RM_NEIGHBORS : 0}, 5);
     }
+#ifdef CONFIG_CEDARMAC_MBO
+    p += mbo_ap(p, ap->mbo);
+#endif
     if (ap->btm) {
         p = tag(p, EXT_CAPS_IE, (uint8_t[]){0, 0, EXT_BSS_TRANSITION}, 3);
     }
@@ -1040,6 +1088,9 @@ static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t n
 typedef struct {
     const uint8_t *name, *rsn, *rsnxe, *ht, *ext, *mdie, *ftie, *owe_dh;
     bool wpa, have_rates, have_extended;
+#ifdef CONFIG_CEDARMAC_MBO
+    const uint8_t *mbo;
+#endif
 #ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
     const uint8_t *rm;
 #endif
@@ -1148,6 +1199,14 @@ static bool parse(request_t *r, const uint8_t *p, size_t len, bool ft_reassoc)
             r->rsnxe = ie;
             break;
         case 221:
+#ifdef CONFIG_CEDARMAC_MBO
+            if (mbo_ie(ie)) {
+                if (r->mbo) {
+                    return false;
+                }
+                r->mbo = ie;
+            }
+#endif
             if (ie[1] >= 4 && !memcmp(ie + 2, "\x00\x50\xf2\x01", 4)) {
                 r->wpa = true;
             }
@@ -1437,6 +1496,15 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
     }
     uint16_t caps = le16(f + HEADER);
     unsigned status = (caps & 3) != ESS || !le16(f + HEADER + 2) ? 10 : 0;
+#ifdef CONFIG_CEDARMAC_MBO
+    cedarmac_mbo_peer_t mbo = {0};
+    if (ap->mbo && r.mbo && !mbo_association(&mbo, r.mbo)) {
+        status = 40;
+    }
+    if (ap->mbo > CEDARMAC_MBO_ACCEPT && !retry) {
+        status = 17; // Reject new associations. Keep the current clients.
+    }
+#endif
     // The SDK keeps 11b in the Supported Rates IE even when it sends
     // management and group traffic at 6 Mbps. Require that rate too.
     if (!status && ap->disable_11b && !(r.rates & (1u << TX_OFDM_6))) {
@@ -1542,6 +1610,9 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
         return;
     }
     c->associated = true;
+#ifdef CONFIG_CEDARMAC_MBO
+    c->mbo = mbo;
+#endif
 #ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
     c->rm_capabilities = (caps & RM_CAPABLE) && r.rm ? r.rm[2] : 0;
 #endif
@@ -1958,6 +2029,11 @@ static size_t send_suggestion(softap_t *ap, client_t *c, uint8_t *frame, int64_t
     // Honor the complete validity period advertised to the station.
     c->transition_until = now + periods * ap->beacon_us;
     p += neighbors_write(&ap->neighbors, p);
+#ifdef CONFIG_CEDARMAC_MBO
+    if (c->mbo.cellular) {
+        p += mbo_transition(p, false);
+    }
+#endif
     c->pending_btm = c->polled = false;
     return p - frame;
 }
@@ -1984,6 +2060,12 @@ bool softap_transition_result(softap_t *ap, unsigned aid, cedarmac_transition_t 
 
 static void transition(softap_t *ap, client_t *c, const uint8_t *p, size_t len, int64_t now)
 {
+#ifdef CONFIG_CEDARMAC_MBO
+    if (c->mbo.cellular && len >= 2 && p[1] == MBO_NOTIFY) {
+        mbo_update(&c->mbo, p, len);
+        return;
+    }
+#endif
     if (!ap->btm || !c->btm || len < 4 || !p[2]) {
         return;
     }

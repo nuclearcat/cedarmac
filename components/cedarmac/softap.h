@@ -115,6 +115,10 @@ bool softap_measure(softap_t *ap, unsigned aid, cedarmac_measure_type_t type,
                     int8_t power_dbm, int64_t now);
 bool softap_measurement(softap_t *ap, unsigned aid, cedarmac_measurement_t *result, int64_t now);
 #endif
+#ifdef CONFIG_CEDARMAC_MBO
+bool softap_set_mbo(softap_t *ap, cedarmac_mbo_policy_t policy);
+bool softap_get_mbo(softap_t *ap, unsigned aid, cedarmac_mbo_peer_t *peer);
+#endif
 bool softap_set_neighbors(softap_t *ap, const cedarmac_neighbor_t *entries, size_t count);
 bool softap_set_btm(softap_t *ap, bool enabled);
 bool softap_transition(softap_t *ap, unsigned aid, int64_t now);
