@@ -4,11 +4,23 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-// Keep one best-effort agreement small enough for the ESP32's internal RAM.
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+#endif
+
+// Slots are addressed by the low bits of the 12-bit sequence number.
+#if defined(CONFIG_CEDARMAC_RX_BA_32)
+enum { RX_WINDOW = 32 };
+#elif defined(CONFIG_CEDARMAC_RX_BA_16)
+enum { RX_WINDOW = 16 };
+#else
+enum { RX_WINDOW = 8 };
+#endif
+
 // On a busy channel the AP can retry a missing MPDU more than 30 ms
 // after its successors arrived. Advancing early also commits their CCMP
 // packet numbers, so a late retry can no longer be delivered.
-enum { RX_WINDOW = 8, RX_GAP_MS = 100 };
+enum { RX_GAP_MS = 100 };
 
 typedef struct {
     uint8_t mcs, interfaces;

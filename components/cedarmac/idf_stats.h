@@ -11,7 +11,7 @@ typedef struct {
     unsigned sta_rx, sta_tx, sta_retries, ap_rx, ap_tx_done, ap_beacons;
     unsigned channel, secondary, tx_busy, rx_invalid, rx_chains;
     unsigned sta_waits, netif_drops, rx_skipped, rx_nomem;
-    unsigned rx_ampdu, tx_acked, tx_ba_acked, delivered;
+    unsigned rx_ampdu, rx_ba_window, tx_acked, tx_ba_acked, delivered;
     unsigned sta_failures, sta_collisions, sta_timeouts, ap_failures, ap_discarded;
     unsigned ps_policy, ps_effective, locks, naps, buffered, missed;
     uint64_t off_us, longest_us;

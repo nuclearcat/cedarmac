@@ -74,9 +74,6 @@ static _Atomic(TaskHandle_t) radio_worker;
 
 #define CLIENT_TAG "cedarmac"
 #define DMA_BUFFER_SIZE 1600
-// Let lwIP enqueue two Block ACK windows of replies while the MAC
-// finishes a burst or retries an earlier MPDU. Queue entries own pointers.
-#define TX_DEPTH (2 * RX_WINDOW)
 #define TX_WAIT_MS 50
 
 _Static_assert(TX_DELIMITER + STA_MAX_TX + TX_TAILROOM <= DMA_BUFFER_SIZE, "TX slot is too small");
@@ -1682,7 +1679,7 @@ esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
         return ESP_ERR_NO_MEM;
     }
 #endif
-    esp_err_t err = net_port_open(&port, NET_PORT_STA, sta.mac, TX_DEPTH, pdMS_TO_TICKS(TX_WAIT_MS));
+    esp_err_t err = net_port_open(&port, NET_PORT_STA, sta.mac, NET_PORT_STA_DEPTH, pdMS_TO_TICKS(TX_WAIT_MS));
     if (err != ESP_OK) {
         sta_deinit(&sta);
         return err;
@@ -1849,7 +1846,7 @@ static void send_ibss(ibss_t *s, int64_t now)
     if (s->beacon_us) {
         return; // Defer new data while competing for this beacon.
     }
-    for (unsigned i = 0; i < TX_DEPTH; ++i) {
+    for (unsigned i = 0; i < NET_PORT_STA_DEPTH; ++i) {
         net_packet_t *p = net_port_take(&port);
         if (!p) {
             return;
@@ -1917,6 +1914,7 @@ void idf_radio_stats(idf_stats_t *s)
         s->rx_skipped = sta.ba.window.skipped;
         s->rx_nomem = sta.ba.window.no_memory;
         s->rx_ampdu = rx_ampdu;
+        s->rx_ba_window = sta.ba.window.size;
         s->tx_acked = ht_acked;
         s->delivered = rx_delivered;
 #ifdef CONFIG_CEDARMAC_TX_AMPDU

@@ -518,8 +518,26 @@ menu "CedarMAC Wi-Fi"
         depends on CEDARMAC_HT
         default y
         help
-            Allow one receive agreement at a time with up to eight frames
-            in the reorder window. Disable to decline ADDBA requests.
+            Allow one receive agreement at a time. Disable to decline
+            ADDBA requests.
+
+    choice CEDARMAC_RX_BA_LIMIT
+        prompt "Maximum station receive Block ACK window"
+        depends on CEDARMAC_RX_AMPDU
+        default CEDARMAC_RX_BA_8
+        help
+            Negotiate at most this many outstanding frames. Each extra
+            slot adds metadata in DRAM. Frames arriving after a gap need
+            heap copies until the gap closes or times out. Leave at eight
+            on memory-constrained systems. TX queue size is independent.
+
+        config CEDARMAC_RX_BA_8
+            bool "8 frames"
+        config CEDARMAC_RX_BA_16
+            bool "16 frames"
+        config CEDARMAC_RX_BA_32
+            bool "32 frames"
+    endchoice
 
     config CEDARMAC_MODEM_SLEEP
         bool "Enable Wi-Fi modem sleep"

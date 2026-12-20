@@ -214,8 +214,8 @@ static void block_ack(void)
     memcpy(action + 4, mac, 6);
     memcpy(action + 10, ap, 6);
     memcpy(action + 16, ap, 6);
-    // TID 5, immediate BA, buffer 64, timeout 500 TU, SSN 4094
-    memcpy(action + 24, "\3\0\x55\x17\x10\xf4\1\xe0\xff", 9);
+    // TID 5, immediate BA, buffer 8, timeout 500 TU, SSN 4094
+    memcpy(action + 24, "\3\0\x55\x17\x02\xf4\1\xe0\xff", 9);
     action[10] ^= 1;
     sta_receive(&sta, action, sizeof(action), 0);
     assert(!response[0]);
@@ -233,7 +233,7 @@ static void block_ack(void)
     sta_receive(&sta, action, sizeof(action), 1);
     assert(starts == 3 && stops == 1);
     assert(!memcmp(response + 24, "\3\1\x55\0\0\x16\2\xf4\1", 9));
-    assert(sta.ba.window.size == RX_WINDOW && sta.ba.window.head == 4094);
+    assert(sta.ba.window.size == 8 && sta.ba.window.head == 4094);
 
     assert(data(&sta, 2, 0, 3) == STA_IDLE);
     assert(data(&sta, 3, 0, 3) == STA_IDLE);
@@ -331,6 +331,65 @@ static void block_ack(void)
     puts("PASS  Block ACK negotiation, sequence wrap, gap timeout, BAR, replay and teardown");
 }
 
+static void receive_limit(void)
+{
+    station_t sta;
+    count = observed = 0;
+    radio_ready = queue_free = true;
+    assert(sta_init(&sta, mac, "lab", 6));
+    memcpy(sta.bssid, ap, 6);
+    sta.phase = STA_ASSOCIATED;
+    sta.deadline_ms = 10000;
+    sta.ht.mcs = 255;
+    sta.submit = submit;
+    sta.deliver = receive;
+    sta.configure_ba = configure;
+    personal_t security = {.ptk.alg = WPA_ALG_CCMP};
+    sta.security = &security;
+
+    // Request 64 slots. The response must cap this independently of TX.
+    uint8_t action[37] = {0xd0};
+    memcpy(action + 4, mac, 6);
+    memcpy(action + 10, ap, 6);
+    memcpy(action + 16, ap, 6);
+    memcpy(action + 24, "\3\0\x55\x17\x10\0\0\xe0\xff", 9);
+    sta_receive(&sta, action, sizeof(action), 0);
+    rx_window_t *w = &sta.ba.window;
+    unsigned params = response[29] | (response[30] << 8);
+    assert(!response[27] && !response[28] && params == (0x16 | (RX_WINDOW << 6)));
+    assert(w->size == RX_WINDOW && w->head == 4094);
+    // Fill every out-of-order slot across sequence wrap, then close the
+    // very first gap. All payloads must survive the source buffer's reuse.
+    for (unsigned i = RX_WINDOW - 1; i; --i) {
+        assert(data(&sta, RX_WINDOW - i, (4094 + i) & 4095, i + 1) == STA_IDLE);
+    }
+    assert(!count && w->queued == RX_WINDOW - 1 && !w->skipped && !w->no_memory);
+    assert(data(&sta, RX_WINDOW, 4094, 1) == STA_DATA);
+    assert(count == RX_WINDOW && w->head == RX_WINDOW - 2 && !w->queued);
+    for (unsigned i = 0; i < count; ++i) {
+        assert(packets[i] == i + 1);
+    }
+
+    // The next member beyond the far edge forces one skip. The other
+    // holes expire only after the full gap timer has elapsed.
+    assert(data(&sta, 50, w->head + RX_WINDOW, RX_WINDOW + 1) == STA_IDLE);
+    assert(w->skipped == 1 && w->queued == 1);
+    sta_tick(&sta, 50 + RX_GAP_MS - 1);
+    assert(count == RX_WINDOW);
+    sta_tick(&sta, 50 + RX_GAP_MS);
+    assert(w->skipped == RX_WINDOW && !w->queued && count == RX_WINDOW + 1);
+    assert(packets[RX_WINDOW] == RX_WINDOW + 1);
+    assert(data(&sta, 160, w->head + RX_WINDOW - 1, RX_WINDOW + 2) == STA_IDLE);
+    rx_window_bar(w, w->head + RX_WINDOW - 1, 161);
+    assert(!w->queued && count == RX_WINDOW + 2 && packets[RX_WINDOW + 1] == RX_WINDOW + 2);
+    assert(data(&sta, 162, w->head + RX_WINDOW - 1, RX_WINDOW + 3) == STA_IDLE);
+    assert(w->queued == 1);
+    sta.security = NULL;
+    sta_deinit(&sta);
+    assert(!w->queued && count == RX_WINDOW + 2);
+    printf("PASS  %u-frame RX agreement, full reorder, wrap, gap, BAR and cleanup\n", RX_WINDOW);
+}
+
 static void transmit_block_ack(void)
 {
     station_t sta;
@@ -424,5 +483,6 @@ int main(void)
 {
     amsdu();
     block_ack();
+    receive_limit();
     transmit_block_ack();
 }

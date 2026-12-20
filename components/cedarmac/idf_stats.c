@@ -13,9 +13,9 @@ esp_err_t idf_stats_write(FILE *out, uint32_t modules, const idf_stats_t *s)
     }
     if ((modules & WIFI_STATIS_RXTX) &&
         fprintf(out, "CedarMAC traffic sta_rx %u sta_tx %u sta_retries %u ap_rx %u ap_tx_done %u beacons %u "
-                     "delivered %u rx_ampdu %u ht_acked %u tx_ba_acked %u\n",
+                     "delivered %u rx_ampdu %u rx_ba_window %u ht_acked %u tx_ba_acked %u\n",
                 s->sta_rx, s->sta_tx, s->sta_retries, s->ap_rx, s->ap_tx_done, s->ap_beacons,
-                s->delivered, s->rx_ampdu, s->tx_acked, s->tx_ba_acked) < 0) {
+                s->delivered, s->rx_ampdu, s->rx_ba_window, s->tx_acked, s->tx_ba_acked) < 0) {
         return ESP_FAIL;
     }
     if ((modules & WIFI_STATIS_HW) &&

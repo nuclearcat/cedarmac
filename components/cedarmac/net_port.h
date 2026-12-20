@@ -10,6 +10,10 @@
 #include "freertos/task.h"
 #include "esp_netif.h"
 
+// Hold two default receive windows of replies. A larger RX agreement
+// must not increase the memory available to an unrelated TX backlog.
+enum { NET_PORT_STA_DEPTH = 16 };
+
 // Each role owns one zero-initialized port. Publish its task handle before
 // starting the netif.
 typedef struct {

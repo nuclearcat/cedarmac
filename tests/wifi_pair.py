@@ -1114,7 +1114,7 @@ def ap_timing(ap, station):
           "broadcast and unicast on the original association", flush=True)
 
 
-def ht_bursts(ap, station):
+def ht_bursts(ap, station, rx_window=None):
     def snapshot():
         stats = {}
         station.command("T6", stats=stats)
@@ -1145,9 +1145,13 @@ def ht_bursts(ap, station):
         keys = ("delivered", "rx_ampdu", "netif_drops", "rx_skipped", "rx_nomem", "sta_tx",
                 "ht_acked", "tx_ba_acked", "sta_failed", "sta_waits", "sta_drops", "buffered", "naps")
         delta = {key: after[key] - before[key] for key in keys}
-        print(f"HT20 {'max' if policy else 'off'} {count}/120, AP waits {int(report[2])}, " +
+        window = after["rx_ba_window"]
+        print(f"HT20 {'max' if policy else 'off'} {count}/120, RX window {window}, AP waits {int(report[2])}, " +
               ", ".join(f"{k} {v}" for k, v in delta.items()), flush=True)
-        if (count != 120 or delta["rx_ampdu"] <= 0 or delta["tx_ba_acked"] <= 0 or
+        if rx_window is not None and window != rx_window:
+            raise RuntimeError(f"Negotiated RX window {window}, expected {rx_window}")
+        if (count != 120 or not window or delta["rx_ampdu"] <= 0 or delta["tx_ba_acked"] <= 0 or
+                delta["rx_nomem"] or delta["netif_drops"] or delta["sta_drops"] or
                 (policy and (delta["naps"] <= 0 or delta["buffered"] <= 0)) or
                 (not policy and delta["naps"])):
             failures.append((policy, count))
@@ -1182,7 +1186,7 @@ def diagnostics(cedar, reference):
               flush=True)
 
 
-def run(cedar, reference, case, country_code=None, wifi_device=None):
+def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=None):
     try:
         cedar.boot()
         reference.boot()
@@ -1271,7 +1275,7 @@ def run(cedar, reference, case, country_code=None, wifi_device=None):
         if case == "ap-timing":
             ap_timing(cedar, reference)
         if case == "ht-burst":
-            ht_bursts(reference, cedar)
+            ht_bursts(reference, cedar, rx_window)
         if case == "stats":
             diagnostics(cedar, reference)
         if case == "quality":
@@ -1316,7 +1320,10 @@ def main():
                         default="all")
     parser.add_argument("--country-code", help="local two-letter country for --case country")
     parser.add_argument("--wifi-device", help="idle Linux NetworkManager Wi-Fi adapter for --case security-sort")
+    parser.add_argument("--rx-window", type=int, help="require this negotiated RX window in --case ht-burst")
     args = parser.parse_args()
+    if args.rx_window is not None and (args.case != "ht-burst" or not 1 <= args.rx_window <= 32):
+        parser.error("--rx-window needs --case ht-burst and a value between 1 and 32")
     if args.case == "security-sort" and not args.wifi_device:
         parser.error("specify --wifi-device for --case security-sort")
     if args.case == "country" and not re.fullmatch(r"[A-Z]{2}", args.country_code or ""):
@@ -1330,7 +1337,7 @@ def main():
         paired = ("csa-cedar", "roam", "roam-busy", "roam-repeat", "rrm", "btm", "ft", "ft-btm", "ibss")
         peer = "cedar" if args.case in paired else "idf"
         first = "idf" if args.case in ("light-sleep-idf", "timer-idf") else "cedar"
-        run(board(args.cedar, first), board(args.reference, peer), args.case, args.country_code, args.wifi_device)
+        run(board(args.cedar, first), board(args.reference, peer), args.case, args.country_code, args.wifi_device, args.rx_window)
 
 
 if __name__ == "__main__":
