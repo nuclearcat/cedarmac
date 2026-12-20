@@ -1549,7 +1549,7 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         return ESP_ERR_NOT_SUPPORTED;
 #else
     case IDF_RAW_RATE:
-        return idf_tx_config(cmd->role, cmd->input);
+        return idf_tx_config(cmd->role, cmd->input, cmd->rate_only);
     case IDF_RAW_CALLBACK:
         idf.tx_done = *(const esp_wifi_80211_tx_done_cb_t *)cmd->input;
         return ESP_OK;

@@ -856,14 +856,16 @@ esp_err_t esp_wifi_get_max_tx_power(int8_t *power)
 
 esp_err_t esp_wifi_config_80211_tx(wifi_interface_t role, wifi_tx_rate_config_t *config)
 {
-    return config ? submit((idf_command_t){.op = IDF_RAW_RATE, .role = role, .input = config}) :
-                    ESP_ERR_INVALID_ARG;
+    if (!config) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return submit((idf_command_t){.op = IDF_RAW_RATE, .role = role, .input = config, .rate_only = false});
 }
 
 esp_err_t esp_wifi_config_80211_tx_rate(wifi_interface_t role, wifi_phy_rate_t rate)
 {
     wifi_tx_rate_config_t cfg = {.rate = rate, .phymode = wifi_rate_mode(rate)};
-    return esp_wifi_config_80211_tx(role, &cfg);
+    return submit((idf_command_t){.op = IDF_RAW_RATE, .role = role, .input = &cfg, .rate_only = true});
 }
 
 esp_err_t esp_wifi_register_80211_tx_cb(esp_wifi_80211_tx_done_cb_t cb)

@@ -795,9 +795,11 @@ submitting another or changing channels.
   and peer address.
 - Use system sequencing while connected or serving clients. On an idle
   interface, pass `false` to keep the supplied sequence number.
-- Before starting, set a rate per interface with `esp_wifi_config_80211_tx_rate`
-  or pass the mode and rate to `esp_wifi_config_80211_tx`. Use the rate-only
-  setter for [compatibility with ESP-IDF v6.1.1](idf-behavior.md#return-codes-and-settings).
+- Use `esp_wifi_config_80211_tx_rate` to set the rate per interface before
+  start or while running. A change applies to the next submission. A frame
+  already in flight keeps its original rate through completion.
+  `esp_wifi_config_80211_tx` takes a mode and rate while stopped.
+  See the [ESP-IDF v6.1.1 comparison](idf-behavior.md#return-codes-and-settings).
   Supported rates are 11b/g and HT20 MCS 0–7 with either guard interval,
   subject to protocol and 11b settings. The default is 1 Mbps, or 6 Mbps
   with 11b off.

@@ -15,12 +15,12 @@ static bool allowed_rate(wifi_interface_t role, int mode)
            !(mode == WIFI_PHY_MODE_HT20 && !(idf.protocol[role] & WIFI_PROTOCOL_11N));
 }
 
-esp_err_t idf_tx_config(wifi_interface_t role, const wifi_tx_rate_config_t *cfg)
+esp_err_t idf_tx_config(wifi_interface_t role, const wifi_tx_rate_config_t *cfg, bool rate_only)
 {
     if ((unsigned)role > WIFI_IF_AP) {
         return ESP_ERR_WIFI_IF;
     }
-    if (idf.started) {
+    if (idf.started && !rate_only) {
         return ESP_ERR_WIFI_NOT_STOPPED;
     }
     if (!cfg || !wifi_rate_valid(cfg)) {
@@ -29,6 +29,8 @@ esp_err_t idf_tx_config(wifi_interface_t role, const wifi_tx_rate_config_t *cfg)
     if (!allowed_rate(role, cfg->phymode)) {
         return ESP_ERR_NOT_SUPPORTED;
     }
+    // The radio worker copies the rate into each submission. A pending
+    // transmission and its completion keep the original rate.
     idf.tx_rate[role] = cfg->rate;
     return ESP_OK;
 }

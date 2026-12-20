@@ -365,7 +365,7 @@ sta20.start esp_wifi_start ESP_OK(0)
 sta20.home esp_wifi_get_home_channel ESP_OK(0) 1,0
 EVENT sta20 STA_START
 rates_running.tx_config esp_wifi_config_80211_tx ESP_OK(0) | ESP_ERR_WIFI_NOT_STOPPED(12291)
-rates_running.rate esp_wifi_config_80211_tx_rate ESP_OK(0) | ESP_ERR_WIFI_NOT_STOPPED(12291)
+rates_running.rate esp_wifi_config_80211_tx_rate ESP_OK(0)
 rates_running.stop esp_wifi_stop ESP_OK(0)
 EVENT rates_running STA_STOP
 rates_stopped.tx_config esp_wifi_config_80211_tx ESP_FAIL(-1) | ESP_OK(0)

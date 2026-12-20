@@ -83,6 +83,7 @@ typedef struct {
     union {
         int value;
         unsigned profile_generation;
+        bool rate_only;
     };
     const void *input;
     void *out, *extra;

@@ -18,7 +18,7 @@ typedef struct {
     bool no_ack;
 } idf_tx_t;
 
-esp_err_t idf_tx_config(wifi_interface_t role, const wifi_tx_rate_config_t *cfg);
+esp_err_t idf_tx_config(wifi_interface_t role, const wifi_tx_rate_config_t *cfg, bool rate_only);
 esp_err_t idf_tx_submit(wifi_interface_t role, const idf_frame_t *frame, const uint8_t *bssid);
 esp_err_t idf_tx_action(wifi_interface_t role, const uint8_t *frame, int length, bool no_ack);
 void idf_tx_complete(wifi_interface_t role, wifi_phy_rate_t rate, uint8_t *frame,

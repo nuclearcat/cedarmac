@@ -1505,6 +1505,10 @@ static void raw_frames(void)
     assert(call(IDF_RAW_RATE, .input = &rate) == ESP_ERR_INVALID_ARG);
     assert(call(IDF_START) == ESP_OK);
     assert(call(IDF_RAW_RATE, .input = &rate) == ESP_ERR_WIFI_NOT_STOPPED);
+    assert(call(IDF_RAW_RATE, .rate_only = true, .input = &rate) == ESP_ERR_INVALID_ARG);
+    rate.dcm = false;
+    assert(call(IDF_RAW_RATE, .role = WIFI_IF_MAX, .rate_only = true, .input = &rate) == ESP_ERR_WIFI_IF);
+    assert(idf.tx_rate[WIFI_IF_STA] == WIFI_PHY_RATE_6M);
     esp_wifi_80211_tx_done_cb_t cb = sent_callback;
     assert(call(IDF_RAW_CALLBACK, .input = &cb) == ESP_OK);
     uint8_t bytes[IDF_RAW_MAX + 1] = {0};
@@ -1519,6 +1523,11 @@ static void raw_frames(void)
     assert(call(IDF_RAW_TX, .input = &f) == ESP_OK);
     p[HEADER] = 42;
     assert(sent[HEADER] == 127 && !last_tx.frame.system_sequence && last_tx.rate == WIFI_PHY_RATE_6M);
+    // Change the next submission while the first one still owns the hardware.
+    rate.rate = WIFI_PHY_RATE_MCS2_LGI;
+    assert(call(IDF_RAW_RATE, .rate_only = true, .input = &rate) == ESP_OK);
+    assert(idf.tx_rate[WIFI_IF_STA] == rate.rate && idf.tx_rate[WIFI_IF_AP] == WIFI_PHY_RATE_MCS7_SGI);
+    assert(idf.transmitting && last_tx.rate == WIFI_PHY_RATE_6M);
     assert(call(IDF_RAW_TX, .input = &f) == ESP_ERR_WIFI_STATE);
     assert(call(IDF_SCAN) == ESP_ERR_WIFI_STATE);
     finish_frame(true);
@@ -1545,6 +1554,7 @@ static void raw_frames(void)
     p[SEQUENCE] = 0;
     f.system_sequence = true;
     assert(call(IDF_RAW_TX, .input = &f) == ESP_OK);
+    assert(last_tx.rate == WIFI_PHY_RATE_MCS2_LGI);
     finish_frame(false);
     assert(callbacks == 2);
     cb = NULL;
@@ -1586,9 +1596,13 @@ static void raw_frames(void)
     assert(call(IDF_RAW_TX, .role = WIFI_IF_AP, .input = &f) == ESP_OK);
     assert(last_tx.rate == WIFI_PHY_RATE_MCS7_SGI);
     finish_frame(true);
+    rate = (wifi_tx_rate_config_t){.phymode = WIFI_PHY_MODE_11B, .rate = WIFI_PHY_RATE_1M_L};
+    assert(call(IDF_RAW_RATE, .role = WIFI_IF_AP, .rate_only = true, .input = &rate) == ESP_OK);
     p[0] = FC_PROBE_RESP;
     assert(call(IDF_RAW_TX, .role = WIFI_IF_AP, .input = &f) == ESP_OK);
+    assert(last_tx.rate == WIFI_PHY_RATE_1M_L && idf.tx_rate[WIFI_IF_STA] == WIFI_PHY_RATE_MCS2_LGI);
     finish_frame(true);
+    puts("PASS  Live rate changes affect only later submissions on the selected interface");
     p[38] = 1;
     assert(call(IDF_RAW_TX, .role = WIFI_IF_AP, .input = &f) == ESP_ERR_INVALID_ARG);
     f.len = 38;

@@ -19,7 +19,7 @@ are ranked by their impact on application code.
 | Rank | Difference | Next step |
 | ---: | --- | --- |
 | 1 | **20 MHz SoftAP events.** Stock sends extra channel changes on start and restart. Both drivers end on channel 6. | Verify the transient secondary channel on hardware. Use `WIFI_EVENT_AP_START` to detect startup. |
-| 2 | **Rate changes while running.** Stock accepts both setters. CedarMAC returns `ESP_ERR_WIFI_NOT_STOPPED`. | Check whether a successful call changes the rate of subsequent traffic and affects pending transmissions. |
+| 2 | **Full rate setter while running.** Stock returns success with no observable rate change. CedarMAC returns `ESP_ERR_WIFI_NOT_STOPPED`. | Compare the received rate on hardware. Use the rate-only setter for live changes. |
 | 3 | **Initial mode.** With SoftAP support, stock reports AP and CedarMAC reports STA. Station-only builds agree. | Check applications that omit `esp_wifi_set_mode()` before considering an opt-in AP default. |
 | 4 | **Default bandwidth.** Stock reports 40 MHz and CedarMAC 20 MHz. This explains ten readings and five event stages. | Check fallback across role and country changes. Keep APSTA at 20 MHz and respect the [HT40 options](ht.md#association-and-fallback). |
 | 5 | **Full rate setter while stopped.** Stock returns `ESP_FAIL` in three cases that CedarMAC accepts. | Keep pre-start support. Use the rate-only setter for portable code and recheck on the next SDK update. |
@@ -37,8 +37,8 @@ stock result first. A second result after `|` shows a difference.
 | Observation | Count |
 | --- | ---: |
 | Calls made on both drivers | 364 |
-| Same return and selected outputs | 346 |
-| Different return codes | 5 |
+| Same return and selected outputs | 347 |
+| Different return codes | 4 |
 | Same return code, different outputs | 13 |
 | Stages with events on either driver | 31 |
 | Same event sequence and selected fields | 24 |
@@ -51,7 +51,7 @@ restarts and rate setters. Both event-count differences occur in these
 additional cases.
 
 The application exercised 89 Wi-Fi functions on CedarMAC and 88 on stock.
-Of the 88 shared functions, 5 differed in at least one case. Several
+Of the 88 shared functions, 4 differed in at least one case. Several
 calls exercise the same function in different states. Matching an error
 code alone says little about a feature's working behavior.
 
@@ -128,12 +128,21 @@ us whether the radio briefly used 40 MHz.
 | Select retry count, security sorting or nondefault AP beacon, DTIM or rekey interval | ESP_OK | Same |
 | Set 1 Mbps before start or after stop with `esp_wifi_config_80211_tx_rate` | ESP_OK | Same |
 | Set 1 Mbps and 11b before start or after stop with `esp_wifi_config_80211_tx` | ESP_FAIL | ESP_OK |
-| Use either setter on a running, idle station | ESP_OK | ESP_ERR_WIFI_NOT_STOPPED |
+| Set the rate on a running, idle station with `esp_wifi_config_80211_tx_rate` | ESP_OK | Same |
+| Set mode and rate on a running, idle station with `esp_wifi_config_80211_tx` | ESP_OK | ESP_ERR_WIFI_NOT_STOPPED |
 
-The full setter failed on stock both before and after the rate-only
-setter. The [SDK reference](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/include/esp_wifi.h#L1600-L1628)
-places both calls between initialization and start. The probe checks
-return codes only. It sends no frames to measure the selected rate.
+The [SDK reference](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/include/esp_wifi.h#L1600-L1628)
+places both calls between initialization and start. The saved comparison
+checks return codes. A separate emulator check used the fixed payloads
+from the [radio test](../tests/radio_api.c). With the station running,
+both drivers reported HT20 MCS 2, 6 Mbps and 1 Mbps in successive TX
+completions after rate-only changes. The full setter returned success on
+stock but left the reported rate unchanged. These are callback values.
+Checking the transmitted rate requires a receiver.
+
+The [host test](../tests/idf_driver_test.c) changes the rate while a
+submission is pending. Its completion retains the original rate and the
+next frame uses the new one. The AP and station settings stay independent.
 
 The bandwidth getters report a configured width. In a separate three-boot
 check with `CONFIG_CEDARMAC_HT40` and `CONFIG_CEDARMAC_AP_HT40` enabled,

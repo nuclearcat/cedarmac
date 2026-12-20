@@ -12,7 +12,7 @@ open and the Arduino package is deferred. The numbers below match the
 | **P3** Networking | [#24 APSTA routing and NAT](docs/softap.md#ipv4-routing-and-nat) · [#27 Client limits and airtime scheduling](docs/softap.md#per-client-downlink-limits-and-airtime) · [#28 Multicast to unicast](docs/softap.md#multicast-to-unicast) · [#29 Optional station protocols](docs/integration.md#station-protocol-costs) | [#23 WDS with two wired clients](docs/wds.md#volunteer-hardware-check) · [#25 Linux IBSS interoperability](docs/ibss.md#volunteer-hardware-check) · #26 Multiple virtual SoftAP SSIDs |
 
 **ESP-IDF compatibility.** In the [v6.1.1 comparison](docs/idf-behavior.md#results),
-346 of 364 calls matched in return value and selected outputs. Event count
+347 of 364 calls matched in return value and selected outputs. Event count
 and order matched in 29 of 31 stages. The two exceptions were 20 MHz
 SoftAP startup and restart. Five other stages differed only in
 secondary-channel fields.
