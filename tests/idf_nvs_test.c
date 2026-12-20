@@ -110,6 +110,9 @@ void idf_nvs_test(void)
         .ssid = "station", .password = "test-only", .listen_interval = 65535, .channel = 6,
         .threshold = {.rssi = -73, .authmode = WIFI_AUTH_WPA2_PSK}, .pmf_cfg.required = true,
         .sort_method = WIFI_CONNECT_AP_BY_SECURITY, .failure_retry_cnt = 255,
+#ifdef CONFIG_CEDARMAC_MBO
+        .mbo_enabled = true,
+#endif
         .scan_method = WIFI_ALL_CHANNEL_SCAN, .rm_enabled = true, .btm_enabled = true, .ft_enabled = true,
     }};
     wifi_config_t ap = {.ap = {
@@ -147,6 +150,7 @@ void idf_nvs_test(void)
     wifi_ap_config_t *a = &idf.profiles[1].config.ap;
     assert(s->failure_retry_cnt == 255 && s->sort_method == WIFI_CONNECT_AP_BY_SECURITY);
     assert(s->listen_interval == 65535 && s->threshold.rssi == -73 && s->pmf_cfg.required);
+    assert(s->mbo_enabled == sta.sta.mbo_enabled);
     assert(s->rm_enabled && s->btm_enabled && s->ft_enabled && s->scan_method == WIFI_ALL_CHANNEL_SCAN);
     idf_profile_t expected;
     assert(idf_profile_prepare(WIFI_IF_STA, &sta, &expected) == ESP_OK);

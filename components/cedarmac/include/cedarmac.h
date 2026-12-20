@@ -112,6 +112,13 @@ esp_err_t cedarmac_ap_set_peer_limit(uint16_t aid, uint32_t association, uint32_
 esp_err_t cedarmac_ap_measure(uint16_t aid, cedarmac_measure_type_t type);
 esp_err_t cedarmac_ap_get_measurement(uint16_t aid, cedarmac_measurement_t *result);
 #endif
+#ifdef CONFIG_CEDARMAC_MBO
+#include "cedarmac_mbo.h"
+// Change admission on a running open or PMF-required AP. Disabled
+// by default. Read an online MBO client's last preference report.
+esp_err_t cedarmac_ap_set_mbo(cedarmac_mbo_policy_t policy);
+esp_err_t cedarmac_ap_get_mbo(uint16_t aid, cedarmac_mbo_peer_t *peer);
+#endif
 // Set the current SoftAP's neighbor reports. A count of zero disables
 // reporting. A stopped AP discards its list.
 esp_err_t cedarmac_ap_set_neighbors(const cedarmac_neighbor_t *entries, size_t count);

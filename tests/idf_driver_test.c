@@ -263,6 +263,17 @@ esp_err_t idf_ap_measure(unsigned aid, const cedarmac_measure_type_t *type, ceda
 }
 #endif
 
+#ifdef CONFIG_CEDARMAC_MBO
+esp_err_t idf_ap_mbo(unsigned value, cedarmac_mbo_peer_t *peer)
+{
+    if (peer) {
+        *peer = (cedarmac_mbo_peer_t){.cellular = 3};
+        return value == 1 ? ESP_OK : ESP_ERR_NOT_FOUND;
+    }
+    return value == CEDARMAC_MBO_ACCEPT ? ESP_OK : ESP_ERR_WIFI_STATE;
+}
+#endif
+
 esp_err_t idf_ap_ft(unsigned aid, cedarmac_ft_status_t *status)
 {
     if (aid != 1) {
@@ -488,6 +499,15 @@ static void lifecycle(void)
     assert(call(IDF_AP_DOMAIN) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_AP_ISOLATION, .value = true) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_AP_FT) == ESP_ERR_WIFI_MODE);
+#ifdef CONFIG_CEDARMAC_MBO
+    assert(call(IDF_AP_MBO) == ESP_ERR_WIFI_MODE);
+    cedarmac_mbo_channels_t channels = {0};
+    assert(mbo_add(&channels, 81, 6, 1, 2));
+    assert(call(IDF_MBO_CHANNELS, .input = &channels) == ESP_OK && idf.mbo.revision == 1);
+    assert(call(IDF_MBO_CHANNELS, .input = &channels) == ESP_OK && idf.mbo.revision == 1);
+    assert(mbo_add(&channels, 81, 11, 0, 1) && idf.mbo.channels.reported == 64);
+    assert(call(IDF_MBO_CHANNELS, .input = &channels) == ESP_OK && idf.mbo.revision == 2);
+#endif
 #ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
     assert(call(IDF_AP_MEASURE) == ESP_ERR_WIFI_MODE);
 #endif
@@ -556,6 +576,12 @@ static void lifecycle(void)
     assert(call(IDF_AP_NEIGHBORS) == ESP_OK);
     assert(call(IDF_AP_BTM, .value = true) == ESP_OK);
     assert(call(IDF_AP_TRANSITION, .value = 1) == ESP_OK);
+#ifdef CONFIG_CEDARMAC_MBO
+    cedarmac_mbo_peer_t mbo;
+    assert(call(IDF_AP_MBO, .value = CEDARMAC_MBO_ACCEPT) == ESP_OK);
+    assert(call(IDF_AP_MBO, .value = 1, .out = &mbo) == ESP_OK && mbo.cellular == 3);
+    assert(call(IDF_AP_MBO, .value = 2, .out = &mbo) == ESP_ERR_NOT_FOUND);
+#endif
 #ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
     cedarmac_measure_type_t measurement = CEDARMAC_MEASURE_LINK;
     cedarmac_measurement_t sample;

@@ -8,6 +8,9 @@
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_rrm.h"
+#ifdef CONFIG_CEDARMAC_MBO
+#include "esp_mbo.h"
+#endif
 #include "esp_wnm.h"
 #include "esp_timer.h"
 #ifdef CONFIG_CEDARMAC_IBSS
@@ -608,6 +611,41 @@ int esp_wnm_send_bss_transition_mgmt_query(enum btm_query_reason reason, const c
     }
     return mobility_result(submit((idf_command_t){.op = IDF_BTM, .input = &q}));
 }
+
+#ifdef CONFIG_CEDARMAC_MBO
+int esp_mbo_update_non_pref_chan(struct non_pref_chan_s *list)
+{
+    cedarmac_mbo_channels_t channels = {0};
+    if (list) {
+        if (list->non_pref_chan_num > MBO_CHANNEL_MAX) {
+            return -1;
+        }
+        for (size_t i = 0; i < list->non_pref_chan_num; ++i) {
+            const struct non_pref_chan *c = &list->chan[i];
+            if (!mbo_add(&channels, c->oper_class, c->chan, c->preference, c->reason)) {
+                return -1;
+            }
+        }
+    }
+    return submit((idf_command_t){.op = IDF_MBO_CHANNELS, .input = &channels}) == ESP_OK ? 0 : -1;
+}
+
+esp_err_t cedarmac_ap_set_mbo(cedarmac_mbo_policy_t policy)
+{
+    if ((unsigned)policy > CEDARMAC_MBO_DISALLOW_RSSI) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return submit((idf_command_t){.op = IDF_AP_MBO, .value = policy});
+}
+
+esp_err_t cedarmac_ap_get_mbo(uint16_t aid, cedarmac_mbo_peer_t *peer)
+{
+    if (!aid || !peer) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return submit((idf_command_t){.op = IDF_AP_MBO, .value = aid, .out = peer});
+}
+#endif
 
 bool esp_rrm_is_rrm_supported_connection(void)
 {

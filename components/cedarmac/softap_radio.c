@@ -514,6 +514,16 @@ esp_err_t idf_ap_measure(unsigned aid, const cedarmac_measure_type_t *type, ceda
 }
 #endif
 
+#ifdef CONFIG_CEDARMAC_MBO
+esp_err_t idf_ap_mbo(unsigned value, cedarmac_mbo_peer_t *peer)
+{
+    if (peer) {
+        return softap_get_mbo(ap, value, peer) ? ESP_OK : ESP_ERR_NOT_FOUND;
+    }
+    return softap_set_mbo(ap, value) ? ESP_OK : ESP_ERR_WIFI_STATE;
+}
+#endif
+
 esp_err_t idf_ap_transition(unsigned aid, cedarmac_transition_t *result)
 {
     if (result) {

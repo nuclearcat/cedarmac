@@ -1192,6 +1192,14 @@ esp_err_t idf_prepare_join(station_t *sta, const idf_seen_t *target)
 {
     idf_profile_t *p = &idf.profiles[WIFI_IF_STA];
     const wifi_sta_config_t *c = &p->config.sta;
+#ifdef CONFIG_CEDARMAC_MBO
+    if (c->mbo_enabled && !idf_ap()) {
+        sta->mbo.config = &idf.mbo;
+        if (idf_clock_us() / 1000 >= idf.mbo.blocked_until_ms) {
+            idf.mbo.blocked_until_ms = 0;
+        }
+    }
+#endif
     personal_mode_t mode = p->auth == WIFI_AUTH_OWE ? PERSONAL_OWE :
                            p->auth == WIFI_AUTH_WPA3_PSK ? PERSONAL_WPA3 :
                            p->auth == WIFI_AUTH_WPA_PSK ? PERSONAL_WPA : PERSONAL_WPA2;
@@ -1615,6 +1623,20 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
     case IDF_SET_VENDOR_CALLBACK:
         idf_vendor_watch(cmd->input);
         return ESP_OK;
+#ifdef CONFIG_CEDARMAC_MBO
+    case IDF_MBO_CHANNELS:
+        if (memcmp(&idf.mbo.channels, cmd->input, sizeof(idf.mbo.channels))) {
+            idf.mbo.channels = *(const cedarmac_mbo_channels_t *)cmd->input;
+            ++idf.mbo.revision;
+        }
+        return ESP_OK;
+    case IDF_AP_MBO:
+#ifdef CONFIG_CEDARMAC_STA_ONLY
+        return ESP_ERR_WIFI_MODE;
+#else
+        return idf_ap() ? idf_ap_mbo(cmd->value, cmd->out) : ESP_ERR_WIFI_MODE;
+#endif
+#endif
     case IDF_GET_STATS: {
         idf_stats_t *s = cmd->out;
         *s = (idf_stats_t){.ps_policy = idf.ps, .locks = idf.wake_locks};

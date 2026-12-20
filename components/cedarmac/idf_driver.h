@@ -2,6 +2,9 @@
 #pragma once
 
 #include "idf_profile.h"
+#ifdef CONFIG_CEDARMAC_MBO
+#include "mbo.h"
+#endif
 #ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
 #include "cedarmac_measurement.h"
 #endif
@@ -48,6 +51,9 @@ typedef enum {
     IDF_SET_PS, IDF_GET_PS, IDF_CONNECT, IDF_DISCONNECT,
     IDF_ROAM, IDF_ROAMING, IDF_RRM, IDF_BTM, IDF_AP_NEIGHBORS, IDF_AP_BTM, IDF_AP_TRANSITION,
     IDF_AP_DOMAIN, IDF_AP_ISOLATION, IDF_STA_FT, IDF_AP_FT,
+#ifdef CONFIG_CEDARMAC_MBO
+    IDF_MBO_CHANNELS, IDF_AP_MBO,
+#endif
 #ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
     IDF_AP_MEASURE,
 #endif
@@ -82,6 +88,9 @@ typedef struct {
 
 typedef struct {
     wifi_mode_t mode;
+#ifdef CONFIG_CEDARMAC_MBO
+    mbo_config_t mbo;
+#endif
     wifi_ps_type_t ps;
     uint32_t event_mask;
     uint8_t mac[2][6], protocol[2], home, current, ap_target;
@@ -204,6 +213,9 @@ esp_err_t idf_ap_neighbors(const cedarmac_neighbor_t *entries, size_t count);
 esp_err_t idf_ap_btm(bool enabled);
 #ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
 esp_err_t idf_ap_measure(unsigned aid, const cedarmac_measure_type_t *type, cedarmac_measurement_t *result);
+#endif
+#ifdef CONFIG_CEDARMAC_MBO
+esp_err_t idf_ap_mbo(unsigned value, cedarmac_mbo_peer_t *peer);
 #endif
 esp_err_t idf_ap_transition(unsigned aid, cedarmac_transition_t *result);
 esp_err_t idf_ap_ft(unsigned aid, cedarmac_ft_status_t *status);

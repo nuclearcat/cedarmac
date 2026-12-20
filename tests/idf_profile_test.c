@@ -271,6 +271,15 @@ static void reused_buffers(void)
 
 int main(void)
 {
+    wifi_config_t cfg = {.sta = {.ssid = "mbo", .mbo_enabled = true}};
+#ifdef CONFIG_CEDARMAC_MBO
+    assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
+    assert(profile.config.sta.rm_enabled && profile.config.sta.btm_enabled && profile.config.sta.mbo_enabled);
+    cfg.sta.bssid_set = true;
+    cfg.sta.bssid[0] = 2;
+#endif
+    reject(WIFI_IF_STA, &cfg, ESP_ERR_NOT_SUPPORTED);
+    puts("PASS  ESP-IDF MBO opt-in, automatic RRM and BTM, and BSSID policy");
     keys();
     enhanced_open();
     sae_station();

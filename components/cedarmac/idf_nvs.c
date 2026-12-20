@@ -17,7 +17,7 @@ typedef struct {
 } saved_sta_t;
 
 enum {
-    PIN = 1, PMF_REQUIRED = 2, RRM = 4, BTM = 8, FT = 16, NO_WPA3_COMPAT = 32,
+    PIN = 1, PMF_REQUIRED = 2, RRM = 4, BTM = 8, FT = 16, NO_WPA3_COMPAT = 32, MBO = 64,
 };
 
 typedef struct {
@@ -52,7 +52,8 @@ static void save_sta(saved_sta_t *s, const wifi_sta_config_t *c)
         .rssi = c->threshold.rssi, .pwe = c->sae_pwe_h2e, .pk = c->sae_pk_mode,
         .flags = (c->bssid_set ? PIN : 0) | (c->pmf_cfg.required ? PMF_REQUIRED : 0) |
                  (c->rm_enabled ? RRM : 0) | (c->btm_enabled ? BTM : 0) |
-                 (c->ft_enabled ? FT : 0) | (c->disable_wpa3_compatible_mode ? NO_WPA3_COMPAT : 0),
+                 (c->mbo_enabled ? MBO : 0) | (c->ft_enabled ? FT : 0) |
+                 (c->disable_wpa3_compatible_mode ? NO_WPA3_COMPAT : 0),
     };
     memcpy(s->ssid, c->ssid, sizeof(s->ssid));
     memcpy(s->password, c->password, sizeof(s->password));
@@ -77,6 +78,7 @@ static void load_sta(wifi_sta_config_t *c, const saved_sta_t *s)
     c->pmf_cfg.required = (s->flags & PMF_REQUIRED) != 0;
     c->rm_enabled = (s->flags & RRM) != 0;
     c->btm_enabled = (s->flags & BTM) != 0;
+    c->mbo_enabled = (s->flags & MBO) != 0;
     c->ft_enabled = (s->flags & FT) != 0;
     c->disable_wpa3_compatible_mode = (s->flags & NO_WPA3_COMPAT) != 0;
     memcpy(c->ssid, s->ssid, sizeof(s->ssid));

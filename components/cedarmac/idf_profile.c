@@ -82,7 +82,10 @@ static esp_err_t station(idf_profile_t *p, const wifi_sta_config_t *in)
     if ((in->pmf_cfg.required && !owe && (!in->password[0] || in->threshold.authmode == WIFI_AUTH_WPA_PSK)) ||
         in->sae_pk_mode == WPA3_SAE_PK_MODE_ONLY || in->sae_h2e_identifier[0] ||
         (in->ft_enabled && (!in->password[0] || in->threshold.authmode == WIFI_AUTH_WPA_PSK)) ||
-        (in->btm_enabled && in->bssid_set) || in->mbo_enabled || in->transition_disable ||
+#ifndef CONFIG_CEDARMAC_MBO
+        in->mbo_enabled ||
+#endif
+        ((in->btm_enabled || in->mbo_enabled) && in->bssid_set) || in->transition_disable ||
         (in->scan_method != WIFI_FAST_SCAN && in->scan_method != WIFI_ALL_CHANNEL_SCAN) ||
         (in->sort_method != WIFI_CONNECT_AP_BY_SIGNAL && in->sort_method != WIFI_CONNECT_AP_BY_SECURITY) ||
         (in->failure_retry_cnt && in->scan_method != WIFI_ALL_CHANNEL_SCAN)) {
@@ -102,6 +105,12 @@ static esp_err_t station(idf_profile_t *p, const wifi_sta_config_t *in)
         return ESP_ERR_NOT_SUPPORTED;
     }
     p->config.sta = *in;
+#ifdef CONFIG_CEDARMAC_MBO
+    if (in->mbo_enabled) {
+        p->config.sta.rm_enabled = true;
+        p->config.sta.btm_enabled = true;
+    }
+#endif
     clear_padding(p->config.sta.ssid, n, p->config.sta.password);
     memcpy(p->ssid, in->ssid, n);
     if (owe) {
