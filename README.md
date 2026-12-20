@@ -17,6 +17,9 @@ disconnecting a stock ESP-IDF client.
 The Wi-Fi API stores [profiles in RAM only](docs/api.md#remaining-gaps).
 The PHY and RTC still require Espressif binaries.
 
+**[Security status](SECURITY.md) · Verification incomplete.**
+See the [CVE register](docs/cve-status.md) for evidence and open checks.
+
 ## Build your project
 
 With ESP-IDF active, run this from your project root. Your original
