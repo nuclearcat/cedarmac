@@ -36,7 +36,7 @@ Keep the numbers stable so discussions can refer to this list. The
 - [x] **19.** [SoftAP HT40](docs/softap.md#ht40) with [RX](docs/softap.md#receiving-a-mpdus) and [TX](docs/softap.md#sending-a-mpdus) A-MPDUs verified together on two ESP32s.
 - [ ] **20.** WPA3 fast roaming with FT-SAE.
 - [ ] **21.** 802.11k link and beacon measurements and Multi-Band Operation (MBO).
-- [ ] **22.** 802.11 fragmentation and reassembly.
+- [x] **22.** [802.11 fragmentation and reassembly](docs/ht.md#fragmentation-and-reassembly) for unicast infrastructure traffic. Both directions verified on two ESP32s.
 
 ### 🟢 P3 — Bridges, ad-hoc networking and proposals
 
@@ -503,7 +503,10 @@ and [eight transmit agreements](docs/ht.md#multiple-transmit-agreements) concurr
 The peer may accept fewer. The [SoftAP receiver](docs/softap.md#receiving-a-mpdus)
 has three additional agreements shared across its clients.
 
-- Implement 802.11 fragmentation and reassembly.
+For links that need smaller MPDUs, the station and SoftAP can
+[fragment and reassemble unicast data](docs/ht.md#fragmentation-and-reassembly).
+Enabling transmit fragmentation turns off transmit aggregation.
+
 - Resolve [Wi-Fi transmission failures during a Classic Bluetooth link](docs/integration.md#classic-bluetooth).
 
 See [HT negotiation and aggregation](docs/ht.md) and

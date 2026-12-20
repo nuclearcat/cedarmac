@@ -880,7 +880,9 @@ which TIDs have confirmed at least one aggregate member since association.
 For [receive agreements](ht.md#two-receive-agreements), `rx_ba_active`
 marks the currently negotiated TIDs. `rx_ba_received` marks those with
 delivered A-MPDU members since association. Reorder counters sum
-the current windows.
+the current windows. The station's `reassembled` counter counts complete
+[fragmented unicast packets](ht.md#fragmentation-and-reassembly) delivered
+to Ethernet since station setup. It stays zero with reassembly off.
 
 The receive window counts holes in sequence space, including traffic
 other than the test frames. Of `rx_skipped` positions, `rx_skip_bar`
@@ -982,6 +984,10 @@ The sequence restarts when the AP is recreated. `group_generation` is
 shared across all clients of this AP. It advances on each new group
 key install and is zero on an open AP. Compare it across a departure
 or [periodic renewal](softap.md#two-client-test) without reading key data.
+
+With [fragment reassembly](ht.md#fragmentation-and-reassembly), each
+client's `reassembled` counter records complete packets delivered to
+Ethernet during that association.
 
 With [SoftAP RX A-MPDU](softap.md#receiving-a-mpdus), `rx_ampdu` counts
 aggregate members delivered to Ethernet during this association.

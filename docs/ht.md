@@ -354,6 +354,61 @@ Espressif's PHY and RTC libraries.
 Further reading includes [Espressif's MAC protocol guide](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-guides/wifi-driver/wifi-mac-protocols.html)
 and the [mac80211 aggregation interface](https://docs.kernel.org/driver-api/80211/mac80211-advanced.html).
 
+## Fragmentation and reassembly
+
+The station and SoftAP can exchange fragmented legacy and QoS unicast
+data on open and CCMP infrastructure links. Both options default to off.
+Enable reassembly alone to receive fragments while retaining transmit
+aggregation. Enable all three settings below to split outgoing packets
+at 512 bytes, including the MAC header, optional CCMP overhead and FCS.
+
+```
+CONFIG_CEDARMAC_FRAGMENT=y
+CONFIG_CEDARMAC_FRAGMENT_TX=y
+CONFIG_CEDARMAC_FRAGMENT_THRESHOLD=512
+```
+
+The threshold ranges from 256 to 2346 bytes. A 1500-byte IPv4 packet
+with LLC/SNAP on a QoS CCMP link carries 1508 bytes of data. At 512
+bytes, the first three MPDUs each carry 466 bytes, and the last one
+carries 110. Each gets its own CCMP packet number and ACK. Retries use
+the original encrypted MPDU. The next piece uses the same sequence
+number and increments the fragment number. A failed piece ends the
+packet. The transmitter allocates only the unsent payload and a small
+descriptor while the chain is active.
+
+Each peer can have one incomplete packet. Reassembly allocates about
+1.6 KiB on the first fragment and releases it on completion, link
+teardown or expiry after 512 ms. The receiver requires ordered fragments
+with matching addresses, priority, sequence and protection. On CCMP
+links it also checks each piece and requires consecutive packet numbers.
+Only the complete packet goes to Ethernet.
+
+Transmit fragmentation disables transmit A-MSDU and A-MPDU on this build.
+Receive aggregation remains available. The receiver skips fragments on
+TIDs with a receive Block ACK agreement. Group frames, WDS, TKIP, key
+exchanges and management frames stay outside this path. SoftAP keeps
+power-save releases to a sleeping client in one MPDU.
+
+For the paired test add the settings above to both
+[Wi-Fi test builds](api.md#testing-an-accepted-transition-with-two-boards)
+using the API and pair defaults. Run `python tests/wifi_pair.py --case fragments`
+with the station on `--cedar` and the AP on `--reference`. The test checks the
+contents of each 1472-byte UDP payload and the change in both receive
+counters. Short control packets must leave both counters unchanged.
+
+On two M5StickC Plus2 boards with ESP-IDF 6.1.1, three fresh WPA2-CCMP
+associations at 512 bytes passed 144 of 144 full-size packets. The same
+boards exchanged another 96 of 96 packets at thresholds of 256 and 1553
+bytes, swapping roles halfway through. The latter threshold leaves a
+one-byte tail.
+
+Run `--case fragments-idf` with the stock ESP-IDF peer on `--reference`
+to check the two transmitters independently. With the threshold at 512
+bytes, both the stock station and stock SoftAP received all 24 full-size
+packets sent to each. Host tests also cover open links, retries,
+cancellation and expiration.
+
 ## Earlier laptop-to-station measurements
 
 The laptop and the ESP32-PICO-D4 both used Wi-Fi on the same WPA2-CCMP
