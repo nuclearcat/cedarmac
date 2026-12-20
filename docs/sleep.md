@@ -721,6 +721,15 @@ do not establish a CPU scheduling cause. The default affinities are
 unchanged. See [reader placement](integration.md#where-to-run-the-receiver)
 for a separate socket throughput test.
 
+Two subsequent Linux AP runs with the default CPU placement and
+[WMM queues](ht.md#station-priorities) returned all 4,800 replies each.
+With the driver from `97c5407` the longest queue wait was 22,981 µs.
+With [paired A-MSDU TX](ht.md#transmit-a-msdus) also enabled on
+`ad84c9d` it was 22,917 µs. Both runs used TX and RX Block ACK
+and recorded zero skipped receive positions, queue drops and ESP-NETIF
+drops. This checks the combination of settings. TID 0 traffic under
+an active Block ACK agreement still uses A-MPDU.
+
 ### Earlier automatic light sleep comparison
 
 For a separate check of [automatic light sleep](#automatic-light-sleep),
