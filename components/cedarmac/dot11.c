@@ -107,6 +107,58 @@ static size_t encode(const station_t *s, uint8_t *out, const uint8_t *dest, uint
     return dot11_end(out, out + used);
 }
 
+#ifdef CONFIG_CEDARMAC_TX_AMSDU
+static void write_subframe(uint8_t *p, const uint8_t *eth, size_t len)
+{
+    memcpy(p, eth, 12);
+    unsigned n = len - ETH_HEADER + LLC_HEADER;
+    p[12] = n >> 8;
+    p[13] = n;
+    memcpy(p + ETH_HEADER, rfc1042, sizeof(rfc1042));
+    memcpy(p + ETH_HEADER + sizeof(rfc1042), eth + 12, len - 12);
+}
+
+size_t sta_amsdu_pair(const station_t *s, const uint8_t *first, size_t a,
+                      const uint8_t *second, size_t b, uint8_t out[STA_MAX_TX])
+{
+    if (s->phase != STA_ASSOCIATED || !s->ht.mcs ||
+        !first || !second || a < ETH_HEADER || b < ETH_HEADER ||
+        a > STA_MAX_ETHERNET || b > STA_MAX_ETHERNET ||
+        (first[0] & 1) || !same(first + 6, s->mac) || memcmp(first, second, 12) ||
+        be16(first + 12) == EAPOL || be16(second + 12) == EAPOL) {
+        return 0;
+    }
+#ifdef CONFIG_CEDARMAC_WDS
+    if (s->wds) {
+        return 0;
+    }
+#endif
+    uint8_t tid = wmm_uplink(s->ht.edca, first, a);
+    if (tid != wmm_uplink(s->ht.edca, second, b) ||
+        (!tid && (s->tx_ba.state == BA_ACTIVE || s->tx_ba.state == BA_WAIT))) {
+        return 0;
+    }
+    // Pad only between subframes. Stay within a single ordinary TX
+    // buffer and the existing CCMP data limit, even on an open link.
+    size_t first_len = a + LLC_HEADER;
+    size_t offset = (first_len + 3) & ~(size_t)3;
+    size_t total = offset + b + LLC_HEADER;
+    if (total > STA_MAX_ETHERNET - ETH_HEADER + LLC_HEADER) {
+        return 0;
+    }
+    uint8_t *body = dot11_start(s, out, FC_QOS_DATA, TO_DS, s->bssid);
+    body[-2] = 0x80 | tid;
+    write_subframe(body, first, a);
+    memset(body + first_len, 0, offset - first_len);
+    write_subframe(body + offset, second, b);
+    size_t len = QOS_HEADER + total;
+    if (s->security) {
+        len = personal_encrypt_amsdu(s->security, out, len, STA_MAX_TX - STA_FCS);
+    }
+    return len ? dot11_end(out, out + len) : 0;
+}
+#endif
+
 size_t sta_encapsulate(const station_t *s, const uint8_t *eth, size_t len, uint8_t out[STA_MAX_TX])
 {
     if (s->phase != STA_ASSOCIATED || !eth || len < ETH_HEADER || len > STA_MAX_ETHERNET ||

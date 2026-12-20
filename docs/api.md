@@ -832,6 +832,9 @@ or expired. `sta_nomem` counts failed Ethernet TX copies. `netif_nomem`
 counts station RX submissions where ESP-NETIF returned
 `ESP_ERR_NO_MEM`. These counters reset when opening the station port.
 
+The traffic report's `tx_amsdu` counts [paired station submissions](ht.md#transmit-a-msdus)
+since association. Each pair counts once regardless of retries.
+
 The receive window counts holes in sequence space, including traffic
 other than the test frames. Of `rx_skipped` positions, `rx_skip_bar`
 counts those passed at the AP's Block ACK request and `rx_skip_timeout`

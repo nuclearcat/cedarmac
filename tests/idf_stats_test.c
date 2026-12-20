@@ -15,7 +15,7 @@ static void check(uint32_t mask)
         .sta_wait_peak_us = 40010, .sta_wait_timeouts = 7, .sta_nomem = 8, .netif_nomem = 9,
         .rx_skip_bar = 4, .rx_skip_timeout = 12,
         .sta_waits = 24, .netif_drops = 25, .rx_skipped = 26, .rx_nomem = 27,
-        .delivered = 28, .rx_ampdu = 29, .rx_ba_window = 16, .tx_acked = 30, .tx_ba_acked = 31,
+        .delivered = 28, .rx_ampdu = 29, .rx_ba_window = 16, .tx_acked = 30, .tx_ba_acked = 31, .tx_amsdu = 32,
     };
     const char *expected[] = {
         "CedarMAC buffers rx_pool 10 sta_queued 1 ap_queued 2 sta_drops 3 ap_drops 4 "
@@ -23,7 +23,7 @@ static void check(uint32_t mask)
         "rx_skip_bar 4 rx_skip_timeout 12 "
         "sta_wait_peak_us 40010 sta_wait_timeouts 7 sta_nomem 8 netif_nomem 9\n",
         "CedarMAC traffic sta_rx 5 sta_tx 6 sta_retries 7 ap_rx 8 ap_tx_done 9 beacons 10 "
-        "delivered 28 rx_ampdu 29 rx_ba_window 16 ht_acked 30 tx_ba_acked 31\n",
+        "delivered 28 rx_ampdu 29 rx_ba_window 16 ht_acked 30 tx_ba_acked 31 tx_amsdu 32\n",
         "CedarMAC radio channel 11 secondary 1 tx_busy 2 rx_invalid 12 rx_chains 13\n",
         "CedarMAC errors sta_failed 14 collisions 15 timeouts 16 ap_failed 17 ap_discarded 18\n",
         ("CedarMAC sleep policy 2 effective 0 locks 1 naps 23 buffered 21 missed 22 "

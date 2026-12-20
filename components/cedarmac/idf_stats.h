@@ -13,7 +13,7 @@ typedef struct {
     unsigned sta_waits, netif_drops, rx_skipped, rx_nomem;
     unsigned rx_skip_bar, rx_skip_timeout;
     unsigned sta_wait_peak_us, sta_wait_timeouts, sta_nomem, netif_nomem;
-    unsigned rx_ampdu, rx_ba_window, tx_acked, tx_ba_acked, delivered;
+    unsigned rx_ampdu, rx_ba_window, tx_acked, tx_ba_acked, tx_amsdu, delivered;
     unsigned sta_failures, sta_collisions, sta_timeouts, ap_failures, ap_discarded;
     unsigned ps_policy, ps_effective, locks, naps, buffered, missed;
     uint64_t off_us, longest_us;

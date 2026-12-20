@@ -521,9 +521,9 @@ and fetched the test page on both connections.
 
 Both roles support [WPA3-Personal](api.md#wpa3-personal) and
 [protected management frames](api.md#protected-management-frames) in the
-ESP-IDF API build. Enterprise authentication, fragmented frames and A-MSDU transmission are
-unsupported. The station receiver checks the complete A-MSDU before handing
-any subframes to lwIP. SoftAP supports legacy and HT20 clients together.
+ESP-IDF API build. Enterprise authentication and fragmented frames are
+unsupported. The station can [transmit paired A-MSDUs](ht.md#transmit-a-msdus)
+and checks each received A-MSDU before handing any subframes to lwIP. SoftAP supports legacy and HT20 clients together.
 
 ## What runs on the board
 

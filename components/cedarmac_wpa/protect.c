@@ -97,6 +97,22 @@ static void michael(const uint8_t *key, const uint8_t *da, const uint8_t *sa, ui
     WPA_PUT_LE32(mic + 4, r);
 }
 
+size_t personal_encrypt_amsdu(personal_t *p, uint8_t *f, size_t len, size_t capacity)
+{
+    // The two subframes share one pairwise packet number. Retain the
+    // same transmit length bound as an ordinary MTU-sized packet.
+    if (p->failed || len < 26 + 2 * (14 + 8) || f[0] != 0x88 || f[1] != 1 ||
+        (f[4] & 1) || (f[24] & 0xf8) != 0x80 || f[25] || p->ptk.alg != WPA_ALG_CCMP) {
+        return 0;
+    }
+#ifdef ESP_PLATFORM
+    if (!wmac_has_pairwise_key(ESP32_WMAC)) {
+        return 0;
+    }
+#endif
+    return ccmp_encrypt(&p->work, &p->ptk, 0, f, 26, len, capacity);
+}
+
 size_t personal_encrypt(personal_t *p, uint8_t *f, size_t len, size_t capacity)
 {
     struct temporal_key *key = &p->ptk;

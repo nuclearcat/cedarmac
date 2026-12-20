@@ -6,6 +6,10 @@
 #include "private.h"
 #include "crypto/aes_wrap.h"
 #include "station.h"
+// hostap already declares le16 as an integer type.
+#define le16 dot11_get_le16
+#include "dot11.h"
+#undef le16
 #include "rx_dma.h"
 
 static const uint8_t ap[] = {2, 10, 11, 12, 13, 14};
@@ -32,6 +36,95 @@ static void accept_amsdu(rx_phy_t phy, const uint8_t *frame, size_t len, size_t 
 {
     assert(phy.ht && !phy.aggregate && stripped == 8);
     assert(sta_receive_hw(receiver, frame, len, 3, stripped, phy) == STA_DATA);
+}
+
+typedef struct {
+    const uint8_t *eth[2];
+    size_t len[2];
+    unsigned n;
+} expected_pair_t;
+
+static bool check_pair(void *arg, const dot11_msdu_t *m, bool commit)
+{
+    expected_pair_t *pair = arg;
+    if (commit) {
+        unsigned i = pair->n++;
+        sta_ethernet_t p = dot11_ethernet(m);
+        assert(i < 2 && p.len == pair->len[i] && !memcmp(p.bytes, pair->eth[i], p.len));
+        free(p.bytes);
+    }
+    return true;
+}
+
+static void tx_pair(void)
+{
+    station_t s;
+    assert(sta_init(&s, mac, "lab", 6));
+    memcpy(s.bssid, ap, 6);
+    s.phase = STA_ASSOCIATED;
+    s.ht.mcs = 255;
+    s.ht.edca[WMM_VIDEO] = (wmm_edca_t){2, 3, 4};
+    uint8_t a[800] = {2, 2, 3, 4, 5, 6, [12] = 8, [14] = 0x45, [15] = 5 << 5};
+    uint8_t b[800];
+    memcpy(a + 6, mac, 6);
+    memcpy(b, a, sizeof(b));
+    memset(a + 34, 11, sizeof(a) - 34);
+    memset(b + 34, 23, sizeof(b) - 34);
+    uint8_t frame[STA_MAX_TX];
+    personal_t security = {.ptk.alg = WPA_ALG_CCMP};
+    for (unsigned protected = 0; protected < 2; ++protected) {
+        s.security = protected ? &security : NULL;
+        for (unsigned i = 0; i < 4; ++i) {
+            size_t alen = 736 + i, offset = (alen + 11) & ~(size_t)3;
+            size_t blen = MAX_LLC - offset - 8;
+            uint64_t pn = security.ptk.tx_pn;
+            assert(!sta_amsdu_pair(&s, a, alen, b, blen + 1, frame));
+            assert(security.ptk.tx_pn == pn);
+            memset(frame, 0x5a, sizeof(frame));
+            size_t n = sta_amsdu_pair(&s, a, alen, b, blen, frame);
+            assert(n == QOS_HEADER + MAX_LLC + 16 * protected + STA_FCS);
+            assert(frame[0] == 0x88 && frame[1] == (1 | (protected << 6)));
+            assert(!memcmp(frame + 4, ap, 6) && !memcmp(frame + 10, mac, 6));
+            assert(!memcmp(frame + 16, ap, 6) && frame[24] == 0x85 && frame[25] == 0);
+            assert(security.ptk.tx_pn == pn + protected);
+            n -= STA_FCS;
+            const uint8_t *body = frame + QOS_HEADER;
+            if (protected) {
+                body = ccmp_decrypt(&security.work, &security.ptk, frame, QOS_HEADER, &n, 0, true);
+                assert(body && n == MAX_LLC);
+            }
+            for (size_t j = alen + 8; j < offset; ++j) {
+                assert(!body[j]);
+            }
+            expected_pair_t pair = {.eth = {a, b}, .len = {alen, blen}};
+            assert(dot11_amsdu(mac, body, MAX_LLC, check_pair, &pair) && pair.n == 2);
+        }
+    }
+    puts("PASS  Paired TX A-MSDUs round-trip at the buffer limit with all four paddings and one CCMP PN");
+    b[15] = 4 << 5; // different TID in the same category
+    assert(!sta_amsdu_pair(&s, a, 50, b, 60, frame));
+    a[15] = b[15] = 0;
+    s.tx_ba.state = BA_ACTIVE;
+    assert(!sta_amsdu_pair(&s, a, 50, b, 60, frame));
+    s.tx_ba.state = BA_STOPPED;
+    assert(sta_amsdu_pair(&s, a, 50, b, 60, frame));
+    b[0] = 4;
+    assert(!sta_amsdu_pair(&s, a, 50, b, 60, frame));
+    b[0] = a[0] = 1;
+    assert(!sta_amsdu_pair(&s, a, 50, b, 60, frame));
+    b[0] = a[0] = 2;
+    b[12] = 0x88;
+    b[13] = 0x8e;
+    assert(!sta_amsdu_pair(&s, a, 50, b, 60, frame));
+    b[12] = 8;
+    b[13] = 0;
+    security.ptk.alg = WPA_ALG_TKIP;
+    assert(!sta_amsdu_pair(&s, a, 50, b, 60, frame));
+    s.security = NULL;
+    s.ht.mcs = 0;
+    assert(!sta_amsdu_pair(&s, a, 50, b, 60, frame));
+    sta_deinit(&s);
+    puts("PASS  Station A-MSDU eligibility preserves single-packet and Block ACK paths");
 }
 
 static void amsdu(void)
@@ -486,6 +579,7 @@ static void transmit_block_ack(void)
 int main(void)
 {
     amsdu();
+    tx_pair();
     block_ack();
     receive_limit();
     transmit_block_ack();

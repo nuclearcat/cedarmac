@@ -132,6 +132,9 @@ static unsigned rx_protected, rx_delivered, rx_netif_drops;
 static unsigned tx_retries, tx_collisions, tx_timeouts, power_checks;
 static unsigned ht_acked, ht_rx, ht_missed, ht_rx_mcs, ht_tx_mcs;
 static unsigned rx_ampdu, rx_amsdu, rx_chains, rx_invalid;
+#ifdef CONFIG_CEDARMAC_TX_AMSDU
+static unsigned tx_amsdu;
+#endif
 static intr_handle_t mac_interrupt;
 
 #ifdef CONFIG_CEDARMAC_PS_MAX_MODEM
@@ -472,7 +475,22 @@ static bool next_data(tx_frame_t *frame, uint8_t *buf, int tid)
 {
     net_packet_t *packet;
     while ((packet = net_port_take_data(&port, sta.ht.mcs ? sta.ht.edca : NULL, tid))) {
-        size_t len = sta_encapsulate(&sta, packet->bytes, packet->length, buf + TX_DELIMITER);
+        size_t len = 0;
+#ifdef CONFIG_CEDARMAC_TX_AMSDU
+        // The worker owns the staged FIFOs. Check the next eligible
+        // packet before consuming it. Never nest A-MSDU inside A-MPDU.
+        net_packet_t *second = tid < 0 ? traffic_peek(&port.traffic) : NULL;
+        if (second) {
+            len = sta_amsdu_pair(&sta, packet->bytes, packet->length,
+                                 second->bytes, second->length, buf + TX_DELIMITER);
+            if (len) {
+                net_port_consume_staged(&port);
+            }
+        }
+#endif
+        if (!len) {
+            len = sta_encapsulate(&sta, packet->bytes, packet->length, buf + TX_DELIMITER);
+        }
         free(packet);
         if (len) {
             *frame = (tx_frame_t){
@@ -589,12 +607,18 @@ static void queue_data(void)
         data_attempt = 0;
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
         if (sta.tx_ba.state == BA_ACTIVE &&
-            !(data_frame.payload[data_address_end(data_frame.payload)] & 15) && send_aggregate()) {
+            !(data_frame.payload[data_address_end(data_frame.payload)] & 0x8f) && send_aggregate()) {
             return;
         }
 #endif
         if (start_tx(TXQ_DATA, &data_frame, 0)) {
             ++tx_frames;
+#ifdef CONFIG_CEDARMAC_TX_AMSDU
+            if (data_frame.payload[0] == FC_QOS_DATA &&
+                (data_frame.payload[data_address_end(data_frame.payload)] & 0x80)) {
+                ++tx_amsdu;
+            }
+#endif
         } else {
             ++tx_failed;
         }
@@ -906,6 +930,9 @@ static void handle_event(sta_event_t event)
         memset(&aggregate, 0, sizeof(aggregate));
 #endif
         rx_ampdu = rx_amsdu = rx_netif_drops = 0;
+#ifdef CONFIG_CEDARMAC_TX_AMSDU
+        tx_amsdu = 0;
+#endif
 #ifndef CONFIG_CEDARMAC_IDF_API
         rx_chains = rx_invalid = 0;
 #endif
@@ -1936,6 +1963,9 @@ void idf_radio_stats(idf_stats_t *s)
         s->rx_skip_timeout = sta.ba.window.skipped_timeout;
         s->rx_nomem = sta.ba.window.no_memory;
         s->rx_ampdu = rx_ampdu;
+#ifdef CONFIG_CEDARMAC_TX_AMSDU
+        s->tx_amsdu = tx_amsdu;
+#endif
         s->rx_ba_window = sta.ba.window.size;
         s->tx_acked = ht_acked;
         s->delivered = rx_delivered;

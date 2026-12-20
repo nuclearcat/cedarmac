@@ -22,6 +22,8 @@ typedef struct {
 } traffic_t;
 
 void traffic_put(traffic_t *q, net_packet_t *p, const wmm_edca_t *edca);
+// Borrow the next packet until the worker changes the queue.
+net_packet_t *traffic_peek(traffic_t *q);
 // A negative tid accepts any frame. A burst may only extend its own TID.
 net_packet_t *traffic_take(traffic_t *q, const wmm_edca_t *edca, int tid);
 #endif

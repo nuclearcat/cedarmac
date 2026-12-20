@@ -33,6 +33,7 @@ int main(void)
     // A TID 0 aggregate must yield to the next higher priority frame,
     // including when its peer shares the same access category.
     assert(q.count == 8 && !traffic_take(&q, edca, 0));
+    assert(traffic_peek(&q)->bytes[0] == 6 && traffic_peek(&q)->bytes[0] == 6 && q.count == 8);
     unsigned order[] = {6, 7, 4, 5, 0, 3, 1, 2};
     for (unsigned i = 0; i < 8; ++i) {
         if (order[i] == 3) {

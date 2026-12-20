@@ -118,6 +118,16 @@ net_packet_t *net_port_take_data(net_port_t *port, const wmm_edca_t *edca, int t
     return xQueueReceive(port->queue, &packet, 0) == pdPASS ? packet : NULL;
 }
 
+#ifdef CONFIG_CEDARMAC_TX_AMSDU
+void net_port_consume_staged(net_port_t *port)
+{
+    net_packet_t *p = traffic_take(&port->traffic, NULL, -1);
+    configASSERT(p);
+    free(p);
+    xSemaphoreGive(port->slots);
+}
+#endif
+
 net_packet_t *net_port_take(net_port_t *port)
 {
     return net_port_take_data(port, NULL, -1);

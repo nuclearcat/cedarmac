@@ -511,6 +511,16 @@ menu "CedarMAC Wi-Fi"
             The AP must advertise a secondary channel and allow 40 MHz.
             Leave disabled to stay on the 20 MHz primary.
 
+    config CEDARMAC_TX_AMSDU
+        bool "Combine two small station packets in one A-MSDU"
+        depends on CEDARMAC_STA_WMM
+        default n
+        help
+            Pair queued unicast packets to the same destination on an HT
+            link. Share a single acknowledgement, retry and protection
+            operation. Skip four-address traffic, mixed TIDs and active
+            Block ACK traffic. Never wait to fill an aggregate.
+
     config CEDARMAC_TX_AMPDU
         bool "Aggregate queued data frames for transmission"
         depends on CEDARMAC_HT

@@ -205,6 +205,27 @@ aggregates, and the counters do not measure a throughput gain.
 
 ## Transmit path
 
+### Transmit A-MSDUs
+
+Set `CONFIG_CEDARMAC_TX_AMSDU=y` with [station priorities](#station-priorities)
+enabled. This opt-in mode pairs two queued Ethernet packets in a single
+QoS MPDU on an open or CCMP-protected HT link. Both must be unicast
+from the station, with the same destination and TID. The combined
+body, including both subframe headers, LLC/SNAP and inter-frame
+padding, must fit in 1,508 bytes. This reuses the ordinary transmit
+buffer. Only the first subframe has padding, if needed.
+
+Both packets share one sequence number, one packet number on a
+protected link and one acknowledgement. A failed transmission can
+therefore lose both packets. There is no wait for a second packet.
+The station sends frames individually when pairing is unavailable.
+Four-address traffic and EAPOL are excluded. A-MPDU takes precedence
+on a TID with an active TX agreement. The station never places an
+A-MSDU inside an A-MPDU. The `tx_amsdu` statistic counts original
+submissions, excluding retries.
+
+### Transmit A-MPDUs
+
 An optional, independent ADDBA exchange requests immediate Block ACKs for
 TID 0. An explicit refusal keeps individual transmissions. An unanswered
 request can be retried twice, with a fresh dialog token and current
@@ -468,7 +489,7 @@ repeating a whole A-MPDU are unchanged.
 
 This is a station experiment on one ESP32 revision and one live AP.
 The hardware tests used WPA2-Personal with CCMP. The open-network and
-A-MSDU paths have host coverage. The AP sent A-MPDUs in the tests and
-no A-MSDUs were observed. The station has one RX agreement and one TX
-agreement, no TX A-MSDU, no multi-stream operation and no background
+A-MSDU receive paths have host coverage. The AP sent A-MPDUs in the
+tests. The station has one RX agreement and one TX agreement, no
+multi-stream operation and no background
 20/40 MHz coexistence scans. Use HT20 unless testing a known channel pair.

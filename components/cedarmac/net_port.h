@@ -51,6 +51,11 @@ esp_err_t net_port_open(net_port_t *port, net_role_t role, const uint8_t mac[6],
 net_packet_t *net_port_take(net_port_t *port);
 net_packet_t *net_port_take_data(net_port_t *port, const wmm_edca_t *edca, int tid);
 unsigned net_port_depth(const net_port_t *port);
+#ifdef CONFIG_CEDARMAC_TX_AMSDU
+// Consume only the packet returned by traffic_peek, leaving any
+// concurrent ESP-NETIF submissions in the handoff queue.
+void net_port_consume_staged(net_port_t *port);
+#endif
 // Queue a copy. Never waits for a free slot when called by the radio task.
 esp_err_t net_port_send(net_port_t *port, const void *data, size_t length);
 bool net_port_pending(const net_port_t *port);

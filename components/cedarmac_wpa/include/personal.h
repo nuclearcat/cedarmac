@@ -71,6 +71,8 @@ void personal_poll(void);
 // length, or 0. On ESP32, transmit the result using the MAC pairwise slot.
 // RX returns the authenticated LLC packet, valid until the next RX or reset.
 size_t personal_encrypt(personal_t *p, uint8_t *frame, size_t len, size_t capacity);
+// Called only with a complete station A-MSDU in a three-address QoS frame.
+size_t personal_encrypt_amsdu(personal_t *p, uint8_t *frame, size_t len, size_t capacity);
 const uint8_t *personal_decrypt(personal_t *p, const uint8_t *frame, size_t header,
                                 size_t *length, int64_t now_ms, size_t stripped);
 // Authenticate a unicast QoS MPDU before moving the receive window. The
