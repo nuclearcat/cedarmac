@@ -782,14 +782,16 @@ bits are ignored. `WIFI_STATIS_ALL` selects all five lines.
 
 | Mask | Snapshot |
 | --- | --- |
-| `WIFI_STATIS_BUFFER` | RX pool capacity, queued network packets and queue drops for each role. |
-| `WIFI_STATIS_RXTX` | Station RX, TX and retries. AP RX, TX completions including retries, and beacon submissions. |
+| `WIFI_STATIS_BUFFER` | RX pool, queue depths and drops, station waits, ESP-NETIF drops, reorder skips and allocation failures. |
+| `WIFI_STATIS_RXTX` | Station RX, TX, retries, deliveries, aggregate RX, HT and Block ACK confirmations. AP RX, TX completions including retries, and beacon submissions. |
 | `WIFI_STATIS_HW` | Current channel, secondary channel code, busy station and AP queues, invalid RX completions and multi-descriptor receptions. |
 | `WIFI_STATIS_DIAG` | Station failures, collisions and timeouts, AP failures and discards. |
 | `WIFI_STATIS_PS` | Requested and effective policy, wake locks, naps, buffered packets, missed beacons, total and longest PHY-off times in microseconds. |
 
-The traffic and error counters cover the current start. Sleep counters
-cover the current association. With Wi-Fi stopped the driver reports
+Compare snapshots within one association. The station's HT, aggregation,
+ESP-NETIF drop and sleep counters restart on joining. The reorder counters
+belong to the current Block ACK window. General RX and TX totals cover
+the current Wi-Fi start. See the [paired burst test](sleep.md#paired-ht20-burst-test). With Wi-Fi stopped the driver reports
 its configured policy and zero hardware and traffic counters. These
 statistics exclude the separate ESP-NOW queue. Optional [per-peer
 counters](#per-peer-delivery-counters) cover both ESP-NOW and SoftAP.

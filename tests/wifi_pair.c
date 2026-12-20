@@ -24,6 +24,9 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "ping/ping_sock.h"
+#ifndef CONFIG_CEDARMAC_IDF_API
+#include "espnow_peer/main/ht_burst.h"
+#endif
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
@@ -350,7 +353,7 @@ static esp_err_t set_profiles(const char *line)
         return ESP_ERR_NOT_SUPPORTED;
     }
 #endif
-    mode = strchr("SOK8tigd5679", line[0]) ? WIFI_MODE_STA :
+    mode = strchr("SOK8tigd5679T", line[0]) ? WIFI_MODE_STA :
            line[0] == 'B' ? WIFI_MODE_APSTA : WIFI_MODE_AP;
     neighbor_channel = staged ? CHANNEL : 11;
     esp_err_t err = esp_wifi_set_mode(mode);
@@ -418,7 +421,7 @@ static esp_err_t set_profiles(const char *line)
         cfg.sta.scan_method = line[0] == 'O' ? WIFI_ALL_CHANNEL_SCAN : WIFI_FAST_SCAN;
         cfg.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
         cfg.sta.channel = CHANNEL;
-        cfg.sta.listen_interval = 8;
+        cfg.sta.listen_interval = line[0] == 'T' ? 10 : 8;
         cfg.sta.ft_enabled = line[0] == 't' || line[0] == 'i';
         cfg.sta.rm_enabled = line[0] == '8' || line[0] == 'K' || line[0] == 't';
         cfg.sta.btm_enabled = cfg.sta.rm_enabled;
@@ -1457,6 +1460,17 @@ static esp_err_t command(const char *line)
     if (running && line[0] == 'N' && (line[1] == 'A' || line[1] == 'S')) {
         return pair_encrypted(line[1] == 'A', line + 2);
     }
+#ifndef CONFIG_CEDARMAC_IDF_API
+    if (running && mode == WIFI_MODE_AP && !strcmp(line, "PB")) {
+        if (joined != 1 || left || !client_ip) {
+            return ESP_ERR_INVALID_STATE;
+        }
+        unsigned count;
+        esp_err_t err = ht_burst(client_ip, &count);
+        replies = count;
+        return err;
+    }
+#endif
     if (running && !strcmp(line, "M0")) {
         return esp_wifi_set_ps(WIFI_PS_NONE);
     }
@@ -1525,7 +1539,7 @@ static esp_err_t command(const char *line)
         disable_b = line[1] - '0';
         return ESP_OK;
     }
-    if (strlen(line) == 57 && strchr("SHABOK80ftijGgd12345679", line[0])) {
+    if (strlen(line) == 57 && strchr("STHABOK80ftijGgd12345679", line[0])) {
         return start(line);
     }
     if (!strcmp(line, "Z")) {

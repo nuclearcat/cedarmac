@@ -565,6 +565,36 @@ performance difference between revisions. To isolate the loss, compare
 the same traffic with sleep off and trace queue occupancy, allocation
 failures and TX confirmations during each burst.
 
+### Paired HT20 burst test
+
+Use the [two-board test application](api.md#two-board-wi-fi-test) with
+fresh build directories. Append `sdkconfig.dfs.defaults` to the station
+defaults and `tests/espnow_peer/sdkconfig.burst.defaults` to the ESP-IDF
+reference defaults, using absolute paths separated by semicolons. Run
+`python tests/wifi_pair.py --case ht-burst` with the two serial ports.
+The test uses a temporary WPA2 network on channel 6, a listen interval
+of ten beacons and four 120-request trials per association. Sleep is
+off, maximum, maximum and off in that order. Each trial requires all
+120 unique replies, evidence of aggregation in both directions and the
+expected sleep behavior.
+
+On two M5StickC Plus2 boards running ESP-IDF v6.1.1, three consecutive
+runs of this test on the driver based on `3b21a13` returned 720/720
+with sleep off and 720/720 with maximum sleep. The station reported
+no ESP-NETIF drops, reorder skips, allocation failures or TX queue
+drops. Its transmit queue sometimes filled while it drained buffered
+requests and the network task waited for space.
+
+The reference AP processes replies on the lwIP thread to avoid a
+six-message receive mailbox. Even with 128 dynamic TX buffers the AP
+sometimes refused a submission after 64 queued requests. The test counts
+those waits and retries only refused submissions within their original
+100 ms burst. Accepted requests are never sent again. The AP, buffering
+and traffic source differ from the laptop runs above. Their original
+loss remains unexplained.
+
+### Earlier automatic light sleep comparison
+
 For a separate check of [automatic light sleep](#automatic-light-sleep),
 the M5StickC ran two unprofiled builds of `ec42fb1`. Both used HT20,
 aggregation, DFS, tickless idle, maximum modem sleep at ten beacons and

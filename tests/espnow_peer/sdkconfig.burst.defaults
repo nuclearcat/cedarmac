@@ -1,0 +1,3 @@
+# Allow up to 11 six-frame trains while a station sleeps for ten beacons.
+CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=128
+CONFIG_LWIP_TCPIP_RECVMBOX_SIZE=64

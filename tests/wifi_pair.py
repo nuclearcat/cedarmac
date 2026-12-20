@@ -952,6 +952,52 @@ def peer_stats(ap, station):
     ap.command("Q")
 
 
+def ht_bursts(ap, station):
+    def snapshot():
+        stats = {}
+        station.command("T6", stats=stats)
+        return {key: value for group in stats.values() for key, value in group.items()}
+
+    auth = profiles()
+    ap.command("A", auth)
+    station.command("T", auth)
+    station.command("s")
+    station.command("C")
+    ap.command("L")
+    station.command("U")  # Prime both ARP tables and negotiate Block ACK.
+    failures = []
+    for policy in (0, 2, 2, 0):
+        station.command("M" if policy else "M0")
+        time.sleep(1.25)
+        before = snapshot()
+        ap.port.write(b"PB\n")
+        report = re.fullmatch(rb"BURST (\d+) (\d+)", ap.wait())
+        if not report or int(report[1]) != 120:
+            raise RuntimeError(f"Reference AP did not submit 120 requests in time: {report and report[1]}")
+        joined, left, _, count = ap.result("PB")
+        time.sleep(0.15)
+        after = snapshot()
+        if (joined != 1 or left or after["policy"] != policy or after["effective"] != policy or
+                after["channel"] != 6 or after["secondary"]):
+            raise RuntimeError("Association, requested power save mode or HT20 channel changed")
+        keys = ("delivered", "rx_ampdu", "netif_drops", "rx_skipped", "rx_nomem", "sta_tx",
+                "ht_acked", "tx_ba_acked", "sta_failed", "sta_waits", "sta_drops", "buffered", "naps")
+        delta = {key: after[key] - before[key] for key in keys}
+        print(f"HT20 {'max' if policy else 'off'} {count}/120, AP waits {int(report[2])}, " +
+              ", ".join(f"{k} {v}" for k, v in delta.items()), flush=True)
+        if (count != 120 or delta["rx_ampdu"] <= 0 or delta["tx_ba_acked"] <= 0 or
+                (policy and (delta["naps"] <= 0 or delta["buffered"] <= 0)) or
+                (not policy and delta["naps"])):
+            failures.append((policy, count))
+    station.command("D")
+    ap.command("E")
+    station.command("Q")
+    ap.command("Q")
+    if failures:
+        raise RuntimeError(f"HT20 delivery, aggregation or sleep check failed in {failures}")
+    print("PASS  480 unique mixed-size HT20 echoes with sleep off and maximum modem sleep", flush=True)
+
+
 def diagnostics(cedar, reference):
     for board in (cedar, reference):
         board.diagnostics()
@@ -1056,6 +1102,8 @@ def run(cedar, reference, case, country_code=None):
         if case == "vendor":
             vendor(cedar, reference)
             vendor(reference, cedar)
+        if case == "ht-burst":
+            ht_bursts(reference, cedar)
         if case == "stats":
             diagnostics(cedar, reference)
         if case == "quality":
@@ -1089,7 +1137,7 @@ def main():
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
-                                           "stats", "quality", "peer-stats", "key-split", "ibss",
+                                           "stats", "quality", "peer-stats", "ht-burst", "key-split", "ibss",
                                            "multi-scan", "scan-connect", "ofdm", "strongest",
                                            "country", "power", "carrier", "pmf",
                                            "wpa3", "wpa3-station", "wpa3-ap", "wpa3-cache", "wpa3-stress", "offchannel",

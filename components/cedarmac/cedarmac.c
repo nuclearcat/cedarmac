@@ -1909,6 +1909,16 @@ void idf_radio_stats(idf_stats_t *s)
     if (idf_station()) {
         s->sta_queue = uxQueueMessagesWaiting(port.queue);
         s->sta_drops = atomic_load(&port.drops);
+        s->sta_waits = atomic_load(&port.waits);
+        s->netif_drops = rx_netif_drops;
+        s->rx_skipped = sta.ba.window.skipped;
+        s->rx_nomem = sta.ba.window.no_memory;
+        s->rx_ampdu = rx_ampdu;
+        s->tx_acked = ht_acked;
+        s->delivered = rx_delivered;
+#ifdef CONFIG_CEDARMAC_TX_AMPDU
+        s->tx_ba_acked = aggregate.acked;
+#endif
         s->sta_rx = rx_frames;
         s->sta_tx = tx_frames;
         s->sta_retries = tx_retries;
@@ -1992,6 +2002,10 @@ esp_err_t idf_radio_start(void)
     tx = (tx_dma_t){0};
     rx_frames = rx_beacons = tx_frames = tx_failed = 0;
     rx_protected = rx_delivered = rx_invalid = rx_chains = 0;
+    rx_netif_drops = rx_ampdu = ht_acked = 0;
+#ifdef CONFIG_CEDARMAC_TX_AMPDU
+    aggregate = (tx_ampdu_t){0};
+#endif
     tx_retries = tx_collisions = tx_timeouts = 0;
     sta = (station_t){.deadline_ms = INT64_MAX};
     err = idf_radio_country(&idf.country);
