@@ -92,3 +92,66 @@ fragment_rx_t *fragment_receive(fragment_rx_t **slot, const uint8_t *f, const ui
     *slot = NULL;
     return r;
 }
+
+struct fragment_tx {
+    uint16_t offset, left, chunk;
+    uint8_t body[];
+};
+
+void fragment_tx_clear(fragment_tx_t **slot)
+{
+    free(*slot);
+    *slot = NULL;
+}
+
+size_t fragment_tx_start(fragment_tx_t **slot, uint8_t *f, size_t len, bool ccmp, unsigned threshold)
+{
+    if (*slot || len < HEADER) {
+        return 0;
+    }
+    // The threshold counts the entire MPDU including CCMP and FCS.
+    size_t extra = STA_FCS + (ccmp ? 16 : 0);
+    if (!threshold || len + extra <= threshold || (f[RA] & 1) || (f[ADDR3] & 1) ||
+        (f[1] & (TO_DS | FROM_DS)) == (TO_DS | FROM_DS)) {
+        return len;
+    }
+    size_t hdr = data_header_size(f);
+    if (threshold < 256 || len > hdr + FRAGMENT_MAX_LLC || fragmented(f) ||
+        (f[0] != FC_DATA && f[0] != FC_QOS_DATA) || (f[0] == FC_QOS_DATA && (f[HEADER] & ~7))) {
+        return 0;
+    }
+    size_t end = threshold - extra;
+    fragment_tx_t *t = malloc(sizeof(*t) + len - end);
+    if (!t) {
+        return 0;
+    }
+    t->chunk = end - hdr;
+    t->offset = 0;
+    t->left = len - end;
+    memcpy(t->body, f + end, t->left);
+    *slot = t;
+    f[1] |= MORE_FRAG;
+    return end;
+}
+
+size_t fragment_tx_next(fragment_tx_t **slot, uint8_t *f)
+{
+    fragment_tx_t *t = *slot;
+    if (!t) {
+        return 0;
+    }
+    size_t hdr = data_header_size(f);
+    size_t n = t->left < t->chunk ? t->left : t->chunk;
+    memcpy(f + hdr, t->body + t->offset, n);
+    t->offset += n;
+    t->left -= n;
+    // The first MPDU acquired a sequence number at submission. Its low
+    // nibble cannot overflow with a minimum threshold of 256 bytes.
+    ++f[SEQUENCE];
+    f[1] &= ~(PROTECTED | RETRY);
+    if (!t->left) {
+        f[1] &= ~MORE_FRAG;
+        fragment_tx_clear(slot);
+    }
+    return hdr + n;
+}

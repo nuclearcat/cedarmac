@@ -29,3 +29,10 @@ void fragment_expire(fragment_rx_t **slot, int64_t now_ms);
 // replay checks. A complete MSDU passes to the caller, which must free it.
 fragment_rx_t *fragment_receive(fragment_rx_t **slot, const uint8_t *frame,
                                 const uint8_t *body, size_t length, uint32_t epoch, int64_t now_ms);
+
+// Keep only the unsent plaintext. The caller owns one DMA buffer and
+// advances it after each ACK, protecting the next MPDU independently.
+typedef struct fragment_tx fragment_tx_t;
+size_t fragment_tx_start(fragment_tx_t **slot, uint8_t *f, size_t len, bool ccmp, unsigned threshold);
+size_t fragment_tx_next(fragment_tx_t **slot, uint8_t *f);
+void fragment_tx_clear(fragment_tx_t **slot);

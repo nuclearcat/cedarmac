@@ -66,12 +66,59 @@ static void lifetime(void)
     assert(!slot);
 }
 
+static void transmit(bool ccmp, bool qos, unsigned threshold)
+{
+    uint8_t f[STA_MAX_TX] = {qos ? FC_QOS_DATA : FC_DATA, TO_DS, [RA] = 2,
+        [TA] = 4, [ADDR3] = 6};
+    unsigned hdr = data_header_size(f);
+    unsigned extra = STA_FCS + (ccmp ? 16 : 0);
+    for (unsigned i = 0; i < FRAGMENT_MAX_LLC; ++i) {
+        f[hdr + i] = i;
+    }
+    fragment_tx_t *tx = NULL;
+    size_t len = fragment_tx_start(&tx, f, hdr + FRAGMENT_MAX_LLC, ccmp, threshold);
+    unsigned offset = 0, part = 0;
+    put16(f + SEQUENCE, 0xfff0);
+    do {
+        assert(len > hdr && len + extra <= threshold && (!!tx == !!(f[1] & MORE_FRAG)));
+        assert(le16(f + SEQUENCE) == 0xfff0 + part++ && !(f[1] & (PROTECTED | RETRY)));
+        for (size_t i = hdr; i < len; ++i) {
+            assert(f[i] == (uint8_t)offset++);
+        }
+        if (tx) {
+            assert(len + extra == threshold);
+            f[1] |= RETRY | (ccmp ? PROTECTED : 0);
+            memset(f + hdr, 0x55, len - hdr);
+        }
+        len = fragment_tx_next(&tx, f);
+    } while (len);
+    assert(offset == FRAGMENT_MAX_LLC && !tx && part <= 16);
+}
+
+static void cancel(void)
+{
+    uint8_t f[HEADER + 900] = {FC_DATA, TO_DS, [RA] = 2, [TA] = 4, [ADDR3] = 1};
+    fragment_tx_t *tx = NULL;
+    assert(fragment_tx_start(&tx, f, sizeof(f), true, 256) == sizeof(f) && !tx);
+    f[ADDR3] = 6;
+    assert(fragment_tx_start(&tx, f, sizeof(f), true, 256) == 236 && tx);
+    fragment_tx_clear(&tx);
+    assert(!tx);
+}
+
 int main(void)
 {
     for (unsigned count = 2; count <= 16; ++count) {
         pieces(count, 1, true);
         pieces(count, 23, false);
     }
+    for (unsigned threshold = 256; threshold <= 2346; ++threshold) {
+        for (unsigned mode = 0; mode < 4; ++mode) {
+            transmit(mode & 1, mode & 2, threshold);
+        }
+    }
+    cancel();
+    puts("PASS  Unicast splitting at all thresholds from 256 through 2346, with and without CCMP");
     lifetime();
     puts("PASS  Unicast reassembly with 2–16 pieces, repeats, packet number carry and expiration");
 }
