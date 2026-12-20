@@ -2,7 +2,7 @@
 
 **Open-source replacement for the ESP32 Wi-Fi MAC and ESP-NOW binaries.** More chips planned.
 
-[Build](#build-your-project) · [Features](FEATURES.md) · [Roadmap](#roadmap-status) · [Benchmarks](#benchmarks) · [Why CedarMAC?](#why-cedarmac) · [Sponsor a feature](#support-development)
+[Build](#build-your-project) · [Features](FEATURES.md) · [Roadmap](ROADMAP.md) · [Benchmarks](BENCHMARKS.md) · [Why CedarMAC?](#why-cedarmac) · [Sponsor a feature](#support-development)
 
 ## Build your project
 
@@ -74,55 +74,6 @@ idf.py -p /dev/ttyUSB0 -b 115200 flash monitor
 Look for `DHCP address` and `Gateway ping received`. Exit with **Ctrl+]**.
 
 [Scan without credentials](docs/api.md#try-a-passive-scan) · [Test WPA3 over USB](docs/api.md#test-a-wpa3-station-over-usb) · [Troubleshooting](docs/guide.md#check-the-station-connection) · [Build and test guide](docs/guide.md)
-
-## Roadmap status
-
-**20 of 29 items are complete**, including all nine P2 items. Eight remain
-open and the Arduino package is deferred. The numbers below match the
-[roadmap checklist](TODO.md#progress-checklist).
-
-| Priority | Completed | Remaining |
-| --- | --- | --- |
-| **P0** Production readiness | #1 NVS profiles · [#5 Two-client SoftAP](docs/softap.md#two-client-test) | [#2 HT20 burst loss with maximum modem sleep](docs/sleep.md#packet-loss-after-joining) · [#3 Security verification (14 open checks)](SECURITY.md) · [#4 ESP-IDF behavior differences](docs/idf-behavior.md) |
-| **P1** Applications | #8 Deep sleep with fast reconnect · #9 Manual light sleep · #11 Enhanced Open · [#12 AP timing and rekeying](docs/softap.md#ap-timing) · [#13 Connection retries and AP selection](docs/scan.md#candidate-retries) | [#7 Classic Bluetooth coexistence](docs/integration.md#classic-bluetooth) · #10 WPA2/WPA3-Enterprise · [#6 Arduino and WiFiMulti](https://github.com/nuclearcat/cedarmac/issues/13) (deferred) |
-| **P2** MAC, power saving and roaming | #14 Multiple Block ACK agreements · [#15 Configurable RX windows](docs/ht.md#receive-window-size) · #16 Paired A-MSDU TX<br>[#17 WMM queues](docs/ht.md#station-priorities) · [#18 U-APSD](docs/sleep.md#u-apsd) · #19 SoftAP HT40 and A-MPDU<br>[#20 FT-SAE](docs/scan.md#ft-sae) · #21 802.11k measurements and MBO · [#22 Unicast fragmentation](docs/ht.md#fragmentation-and-reassembly) | None |
-| **P3** Networking | [#24 APSTA routing and NAT](docs/softap.md#ipv4-routing-and-nat) · [#27 Client limits and airtime scheduling](docs/softap.md#per-client-downlink-limits-and-airtime) · [#28 Multicast to unicast](docs/softap.md#multicast-to-unicast) · [#29 Optional station protocols](docs/integration.md#station-protocol-costs) | [#23 WDS with two wired clients](docs/wds.md#volunteer-hardware-check) · [#25 Linux IBSS interoperability](docs/ibss.md#volunteer-hardware-check) · #26 Multiple virtual SoftAP SSIDs |
-
-**ESP-IDF compatibility.** In the [v6.1.1 comparison](docs/idf-behavior.md#results),
-306 of 319 calls matched in return value and selected outputs. Event count
-and order matched in all 22 stages. Five stages differed in secondary-channel
-fields.
-
-**Maximum modem sleep.** The [paired HT20 burst test](docs/sleep.md#paired-ht20-burst-test)
-returned 720/720 replies with sleep off and 720/720 with maximum sleep.
-Packet loss on the original external AP remains unexplained.
-
-**Hardware coverage.** The two-client test filled both configured slots
-and checked sleep delivery, group rekeying and slot reuse. APSTA routing
-and NAT passed in QEMU. [Further hardware checks](TODO.md#-hardware-validation)
-include four simultaneous clients, routing with a physical client and
-airtime sharing under sustained load.
-
-## Benchmarks
-
-With `-Os`, [ESP-IDF’s station example](docs/integration.md#compare-build-sizes)
-uses **443,472 bytes of flash** with station-only CedarMAC and **666,464**
-with stock ESP-IDF. The [four-buffer build](docs/integration.md#receive-buffers)
-saves 28,144 bytes of IRAM and uses 9,356 more bytes of static DRAM than stock.
-After DHCP, it left [31,596 more bytes of free heap](docs/integration.md#station-heap-and-throughput)
-than full CedarMAC on an M5StickC.
-
-In a separate [eight-profile comparison](docs/integration.md#station-protocol-costs)
-on two M5StickC Plus2 boards, omitting FT and SAE reduced the four-buffer
-station image by **52,656 bytes**. The comparison includes flash, DRAM,
-IRAM, free heap after DHCP, TCP throughput and UDP delivery.
-
-Test your own access point with the [iPerf 2 receiver](docs/guide.md#benchmark-laptop-to-esp32-throughput).
-It measures TCP throughput, UDP loss and jitter on the ESP32. The laptop
-runner checks both ends of each transfer and reports the median over
-repeated runs.
-
-[Firmware size and RAM](docs/integration.md#compare-build-sizes) · [Tune IRAM use](docs/integration.md#instruction-ram) · [Light sleep measurements](docs/sleep.md#automatic-sleep-results-on-the-m5stickc) · [802.11n test history](docs/ht.md#matched-ht20-check)
 
 ## Why CedarMAC?
 
