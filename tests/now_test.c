@@ -5,12 +5,15 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#ifndef CONFIG_CEDARMAC_NOW_ONLY
+#include <openssl/evp.h>
+#endif
 
 static const uint8_t sta[] = {2, 1, 2, 3, 4, 5}, ap[] = {2, 1, 2, 3, 4, 6};
 static const uint8_t plain[] = {2, 7, 7, 7, 7, 1}, secure[] = {2, 7, 7, 7, 7, 2};
 static wmac_t mac;
 static unsigned notified, sent, failed, received;
-static uint8_t frame[NOW_MAX_WIRE];
+static _Alignas(4) uint8_t frame[NOW_MAX_WIRE];
 static uint8_t payload[1470];
 static wifi_pkt_rx_ctrl_t ctrl = {.channel = 6, .rssi = -40};
 
@@ -228,6 +231,49 @@ static void queue(void)
     puts("PASS  ESP-NOW copied send queue, interface and channel checks, fanout and ACK callbacks");
 }
 
+#ifndef CONFIG_CEDARMAC_NOW_ONLY
+static void receive_with_pmf(const esp_now_peer_info_t *p)
+{
+    // Build an independent full-size encrypted peer reply with OpenSSL.
+    // The ESP32 vendor-action engine uses the non-QoS data CCMP profile.
+    uint8_t plain[NOW_BODY], tk[16], nonce[13] = {0}, aad[22] = {0x80, 0x40};
+    assert(now_key_radio((uint8_t[16]){1, 2, 3, 4}, p->lmk, tk));
+    size_t n = now_encode(frame, NOW_FRAME, secure, sta, now_oui, 3, payload, sizeof(payload));
+    assert(n == NOW_FRAME);
+    memcpy(plain, frame + NOW_HEADER, sizeof(plain));
+    memcpy(aad + 2, frame + 4, 18);
+    memcpy(nonce + 1, secure, 6);
+    nonce[12] = 3;
+    frame[1] = 0x40;
+    memcpy(frame + NOW_HEADER, (uint8_t[8]){3, 0, 0, 0xe0}, 8);
+    EVP_CIPHER_CTX *ccm = EVP_CIPHER_CTX_new();
+    int len;
+    assert(ccm && EVP_EncryptInit_ex(ccm, EVP_aes_128_ccm(), NULL, NULL, NULL));
+    assert(EVP_CIPHER_CTX_ctrl(ccm, EVP_CTRL_CCM_SET_IVLEN, sizeof(nonce), NULL));
+    assert(EVP_CIPHER_CTX_ctrl(ccm, EVP_CTRL_CCM_SET_TAG, 8, NULL));
+    assert(EVP_EncryptInit_ex(ccm, NULL, NULL, tk, nonce));
+    assert(EVP_EncryptUpdate(ccm, NULL, &len, NULL, sizeof(plain)));
+    assert(EVP_EncryptUpdate(ccm, NULL, &len, aad, sizeof(aad)));
+    assert(EVP_EncryptUpdate(ccm, frame + 32, &len, plain, sizeof(plain)) && len == NOW_BODY);
+    assert(EVP_EncryptFinal_ex(ccm, frame + n + 8, &len) && !len);
+    assert(EVP_CIPHER_CTX_ctrl(ccm, EVP_CTRL_CCM_GET_TAG, 8, frame + n + 8));
+    EVP_CIPHER_CTX_free(ccm);
+    n += 16;
+    assert(!now_receive(&mac, frame, n, 0, &ctrl));
+    wmac_enable_pmf(&mac, 0);
+    assert(wmac_software_mgmt(&mac, 0) && !wmac_software_mgmt(&mac, 1));
+    assert(!now_receive(&mac, frame, n - 8, 8, &ctrl));
+    frame[n - 1] ^= 1;
+    assert(!now_receive(&mac, frame, n, 0, &ctrl) && received == 4);
+    frame[n - 1] ^= 1;
+    assert(now_receive(&mac, frame, n, 0, &ctrl) && received == 5);
+    assert(!now_receive(&mac, frame, n, 0, &ctrl) && received == 5);
+    wmac_clear_keys(&mac);
+    assert(!wmac_software_mgmt(&mac, 0));
+    puts("PASS  ESP-NOW with PMF verifies a 1470-byte message before delivery and replay tracking");
+}
+#endif
+
 static void receive(void)
 {
     assert(esp_now_register_recv_cb(on_receive) == ESP_OK);
@@ -262,6 +308,9 @@ static void receive(void)
     frame[32] ^= 1;
     assert(now_receive(&mac, frame, n, 8, &ctrl));
     assert(received == 4);
+#ifndef CONFIG_CEDARMAC_NOW_ONLY
+    receive_with_pmf(&p);
+#endif
     assert(esp_now_unregister_recv_cb() == ESP_OK);
     assert(esp_now_unregister_send_cb() == ESP_OK);
     assert(esp_now_deinit() == ESP_OK);

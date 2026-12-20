@@ -104,8 +104,11 @@ apply to this board and SDK revision.
   to transmit the completed ciphertext. On receive, policy `0x10103`
   at `0x800` or `0x804` with pairwise key type 3 retains the full
   management MIC for software verification. Data uses hardware CCMP.
-- [ESP-NOW](espnow.md) uses transmit slot 3. Its six unicast key
-  entries occupy indices 19–24. A home-channel change pauses the queue
+- [ESP-NOW](espnow.md) uses transmit slot 3. Its six default unicast key
+  entries occupy indices 19–24. When PMF is active, [software](../components/cedarmac_wpa/ccmp.c)
+  verifies intact ESP-NOW frames using the radio's non-QoS data CCMP
+  format. Ordinary robust actions retain the management format.
+  A home-channel change pauses the queue
   until the radio task has updated the keys for the new channel.
   An on-air retry keeps its original sequence and CCMP packet number.
 - [The radio task](../components/cedarmac/cedarmac.c) reads the per-queue result word at

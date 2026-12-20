@@ -64,6 +64,7 @@ bool now_decode(const uint8_t *body, size_t length, const uint8_t oui[3], now_me
         body[0] != CATEGORY || memcmp(body + 1, now_oui, 3)) {
         return false;
     }
+    uint32_t random = body[4] | (body[5] << 8) | (body[6] << 16) | ((uint32_t)body[7] << 24);
     const uint8_t *p = body + NOW_ACTION;
     size_t left = length - NOW_ACTION, copied = 0;
     uint8_t version = p[6] & 15;
@@ -76,7 +77,7 @@ bool now_decode(const uint8_t *body, size_t length, const uint8_t oui[3], now_me
             return false;
         }
         size_t part = p[1] - 5;
-        if (part > left - NOW_IE || part > sizeof(msg->data) - copied) {
+        if (part > left - NOW_IE || part > ESP_NOW_MAX_DATA_LEN_V2 - copied) {
             return false;
         }
         left -= NOW_IE + part;
@@ -85,11 +86,11 @@ bool now_decode(const uint8_t *body, size_t length, const uint8_t oui[3], now_me
         if ((version == 1 && left) || p[6] != (version | (left ? MORE : 0))) {
             return false;
         }
-        memcpy(msg->data + copied, p + NOW_IE, part);
+        memmove(msg->data + copied, p + NOW_IE, part);
         copied += part;
         p += NOW_IE + part;
     }
-    msg->random = body[4] | (body[5] << 8) | (body[6] << 16) | ((uint32_t)body[7] << 24);
+    msg->random = random;
     msg->version = version;
     msg->len = copied;
     return true;

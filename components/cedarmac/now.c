@@ -1319,6 +1319,15 @@ static unsigned interface(const peer_t *p)
     return p->role == WIFI_IF_AP ? WMAC_AP_INTERFACE : 0;
 }
 
+static bool radio_key(const peer_t *p, uint8_t temporal[16])
+{
+    uint8_t lmk[16];
+    bool ok = now_key_unwrap(ctx.wrapping_key, &p->lmk, lmk) &&
+              now_key_radio(ctx.pmk, lmk, temporal);
+    wipe(lmk, sizeof(lmk));
+    return ok;
+}
+
 void now_keys(wmac_t *mac)
 {
     if (!atomic_load(&dirty)) {
@@ -1334,12 +1343,10 @@ void now_keys(wmac_t *mac)
         for (unsigned i = 0; i < PEERS; ++i) {
             const peer_t *p = &ctx.peers[i];
             if (p->used && p->slot < WMAC_NOW_KEYS && available(p) == ESP_OK) {
-                uint8_t lmk[16], temporal[16];
-                if (now_key_unwrap(ctx.wrapping_key, &p->lmk, lmk) &&
-                    now_key_radio(ctx.pmk, lmk, temporal)) {
+                uint8_t temporal[16];
+                if (radio_key(p, temporal)) {
                     wmac_set_now_key(mac, interface(p), p->slot, p->addr, temporal);
                 }
-                wipe(lmk, sizeof(lmk));
                 wipe(temporal, sizeof(temporal));
             }
         }
@@ -1536,7 +1543,7 @@ bool now_receive(wmac_t *mac, const uint8_t *f, size_t len, size_t stripped,
     // task's stack on the largest possible reassembled message.
     static now_message_t msg;
     if (!now_active() || !info || info->rx_state || info->aggregation ||
-        !now_header(f, len) || len > NOW_FRAME + 8 || !acquire()) {
+        !now_header(f, len) || len > NOW_FRAME + 16 || !acquire()) {
         return false;
     }
     esp_now_recv_cb_t cb = ctx.receive;
@@ -1556,11 +1563,10 @@ bool now_receive(wmac_t *mac, const uint8_t *f, size_t len, size_t stripped,
         return false;
     }
     const uint8_t *body = f + NOW_HEADER;
+    size_t length = len - NOW_HEADER;
     uint64_t pn = 0;
     if (secure) {
-        // A verified CCMP receive completion retains the IV but excludes
-        // the MIC. Never accept data lacking the hardware integrity check.
-        if (stripped != 8 || (f[4] & 1) || len < NOW_HEADER + 8 ||
+        if ((f[4] & 1) || length < 8 ||
             body[2] || body[3] != 0xe0 || atomic_load(&dirty) ||
             !wmac_now_key_matches(mac, interface(p), p->slot, p->addr)) {
             unlock();
@@ -1574,12 +1580,36 @@ bool now_receive(wmac_t *mac, const uint8_t *f, size_t len, size_t stripped,
             unlock();
             return false;
         }
-        body += 8;
+#ifndef CONFIG_CEDARMAC_NOW_ONLY
+        if (wmac_software_mgmt(mac, interface(p))) {
+            // PMF keeps the MIC on every action frame, including ESP-NOW.
+            uint8_t temporal[16];
+            bool ok = !stripped && radio_key(p, temporal) &&
+                      now_key_open(temporal, f, len, pn, msg.data, sizeof(msg.data));
+            wipe(temporal, sizeof(temporal));
+            if (!ok) {
+                wipe(&msg, sizeof(msg));
+                unlock();
+                return false;
+            }
+            body = msg.data;
+            length -= 16;
+        } else
+#endif
+        {
+            // Only a verified hardware completion has stripped the MIC.
+            if (stripped != 8) {
+                unlock();
+                return false;
+            }
+            body += 8;
+            length -= 8;
+        }
     } else if (stripped) {
         unlock();
         return false;
     }
-    if (!now_decode(body, len - (size_t)(body - f), ctx.oui, &msg) ||
+    if (!now_decode(body, length, ctx.oui, &msg) ||
         (!secure && duplicate(f + 10, msg.random))) {
         wipe(&msg, sizeof(msg));
         unlock();

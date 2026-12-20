@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Shared station and SoftAP CCMP-128 framing with hostap's AES-CCM.
 #include "frame_cipher.h"
+#include "now_key.h"
 #include "data_header.h"
 #include "crypto/aes_wrap.h"
 #include "common/ieee802_11_defs.h"
@@ -46,6 +47,27 @@ static size_t aad_nonce(const uint8_t *frame, size_t hdr, uint64_t pn,
         nonce[12 - i] = pn >> (8 * i);
     }
     return n;
+}
+
+// A PMF-enabled interface delivers all management frames intact. ESP-NOW
+// has a separate key ID and replay counter from ordinary robust actions.
+bool now_key_open(const uint8_t temporal[16], const uint8_t *f, size_t len,
+                  uint64_t pn, uint8_t *plain, size_t capacity)
+{
+    // hostap uses word loads and writes a whole final AES block.
+    if ((uintptr_t)f % 4 || (uintptr_t)plain % 4 || len <= 24 + 16 ||
+        len - 40 > capacity - capacity % 16 || f[0] != 0xd0 || !(f[1] & 0x40) ||
+        (f[4] & 1) || !robust_header(f) || f[26] || f[27] != 0xe0) {
+        return false;
+    }
+    uint8_t aad[MAX_AAD], nonce[13];
+    size_t aad_len = aad_nonce(f, 24, pn, aad, nonce);
+    // ESP32 sends vendor actions through the non-QoS data CCMP engine.
+    // Use its subtype mask and priority octet, independently of PMF.
+    aad[0] &= 0x8f;
+    nonce[0] = 0;
+    return aes_ccm_ad(temporal, 16, nonce, 8, f + 32, len - 40, aad, aad_len,
+                      f + len - 8, plain) == 0;
 }
 
 size_t ccmp_encrypt(struct cipher_buffer *work, struct temporal_key *key, unsigned key_id,

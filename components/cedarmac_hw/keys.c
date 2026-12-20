@@ -55,6 +55,12 @@ void wmac_enable_pmf(wmac_t *r, unsigned iface)
     }
 }
 
+bool wmac_software_mgmt(const wmac_t *r, unsigned iface)
+{
+    return iface <= WMAC_AP_INTERFACE &&
+           (WMAC_REG(r, IF0_POLICY + 4 * iface) & ALL_TRAFFIC) == DATA_ONLY;
+}
+
 static void clear_entry(wmac_t *r, unsigned index)
 {
     WMAC_REG(r, ACTIVE) &= ~(1u << index);
@@ -90,7 +96,7 @@ static bool program_key(wmac_t *r, unsigned iface, unsigned index, unsigned id, 
     uint32_t mask = 1u << index;
     unsigned base = TABLE + STRIDE * index;
     unsigned policy = IF0_POLICY + 4 * iface;
-    bool pmf = (WMAC_REG(r, policy) & ALL_TRAFFIC) == DATA_ONLY;
+    bool pmf = wmac_software_mgmt(r, iface);
     WMAC_REG(r, ACTIVE) &= ~mask;
     WMAC_REG(r, base) = word(peer);
     WMAC_REG(r, base + 4) = key_info(iface, index, id, peer, cipher, pmf);

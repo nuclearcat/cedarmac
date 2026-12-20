@@ -136,8 +136,10 @@ OF SUCH DAMAGE.
 The [Hostap project](https://w1.fi/) supplies the source-built WPA supplicant,
 hostapd authenticator and cryptographic routines. The build uses the
 [pinned release](tools/prepare_wpa.py) and [selected sources](components/cedarmac_wpa/sources.txt).
-The Linux tests use the hostap OpenSSL adapter with the system's
-[OpenSSL](https://openssl-library.org/) library for elliptic curve operations.
+The Linux tests use the system's [OpenSSL](https://openssl-library.org/)
+library through hostap's elliptic curve and big-number adapter and directly
+to generate an independent ESP-NOW test frame. The ESP32 firmware uses
+the Mbed TLS adapters listed above for SAE.
 The [FreeBSD test vectors](tests/vectors.h) retain their own notice and are
 used only in host tests.
 

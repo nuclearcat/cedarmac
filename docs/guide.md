@@ -482,8 +482,12 @@ the usual 800 ms wait. It reports late replies separately and never
 resends a probe.
 
 Run `./tests/run.sh` on Linux with a C compiler, binutils, development
-headers for OpenSSL and zlib, and Python 3. The host tests
-use lwIP from `IDF_PATH` or `../esp-idf` for DHCP, ARP and ICMP. Another test
+headers for OpenSSL and zlib, and Python 3. OpenSSL is a host-test dependency.
+It provides elliptic curve and big-number operations and generates an
+independent encrypted ESP-NOW test frame. The firmware uses
+[ESP-IDF's Mbed TLS adapters](../components/cedarmac_ecc) for SAE.
+
+The host tests use lwIP from `IDF_PATH` or `../esp-idf` for DHCP, ARP and ICMP. Another test
 runs the real hostapd authenticator and the station in memory, including
 wrong keys, missed key replies, the four-way handshake, key renewal,
 damaged packets, replays and full-size data frames. FreeBSD's

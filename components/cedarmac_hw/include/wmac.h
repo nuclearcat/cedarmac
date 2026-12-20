@@ -65,6 +65,7 @@ typedef enum { WMAC_TKIP = 2, WMAC_CCMP = 3 } wmac_cipher_t;
 // Request intact management frames for software CCMP verification. Set
 // before installing the first key. Clearing the role resets this policy.
 void wmac_enable_pmf(wmac_t *mac, unsigned iface);
+bool wmac_software_mgmt(const wmac_t *mac, unsigned iface);
 bool wmac_set_key(wmac_t *mac, unsigned index, const uint8_t peer[6],
                   wmac_cipher_t cipher, const uint8_t temporal[16], uint8_t *next_group);
 bool wmac_has_pairwise_key(const wmac_t *mac);

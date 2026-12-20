@@ -440,8 +440,16 @@ keys privately. Encrypted broadcast is unsupported.
 The [key adapter](../components/cedarmac_wpa/now_key.c) uses hostap AES
 to encrypt the LMK under the shared PMK for the hardware key table.
 An independent per-session key wraps the peer table's LMKs in RAM.
-This does not defend against a reader of all device memory. The
-original ESP32 MAC handles CCMP and integrity checking. ESP-NOW uses
+This does not defend against a reader of all device memory.
+
+The original ESP32 MAC encrypts outgoing ESP-NOW frames and normally
+verifies incoming ones. With [protected management frames](api.md#protected-management-frames)
+enabled, the MAC passes the complete encrypted action frame to software.
+CedarMAC verifies its integrity with hostap's AES-CCM before delivery,
+using the same peer key and replay counter. This works alongside WPA2
+without turning off management protection.
+
+ESP-NOW uses
 entries 19–24 by default. A Wi-Fi API build can [choose a different
 split](api.md#sharing-pairwise-keys) before startup. Transmit slot 3
 is separate from station and AP traffic.

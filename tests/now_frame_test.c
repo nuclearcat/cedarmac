@@ -25,6 +25,12 @@ static void limits(void)
         assert(now_decode(f + 24, wire - 24, now_oui, &msg));
         assert(msg.random == 0xfedcba98 && msg.len == n && msg.version == 2);
         assert(!memcmp(data, msg.data, n));
+#ifndef CONFIG_CEDARMAC_NOW_ONLY
+        memcpy(msg.data, f + NOW_HEADER, wire - NOW_HEADER);
+        assert(now_decode(msg.data, wire - NOW_HEADER, now_oui, &msg));
+        assert(msg.random == 0xfedcba98 && msg.len == n && msg.version == 2);
+        assert(!memcmp(data, msg.data, n));
+#endif
         assert(f[38] == (n > 250 ? 0x12 : 2));
     }
     for (size_t n = 0; n < NOW_FRAME - 24; ++n) {
