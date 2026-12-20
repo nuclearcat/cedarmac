@@ -1098,6 +1098,82 @@ def timer_reconnect(ap, station):
     ap.command("Q")
 
 
+def ap_downlink(ap, station, multicast):
+    auth = profiles()
+    ap.command("K8")
+    ap.command("a", auth)
+    station.command("m", auth)
+    station.command("M0")
+    station.command("C")
+    ap.command("L")
+    station.command("U")
+    if multicast:
+        ap_multicast(ap, station)
+    else:
+        ap_limit(ap, station)
+    station.command("D")
+    ap.command("E")
+    station.command("Q")
+    ap.command("Q")
+
+
+def ap_multicast(ap, station):
+    original = member_snapshot(ap)
+    for sleep in (False, True, False):
+        station.command("M" if sleep else "M0")
+        end = time.monotonic() + 4
+        while time.monotonic() < end:
+            before = member_snapshot(ap)
+            if bool(before["asleep"]) == sleep:
+                break
+            time.sleep(0.1)
+        else:
+            raise RuntimeError("Missing stock client power-save transition")
+        station.port.write(b"TGm\n")
+        if station.wait() != b"LISTENING":
+            raise RuntimeError("Stock receiver did not join the IP multicast group")
+        ap.command("TGm")
+        if station.wait() != b"GROUP 8":
+            raise RuntimeError("Missing IP multicast datagrams")
+        station.result("TGm")
+        after = member_snapshot(ap)
+        acked = after["acked"] - before["acked"]
+        buffered = after["buffered"] - before["buffered"]
+        tim = after["tim"] - before["tim"]
+        print(f"Multicast 8/8, sleep {int(sleep)}, {acked} unicast ACKs, "
+              f"{buffered} buffered, {tim} TIM beacons", flush=True)
+        if (acked < 8 or after["association"] != original["association"] or after["drops"] or
+                (sleep and (not buffered or not tim))):
+            raise RuntimeError("Missing per-client multicast delivery evidence")
+    print("PASS  Per-client IP multicast through both station power transitions", flush=True)
+
+
+def ap_limit(ap, station):
+    original = member_snapshot(ap)
+    for cap in (0, 1, 0):
+        cmd = f"TL{cap}"
+        station.port.write(cmd.encode() + b"\n")
+        if station.wait() != b"LISTENING":
+            raise RuntimeError("Downlink receiver did not start")
+        ap.port.write(cmd.encode() + b"\n")
+        stats = re.fullmatch(rb"RATE (\d+) (\d+) (\d+)", ap.wait())
+        ap.result(cmd)
+        report = re.fullmatch(rb"RECEIVED (\d+)", station.wait())
+        station.result(cmd)
+        if not stats or not report:
+            raise RuntimeError("Missing downlink measurements")
+        limited, acked, airtime = map(int, stats.groups())
+        count = int(report[1])
+        print(f"Cap {8 * cap} kbit/s, {count}/16 received, {limited} limited, "
+              f"{acked} ACKs, estimated airtime {airtime} us", flush=True)
+        expected = 4 <= count <= 7 if cap else count == 16
+        if not airtime or acked < count or limited + count != 16 or not expected:
+            raise RuntimeError("Downlink cap or delivery check failed")
+        if member_snapshot(ap)["association"] != original["association"]:
+            raise RuntimeError("Association changed while changing the downlink cap")
+    print("PASS  Per-client downlink cap and recovery without reconnect", flush=True)
+
+
 def ap_timing(ap, station):
     def beacons():
         stats = {}
@@ -1438,6 +1514,8 @@ def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=N
             vendor(reference, cedar)
         if case in ("timer", "timer-idf"):
             timer_reconnect(reference, cedar)
+        if case in ("ap-limit", "ap-multicast"):
+            ap_downlink(cedar, reference, case == "ap-multicast")
         if case == "ap-timing":
             ap_timing(cedar, reference)
         if case in ("ble", "ble-first"):
@@ -1479,7 +1557,7 @@ def main():
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor", "live-roles",
-                                           "stats", "quality", "peer-stats", "ht-burst", "wmm", "amsdu", "ap-timing", "key-split", "ibss",
+                                           "stats", "quality", "peer-stats", "ht-burst", "wmm", "amsdu", "ap-limit", "ap-multicast", "ap-timing", "key-split", "ibss",
                                            "multi-scan", "scan-connect", "ofdm", "strongest", "security-sort",
                                            "timer", "timer-idf", "ble", "ble-first", "ble-burst", "country", "power", "carrier", "pmf",
                                            "wpa3", "wpa3-station", "wpa3-ap", "wpa3-cache", "wpa3-stress", "offchannel",

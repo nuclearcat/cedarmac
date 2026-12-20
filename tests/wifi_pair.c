@@ -1658,6 +1658,77 @@ done:
     return result;
 }
 
+// Keep the rate-limit experiment on the first station in this test BSS.
+static esp_err_t downlink_limit(bool sender, bool cap)
+{
+    enum { COUNT = 16, PAYLOAD = 1200 };
+    esp_netif_ip_info_t ip;
+    if (esp_netif_get_ip_info(sender ? ap : station, &ip) != ESP_OK ||
+        ip.gw.addr != ESP_IP4TOADDR(192, 168, 4, 1)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    int fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (fd < 0) {
+        return ESP_ERR_NO_MEM;
+    }
+    struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(40716)};
+    uint8_t packet[PAYLOAD] = {0};
+    esp_err_t result = ESP_FAIL;
+    if (sender) {
+#ifdef CONFIG_CEDARMAC_AP_AIRTIME
+        cedarmac_ap_stats_t before, after;
+        unsigned rate = cap ? 8 : 0;
+        if (!first_client_ip || cedarmac_ap_get_peer_stats(first_client_aid, &before) != ESP_OK ||
+            cedarmac_ap_set_peer_limit(first_client_aid, before.association + 1, rate) != ESP_ERR_NOT_FOUND ||
+            cedarmac_ap_set_peer_limit(first_client_aid, before.association, rate) != ESP_OK) {
+            goto done;
+        }
+        addr.sin_addr.s_addr = first_client_ip;
+        memcpy(packet, "cedar-rate", 10);
+        for (int i = 0; i < COUNT; ++i) {
+            packet[10] = i;
+            if (sendto(fd, packet, sizeof(packet), 0, (struct sockaddr *)&addr, sizeof(addr)) != sizeof(packet)) {
+                goto done;
+            }
+            vTaskDelay(pdMS_TO_TICKS(100));
+        }
+        if (cedarmac_ap_get_peer_stats(first_client_aid, &after) != ESP_OK ||
+            after.association != before.association || after.limit_kbps != rate ||
+            after.tx_errors != before.tx_errors || after.dropped_full != before.dropped_full) {
+            goto done;
+        }
+        printf("WIRE RATE %u %u %u\n", (unsigned)(after.limited - before.limited),
+               (unsigned)(after.acked - before.acked), (unsigned)(after.airtime_us - before.airtime_us));
+#else
+        result = ESP_ERR_NOT_SUPPORTED;
+        goto done;
+#endif
+    } else {
+        struct timeval timeout = {.tv_sec = 1};
+        if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) ||
+            bind(fd, (struct sockaddr *)&addr, sizeof(addr))) {
+            goto done;
+        }
+        puts("WIRE LISTENING");
+        fflush(stdout);
+        unsigned seen = 0;
+        int64_t end = esp_timer_get_time() + 2500000;
+        while (esp_timer_get_time() < end && seen != (1u << COUNT) - 1) {
+            socklen_t len = sizeof(addr);
+            int n = recvfrom(fd, packet, sizeof(packet), 0, (struct sockaddr *)&addr, &len);
+            if (n == PAYLOAD && addr.sin_addr.s_addr == ip.gw.addr &&
+                !memcmp(packet, "cedar-rate", 10) && packet[10] < COUNT) {
+                seen |= 1u << packet[10];
+            }
+        }
+        printf("WIRE RECEIVED %u\n", (unsigned)__builtin_popcount(seen));
+    }
+    result = ESP_OK;
+done:
+    close(fd);
+    return result;
+}
+
 // Check that a retained client can still decrypt group traffic. Restrict
 // the destination and payload to this fixture's private test network.
 static esp_err_t group_datagrams(bool sender, char mode)
@@ -1950,6 +2021,9 @@ static esp_err_t command(const char *line)
     if (running && (!strcmp(line, "TW") || !strcmp(line, "TD")) &&
         (mode == WIFI_MODE_STA || mode == WIFI_MODE_AP)) {
         return priority_datagrams(mode == WIFI_MODE_STA, line[1] == 'D');
+    }
+    if (running && (!strcmp(line, "TL0") || !strcmp(line, "TL1"))) {
+        return downlink_limit(mode == WIFI_MODE_AP, line[2] == '1');
     }
     if (running && (!strcmp(line, "TG") || !strcmp(line, "TGm") || !strcmp(line, "TGr"))) {
         return group_datagrams(mode == WIFI_MODE_AP, line[2]);
