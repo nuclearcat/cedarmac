@@ -439,12 +439,15 @@ For AP-only operation, enable `CONFIG_CEDARMAC_AP_HT40=y` with WMM and HT.
 The standalone demo selects 40 MHz on startup. In the ESP-IDF API,
 configure the AP profile and call
 `esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW40)` before `esp_wifi_start()`.
-The API defaults to 20 MHz. APSTA uses 20 MHz for both roles.
+The API defaults to 20 MHz. With
+[`CONFIG_CEDARMAC_IDF_PREFER_HT40=y`](idf-behavior.md#bandwidth-preference),
+an AP with no explicit width starts at 40 MHz when the channel plan allows
+it and falls back to 20 MHz otherwise. APSTA uses 20 MHz for both roles.
 
 Use a clear pair of permitted channels. The AP does not survey overlapping
 networks. It selects a secondary four channels above primaries 1–7 and
-below primaries 8–13, trying the other direction if needed. Startup fails
-if the configured country or channel range rules out 40 MHz. While wide,
+below primaries 8–13, trying the other direction if needed. An explicit
+40 MHz request fails at startup if the country or channel range rules it out. While wide,
 the AP rejects country changes that exclude either channel, channel
 switch announcements and live role changes. Stop the AP to reconfigure it.
 

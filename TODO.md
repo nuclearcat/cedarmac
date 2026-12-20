@@ -33,7 +33,7 @@ Keep the numbers stable so discussions can refer to this list. The
   - [ ] Verify the [optional SoftAP startup events](docs/idf-behavior.md#softap-startup-notifications) on hardware.
   - [ ] Check the full rate setter on hardware. Stock reports success while running but its completion rate stayed unchanged in the emulator.
   - [x] Offer an [AP default](docs/idf-behavior.md#initial-mode) for apps that omit mode selection. Still require an AP profile.
-  - [ ] Check bandwidth defaults and fallback across role and country changes.
+  - [x] Check [bandwidth defaults and fallback](docs/idf-behavior.md#bandwidth-preference) across mode, protocol and country changes in the emulator.
   - [ ] Recheck the full pre-start rate setter on the next SDK update.
   - [x] Match both bandwidth setters' errors on inactive interfaces.
   - [x] Keep home-channel event history across deinit and restore within one boot.

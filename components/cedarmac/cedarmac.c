@@ -2411,7 +2411,7 @@ esp_err_t idf_radio_join(const idf_seen_t *target)
     sta.next_channel = channel ? channel : idf.country.schan;
     sta.disable_11b = idf.disable_11b[WIFI_IF_STA];
     sta.ht_enabled = idf.protocol[WIFI_IF_STA] & WIFI_PROTOCOL_11N;
-    sta.allow_ht40 = !idf_ap() && idf.width[WIFI_IF_STA] == WIFI_BW40 && idf_country_ht40(&idf.country);
+    sta.allow_ht40 = !idf_ap() && idf_bandwidth(WIFI_IF_STA) == WIFI_BW40 && idf_country_ht40(&idf.country);
     sta.scan_fallback = !idf_ap() && channel;
     sta.shared_channel = idf_ap();
 #ifdef CONFIG_CEDARMAC_UAPSD

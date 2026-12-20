@@ -13,8 +13,9 @@ open and the Arduino package is deferred. The numbers below match the
 
 **ESP-IDF compatibility.** In the [v6.1.1 comparison](docs/idf-behavior.md#results),
 the default build matched 347 of 364 calls and 29 of 31 event sequences.
-With the [two AP options](tests/idf_behavior/ap-compat.defaults), 350 calls
-and all 31 sequences matched. Five stages differed in secondary-channel fields.
+With [AP compatibility](tests/idf_behavior/ap-compat.defaults) and the
+[40 MHz preference](tests/idf_behavior/ht40.defaults), 360 calls and all
+31 sequences matched. Four stages differed in secondary-channel fields.
 
 **Maximum modem sleep.** The [paired HT20 burst test](docs/sleep.md#paired-ht20-burst-test)
 returned 720/720 replies with sleep off and 720/720 with maximum sleep.

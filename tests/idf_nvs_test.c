@@ -130,7 +130,7 @@ void idf_nvs_test(void)
     assert(call(IDF_SET_COUNTRY_CODE, .input = "US", .value = false) == ESP_OK);
     assert(call(IDF_SET_WIDTH, .value = WIFI_BW40) == ESP_OK);
     assert(call(IDF_DEINIT) == ESP_OK && call(IDF_INIT, .input = &init) == ESP_OK);
-    assert(idf.width[0] == WIFI_BW40 && !memcmp(idf.country.cc, "US", 2));
+    assert(idf_bandwidth(WIFI_IF_STA) == WIFI_BW40 && !memcmp(idf.country.cc, "US", 2));
     assert(call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == ESP_OK);
     assert(call(IDF_SET_PROTOCOL, .role = WIFI_IF_AP, .value = WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G) == ESP_OK);
     memcpy(sta.sta.password + 20, "unused", 6);
@@ -145,7 +145,7 @@ void idf_nvs_test(void)
     assert(call(IDF_DEINIT) == ESP_OK);
     init.espnow_max_encrypt_num = 6;
     assert(call(IDF_INIT, .input = &init) == ESP_OK && idf.mode == WIFI_MODE_APSTA);
-    assert(idf.width[0] == WIFI_BW20 && !(idf.protocol[1] & WIFI_PROTOCOL_11N));
+    assert(idf_bandwidth(WIFI_IF_STA) == WIFI_BW20 && !(idf.protocol[1] & WIFI_PROTOCOL_11N));
     wifi_sta_config_t *s = &idf.profiles[0].config.sta;
     wifi_ap_config_t *a = &idf.profiles[1].config.ap;
     assert(s->failure_retry_cnt == 255 && s->sort_method == WIFI_CONNECT_AP_BY_SECURITY);

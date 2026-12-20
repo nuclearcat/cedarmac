@@ -136,6 +136,34 @@ static wifi_second_chan_t ap_second(void)
            idf.ap_secondary == 3 ? WIFI_SECOND_CHAN_BELOW : WIFI_SECOND_CHAN_NONE;
 }
 
+// Return the configured preference. The active secondary channel can
+// differ after association, a coexistence request or a live mode change.
+wifi_bandwidth_t idf_bandwidth(wifi_interface_t role)
+{
+    if (idf.requested_width[role]) {
+        return idf.requested_width[role];
+    }
+#ifdef CONFIG_CEDARMAC_IDF_PREFER_HT40
+    if (idf.mode != WIFI_MODE_APSTA && (idf.protocol[role] & WIFI_PROTOCOL_11N) &&
+        (idf.channels & (idf.channels >> 4)) && idf_country_ht40(&idf.country)) {
+#ifdef CONFIG_CEDARMAC_HT40
+        if (role == WIFI_IF_STA) {
+            return WIFI_BW40;
+        }
+#endif
+#if defined(CONFIG_CEDARMAC_AP_HT40) && !defined(CONFIG_CEDARMAC_STA_ONLY)
+        if (role == WIFI_IF_AP) {
+            uint8_t primary = idf.profiles[role].config.ap.channel;
+            if (!primary || ht_secondary(primary, idf.channels)) {
+                return WIFI_BW40;
+            }
+        }
+#endif
+    }
+#endif
+    return WIFI_BW20;
+}
+
 static esp_err_t apply_country(const wifi_country_t *local, bool save)
 {
     wifi_country_t c = idf_country_effective(local, idf.connected ? &association.ap.country : NULL);
@@ -263,7 +291,6 @@ static esp_err_t reset(bool restore)
 #else
         idf.protocol[i] = LEGACY;
 #endif
-        idf.width[i] = WIFI_BW20;
         idf.tx_rate[i] = WIFI_PHY_RATE_MAX;
     }
     return idf_scan_defaults(NULL, &idf.times);
@@ -814,7 +841,7 @@ static wifi_second_chan_t start_event_secondary(void)
     // Keep this preference separate from the radio and beacon settings.
     if (idf.mode == WIFI_MODE_AP && (idf.protocol[WIFI_IF_AP] & WIFI_PROTOCOL_11N) &&
         idf_country_ht40(&idf.country)) {
-        if (second == WIFI_SECOND_CHAN_NONE && idf.ap_explicit_20) {
+        if (second == WIFI_SECOND_CHAN_NONE && idf.requested_width[WIFI_IF_AP] == WIFI_BW20) {
             bool above = sta_in_channels(idf.channels, idf.home + 4);
             bool below = idf.home > 4 && sta_in_channels(idf.channels, idf.home - 4);
             if (above && (!below || !idf.ap_prefer_below)) {
@@ -843,7 +870,7 @@ static esp_err_t start(void)
             return err;
         }
 #ifdef CONFIG_CEDARMAC_AP_HT40
-        if (idf.width[WIFI_IF_AP] == WIFI_BW40) {
+        if (idf_bandwidth(WIFI_IF_AP) == WIFI_BW40) {
             uint8_t offset = ht_secondary(idf.home, idf.channels);
             if (!offset || !idf_country_ht40(&idf.country) || idf.mode != WIFI_MODE_AP) {
                 return ESP_ERR_NOT_SUPPORTED;
@@ -994,7 +1021,8 @@ static esp_err_t change_running_mode(const idf_command_t *cmd)
         return ESP_ERR_WIFI_NOT_STOPPED;
     }
     if (idf.scanning || idf.connecting || idf.connected || idf.roaming ||
-        idf.wake_locks || idf.ap_target || idf.width[WIFI_IF_AP] == WIFI_BW40 || channel_reserved()) {
+        idf.wake_locks || idf.ap_target || idf.ap_secondary ||
+        idf.requested_width[WIFI_IF_AP] == WIFI_BW40 || channel_reserved()) {
         return ESP_ERR_WIFI_STATE;
     }
     uint8_t home = idf.home;
@@ -1035,8 +1063,8 @@ static esp_err_t change_running_mode(const idf_command_t *cmd)
     }
     idf.mode = next;
     idf.home = idf.current = home;
+    idf_width_after_mode(idf.requested_width, next);
     if (idf_ap()) {
-        idf.width[WIFI_IF_STA] = WIFI_BW20;
         idf.dynamic_cs = false;
         idf_carrier_reset();
     }
@@ -1188,8 +1216,8 @@ static esp_err_t configure(idf_command_t *cmd)
             return ESP_ERR_WIFI_NVS;
         }
         idf.protocol[role] = cmd->value;
-        if (cmd->value == LEGACY) {
-            idf.width[role] = WIFI_BW20;
+        if (cmd->value == LEGACY && idf.requested_width[role] == WIFI_BW40) {
+            idf.requested_width[role] = 0;
         }
         return ESP_OK;
     case IDF_GET_PROTOCOL:
@@ -1214,15 +1242,10 @@ static esp_err_t configure(idf_command_t *cmd)
         if (idf_nvs_write(cmd) != ESP_OK) {
             return ESP_ERR_WIFI_NVS;
         }
-        idf.width[role] = cmd->value;
-#ifdef CONFIG_CEDARMAC_IDF_AP_START_EVENTS
-        if (role == WIFI_IF_AP) {
-            idf.ap_explicit_20 = cmd->value == WIFI_BW20;
-        }
-#endif
+        idf.requested_width[role] = cmd->value;
         return ESP_OK;
     case IDF_GET_WIDTH:
-        *(wifi_bandwidth_t *)cmd->out = idf.width[role];
+        *(wifi_bandwidth_t *)cmd->out = idf_bandwidth(role);
         return ESP_OK;
     case IDF_GET_INACTIVE:
     case IDF_SET_INACTIVE:
@@ -1625,12 +1648,7 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
             return ESP_ERR_WIFI_NVS;
         }
         idf.mode = cmd->value;
-        if (idf_ap()) {
-            idf.width[WIFI_IF_STA] = WIFI_BW20;
-        }
-        if (idf.mode != WIFI_MODE_AP) {
-            idf.width[WIFI_IF_AP] = WIFI_BW20;
-        }
+        idf_width_after_mode(idf.requested_width, idf.mode);
         return ESP_OK;
 #endif
     case IDF_GET_MODE:

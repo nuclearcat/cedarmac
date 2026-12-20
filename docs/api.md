@@ -872,8 +872,10 @@ ESP_ERROR_CHECK(esp_wifi_remain_on_channel(&visit));
   The plural API also accepts the highest generation. To allow 40 MHz,
   enable `CONFIG_CEDARMAC_HT40` in station mode or
   [`CONFIG_CEDARMAC_AP_HT40`](softap.md#ht40) in AP mode.
-  Select `WIFI_BW40` on the chosen interface before start. In APSTA mode
-  both roles stay on the configured AP channel at 20 MHz. By default,
+  Select `WIFI_BW40` before start or enable the optional
+  [40 MHz preference](idf-behavior.md#bandwidth-preference). An explicit
+  `WIFI_BW20` setting takes precedence. In APSTA mode both roles stay
+  on the configured AP channel at 20 MHz. By default,
   traffic stays on its own interface. Applications can enable
   [IPv4 routing and NAT](softap.md#ipv4-routing-and-nat) through lwIP. The separate
   [SoftAP client isolation policy](softap.md#client-isolation) applies

@@ -21,7 +21,7 @@ are ranked by their impact on application code.
 | 1 | **20 MHz SoftAP events.** The [optional notifications](#softap-startup-notifications) match stock on start and restart in the emulator. | Verify the event sequence on hardware. Use `WIFI_EVENT_AP_START` to detect startup. |
 | 2 | **Full rate setter while running.** Stock returns success with no observable rate change. CedarMAC returns `ESP_ERR_WIFI_NOT_STOPPED`. | Compare the received rate on hardware. Use the rate-only setter for live changes. |
 | 3 | **Initial mode.** With SoftAP support, stock reports AP and CedarMAC defaults to STA. Station-only builds agree. | Select the mode explicitly or enable the [optional AP default](#initial-mode). Supply an AP profile before start. |
-| 4 | **Default bandwidth.** Stock reports 40 MHz and CedarMAC 20 MHz. This explains ten readings and five event stages. | Check fallback across role and country changes. Keep APSTA at 20 MHz and respect the [HT40 options](ht.md#association-and-fallback). |
+| 4 | **Default bandwidth.** Stock reports 40 MHz and CedarMAC 20 MHz. This accounts for ten readings and five event stages. | Choose a width explicitly or enable the [40 MHz preference](#bandwidth-preference). APSTA stays at 20 MHz. |
 | 5 | **Full rate setter while stopped.** Stock returns `ESP_FAIL` in three cases that CedarMAC accepts. | Keep pre-start support. Use the rate-only setter for portable code and recheck on the next SDK update. |
 
 **Fixed and tested** — both bandwidth setters now return `ESP_ERR_INVALID_ARG`
@@ -31,31 +31,33 @@ same-channel restart emits no redundant change.
 
 ## Results
 
-The [complete comparison](../tests/idf_behavior/esp32.txt) records the
-stock result first. A second result after `|` shows a difference.
+The [default comparison](../tests/idf_behavior/esp32.txt) records the stock
+result first. A second result after `|` shows a difference. The same probe
+also ran with [AP compatibility](../tests/idf_behavior/ap-compat.defaults)
+and the [40 MHz preference](../tests/idf_behavior/ht40.defaults).
 
-| Observation | Count |
-| --- | ---: |
-| Calls made on both drivers | 364 |
-| Same return and selected outputs | 347 |
-| Different return codes | 4 |
-| Same return code, different outputs | 13 |
-| Stages with events on either driver | 31 |
-| Same event sequence and selected fields | 24 |
-| Same event order, different fields | 5 |
-| Different event counts or order | 2 |
+| Observation | Default | AP options | Prefer HT40 | Both |
+| --- | ---: | ---: | ---: | ---: |
+| Calls made on both drivers | 364 | 364 | 364 | 364 |
+| Same return and selected outputs | 347 | 350 | 357 | 360 |
+| Different return codes | 4 | 4 | 4 | 4 |
+| Same return code, different outputs | 13 | 10 | 3 | 0 |
+| Stages with events on either driver | 31 | 31 | 31 | 31 |
+| Same event sequence and selected fields | 24 | 26 | 25 | 27 |
+| Same event order, different fields | 5 | 5 | 4 | 4 |
+| Different event counts or order | 2 | 0 | 2 | 0 |
 
 The original 319 paired calls and 22 event stages are unchanged. Starting
 at `save20`, 45 more calls and nine event stages check saved settings,
 restarts and rate setters. Both event-count differences occur in these
 additional cases.
 
-With [both AP options](../tests/idf_behavior/ap-compat.defaults) enabled,
-350 of 364 calls matched and all 31 stages had the same event counts and
-order. Five stages still differed in secondary-channel fields.
+With both sets of options, all 31 event sequences matched. The four
+field differences concern the secondary channel in or after APSTA.
+All four return-code differences came from `esp_wifi_config_80211_tx()`.
 
 The application exercised 89 Wi-Fi functions on CedarMAC and 88 on stock.
-Of the 88 shared functions, 4 differed in at least one case. Several
+Of the 88 shared functions, 4 differed in the default build. Several
 calls exercise the same function in different states. Matching an error
 code alone says little about a feature's working behavior.
 
@@ -165,12 +167,29 @@ The [host test](../tests/idf_driver_test.c) changes the rate while a
 submission is pending. Its completion retains the original rate and the
 next frame uses the new one. The AP and station settings stay independent.
 
-The bandwidth getters report a configured width. In a separate three-boot
-check with `CONFIG_CEDARMAC_HT40` and `CONFIG_CEDARMAC_AP_HT40` enabled,
-both drivers accepted `WIFI_BW40` before start in STA-only and AP-only modes.
-The idle station reported channel 1 without a secondary channel. The AP
-reported channel 6 with a secondary channel above. These extra checks
-are outside the table and do not measure negotiated link width.
+### Bandwidth preference
+
+Both bandwidth getters report a preference. Read `esp_wifi_get_home_channel()`
+for the active channel pair. A station configured for 40 MHz can be idle
+on a single channel or [negotiate a 20 MHz link](ht.md#association-and-fallback).
+
+To prefer 40 MHz when the application leaves the width unset, enable
+`CONFIG_CEDARMAC_IDF_PREFER_HT40=y` and the desired role's support,
+`CONFIG_CEDARMAC_HT40=y` for STA or `CONFIG_CEDARMAC_AP_HT40=y` for AP.
+All three options default off. APSTA and b/g-only operation stay at
+20 MHz. A saved or explicit 20 MHz choice survives mode and protocol
+changes. `esp_wifi_restore()` clears it.
+
+In a separate four-boot emulator check, the AP started on channel 6 with
+the secondary above. After stop, limiting the range to channel 6 alone
+or channels 4–8 made CedarMAC start at 20 MHz. Restoring the wider range
+allowed 40 MHz again. The checks also covered saving 20 MHz for both
+roles and reloading it from NVS.
+
+An [AP explicitly set to 40 MHz](softap.md#ht40) refuses to start without
+a permitted pair. While wide, CedarMAC rejects a country change that
+would exclude the secondary channel. Stock accepted that change in the
+emulator. These checks cover reported channels and return codes only.
 
 ### Initial mode
 
@@ -204,12 +223,16 @@ From the CedarMAC root, run
 ```sh
 python tests/idf_behavior/run.py --repeat 5
 python tests/idf_behavior/run.py --repeat 5 --ap-compat
+python tests/idf_behavior/run.py --repeat 5 --prefer-ht40
+python tests/idf_behavior/run.py --repeat 5 --ap-compat --prefer-ht40
 ```
 
 The second command enables the [two optional AP settings](../tests/idf_behavior/ap-compat.defaults)
 in a separate build. It requires the stock results for the three initial
-mode reads and the two explicit 20 MHz AP starts. Every other expectation
-stays the same.
+mode reads and the two explicit 20 MHz AP starts. The third enables
+[HT40 for both roles](../tests/idf_behavior/ht40.defaults). It checks the
+ten default width reads, the AP channel pair and the transition from that
+pair to 20 MHz APSTA. The fourth checks both sets of options together.
 
 The runner checks the linker maps, boots a fresh flash image for every
 run and compares both traces with the saved results. A changed or

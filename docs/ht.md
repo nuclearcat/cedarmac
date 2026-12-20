@@ -76,6 +76,9 @@ is included in the total retry count.
 
 An association starts on the primary channel. HT40 also requires a
 permitted secondary channel four channel numbers above or below it.
+In the ESP-IDF API, enable `CONFIG_CEDARMAC_HT40` and select
+`WIFI_BW40` before connecting or opt into the
+[40 MHz preference](idf-behavior.md#bandwidth-preference).
 The ESP32 PHY uses the center channel and a sideband code. With an
 explicitly configured primary, the software range is 1–13. On any
 primary found through automatic or fallback scanning, both channels

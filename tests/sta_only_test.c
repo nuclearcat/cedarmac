@@ -67,6 +67,26 @@ int main(void)
     assert(call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_SET_MODE, .value = WIFI_MODE_STA) == ESP_OK);
 
+#ifdef CONFIG_CEDARMAC_IDF_PREFER_HT40
+    wifi_bandwidth_t width;
+    wifi_country_t one = {.cc = "US", .schan = 6, .nchan = 1, .policy = WIFI_COUNTRY_POLICY_MANUAL};
+    const unsigned bg = WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G;
+    assert(call(IDF_GET_WIDTH, .out = &width) == ESP_OK && width == WIFI_BW40);
+    assert(call(IDF_GET_WIDTH, .role = WIFI_IF_AP, .out = &width) == ESP_ERR_WIFI_MODE);
+    assert(call(IDF_SET_COUNTRY, .input = &one) == ESP_OK);
+    assert(call(IDF_GET_WIDTH, .out = &width) == ESP_OK && width == WIFI_BW20);
+    assert(call(IDF_SET_COUNTRY_CODE, .input = "US") == ESP_OK);
+    assert(call(IDF_GET_WIDTH, .out = &width) == ESP_OK && width == WIFI_BW40);
+    assert(call(IDF_SET_PROTOCOL, .value = bg) == ESP_OK);
+    assert(call(IDF_GET_WIDTH, .out = &width) == ESP_OK && width == WIFI_BW20);
+    assert(call(IDF_SET_WIDTH, .value = WIFI_BW20) == ESP_OK);
+    assert(call(IDF_SET_PROTOCOL, .value = bg | WIFI_PROTOCOL_11N) == ESP_OK);
+    assert(call(IDF_GET_WIDTH, .out = &width) == ESP_OK && width == WIFI_BW20);
+    assert(call(IDF_RESTORE) == ESP_OK);
+    assert(call(IDF_GET_WIDTH, .out = &width) == ESP_OK && width == WIFI_BW40);
+    puts("PASS  Station HT40 preference respects channel plans, protocol and explicit HT20");
+#endif
+
     wifi_config_t config = {.sta = {.ssid = "station", .channel = 6}};
     idf_profile_t profile;
     assert(idf_profile_prepare(WIFI_IF_AP, &config, &profile) == ESP_ERR_WIFI_MODE);

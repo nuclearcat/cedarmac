@@ -116,26 +116,35 @@ def compare(stock, cedar, versions):
     return "\n".join(report) + "\n", bool(codes or values or skipped or sequence_diffs or field_diffs)
 
 
-def expected_report(ap_compat):
-    reference = REFERENCE.read_text()
-    if not ap_compat:
-        return reference
-    # For these five rows, require both drivers to reproduce the recorded
+def expected_report(ap_compat, prefer_ht40=False):
+    # For selected rows, require both drivers to reproduce the recorded
     # stock result. All other expectations and the observed traces stay intact.
-    matches = ("flash.mode ", "init.mode ", "dual20_stop.mode ", "EVENT ap20 ", "EVENT ap20_restart ")
-    lines = reference.splitlines()
+    matches = set()
+    if ap_compat:
+        matches.update(("flash.mode", "init.mode", "dual20_stop.mode", "EVENT ap20", "EVENT ap20_restart"))
+    if prefer_ht40:
+        matches.update(f"{stage}.{key}" for stage in ("sta", "sta_other", "ap", "ap_other", "running")
+                       for key in ("bw", "bws"))
+        matches.add("EVENT softap")
+    lines = REFERENCE.read_text().splitlines()
     for i, row in enumerate(lines):
-        if row.startswith(matches):
+        key = row.partition(" ")[0] if not row.startswith("EVENT ") else " ".join(row.split()[:2])
+        if key in matches:
             lines[i] = row.partition(" | ")[0]
+        elif prefer_ht40 and key == "EVENT dual":
+            # The previous AP used HT40. APSTA still starts on HT20.
+            lines[i] = row.partition(" | ")[0] + " | HOME 6,1,1,0 > STA_START > HOME 1,0,6,0 > AP_START"
     return "\n".join(lines) + "\n"
 
 
-def build(driver, directory, ap_compat=False):
+def build(driver, directory, ap_compat=False, prefer_ht40=False):
     print(f"Building {driver}", flush=True)
     directory.mkdir(parents=True, exist_ok=True)
     defaults = f"{APP / 'sdkconfig.defaults'};{APP / (driver + '.defaults')}"
     if ap_compat:
         defaults += f";{APP / 'ap-compat.defaults'}"
+    if prefer_ht40:
+        defaults += f";{APP / 'ht40.defaults'}"
     cmd = ["idf.py", "-C", APP, "-B", directory, "-D", "IDF_TARGET=esp32",
            "-D", f"SDKCONFIG={directory / 'sdkconfig'}", "-D", f"SDKCONFIG_DEFAULTS={defaults}"]
     if driver == "cedar":
@@ -164,6 +173,9 @@ def build(driver, directory, ap_compat=False):
     if is_cedar and any(bool(cfg.get(name)) != ap_compat for name in
                         ("CEDARMAC_IDF_DEFAULT_AP", "CEDARMAC_IDF_AP_START_EVENTS")):
         raise RuntimeError("Unexpected CedarMAC AP options. Use a clean build directory.")
+    if is_cedar and any(bool(cfg.get(name)) != prefer_ht40 for name in
+                        ("CEDARMAC_HT40", "CEDARMAC_AP_HT40", "CEDARMAC_IDF_PREFER_HT40")):
+        raise RuntimeError("Unexpected CedarMAC HT40 options. Use a clean build directory.")
     return directory / "image.bin"
 
 
@@ -193,6 +205,8 @@ def main():
     parser.add_argument("--report", type=Path, help="also save the comparison to this file")
     parser.add_argument("--ap-compat", action="store_true",
                         help="enable and check the optional AP default and startup events")
+    parser.add_argument("--prefer-ht40", action="store_true",
+                        help="enable and check HT40 preference in both roles")
     parser.add_argument("--strict", action="store_true", help="fail even on known differences")
     args = parser.parse_args()
     if args.repeat < 1:
@@ -211,13 +225,16 @@ def main():
     versions = f"{idf_version} and {emu_version}"
     if args.ap_compat:
         versions += ", CedarMAC AP compatibility"
+    if args.prefer_ht40:
+        versions += ", CedarMAC HT40 preference"
     print(versions)
-    expected = expected_report(args.ap_compat)
+    expected = expected_report(args.ap_compat, args.prefer_ht40)
     results = []
     for driver in ("stock", "cedar"):
         compat = args.ap_compat and driver == "cedar"
-        directory = args.build_dir.resolve() / ("cedar-ap-compat" if compat else driver)
-        image = build(driver, directory, compat)
+        wide = args.prefer_ht40 and driver == "cedar"
+        variant = driver + ("-ap-compat" if compat else "") + ("-ht40" if wide else "")
+        image = build(driver, args.build_dir.resolve() / variant, compat, wide)
         for i in range(args.repeat):
             print(f"Running {driver} {i + 1}/{args.repeat}", flush=True)
             trace = boot(Path(emu).resolve(), image)

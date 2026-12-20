@@ -161,9 +161,6 @@ static esp_err_t load_settings(const settings_t *s)
 #ifndef CONFIG_CEDARMAC_STA_ONLY
     idf.mode = s->mode;
 #endif
-#ifdef CONFIG_CEDARMAC_IDF_AP_START_EVENTS
-    idf.ap_explicit_20 = s->width[WIFI_IF_AP] == WIFI_BW20;
-#endif
     for (unsigned i = 0; i < sizeof(idf.profiles) / sizeof(idf.profiles[0]); ++i) {
         // Never enable an HT feature omitted by a smaller firmware build.
         const unsigned legacy = WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G;
@@ -172,19 +169,21 @@ static esp_err_t load_settings(const settings_t *s)
         } else if (s->protocol[i] && s->protocol[i] != (legacy | WIFI_PROTOCOL_11N)) {
             return ESP_ERR_WIFI_NVS;
         }
-        if (s->width[i] && s->width[i] != WIFI_BW20 && s->width[i] != WIFI_BW40) {
+        if (s->width[i] == WIFI_BW20) {
+            idf.requested_width[i] = WIFI_BW20;
+        } else if (s->width[i] && s->width[i] != WIFI_BW40) {
             return ESP_ERR_WIFI_NVS;
         }
 #ifdef CONFIG_CEDARMAC_AP_HT40
         if (i == WIFI_IF_AP && s->width[i] == WIFI_BW40 && idf.mode == WIFI_MODE_AP &&
             (idf.protocol[i] & WIFI_PROTOCOL_11N) && idf_country_ht40(&idf.configured)) {
-            idf.width[i] = WIFI_BW40;
+            idf.requested_width[i] = WIFI_BW40;
         }
 #endif
 #ifdef CONFIG_CEDARMAC_HT40
         if (i == WIFI_IF_STA && s->width[i] == WIFI_BW40 && idf.mode == WIFI_MODE_STA &&
             (idf.protocol[i] & WIFI_PROTOCOL_11N) && idf_country_ht40(&idf.configured)) {
-            idf.width[i] = WIFI_BW40;
+            idf.requested_width[i] = WIFI_BW40;
         }
 #endif
     }
@@ -233,13 +232,7 @@ static void update(settings_t *s, const idf_command_t *cmd)
     switch (cmd->op) {
     case IDF_SET_MODE:
         s->mode = cmd->value;
-        if (s->mode == WIFI_MODE_AP || s->mode == WIFI_MODE_APSTA) {
-            s->width[WIFI_IF_STA] = WIFI_BW20;
-        }
-        if (s->mode != WIFI_MODE_AP && s->width[WIFI_IF_AP] == WIFI_BW40) {
-            // Zero means the default. Reserve BW20 for an explicit setting.
-            s->width[WIFI_IF_AP] = 0;
-        }
+        idf_width_after_mode(s->width, s->mode);
         break;
     case IDF_SET_PROTOCOL:
         s->protocol[cmd->role] = cmd->value;

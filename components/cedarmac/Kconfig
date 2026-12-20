@@ -224,6 +224,18 @@ menu "CedarMAC Wi-Fi"
             or saved mode takes precedence. The application must supply
             an AP profile before start. No open network is created for it.
 
+    config CEDARMAC_IDF_PREFER_HT40
+        bool "Prefer 40 MHz for ESP-IDF interfaces with HT40 support"
+        depends on CEDARMAC_IDF_API && (CEDARMAC_HT40 || CEDARMAC_AP_HT40)
+        default n
+        help
+            Use the ESP-IDF v6.1.1 bandwidth preference when the application
+            has not chosen a width. Enable 40 MHz support separately for
+            each role. APSTA, legacy protocols and channel plans without
+            a permitted pair stay at 20 MHz. Explicit settings take priority.
+            AP-only mode can start on a wide channel without an interference
+            survey. Use only on a clear, permitted pair.
+
     config CEDARMAC_IDF_AP_START_EVENTS
         bool "Match ESP-IDF SoftAP startup channel notifications"
         depends on CEDARMAC_IDF_API && !CEDARMAC_STA_ONLY && CEDARMAC_HT

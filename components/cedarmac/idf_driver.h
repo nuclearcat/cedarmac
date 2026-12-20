@@ -100,9 +100,9 @@ typedef struct {
     uint8_t mac[2][6], protocol[2], home, current, ap_target;
     uint8_t ap_secondary; // Active HT Operation offset (0, 1 or 3), independent of configured width.
 #ifdef CONFIG_CEDARMAC_IDF_AP_START_EVENTS
-    bool ap_explicit_20, ap_prefer_below;
+    bool ap_prefer_below;
 #endif
-    wifi_bandwidth_t width[2];
+    uint8_t requested_width[2]; // Zero selects the build default, as in NVS.
     wifi_country_t configured, country;
     uint16_t channels, probe_channels;
     uint8_t tx_power;
@@ -166,6 +166,18 @@ static inline bool mode_ap(wifi_mode_t mode)
     return mode == WIFI_MODE_AP || mode == WIFI_MODE_APSTA;
 }
 
+// Apply the same mode transition to RAM and the saved settings. A 20 MHz
+// request survives changes of role, even when the build prefers HT40.
+static inline void idf_width_after_mode(uint8_t widths[2], wifi_mode_t mode)
+{
+    if (mode_ap(mode) && widths[WIFI_IF_STA] == WIFI_BW40) {
+        widths[WIFI_IF_STA] = 0;
+    }
+    if (mode != WIFI_MODE_AP && widths[WIFI_IF_AP] == WIFI_BW40) {
+        widths[WIFI_IF_AP] = 0;
+    }
+}
+
 static inline bool idf_station(void)
 {
     return mode_sta(idf.mode);
@@ -181,6 +193,7 @@ static inline bool idf_ap(void)
 }
 
 esp_err_t idf_dispatch(idf_command_t *cmd);
+wifi_bandwidth_t idf_bandwidth(wifi_interface_t role);
 #ifdef CONFIG_CEDARMAC_LINK_QUALITY
 esp_err_t idf_ap_quality(unsigned aid, cedarmac_link_quality_t *out);
 #endif

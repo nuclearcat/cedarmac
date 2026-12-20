@@ -307,6 +307,7 @@ country=("$driver"/idf_country.c "$tmp/domains.o")
 "$tmp/idf_driver"
 "$cc" "${flags[@]}" -UCONFIG_CEDARMAC_WDS -I"$PWD/components/esp_wifi/include" "${wifi[@]}" \
     -Wall -Wextra -DCONFIG_CEDARMAC_IDF_API=1 -DCONFIG_CEDARMAC_STA_ONLY=1 \
+    -DCONFIG_CEDARMAC_HT40=1 -DCONFIG_CEDARMAC_IDF_PREFER_HT40=1 \
     -DCONFIG_CEDARMAC_RX_BUFFERS=4 \
     -DCONFIG_CEDARMAC_HT=1 -DCONFIG_CEDARMAC_MODEM_SLEEP=1 -DCONFIG_CEDARMAC_LINK_QUALITY=1 \
     tests/sta_only_test.c "$driver"/{idf_driver,idf_scan,idf_profile,idf_vendor,idf_btm,idf_sta_only}.c \

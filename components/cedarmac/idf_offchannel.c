@@ -97,7 +97,7 @@ static esp_err_t validate(const visit_t *v)
             !sta_in_channels(idf.channels, v->channel + (v->second == WIFI_SECOND_CHAN_ABOVE ? 4 : -4))) {
             return ESP_ERR_INVALID_ARG;
         }
-        if (idf.width[v->role] != WIFI_BW40 || !idf_country_ht40(&idf.country) ||
+        if (idf_bandwidth(v->role) != WIFI_BW40 || !idf_country_ht40(&idf.country) ||
             v->channel == idf.home) {
             return ESP_ERR_NOT_SUPPORTED;
         }

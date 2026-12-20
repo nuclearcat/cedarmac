@@ -823,7 +823,7 @@ static void ap_start_events(void)
                role_events[1] == WIFI_EVENT_HOME_CHANNEL_CHANGE && role_events[2] == WIFI_EVENT_AP_START);
         assert(last_home.old_chan == cases[i].primary && last_home.old_snd == cases[i].candidate);
         assert(last_home.new_chan == cases[i].primary && last_home.new_snd == WIFI_SECOND_CHAN_NONE);
-        assert(!idf.ap_secondary && idf.width[WIFI_IF_AP] == WIFI_BW20);
+        assert(!idf.ap_secondary && idf_bandwidth(WIFI_IF_AP) == WIFI_BW20);
         assert(call(IDF_STOP) == ESP_OK);
     }
 
@@ -833,6 +833,20 @@ static void ap_start_events(void)
     unsigned changes = events[WIFI_EVENT_HOME_CHANNEL_CHANGE];
     assert(call(IDF_START) == ESP_OK && !idf.ap_secondary);
     assert(events[WIFI_EVENT_HOME_CHANNEL_CHANGE] == changes && call(IDF_STOP) == ESP_OK);
+#ifdef CONFIG_CEDARMAC_AP_HT40
+    // An explicit request still fails if its secondary cannot be used.
+    assert(call(IDF_SET_WIDTH, .role = WIFI_IF_AP, .value = WIFI_BW40) == ESP_OK);
+    assert(call(IDF_START) == ESP_ERR_NOT_SUPPORTED && !idf.started && !idf.ap_secondary);
+    assert(events[WIFI_EVENT_HOME_CHANNEL_CHANGE] == changes);
+    assert(call(IDF_SET_COUNTRY_CODE, .input = "US") == ESP_OK);
+    assert(call(IDF_START) == ESP_OK && idf.ap_secondary == 1);
+    assert(events[WIFI_EVENT_HOME_CHANNEL_CHANGE] == changes + 1);
+    assert(call(IDF_SET_COUNTRY, .input = &one) == ESP_ERR_WIFI_STATE);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == ESP_ERR_WIFI_STATE);
+    assert(call(IDF_STOP) == ESP_OK);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == ESP_OK);
+    assert(idf_bandwidth(WIFI_IF_AP) == WIFI_BW20);
+#endif
     assert(call(IDF_RESTORE) == ESP_OK);
     puts("PASS  Optional SoftAP startup notifications preserve HT20 and respect the channel plan");
 }
