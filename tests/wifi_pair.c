@@ -580,6 +580,38 @@ static esp_err_t check_quality(bool online)
 static uint32_t first_client_ip;
 static uint16_t first_client_aid;
 
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+static esp_err_t measure_client(cedarmac_measure_type_t type)
+{
+    uint16_t aid = first_client_aid;
+    uint8_t mac[6];
+    esp_err_t err = esp_wifi_get_mac(WIFI_IF_AP, mac);
+    if (err != ESP_OK || (err = cedarmac_ap_measure(aid, type)) != ESP_OK) {
+        return err;
+    }
+    cedarmac_measurement_t r;
+    int64_t end = esp_timer_get_time() + 2500000;
+    do {
+        vTaskDelay(1);
+        err = cedarmac_ap_get_measurement(aid, &r);
+        if (err != ESP_OK) {
+            return err;
+        }
+    } while (r.status == CEDARMAC_MEASURE_PENDING && esp_timer_get_time() < end);
+    printf("WIRE RM %u %u %u %u %d %d %u %u\n", r.type, r.status, r.token, r.rcpi,
+           r.tx_power_dbm, r.margin_db, r.channel, r.duration_tu);
+    if (r.type != type || !r.token || r.status != CEDARMAC_MEASURE_READY ||
+        !r.rcpi || r.rcpi > 220 || r.rsni != 255) {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    if (type == CEDARMAC_MEASURE_LINK) {
+        return r.margin_db == (int)r.rcpi / 2 - 14 ? ESP_OK : ESP_ERR_INVALID_RESPONSE;
+    }
+    return !memcmp(mac, r.bssid, 6) && r.channel == CHANNEL &&
+           !!r.duration_tu == (type == CEDARMAC_MEASURE_PASSIVE) ? ESP_OK : ESP_ERR_INVALID_RESPONSE;
+}
+#endif
+
 static esp_err_t member_snapshot(void)
 {
     wifi_sta_list_t list;
@@ -2181,6 +2213,13 @@ static esp_err_t command(const char *line)
     }
 #endif
 #ifdef CONFIG_CEDARMAC_AP_STATS
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+    if (running && mode == WIFI_MODE_AP && !strncmp(line, "TK", 2) && strlen(line) == 3 &&
+        strchr("LPT", line[2])) {
+        return measure_client(line[2] == 'L' ? CEDARMAC_MEASURE_LINK :
+                              line[2] == 'P' ? CEDARMAC_MEASURE_PASSIVE : CEDARMAC_MEASURE_TABLE);
+    }
+#endif
 #ifdef CONFIG_CEDARMAC_FRAGMENT
     if (running && mode == WIFI_MODE_AP && !strcmp(line, "TF")) {
         cedarmac_ap_stats_t s;
