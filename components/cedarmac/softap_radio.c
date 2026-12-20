@@ -586,6 +586,12 @@ static void radio(void *arg)
     intr_handle_t interrupt;
     ESP_ERROR_CHECK(esp32_radio_enable_rx(&interrupt));
     ESP_ERROR_CHECK(softap_radio_start(profile.channel));
+#ifdef CONFIG_CEDARMAC_ESPNOW
+    // Keep the beacon timer anchored to TBTT when a retry is due first.
+    esp_timer_handle_t now_alarm;
+    const esp_timer_create_args_t alarm = {.callback = alarm_fired, .name = "ap-now"};
+    ESP_ERROR_CHECK(esp_timer_create(&alarm, &now_alarm));
+#endif
     int64_t noise = esp_timer_get_time() + noise_period_us(SOFTAP_BEACON_TU);
     for (;;) {
         drain_rx();
@@ -599,7 +605,11 @@ static void radio(void *arg)
             noise = now + noise_period_us(SOFTAP_BEACON_TU);
         }
         uint32_t cause = 0;
+#ifdef CONFIG_CEDARMAC_ESPNOW
+        radio_wait_on(now_alarm, now_radio_plan().edge, pdMS_TO_TICKS(20), &cause);
+#else
         xTaskNotifyWait(0, UINT32_MAX, &cause, pdMS_TO_TICKS(20));
+#endif
         esp32_radio_handle_irq(cause);
 #ifdef CONFIG_CEDARMAC_RX_INFO
         rx_services_sync(ESP32_WMAC);

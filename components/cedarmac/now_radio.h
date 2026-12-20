@@ -17,9 +17,9 @@ void now_radio_closed(void);
 // One radio task services completions and installs keys between RX batches.
 void now_radio_service(tx_sequences_t *station, tx_sequences_t *ap);
 bool now_radio_idle(void);
-#ifdef ESP_PLATFORM
 // Consult before every wait, even while other services need the radio.
 now_plan_t now_radio_plan(void);
+#ifdef ESP_PLATFORM
 // Standalone and disconnected stations can nap without a TIM.
 bool now_radio_doze(const radio_wait_t *wait, now_plan_t plan, uint32_t *cause);
 #endif

@@ -15,7 +15,7 @@ typedef struct {
 
 typedef struct {
     bool start;       // Post one interval event after releasing the peer lock.
-    int64_t edge;     // Next start or end while awake. Zero means no alarm.
+    int64_t edge;     // Next window boundary or radio retry. Zero means no alarm.
     int64_t until;    // Latest PHY wake. Zero keeps it on, INT64_MAX imposes no limit.
 } now_plan_t;
 

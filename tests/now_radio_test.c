@@ -7,12 +7,18 @@
 
 wmac_t test_mac;
 static int64_t time_us;
+static int64_t window_edge;
 static unsigned launches, finishes, callbacks;
 static bool valid, queued, acked, group;
 static uint8_t *wire;
 static tx_sequences_t seq;
 
 int64_t esp_timer_get_time(void) { return time_us; }
+now_plan_t now_schedule(int64_t now)
+{
+    assert(now == time_us);
+    return (now_plan_t){.edge = window_edge, .until = INT64_MAX};
+}
 uint32_t esp_random(void) { return ++launches; }
 bool esp32_radio_tx_complete(void) { ++finishes; return false; }
 bool now_can_retry(void) { return valid; }
@@ -78,13 +84,23 @@ static void defer(void)
 
 static void advance(unsigned us)
 {
+    int64_t retry = time_us + us;
+    now_plan_t plan = now_radio_plan();
+    assert(plan.edge == retry && !plan.until);
+    window_edge = retry + 1000;
+    assert(now_radio_plan().edge == retry);
+    window_edge = retry - 1000;
+    assert(now_radio_plan().edge == window_edge);
+    window_edge = 0;
     unsigned before = launches;
     time_us += us - 1;
     now_radio_service(&seq, NULL);
     assert(launches == before && !callbacks && !now_radio_idle());
+    assert(now_radio_plan().edge == retry);
     time_us++;
     now_radio_service(&seq, NULL);
     assert(launches == before + 1 && !callbacks && !now_radio_idle());
+    assert(!now_radio_plan().edge);
 }
 
 int main(void)
@@ -97,12 +113,14 @@ int main(void)
     valid = false;
     now_radio_service(&seq, NULL);
     assert(!acked && callbacks == 1 && launches == 4);
+    assert(!now_radio_plan().edge && now_radio_plan().until == INT64_MAX);
     defer();
     for (unsigned delay = 5000; delay <= 20000; delay *= 2) {
         advance(delay);
         done(false);
     }
     assert(!acked && callbacks == 1 && launches == 7);
+    puts("PASS ESP-NOW retries arm 5/10/20 ms alarms and preserve earlier window boundaries");
     start(true);
     done(false);
     assert(!acked && callbacks == 1 && launches == 1);

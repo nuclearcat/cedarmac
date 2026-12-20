@@ -82,13 +82,18 @@ bool now_radio_idle(void)
     return !tx.busy[TXQ_NOW] && !retry_at;
 }
 
-#ifdef ESP_PLATFORM
 now_plan_t now_radio_plan(void)
 {
     now_plan_t plan = now_schedule(esp_timer_get_time());
     if (!now_radio_idle()) {
         plan.until = 0;
     }
+    // DMA is idle between spaced retries. Without an alarm there may
+    // be no IRQ before the radio task's ordinary 20 or 50 ms timeout.
+    if (retry_at && (!plan.edge || retry_at < plan.edge)) {
+        plan.edge = retry_at;
+    }
+#ifdef ESP_PLATFORM
     if (plan.start) {
         // The worker has restored the PHY. Dispatch outside the peer
         // lock so a handler can immediately submit a transmission.
@@ -98,9 +103,11 @@ now_plan_t now_radio_plan(void)
         esp_event_post(WIFI_EVENT, WIFI_EVENT_CONNECTIONLESS_MODULE_WAKE_INTERVAL_START, NULL, 0, 0);
 #endif
     }
+#endif
     return plan;
 }
 
+#ifdef ESP_PLATFORM
 bool now_radio_doze(const radio_wait_t *wait, now_plan_t plan, uint32_t *cause)
 {
     if (!plan.until || !now_active()) {

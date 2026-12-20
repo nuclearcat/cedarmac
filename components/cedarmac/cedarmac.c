@@ -147,7 +147,8 @@ static esp_timer_handle_t wake_timer;
 
 static void wake_radio(void *arg)
 {
-    xTaskNotify(port.worker, 0, eNoAction);
+    // The API may run just the AP, with no station port.
+    xTaskNotify(arg ? (TaskHandle_t)arg : port.worker, 0, eNoAction);
 }
 #endif
 
@@ -1940,14 +1941,14 @@ static void release_roles(void)
         softap_radio_stop();
     }
 #endif
-    if (idf_station()) {
 #if defined(CONFIG_CEDARMAC_MODEM_SLEEP) || defined(CONFIG_CEDARMAC_ESPNOW)
-        if (wake_timer) {
-            esp_timer_stop_blocking(wake_timer, portMAX_DELAY);
-            esp_timer_delete(wake_timer);
-            wake_timer = NULL;
-        }
+    if (wake_timer) {
+        esp_timer_stop_blocking(wake_timer, portMAX_DELAY);
+        esp_timer_delete(wake_timer);
+        wake_timer = NULL;
+    }
 #endif
+    if (idf_station()) {
         if (port.worker) {
             esp_netif_action_stop(port.iface, NULL, 0, NULL);
         }
@@ -1959,11 +1960,15 @@ static esp_err_t prepare_roles(void)
 {
     if (idf_station()) {
         ESP_RETURN_ON_ERROR(idf_open_port(NET_PORT_STA), CLIENT_TAG, "Station interface");
-#if defined(CONFIG_CEDARMAC_MODEM_SLEEP) || defined(CONFIG_CEDARMAC_ESPNOW)
-        const esp_timer_create_args_t alarm = {.callback = wake_radio, .name = "cedarmac"};
-        ESP_RETURN_ON_ERROR(esp_timer_create(&alarm, &wake_timer), CLIENT_TAG, "Wake timer");
-#endif
     }
+#if defined(CONFIG_CEDARMAC_MODEM_SLEEP) || defined(CONFIG_CEDARMAC_ESPNOW)
+    if (idf_station() || idf_ap()) {
+        const esp_timer_create_args_t alarm = {
+            .callback = wake_radio, .arg = xTaskGetCurrentTaskHandle(), .name = "cedarmac"
+        };
+        ESP_RETURN_ON_ERROR(esp_timer_create(&alarm, &wake_timer), CLIENT_TAG, "Wake timer");
+    }
+#endif
 #ifdef WITH_SOFTAP
     return idf_ap() ? softap_radio_prepare() : ESP_OK;
 #else
