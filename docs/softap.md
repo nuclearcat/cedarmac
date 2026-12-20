@@ -467,7 +467,10 @@ unconfirmed frames individually in sequence order and discards pending
 retries when the association changes. A PS-Poll still releases one frame.
 
 To test both directions, enable both aggregation options and AP
-statistics. Use the [receive test](#receiving-a-mpdus) roles above,
+statistics. Each round carries eight datagrams per priority in each
+direction. The first two rounds use six-byte payloads. In the last
+two, each UDP payload fills a 1,500-byte IPv4 packet. The receiver
+checks the packet IDs and all 1,472 payload bytes. Use the [receive test](#receiving-a-mpdus) roles above,
 with two receive agreements on the CedarMAC station.
 
 | Paired case | Station | Uplink TIDs | Downlink TIDs |
@@ -481,6 +484,12 @@ The AP saw Block ACKs for 52 of 54 aggregate members with the
 CedarMAC station and 104 of 144 with the stock station. These
 are [association counters](api.md#diagnostics). Individual retries can
 complete delivery when a member or acknowledgement is lost.
+
+A repeat with mixed packet sizes, AP airtime accounting and
+multicast conversion enabled delivered all 1,536 datagrams in six
+runs. The AP confirmed 102 of 108 aggregate members with CedarMAC
+and 126 of 146 with ESP-IDF. The same build passed the
+[per-client limit and multicast checks](#per-client-downlink-limits-and-airtime).
 
 ## AP timing
 

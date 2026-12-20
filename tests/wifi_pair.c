@@ -1617,7 +1617,7 @@ size_t __wrap_sta_encapsulate(const station_t *s, const uint8_t *eth, size_t len
 }
 #endif
 
-static esp_err_t priority_datagrams(bool downlink, int fixed_tid)
+static esp_err_t priority_datagrams(bool downlink, int fixed_tid, bool full_mtu)
 {
     bool sender = downlink ? mode == WIFI_MODE_AP : mode == WIFI_MODE_STA;
     esp_netif_ip_info_t ip;
@@ -1631,6 +1631,13 @@ static esp_err_t priority_datagrams(bool downlink, int fixed_tid)
         return ESP_ERR_NO_MEM;
     }
     struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(40715)};
+    // Leave one extra receive byte to catch oversized datagrams.
+    size_t size = full_mtu ? 1472 : 6;
+    uint8_t *packet = malloc(size + 1);
+    if (!packet) {
+        close(fd);
+        return ESP_ERR_NO_MEM;
+    }
     esp_err_t result = ESP_FAIL;
     if (sender) {
 #ifdef CONFIG_CEDARMAC_STA_WMM
@@ -1647,10 +1654,13 @@ static esp_err_t priority_datagrams(bool downlink, int fixed_tid)
             goto done;
         }
         for (uint8_t i = 0; i < 8; ++i) {
-            uint8_t packet[] = {'a', 'c', '-', 't', 'x', i};
+            memcpy(packet, "ac-tx", 5);
+            for (size_t j = 5; j < size; ++j) {
+                packet[j] = (uint8_t)(i + j - 5);
+            }
             int tos = (fixed_tid < 0 ? i : fixed_tid) << 5;
             if (setsockopt(fd, IPPROTO_IP, IP_TOS, &tos, sizeof(tos)) ||
-                sendto(fd, packet, sizeof(packet), 0, (struct sockaddr *)&addr, sizeof(addr)) != sizeof(packet)) {
+                sendto(fd, packet, size, 0, (struct sockaddr *)&addr, sizeof(addr)) != (ssize_t)size) {
                 goto done;
             }
         }
@@ -1670,12 +1680,16 @@ static esp_err_t priority_datagrams(bool downlink, int fixed_tid)
         }
         unsigned seen = 0;
         for (int i = 0; i < 8; ++i) {
-            uint8_t packet[8];
             socklen_t len = sizeof(addr);
-            int n = recvfrom(fd, packet, sizeof(packet), 0, (struct sockaddr *)&addr, &len);
-            if (n != 6 || memcmp(packet, "ac-tx", 5) || packet[5] >= 8 ||
+            ssize_t n = recvfrom(fd, packet, size + 1, 0, (struct sockaddr *)&addr, &len);
+            if (n != (ssize_t)size || memcmp(packet, "ac-tx", 5) || packet[5] >= 8 ||
                 ((addr.sin_addr.s_addr ^ ip.gw.addr) & htonl(0xffffff00))) {
                 break;
+            }
+            for (size_t j = 6; j < size; ++j) {
+                if (packet[j] != (uint8_t)(packet[5] + j - 5)) {
+                    goto done;
+                }
             }
             seen |= 1u << packet[5];
         }
@@ -1683,6 +1697,7 @@ static esp_err_t priority_datagrams(bool downlink, int fixed_tid)
     }
     result = ESP_OK;
 done:
+    free(packet);
     close(fd);
     return result;
 }
@@ -2074,11 +2089,11 @@ static esp_err_t command(const char *line)
 #endif
     if (running && (mode == WIFI_MODE_STA || mode == WIFI_MODE_AP)) {
         if (!strcmp(line, "TW") || !strcmp(line, "TD")) {
-            return priority_datagrams(false, line[1] == 'D' ? 5 : -1);
+            return priority_datagrams(false, line[1] == 'D' ? 5 : -1, false);
         }
         if (line[0] == 'T' && (line[1] == 'B' || line[1] == 'R') &&
-            line[2] >= '0' && line[2] <= '7' && !line[3]) {
-            return priority_datagrams(line[1] == 'R', line[2] - '0');
+            line[2] >= '0' && line[2] <= '7' && (!line[3] || !strcmp(line + 3, "L"))) {
+            return priority_datagrams(line[1] == 'R', line[2] - '0', line[3] == 'L');
         }
     }
     if (running && (!strcmp(line, "TL0") || !strcmp(line, "TL1"))) {

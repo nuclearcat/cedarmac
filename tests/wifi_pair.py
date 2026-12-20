@@ -1333,7 +1333,7 @@ def check_agreements(stats, both):
 
 
 def priority_train(ap, station, operations):
-    for op in operations * 4:
+    for op in operations:
         sender, receiver = (ap, station) if op.startswith("TR") else (station, ap)
         receiver.port.write(op.encode() + b"\n")
         time.sleep(0.15)
@@ -1399,7 +1399,11 @@ def priorities(ap, station, case):
     operations = ["TB0", "TB5", "TB6", "TB1"] if multi else ["TD" if case == "amsdu" else "TW"]
     if both:
         operations.extend(["TR0", "TR5", "TR6", "TR1"])
-    priority_train(ap, station, operations)
+    # Exercise both short members and complete 1,500-byte IPv4 packets.
+    train = operations * 4
+    if both and cedar_ap:
+        train = operations * 2 + [op + "L" for op in operations] * 2
+    priority_train(ap, station, train)
     if stock:
         summary = ap_agreements(ap, 0x23)
     else:
