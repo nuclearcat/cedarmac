@@ -12,10 +12,9 @@ open and the Arduino package is deferred. The numbers below match the
 | **P3** Networking | [#24 APSTA routing and NAT](docs/softap.md#ipv4-routing-and-nat) · [#27 Client limits and airtime scheduling](docs/softap.md#per-client-downlink-limits-and-airtime) · [#28 Multicast to unicast](docs/softap.md#multicast-to-unicast) · [#29 Optional station protocols](docs/integration.md#station-protocol-costs) | [#23 WDS with two wired clients](docs/wds.md#volunteer-hardware-check) · [#25 Linux IBSS interoperability](docs/ibss.md#volunteer-hardware-check) · #26 Multiple virtual SoftAP SSIDs |
 
 **ESP-IDF compatibility.** In the [v6.1.1 comparison](docs/idf-behavior.md#results),
-347 of 364 calls matched in return value and selected outputs. Event count
-and order matched in 29 of 31 stages. The two exceptions were 20 MHz
-SoftAP startup and restart. Five other stages differed only in
-secondary-channel fields.
+the default build matched 347 of 364 calls and 29 of 31 event sequences.
+With the [two AP options](tests/idf_behavior/ap-compat.defaults), 350 calls
+and all 31 sequences matched. Five stages differed in secondary-channel fields.
 
 **Maximum modem sleep.** The [paired HT20 burst test](docs/sleep.md#paired-ht20-burst-test)
 returned 720/720 replies with sleep off and 720/720 with maximum sleep.

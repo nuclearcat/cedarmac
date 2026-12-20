@@ -116,10 +116,26 @@ def compare(stock, cedar, versions):
     return "\n".join(report) + "\n", bool(codes or values or skipped or sequence_diffs or field_diffs)
 
 
-def build(driver, directory):
+def expected_report(ap_compat):
+    reference = REFERENCE.read_text()
+    if not ap_compat:
+        return reference
+    # For these five rows, require both drivers to reproduce the recorded
+    # stock result. All other expectations and the observed traces stay intact.
+    matches = ("flash.mode ", "init.mode ", "dual20_stop.mode ", "EVENT ap20 ", "EVENT ap20_restart ")
+    lines = reference.splitlines()
+    for i, row in enumerate(lines):
+        if row.startswith(matches):
+            lines[i] = row.partition(" | ")[0]
+    return "\n".join(lines) + "\n"
+
+
+def build(driver, directory, ap_compat=False):
     print(f"Building {driver}", flush=True)
     directory.mkdir(parents=True, exist_ok=True)
     defaults = f"{APP / 'sdkconfig.defaults'};{APP / (driver + '.defaults')}"
+    if ap_compat:
+        defaults += f";{APP / 'ap-compat.defaults'}"
     cmd = ["idf.py", "-C", APP, "-B", directory, "-D", "IDF_TARGET=esp32",
            "-D", f"SDKCONFIG={directory / 'sdkconfig'}", "-D", f"SDKCONFIG_DEFAULTS={defaults}"]
     if driver == "cedar":
@@ -145,6 +161,9 @@ def build(driver, directory):
     if not (cfg["ESP_WIFI_NVS_ENABLED"] and cfg["ESP_WIFI_SOFTAP_SUPPORT"] and
             (cfg["CEDARMAC_NVS"] and cfg["CEDARMAC_CSI"] if is_cedar else cfg["ESP_WIFI_CSI_ENABLED"])):
         raise RuntimeError(f"Unexpected {driver} settings. Use a clean build directory.")
+    if is_cedar and any(bool(cfg.get(name)) != ap_compat for name in
+                        ("CEDARMAC_IDF_DEFAULT_AP", "CEDARMAC_IDF_AP_START_EVENTS")):
+        raise RuntimeError("Unexpected CedarMAC AP options. Use a clean build directory.")
     return directory / "image.bin"
 
 
@@ -172,6 +191,8 @@ def main():
     parser.add_argument("--build-dir", type=Path, default=ROOT / "build-idf-behavior")
     parser.add_argument("--repeat", type=int, default=3, help="fresh boots per driver")
     parser.add_argument("--report", type=Path, help="also save the comparison to this file")
+    parser.add_argument("--ap-compat", action="store_true",
+                        help="enable and check the optional AP default and startup events")
     parser.add_argument("--strict", action="store_true", help="fail even on known differences")
     args = parser.parse_args()
     if args.repeat < 1:
@@ -188,11 +209,15 @@ def main():
     emu_version = subprocess.check_output([emu, "--version"], stderr=subprocess.STDOUT,
                                           text=True).splitlines()[-1]
     versions = f"{idf_version} and {emu_version}"
+    if args.ap_compat:
+        versions += ", CedarMAC AP compatibility"
     print(versions)
-    expected = REFERENCE.read_text()
+    expected = expected_report(args.ap_compat)
     results = []
     for driver in ("stock", "cedar"):
-        image = build(driver, args.build_dir.resolve() / driver)
+        compat = args.ap_compat and driver == "cedar"
+        directory = args.build_dir.resolve() / ("cedar-ap-compat" if compat else driver)
+        image = build(driver, directory, compat)
         for i in range(args.repeat):
             print(f"Running {driver} {i + 1}/{args.repeat}", flush=True)
             trace = boot(Path(emu).resolve(), image)

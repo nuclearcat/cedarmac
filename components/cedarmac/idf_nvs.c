@@ -124,7 +124,7 @@ static esp_err_t read_settings(nvs_handle_t handle, settings_t *s)
     size_t len = sizeof(*s);
     esp_err_t err = nvs_get_blob(handle, key, s, &len);
     if (err == ESP_ERR_NVS_NOT_FOUND) {
-        *s = (settings_t){.version = FORMAT, .mode = WIFI_MODE_STA};
+        *s = (settings_t){.version = FORMAT, .mode = idf_default_mode()};
         return ESP_OK;
     }
     if (err != ESP_OK || (len != V1_SIZE && len != sizeof(*s)) || s->mode > WIFI_MODE_APSTA) {
@@ -160,6 +160,9 @@ static esp_err_t load_settings(const settings_t *s)
     }
 #ifndef CONFIG_CEDARMAC_STA_ONLY
     idf.mode = s->mode;
+#endif
+#ifdef CONFIG_CEDARMAC_IDF_AP_START_EVENTS
+    idf.ap_explicit_20 = s->width[WIFI_IF_AP] == WIFI_BW20;
 #endif
     for (unsigned i = 0; i < sizeof(idf.profiles) / sizeof(idf.profiles[0]); ++i) {
         // Never enable an HT feature omitted by a smaller firmware build.
@@ -233,14 +236,15 @@ static void update(settings_t *s, const idf_command_t *cmd)
         if (s->mode == WIFI_MODE_AP || s->mode == WIFI_MODE_APSTA) {
             s->width[WIFI_IF_STA] = WIFI_BW20;
         }
-        if (s->mode != WIFI_MODE_AP) {
-            s->width[WIFI_IF_AP] = WIFI_BW20;
+        if (s->mode != WIFI_MODE_AP && s->width[WIFI_IF_AP] == WIFI_BW40) {
+            // Zero means the default. Reserve BW20 for an explicit setting.
+            s->width[WIFI_IF_AP] = 0;
         }
         break;
     case IDF_SET_PROTOCOL:
         s->protocol[cmd->role] = cmd->value;
-        if (!(cmd->value & WIFI_PROTOCOL_11N)) {
-            s->width[cmd->role] = WIFI_BW20;
+        if (!(cmd->value & WIFI_PROTOCOL_11N) && s->width[cmd->role] == WIFI_BW40) {
+            s->width[cmd->role] = 0;
         }
         break;
     case IDF_SET_WIDTH:

@@ -100,7 +100,7 @@ typedef struct {
     uint8_t mac[2][6], protocol[2], home, current, ap_target;
     uint8_t ap_secondary; // Active HT Operation offset (0, 1 or 3), independent of configured width.
 #ifdef CONFIG_CEDARMAC_IDF_AP_START_EVENTS
-    bool ap_prefer_below;
+    bool ap_explicit_20, ap_prefer_below;
 #endif
     wifi_bandwidth_t width[2];
     wifi_country_t configured, country;
@@ -145,6 +145,15 @@ static inline bool idf_event_enabled(wifi_event_t id)
 {
     return idf.event_mask != WIFI_EVENT_MASK_ALL &&
            (id != WIFI_EVENT_AP_PROBEREQRECVED || !(idf.event_mask & WIFI_EVENT_MASK_AP_PROBEREQRECVED));
+}
+
+static inline wifi_mode_t idf_default_mode(void)
+{
+#if defined(CONFIG_CEDARMAC_IDF_DEFAULT_AP) && !defined(CONFIG_CEDARMAC_STA_ONLY)
+    return WIFI_MODE_AP;
+#else
+    return WIFI_MODE_STA;
+#endif
 }
 
 static inline bool mode_sta(wifi_mode_t mode)

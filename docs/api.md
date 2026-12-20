@@ -72,6 +72,8 @@ idf.py -B build-life -D SDKCONFIG="$PWD/sdkconfig.life" \
    `WIFI_MODE_AP`, `WIFI_MODE_APSTA` or `WIFI_MODE_NULL`. Set the desired
    configuration for each active role unless it was loaded from NVS.
    The AP requires a profile before start. An idle station can scan without one.
+   Applications that omit mode selection can opt into
+   [`CONFIG_CEDARMAC_IDF_DEFAULT_AP`](idf-behavior.md#initial-mode).
 4. Call `esp_wifi_start()`. To join, call `esp_wifi_connect()` explicitly,
    for example from a `WIFI_EVENT_STA_START` handler. A successful return
    starts the attempt. Wait for `WIFI_EVENT_STA_CONNECTED` and then

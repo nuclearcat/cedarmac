@@ -213,13 +213,24 @@ menu "CedarMAC Wi-Fi"
             raw TX and off-channel queues. Wi-Fi calls for unavailable
             features return errors. ESP-NOW entry points are omitted.
 
+    config CEDARMAC_IDF_DEFAULT_AP
+        bool "Select AP mode by default on ESP-IDF"
+        depends on CEDARMAC_IDF_API && !CEDARMAC_STA_ONLY
+        default n
+        help
+            Match the ESP-IDF v6.1.1 ESP32 build with SoftAP support when
+            an application omits esp_wifi_set_mode(). Use AP mode after
+            restore and when no mode was saved in NVS. An explicit mode
+            or saved mode takes precedence. The application must supply
+            an AP profile before start. No open network is created for it.
+
     config CEDARMAC_IDF_AP_START_EVENTS
         bool "Match ESP-IDF SoftAP startup channel notifications"
         depends on CEDARMAC_IDF_API && !CEDARMAC_STA_ONLY && CEDARMAC_HT
         default n
         help
-            On an AP-only 802.11n start at 20 MHz, report the intermediate
-            secondary channel and then the final channel before AP_START,
+            When the application selects 20 MHz for an 802.11n AP, report
+            the intermediate and final channels before AP_START in AP mode,
             as observed on ESP-IDF v6.1.1. This can add two callbacks on a
             same-channel restart. Only report a permitted channel pair.
             This changes event delivery only. It never tunes the radio to

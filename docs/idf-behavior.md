@@ -20,14 +20,14 @@ are ranked by their impact on application code.
 | ---: | --- | --- |
 | 1 | **20 MHz SoftAP events.** The [optional notifications](#softap-startup-notifications) match stock on start and restart in the emulator. | Verify the event sequence on hardware. Use `WIFI_EVENT_AP_START` to detect startup. |
 | 2 | **Full rate setter while running.** Stock returns success with no observable rate change. CedarMAC returns `ESP_ERR_WIFI_NOT_STOPPED`. | Compare the received rate on hardware. Use the rate-only setter for live changes. |
-| 3 | **Initial mode.** With SoftAP support, stock reports AP and CedarMAC reports STA. Station-only builds agree. | Check applications that omit `esp_wifi_set_mode()` before considering an opt-in AP default. |
+| 3 | **Initial mode.** With SoftAP support, stock reports AP and CedarMAC defaults to STA. Station-only builds agree. | Select the mode explicitly or enable the [optional AP default](#initial-mode). Supply an AP profile before start. |
 | 4 | **Default bandwidth.** Stock reports 40 MHz and CedarMAC 20 MHz. This explains ten readings and five event stages. | Check fallback across role and country changes. Keep APSTA at 20 MHz and respect the [HT40 options](ht.md#association-and-fallback). |
 | 5 | **Full rate setter while stopped.** Stock returns `ESP_FAIL` in three cases that CedarMAC accepts. | Keep pre-start support. Use the rate-only setter for portable code and recheck on the next SDK update. |
 
 **Fixed and tested** — both bandwidth setters now return `ESP_ERR_INVALID_ARG`
 for an inactive interface. Home-channel events retain the last reported
-channel across Wi-Fi deinit and restore within one boot. Restarting on the
-same channel no longer emits a redundant change.
+channel across Wi-Fi deinit and restore within one boot. By default, a
+same-channel restart emits no redundant change.
 
 ## Results
 
@@ -49,6 +49,10 @@ The original 319 paired calls and 22 event stages are unchanged. Starting
 at `save20`, 45 more calls and nine event stages check saved settings,
 restarts and rate setters. Both event-count differences occur in these
 additional cases.
+
+With [both AP options](../tests/idf_behavior/ap-compat.defaults) enabled,
+350 of 364 calls matched and all 31 stages had the same event counts and
+order. Five stages still differed in secondary-channel fields.
 
 The application exercised 89 Wi-Fi functions on CedarMAC and 88 on stock.
 Of the 88 shared functions, 4 differed in at least one case. Several
@@ -109,7 +113,8 @@ stock repeats the two changes while CedarMAC stays on channel 6. In
 pair from `esp_wifi_get_home_channel()`.
 
 Enable `CONFIG_CEDARMAC_IDF_AP_START_EVENTS=y` for applications that rely
-on the extra callbacks. It defaults off. On an AP-only 802.11n start at 20 MHz,
+on the extra callbacks. It defaults off. On an AP-only 802.11n start with
+20 MHz explicitly selected, including a saved selection,
 CedarMAC reports a candidate secondary channel, then clears it before
 `WIFI_EVENT_AP_START`. It remembers the preferred direction across stops
 and skips the candidate if the current channel plan permits no pair.
@@ -167,14 +172,22 @@ The idle station reported channel 1 without a secondary channel. The AP
 reported channel 6 with a secondary channel above. These extra checks
 are outside the table and do not measure negotiated link width.
 
-## Where the stock driver differs from the guide
+### Initial mode
 
-- The [mode reference](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html#_CPPv417esp_wifi_set_mode11wifi_mode_t)
-  specifies STA by default. With SoftAP enabled, stock reported AP and
-  CedarMAC reported STA on blank flash, with NVS disabled and after
-  `esp_wifi_restore()`. A separate five-boot test with stock
-  `CONFIG_ESP_WIFI_SOFTAP_SUPPORT=n` and CedarMAC `CONFIG_CEDARMAC_STA_ONLY=y`
-  returned STA on both drivers in all three cases.
+The [mode reference](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html#_CPPv417esp_wifi_set_mode11wifi_mode_t)
+specifies STA by default. With SoftAP support, stock reported AP on blank
+flash, with NVS disabled and after `esp_wifi_restore()`. With stock
+`CONFIG_ESP_WIFI_SOFTAP_SUPPORT=n` and CedarMAC `CONFIG_CEDARMAC_STA_ONLY=y`,
+both reported STA in all three cases across five emulator boots.
+
+Enable `CONFIG_CEDARMAC_IDF_DEFAULT_AP=y` for applications that configure
+an AP without first calling `esp_wifi_set_mode()`. A saved mode takes
+precedence. Restore returns to AP mode. CedarMAC still requires an AP
+profile. In a separate test without one, stock started an open network
+in the emulator and CedarMAC returned `ESP_ERR_WIFI_SSID`.
+
+## Other differences from the guide
+
 - The [scan event guide](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-driver/overview.html#wifi-event-scan-done)
   excludes blocking scans. Both drivers reported successful blocking
   completion here. Both also replaced an active scan.
@@ -190,7 +203,13 @@ From the CedarMAC root, run
 
 ```sh
 python tests/idf_behavior/run.py --repeat 5
+python tests/idf_behavior/run.py --repeat 5 --ap-compat
 ```
+
+The second command enables the [two optional AP settings](../tests/idf_behavior/ap-compat.defaults)
+in a separate build. It requires the stock results for the three initial
+mode reads and the two explicit 20 MHz AP starts. Every other expectation
+stays the same.
 
 The runner checks the linker maps, boots a fresh flash image for every
 run and compares both traces with the saved results. A changed or

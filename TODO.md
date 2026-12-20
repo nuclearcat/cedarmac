@@ -32,7 +32,7 @@ Keep the numbers stable so discussions can refer to this list. The
   Recheck the [saved comparison](tests/idf_behavior/esp32.txt) after each change.
   - [ ] Verify the [optional SoftAP startup events](docs/idf-behavior.md#softap-startup-notifications) on hardware.
   - [ ] Check the full rate setter on hardware. Stock reports success while running but its completion rate stayed unchanged in the emulator.
-  - [ ] Check apps that omit mode selection in builds with SoftAP support.
+  - [x] Offer an [AP default](docs/idf-behavior.md#initial-mode) for apps that omit mode selection. Still require an AP profile.
   - [ ] Check bandwidth defaults and fallback across role and country changes.
   - [ ] Recheck the full pre-start rate setter on the next SDK update.
   - [x] Match both bandwidth setters' errors on inactive interfaces.

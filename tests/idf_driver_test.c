@@ -807,6 +807,14 @@ static void ap_start_events(void)
         assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &profile,
                     .profile_generation = idf_profile_generation()) == ESP_OK);
         idf_profile_clear(&profile);
+        if (i == 0) {
+            // The implicit 20 MHz default should only report the final channel.
+            unsigned changes = events[WIFI_EVENT_HOME_CHANNEL_CHANGE];
+            assert(call(IDF_START) == ESP_OK);
+            assert(events[WIFI_EVENT_HOME_CHANNEL_CHANGE] == changes + 1);
+            assert(call(IDF_STOP) == ESP_OK);
+            assert(call(IDF_SET_WIDTH, .role = WIFI_IF_AP, .value = WIFI_BW20) == ESP_OK);
+        }
         role_count = 0;
         trace_roles = true;
         assert(call(IDF_START) == ESP_OK);

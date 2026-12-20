@@ -248,7 +248,7 @@ static esp_err_t reset(bool restore)
 #endif
     clear();
     memcpy(idf.mac, mac, sizeof(mac));
-    idf.mode = WIFI_MODE_STA;
+    idf.mode = idf_default_mode();
     idf.event_mask = event_mask;
     idf.home = idf.current = 1;
     apply_country(&initial, false);
@@ -814,7 +814,7 @@ static wifi_second_chan_t start_event_secondary(void)
     // Keep this preference separate from the radio and beacon settings.
     if (idf.mode == WIFI_MODE_AP && (idf.protocol[WIFI_IF_AP] & WIFI_PROTOCOL_11N) &&
         idf_country_ht40(&idf.country)) {
-        if (second == WIFI_SECOND_CHAN_NONE) {
+        if (second == WIFI_SECOND_CHAN_NONE && idf.ap_explicit_20) {
             bool above = sta_in_channels(idf.channels, idf.home + 4);
             bool below = idf.home > 4 && sta_in_channels(idf.channels, idf.home - 4);
             if (above && (!below || !idf.ap_prefer_below)) {
@@ -1215,6 +1215,11 @@ static esp_err_t configure(idf_command_t *cmd)
             return ESP_ERR_WIFI_NVS;
         }
         idf.width[role] = cmd->value;
+#ifdef CONFIG_CEDARMAC_IDF_AP_START_EVENTS
+        if (role == WIFI_IF_AP) {
+            idf.ap_explicit_20 = cmd->value == WIFI_BW20;
+        }
+#endif
         return ESP_OK;
     case IDF_GET_WIDTH:
         *(wifi_bandwidth_t *)cmd->out = idf.width[role];
