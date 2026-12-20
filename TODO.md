@@ -22,7 +22,7 @@ Keep the numbers stable so discussions can refer to this list. The
 - [x] **8.** [Deep sleep with fast reconnection](docs/sleep.md#timer-sleep-and-reconnection) and a fallback scan after channel changes.
 - [x] **9.** [Manual light sleep with station restart](docs/sleep.md#timer-sleep-and-reconnection) on wake.
 - [ ] **10.** WPA2/WPA3-Enterprise with 802.1X/EAP.
-- [ ] **11.** Enhanced Open with Opportunistic Wireless Encryption (OWE).
+- [ ] **11.** [Enhanced Open](docs/api.md#enhanced-open) with Opportunistic Wireless Encryption (OWE). Station verified against ESP-IDF. SoftAP remains open.
 - [x] **12.** [Configurable SoftAP beacon interval, DTIM period and group rekey interval](docs/softap.md#ap-timing).
 - [x] **13.** [Station connection retry count and security-based AP selection](docs/scan.md#candidate-retries).
 
@@ -437,7 +437,7 @@ SAE sessions in RAM for up to one hour. Each reconnect uses new traffic keys.
 - Validate TKIP on hardware. The software tests cover TKIP, including
   key renewal and integrity failures. The hardware path is experimental.
 - Add WPA2/WPA3-Enterprise authentication with 802.1X/EAP.
-- Add Enhanced Open with Opportunistic Wireless Encryption (OWE).
+- Verify [Enhanced Open](docs/api.md#enhanced-open) in the SoftAP role.
 
 See [ESP-IDF Wi-Fi security features](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-security.html)
 and the [in-memory authenticator tests](tests/personal_test.c).

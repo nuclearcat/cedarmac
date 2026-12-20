@@ -118,6 +118,7 @@ busy AP and a final station join on the same radio start.
 - WPA and WPA2 take an 8–63 byte passphrase or 64 hexadecimal PSK digits.
   Set `sta.threshold.authmode = WIFI_AUTH_WPA_PSK` explicitly for legacy WPA.
   An open network uses `WIFI_AUTH_OPEN` and an empty password.
+  [Enhanced Open](#enhanced-open) uses a separate OWE-only profile.
 - For a **WPA3-only station**, set `sta.threshold.authmode = WIFI_AUTH_WPA3_PSK`.
   CedarMAC also treats the `WIFI_AUTH_WPA2_WPA3_PSK` station threshold as
   a WPA3 minimum. SAE needs the original password (1–63 bytes). With a
@@ -300,6 +301,33 @@ ESP_ERROR_CHECK(cedarmac_set_key_split(3));                   // 7 and 3
 Host tests cover all eleven splits, ten simultaneous WPA2 clients and
 traffic indications beyond AID 7. The [two-board test](#hardware-results)
 checks reassigned entries with six, ten and nine ESP-NOW keys.
+
+### Enhanced Open
+
+Enable `CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA=y` in the CedarMAC API build.
+Use an empty password and both station settings below.
+
+```c
+wifi_config_t network = {
+    .sta = {
+        .ssid = "example-owe",
+        .owe_enabled = true,
+        .threshold.authmode = WIFI_AUTH_OWE,
+    },
+};
+ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &network));
+```
+
+The station requests group 19, uses CCMP and requires protected management
+frames. The hostap supplicant starts a fresh exchange on every connection.
+The connection event and AP record both report `WIFI_AUTH_OWE`.
+OWE encrypts the wireless link without authenticating the identity of the
+AP. Keep application-layer authentication such as HTTPS enabled.
+
+This profile joins only an OWE BSS. Select its SSID directly. An open
+transition partner, an open threshold with `owe_enabled`, FT and a
+password are unsupported. A build without the option rejects OWE profiles.
+[Flash storage](#flash-storage) preserves the OWE-only selection.
 
 ### WPA3-Personal
 
@@ -996,7 +1024,8 @@ No measurements or `WIFI_EVENT_FTM_REPORT` events are produced.
 
 No declarations are missing from the tested ESP32 build. This count
 measures link compatibility. Some settings return `ESP_ERR_NOT_SUPPORTED`.
-Enterprise authentication and OWE remain outside the supported subset.
+Enterprise authentication, OWE transition mode and OWE SoftAP remain
+outside the supported subset.
 [Flash storage](#flash-storage) requires an explicit build option.
 
 The [ESP-IDF behavior comparison](idf-behavior.md) checks return codes,
@@ -1111,6 +1140,12 @@ automatic policy after association, DHCP, ping and reset on disconnect.
 The `pmf` case requires management protection on both roles. Each station
 joins twice, obtains DHCP and exchanges pings in both directions. The
 station disconnects first. After reconnecting, the AP ends the link.
+
+The `owe` case uses the same two departures against a stock ESP-IDF AP.
+Enable `CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA=y` in the CedarMAC test build
+and `CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP=y` on the reference board.
+Two ESP32-PICO-V3-02 boards running ESP-IDF 6.1.1 verified both joins,
+the negotiated mode, the AP record, DHCP and ten pings per join.
 
 The `wpa3` case checks both SAE methods and WPA2/WPA3 transition mode
 in both directions. Each station also joins a mixed AP with PMF

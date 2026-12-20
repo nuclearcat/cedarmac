@@ -1443,6 +1443,8 @@ def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=N
         if case == "pmf":
             protected_link(reference, cedar)
             protected_link(cedar, reference)
+        if case == "owe":
+            protected_link(reference, cedar, "y", "q", "Enhanced Open (OWE)")
         if case in ("wpa3", "wpa3-station"):
             protected_link(reference, cedar, "1", "5", "WPA3 SAE hunting-and-pecking")
             protected_link(reference, cedar, "2", "6", "WPA3 SAE hash-to-element")
@@ -1559,7 +1561,7 @@ def main():
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor", "live-roles",
                                            "stats", "quality", "peer-stats", "ht-burst", "wmm", "amsdu", "ap-limit", "ap-multicast", "ap-timing", "key-split", "ibss",
                                            "multi-scan", "scan-connect", "ofdm", "strongest", "security-sort",
-                                           "timer", "timer-idf", "ble", "ble-first", "ble-burst", "country", "power", "carrier", "pmf",
+                                           "timer", "timer-idf", "ble", "ble-first", "ble-burst", "country", "power", "carrier", "pmf", "owe",
                                            "wpa3", "wpa3-station", "wpa3-ap", "wpa3-cache", "wpa3-stress", "offchannel",
                                            "offchannel-repeat", "disconnect", "light-sleep", "light-sleep-idf",
                                            "wake", "wake-idf", "wake-light-sleep", "csa", "csa-cedar",

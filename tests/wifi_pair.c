@@ -396,7 +396,7 @@ static esp_err_t set_profiles(const char *line)
         return ESP_ERR_NOT_SUPPORTED;
     }
 #endif
-    mode = strchr("SOK8tigd5679TmpX", line[0]) ? WIFI_MODE_STA :
+    mode = strchr("SOK8tigd5679TmpXq", line[0]) ? WIFI_MODE_STA :
            line[0] == 'B' ? WIFI_MODE_APSTA : WIFI_MODE_AP;
     neighbor_channel = staged ? CHANNEL : 11;
     esp_err_t err = esp_wifi_set_mode(mode);
@@ -424,6 +424,12 @@ static esp_err_t set_profiles(const char *line)
         cfg.ap.pmf_cfg.required = pure || line[0] == 'G';
         cfg.ap.sae_pwe_h2e = line[0] == '1' ? WPA3_SAE_PWE_HUNT_AND_PECK :
                              line[0] == '2' ? WPA3_SAE_PWE_HASH_TO_ELEMENT : WPA3_SAE_PWE_BOTH;
+        if (line[0] == 'y') {
+            memset(cfg.ap.password, 0, sizeof(cfg.ap.password));
+            cfg.ap.authmode = WIFI_AUTH_OWE;
+            cfg.ap.pmf_cfg.required = true;
+            cfg.ap.sae_pwe_h2e = WPA3_SAE_PWE_UNSPECIFIED;
+        }
         cfg.ap.pairwise_cipher = WIFI_CIPHER_TYPE_CCMP;
         cfg.ap.channel = line[0] == 'o' ? 1 : CHANNEL;
         cfg.ap.csa_count = 5;
@@ -492,6 +498,14 @@ static esp_err_t set_profiles(const char *line)
         cfg.sta.ft_enabled = line[0] == 't' || line[0] == 'i';
         cfg.sta.rm_enabled = line[0] == '8' || line[0] == 'K' || line[0] == 't';
         cfg.sta.btm_enabled = cfg.sta.rm_enabled;
+        if (line[0] == 'q') {
+            memset(cfg.sta.password, 0, sizeof(cfg.sta.password));
+            cfg.sta.owe_enabled = true;
+            cfg.sta.threshold.authmode = WIFI_AUTH_OWE;
+            cfg.sta.pmf_cfg.required = true;
+            cfg.sta.sae_pwe_h2e = WPA3_SAE_PWE_UNSPECIFIED;
+            expected_record = expected_auth = WIFI_AUTH_OWE;
+        }
         err = esp_wifi_set_config(WIFI_IF_STA, &cfg);
         // Model an older WPA2 station on the same mixed SoftAP. The
         // test checks the selected AKM at both ends of the link.
@@ -1999,7 +2013,7 @@ static esp_err_t command(const char *line)
         disable_b = line[1] - '0';
         return ESP_OK;
     }
-    if (strlen(line) == 57 && strchr("STHABOK80ftijGgd12345679armopX", line[0])) {
+    if (strlen(line) == 57 && strchr("STHABOK80ftijGgd12345679armopXqy", line[0])) {
         return start(line);
     }
     if (!strcmp(line, "Z")) {
