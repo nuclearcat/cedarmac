@@ -250,7 +250,9 @@ menu "CedarMAC Wi-Fi"
             network interfaces on one 20 MHz channel (1-11). Keep the
             radio awake to send beacons and receive client traffic.
             The AP runs DHCP at 192.168.4.1. Use a different subnet
-            upstream. No bridging or internet sharing.
+            upstream. Leave lwIP IPv4 forwarding off to isolate the two
+            networks. For NAT, use an ESP-IDF application that enables
+            NAPT on the AP interface.
 
     config CEDARMAC_APSTA_FIXED
         bool "Start both roles immediately on the AP profile's channel"

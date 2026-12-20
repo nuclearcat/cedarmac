@@ -3,6 +3,9 @@
 config ESP_WIFI_SOFTAP_SUPPORT
     bool
     default y if CEDARMAC_SOFTAP || CEDARMAC_APSTA || (CEDARMAC_IDF_API && !CEDARMAC_STA_ONLY)
+    # IDF 6.1.1 clones PBUF_REF packets in ip4_forward only with NAPT.
+    # Plain routing needs writable headroom for the outgoing Ethernet header.
+    select LWIP_L2_TO_L3_COPY if (CEDARMAC_FULL_API || CEDARMAC_APSTA) && LWIP_IP_FORWARD && !LWIP_IPV4_NAPT
 
 # A copied stock sdkconfig must not opt a project into credential storage.
 config ESP_WIFI_NVS_ENABLED

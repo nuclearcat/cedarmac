@@ -41,7 +41,7 @@ Keep the numbers stable so discussions can refer to this list. The
 ### 🟢 P3 — Bridges, ad-hoc networking and proposals
 
 - [ ] **23.** Validate the [four-address Ethernet bridge (WDS)](docs/wds.md) on hardware with a compatible AP and two wired clients.
-- [ ] **24.** Optional APSTA routing and NAT with default interface isolation preserved.
+- [x] **24.** [Optional APSTA IPv4 routing and NAT](docs/softap.md#ipv4-routing-and-nat) through lwIP. Default isolation, routing and NAT verified in QEMU.
 - [ ] **25.** Verify [IBSS interoperability with Linux](docs/ibss.md#volunteer-hardware-check) in both startup orders.
 
 The following proposals still need a feasibility check on the original ESP32.
@@ -126,6 +126,7 @@ The following proposals still need a feasibility check on the original ESP32.
 - [x] Test discovery, reconnect and modem sleep with a physical hidden AP
 - [ ] Test simultaneous encrypted ESP-NOW peers.
 - [ ] Verify [SoftAP isolation](docs/softap.md#client-isolation) with two physical clients under both policies.
+- [ ] Verify APSTA routing and NAT (item 24) with a physical client, including DNS, return traffic and an upstream reconnect.
 - [ ] Verify [HT40 and STBC CSI](docs/csi.md) with an independent receiver.
 - [ ] Repeat [ESP-NOW recovery](docs/espnow.md#recovering-a-coordinator) when a gateway rejoins an AP on another channel.
 - [ ] Measure broadcast and multicast loss when maximum modem sleep skips DTIMs

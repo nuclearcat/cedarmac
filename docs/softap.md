@@ -98,8 +98,8 @@ Forwarding stays within the BSS. The AP validates the source and all
 subframes first. It queues unicast for the receiving station, preserves
 the sender address and uses the receiver's power-save and key state.
 Group deliveries use the AP group queue. Leaving the BSS removes queued
-traffic belonging to the departing station. Forwarding does not connect
-the AP to the upstream station interface or provide NAT.
+traffic belonging to the departing station. [IPv4 routing and NAT](#ipv4-routing-and-nat)
+work independently of this setting.
 
 Isolation controls the MAC's relay path. An application's own bridging,
 routing or proxy code needs its own access policy.
@@ -109,7 +109,7 @@ routing or proxy code needs its own access policy.
 Configure [the station](../README.md#standalone-run) and [the AP](#build-a-private-ap)
 with separate names and passphrases. Keep the combined image private.
 It contains both profiles. Use an upstream subnet that does not overlap
-the AP's `192.168.4.0/24`. Keep IPv4 and IPv6 forwarding disabled.
+the AP's `192.168.4.0/24`. Leave forwarding off for this local page test.
 
 ```sh
 cedarmac_apsta_build() {
@@ -147,8 +147,63 @@ with its existing keys and leases.
 Follow the [phone test](#phone-test) for one page visit. The
 `--require-station` option requires matching channels, an upstream DHCP
 lease before the visit and a successful gateway ping. Omit `--require-ht`
-for a legacy phone. The client has access to the local page only. The
-board does not act as an internet router.
+for a legacy phone. With the supplied defaults, clients have access to
+the local page only.
+
+## IPv4 routing and NAT
+
+APSTA keeps the two networks separate by default. CedarMAC honors
+[ESP-IDF's lwIP options](https://github.com/espressif/esp-idf/blob/v6.1.1/components/lwip/Kconfig#L259-L270)
+in both component and patched SDK builds. Leave IPv6 forwarding off.
+
+| Application | Configure under **Component config → LWIP** |
+| --- | --- |
+| Local AP services only | Leave `CONFIG_LWIP_IP_FORWARD` off. |
+| Route between subnets | Set `CONFIG_LWIP_IP_FORWARD=y`. The upstream router needs a return route to the AP subnet via the station. |
+| Share the station address using NAT | Also set `CONFIG_LWIP_IPV4_NAPT=y` and enable translation on the AP interface at runtime. |
+
+With the [ESP-IDF Wi-Fi API](api.md), set the AP channel to match the
+upstream network and use different subnets. Once the AP is up and the
+station has an IPv4 address, use the handles from `esp_netif_create_default_wifi_sta()`
+and `esp_netif_create_default_wifi_ap()`.
+
+```c
+ESP_ERROR_CHECK(esp_netif_set_default_netif(sta));
+ESP_ERROR_CHECK(esp_netif_napt_enable(ap));
+```
+
+Espressif's [softap_sta example](https://github.com/espressif/esp-idf/tree/v6.1.1/examples/wifi/softap_sta)
+already sets both options, enables NAT and supplies DNS to AP clients.
+Use test credentials because the example logs both passwords over serial.
+
+The standalone CedarMAC example leaves NAT inactive. Calling
+`esp_netif_napt_disable(ap)` stops translation. IPv4 routing stays enabled.
+
+When building with forwarding enabled and NAPT compiled out, CedarMAC
+selects `CONFIG_LWIP_L2_TO_L3_COPY`. This adds one copy per received Wi-Fi
+frame so lwIP can prepend the outgoing Ethernet header. With NAPT compiled
+in, [ESP-IDF v6.1.1 copies forwarded frames as needed](https://github.com/espressif/esp-lwip/blob/c6f2f878e7b0f86033214b85547d579be43351e3/src/core/ipv4/ip4.c#L409-L427).
+
+<details>
+<summary>Test forwarding in QEMU without a radio</summary>
+
+From the CedarMAC root with ESP-IDF and QEMU installed, run the
+[packet test](../tests/apsta_forward.c) with Espressif's NAT defaults.
+
+```sh
+idf.py -B build-napt -D SDKCONFIG="$PWD/sdkconfig.napt" \
+    -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.api.defaults;$IDF_PATH/examples/wifi/softap_sta/sdkconfig.defaults" \
+    -D CEDARMAC_IDF_APP="$PWD/tests/apsta_forward.c" build qemu --qemu-extra-args="-nic none"
+```
+
+Look for `APSTA test complete` and exit with **Ctrl+A**, then **X**.
+The test exchanges UDP packets through both CedarMAC queues before,
+during and after translation. To check plain routing, use
+`idf.py -B build-napt menuconfig` to disable NAT and rerun the command.
+Disable IPv4 forwarding too to verify isolation in both directions.
+Over-the-air testing is pending.
+
+</details>
 
 ## Phone test
 

@@ -258,9 +258,10 @@ of the package.
 
 Use the [same target and compatible configuration](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/build-system.html#using-prebuilt-libraries-with-components).
 The package checks the SDK and compiler versions, driver features and selected
-FreeRTOS, PHY, lwIP and crypto settings. For different settings, build your
-application from source and run `idf.py -B build-cedar cedarmac_package`
-in that same build directory.
+FreeRTOS, PHY, lwIP and crypto settings. You can use one package across
+[IPv4 forwarding and NAT settings](softap.md#ipv4-routing-and-nat). If the
+package reports a configuration mismatch, build your application from source
+and run `idf.py -B build-cedar cedarmac_package` in that same build directory.
 
 ## Install in a dedicated SDK checkout
 
@@ -304,8 +305,9 @@ for the stock driver.
   enable `CONFIG_CEDARMAC_NVS=y`, add `nvs_flash` to the application’s
   requirements and call `nvs_flash_init()` before `esp_wifi_init()`.
   The driver ignores this repository's local profile headers.
-- Keep IPv4, the lwIP DHCP server and the ESP32 PHY enabled. Disable IP
-  forwarding. See [API behavior and limits](api.md#behavior-and-limits).
+- Keep IPv4, the lwIP DHCP server and the ESP32 PHY enabled. APSTA honors
+  [lwIP IPv4 forwarding and NAT settings](softap.md#ipv4-routing-and-nat).
+  Leave IPv6 forwarding off. See [API behavior and limits](api.md#behavior-and-limits).
 - This replaces the Wi-Fi component at the public API boundary. Recompile
   the application and any code that uses the initializer. Espressif's
   private `libnet80211.a` and `libpp.a` interfaces are unsupported.

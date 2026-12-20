@@ -682,8 +682,9 @@ ESP_ERROR_CHECK(esp_wifi_remain_on_channel(&visit));
   20 MHz. Supported protocol sets are b/g and, with HT enabled, b/g/n.
   The plural API also accepts the highest generation. HT40 requires
   a station-only build with `CONFIG_CEDARMAC_HT40`. In APSTA mode
-  both roles stay on the configured AP channel at 20 MHz. The two
-  interfaces are isolated and have no forwarding or NAT. The separate
+  both roles stay on the configured AP channel at 20 MHz. By default,
+  traffic stays on its own interface. Applications can enable
+  [IPv4 routing and NAT](softap.md#ipv4-routing-and-nat) through lwIP. The separate
   [SoftAP client isolation policy](softap.md#client-isolation) applies
   only to traffic between clients of the same AP.
 - To disable 802.11b transmission on a station or AP, call

@@ -100,7 +100,7 @@ on the original ESP32 with ESP-IDF v6.1.1. Notes under each feature describe Ced
 
 | Feature and CedarMAC limits | CedarMAC | [IDF](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html) |
 | --- | :---: | :---: |
-| [Station, SoftAP and APSTA](docs/softap.md)<br>*One shared channel, [four AP clients by default](docs/api.md#sharing-pairwise-keys)* | ✅ | ✅ |
+| [Station, SoftAP and APSTA](docs/softap.md)<br>*One shared channel, [four AP clients by default](docs/api.md#sharing-pairwise-keys), [optional IPv4 routing and NAT](docs/softap.md#ipv4-routing-and-nat)* | ✅ | ✅ |
 | [802.11b/g/n](docs/ht.md)<br>*Station HT20/HT40, AP HT20* | ✅ | ✅ |
 | [A-MPDU / A-MSDU](docs/ht.md#receive-path)<br>*Up to eight MPDUs per TX and RX window, A-MSDU RX only* | 🟡 | ✅ |
 | [Active, passive and hidden scans](docs/scan.md)<br>*Optional directed probes* | ✅ | ✅ |
