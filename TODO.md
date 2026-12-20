@@ -132,6 +132,14 @@ driver on the same board before tuning it.
 | 10 | [WPA3-Personal with SAE](docs/api.md#wpa3-personal) (done) | High | Both roles joined WPA3-only and mixed networks with PMF and DHCP. A separate mixed AP returned 20 gateway pings over two WPA3 connections. Host tests reject invalid credentials. |
 | 11 | [Standalone SoftAP](docs/softap.md) (done) | High | A phone joined with WPA2, acquired a DHCP lease and fetched the local page before and after reconnecting. |
 
+### README follow-up
+
+- [ ] Update the [invitation to Espressif](README.md#why-cedarmac) with a
+  verified example of a community request. Explain how source access can
+  help more teams choose ESP32. Offer to maintain CedarMAC extensions and
+  share interoperability tests. Invite collaboration on documentation,
+  development hardware and sponsorship.
+
 ## Implementing community wishes
 
 The list suggests an order for optional extensions. Keep current defaults
@@ -143,6 +151,7 @@ so verify each proposal on the original ESP32.
   including zero retries. Queue a time-sensitive update behind a packet
   for an unreachable peer. Verify that the driver skips expired packets
   and reports the retry count and elapsed time once per accepted unicast.
+  [CedarMAC #1](https://github.com/nuclearcat/cedarmac/issues/1) ·
   [ESP-IDF #9383](https://github.com/espressif/esp-idf/issues/9383)
 
 - [ ] **Support more than 20 ESP-NOW peers.** Make the peer table size
