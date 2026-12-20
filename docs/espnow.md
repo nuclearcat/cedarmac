@@ -145,7 +145,7 @@ network interface is active. Reception starts in continuous mode.
 
 | Operation | CedarMAC behavior |
 | --- | --- |
-| Peers | Add, modify, delete, query or enumerate up to 20 peers. Enumeration skips broadcast. Up to six peers can use CCMP. |
+| Peers | Register 20 addresses by default. [Configure 1–256 entries](#peer-capacity) independently of the six CCMP keys. Enumeration skips broadcast. |
 | Sending | Register a peer before sending. Channel zero follows the active channel. An explicit channel must match. The default rate is 1 Mbit/s. Per-peer rates cover 802.11b/g and one-stream HT20. |
 | Broadcast | Add the all-ones address as a clear peer. Passing `NULL` to `esp_now_send` sends to every registered peer. Broadcast has no receiver ACK. |
 | Messages | Receive v1 and v2. Send v2 with up to six vendor elements. Keep messages at or below 250 bytes for older peers. |
@@ -162,6 +162,32 @@ check a reply from their peer.
 Unicast gets up to six retries. The last three wait at least 5, 10 and
 20 ms. Retries reuse the sequence number and protected frame. A channel
 change ends the retry sequence. Broadcast is sent once.
+
+### Peer capacity
+
+Set `CONFIG_CEDARMAC_ESPNOW_MAX_PEERS` under **Component config → CedarMAC
+Wi-Fi**. Count the broadcast address if you register it. The default is 20.
+Use the configuration value for application storage and
+`esp_now_get_peer_num()` for live counts. The ESP-IDF header still defines
+`ESP_NOW_MAX_TOTAL_PEER_NUM` as 20.
+
+| Entries | Static RAM change from 20 | Extra destination storage per queued message |
+| ---: | ---: | ---: |
+| 1 | −1,064 bytes | 0 |
+| 20 | 0 | 0 |
+| 64 | +2,464 bytes | 4 bytes |
+| 256 | +13,216 bytes | 28 bytes |
+
+The original ESP32 build reserves 56 bytes per peer with optional
+extensions off. Retry policies add eight bytes per entry. Each of the
+eight queue slots holds at most one payload and one bit per destination,
+rounded up to 32-bit words. A send to all peers takes a snapshot of the
+registered addresses and sends to them sequentially. Removing an already
+served peer and reusing its slot never adds a recipient to an older send.
+
+Lookup time grows with table size. A full table returns
+`ESP_ERR_ESPNOW_FULL` on a new registration. Existing peers can still
+send. Increasing the table leaves the hardware key limit unchanged.
 
 ### Retry limits and packet deadlines
 

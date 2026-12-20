@@ -20,9 +20,35 @@
 #include <unistd.h>
 #endif
 
-enum { PEERS = ESP_NOW_MAX_TOTAL_PEER_NUM, QUEUE_SIZE = 8, RECENT = 32 };
-_Static_assert(PEERS < 32 && WMAC_NOW_KEYS == ESP_NOW_MAX_ENCRYPT_PEER_NUM, "peer table");
+#ifndef CONFIG_CEDARMAC_ESPNOW_MAX_PEERS
+#define CONFIG_CEDARMAC_ESPNOW_MAX_PEERS ESP_NOW_MAX_TOTAL_PEER_NUM
+#endif
+enum { PEERS = CONFIG_CEDARMAC_ESPNOW_MAX_PEERS, QUEUE_SIZE = 8, RECENT = 32 };
+_Static_assert(PEERS >= 1 && PEERS <= 256, "peer table size");
+_Static_assert(WMAC_NOW_KEYS == ESP_NOW_MAX_ENCRYPT_PEER_NUM, "encrypted peers");
 _Static_assert(WIFI_IF_STA == 0 && WIFI_IF_AP == 1, "interface numbering");
+
+// Each queued message holds a snapshot of its outstanding destinations.
+// Reusing a completed slot cannot add a destination to an older message.
+enum { WORDS = (PEERS + 31) / 32 };
+typedef struct {
+    uint32_t bits[WORDS];
+} peer_set_t;
+
+static void include_peer(peer_set_t *set, unsigned index)
+{
+    set->bits[index / 32] |= 1u << (index % 32);
+}
+
+static unsigned first_peer(const peer_set_t *set)
+{
+    for (unsigned i = 0; i < WORDS; ++i) {
+        if (set->bits[i]) {
+            return 32 * i + __builtin_ctz(set->bits[i]);
+        }
+    }
+    return PEERS;
+}
 
 typedef struct {
     bool used;
@@ -38,7 +64,7 @@ typedef struct {
 } peer_t;
 
 typedef struct {
-    uint32_t pending;
+    peer_set_t pending;
     size_t len;
 #ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
     int64_t queued;
@@ -308,9 +334,10 @@ static peer_t *find(const uint8_t *addr)
 
 static bool busy(const peer_t *p)
 {
-    unsigned bit = 1u << (p - ctx.peers);
+    unsigned index = p - ctx.peers;
     for (unsigned i = 0; i < ctx.count; ++i) {
-        if (ctx.queue[(ctx.head + i) % QUEUE_SIZE]->pending & bit) {
+        const request_t *r = ctx.queue[(ctx.head + i) % QUEUE_SIZE];
+        if (r->pending.bits[index / 32] & (1u << (index % 32))) {
             return true;
         }
     }
@@ -713,7 +740,7 @@ static esp_err_t available(const peer_t *p)
     return available_on(p, radio.channel);
 }
 
-static esp_err_t enqueue(uint32_t mask, const uint8_t *data, size_t len,
+static esp_err_t enqueue(const peer_set_t *peers, const uint8_t *data, size_t len,
                          const cedarmac_now_policy_t *policy)
 {
     if (ctx.count == QUEUE_SIZE) {
@@ -723,7 +750,7 @@ static esp_err_t enqueue(uint32_t mask, const uint8_t *data, size_t len,
     if (!r) {
         return ESP_ERR_ESPNOW_NO_MEM;
     }
-    r->pending = mask;
+    r->pending = *peers;
     r->len = len;
 #ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
     r->queued = esp_timer_get_time();
@@ -752,7 +779,7 @@ static esp_err_t submit(const uint8_t *dest, const uint8_t *data, size_t len,
     if (ctx.visit.id && (!ctx.on_channel || ctx.visit.cancelled)) {
         return result(ESP_ERR_INVALID_STATE);
     }
-    uint32_t mask = 0;
+    peer_set_t peers = {0};
     for (unsigned i = 0; i < PEERS; ++i) {
         const peer_t *p = &ctx.peers[i];
         if (p->used && (!dest || !memcmp(p->addr, dest, 6))) {
@@ -760,13 +787,16 @@ static esp_err_t submit(const uint8_t *dest, const uint8_t *data, size_t len,
             if (error != ESP_OK) {
                 return result(error);
             }
-            mask |= 1u << i;
+            include_peer(&peers, i);
+            if (dest) {
+                break;
+            }
         }
     }
-    if (!mask) {
+    if (first_peer(&peers) == PEERS) {
         return result(ESP_ERR_ESPNOW_NOT_FOUND);
     }
-    esp_err_t err = enqueue(mask, data, len, policy);
+    esp_err_t err = enqueue(&peers, data, len, policy);
     if (err == ESP_OK) {
         radio.wake();
     }
@@ -855,7 +885,9 @@ esp_err_t now_reserve(const now_channel_request_t *req, uint8_t id, wifi_interfa
             return result(err);
         }
         iface = p->role;
-        err = enqueue(1u << (p - ctx.peers), tx->data, tx->data_len, NULL);
+        peer_set_t peers = {0};
+        include_peer(&peers, p - ctx.peers);
+        err = enqueue(&peers, tx->data, tx->data_len, NULL);
         if (err != ESP_OK) {
             return result(err);
         }
@@ -915,7 +947,7 @@ bool now_visit_drain(void)
     // destination exactly once, without transmitting on the home channel.
     while (ctx.count) {
         ctx.sending = true;
-        ctx.in_flight = __builtin_ctz(ctx.queue[ctx.head]->pending);
+        ctx.in_flight = first_peer(&ctx.queue[ctx.head]->pending);
         unlock();
         now_complete(NULL, false);
         lock();
@@ -1005,7 +1037,7 @@ bool now_take(wmac_t *mac, uint8_t f[NOW_MAX_WIRE], now_tx_t *tx)
         return false;
     }
     request_t *r = ctx.queue[ctx.head];
-    ctx.in_flight = __builtin_ctz(r->pending);
+    ctx.in_flight = first_peer(&r->pending);
     ctx.tx_epoch = radio.epoch;
     ctx.sending = true;
     peer_t *p = &ctx.peers[ctx.in_flight];
@@ -1086,8 +1118,8 @@ void now_complete(const now_tx_t *tx, bool acked)
         .tx_status = acked ? WIFI_SEND_SUCCESS : WIFI_SEND_FAIL,
     };
     ctx.sending = false;
-    r->pending &= ~(1u << ctx.in_flight);
-    if (!r->pending) {
+    r->pending.bits[ctx.in_flight / 32] &= ~(1u << (ctx.in_flight % 32));
+    if (first_peer(&r->pending) == PEERS) {
         wipe(r->data, r->len);
         free(r);
         ctx.queue[ctx.head] = NULL;

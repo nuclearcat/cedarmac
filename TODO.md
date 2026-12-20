@@ -156,11 +156,12 @@ so verify each proposal on the original ESP32.
   [CedarMAC #1](https://github.com/nuclearcat/cedarmac/issues/1) ·
   [ESP-IDF #9383](https://github.com/espressif/esp-idf/issues/9383)
 
-- [ ] **Support more than 20 ESP-NOW peers.** Make the peer table size
-  configurable independently of hardware encryption slots. Test adding,
-  sending to and removing peers beyond both the current 20-peer limit
-  and the [32-bit send mask](components/cedarmac/now.c). Measure RAM use
-  and check that a full table leaves existing peers usable.
+- [ ] **Support more than 20 ESP-NOW peers.**
+  [Configurable from 1 to 256](docs/espnow.md#peer-capacity) with RAM
+  costs measured in ESP32 builds. Host tests cover full tables, independent
+  encryption limits and queue snapshots across 32-bit boundaries. Verify
+  sends above index 31 and slot reuse on the original ESP32.
+  [CedarMAC #2](https://github.com/nuclearcat/cedarmac/issues/2) ·
   [esp32-wifi-lib #23](https://github.com/espressif/esp32-wifi-lib/issues/23)
 
 - [ ] **Recover ESP-NOW links after a channel change.** Try the last known

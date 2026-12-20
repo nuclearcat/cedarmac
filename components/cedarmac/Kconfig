@@ -64,6 +64,18 @@ menu "CedarMAC Wi-Fi"
             in standalone or station mode. For a Wi-Fi station
             enable modem sleep too.
 
+    config CEDARMAC_ESPNOW_MAX_PEERS
+        int "ESP-NOW peer table entries"
+        depends on CEDARMAC_ESPNOW
+        range 1 256
+        default 20
+        help
+            Reserve one entry per registered address, including broadcast.
+            A smaller table saves static RAM. Larger tables increase linear
+            lookup time and add four bytes per queued message for each
+            additional group of 32 entries. This setting does not change
+            the number of hardware keys or queued messages.
+
     config CEDARMAC_ESPNOW_TX_POLICY
         bool "ESP-NOW retry limits, packet deadlines and send reports"
         depends on CEDARMAC_ESPNOW
