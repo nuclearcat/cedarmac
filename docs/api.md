@@ -7,6 +7,9 @@ between station, SoftAP, APSTA and null mode at runtime. Applications use
 the SDK's types, function signatures and events. See the
 [behavior and limits](#behavior-and-limits) before porting an application.
 Some options and events differ from Espressif's driver.
+For applications that only join a network, the
+[station-only build](integration.md#station-only-build) keeps the
+`esp_wifi.h` entry points and removes the other roles and ESP-NOW.
 
 ## Try a passive scan
 

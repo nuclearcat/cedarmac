@@ -26,7 +26,7 @@ if(CONFIG_CEDARMAC_ESPNOW)
     list(APPEND role now_key.c)
     list(APPEND sources crypto/aes-wrap.c crypto/aes-encblock.c)
 endif()
-if(CONFIG_CEDARMAC_SOFTAP OR CONFIG_CEDARMAC_APSTA OR CONFIG_CEDARMAC_IDF_API)
+if(CONFIG_ESP_WIFI_SOFTAP_SUPPORT)
     set(authenticator ap/wpa_auth.c ap/wpa_auth_ie.c ap/wpa_auth_ft.c ap/pmksa_cache_auth.c
                       crypto/aes-wrap.c crypto/aes-siv.c crypto/aes-ctr.c)
     list(APPEND sources ${authenticator})
@@ -47,7 +47,7 @@ idf_component_register(SRCS ${role} "port.c" ${sources}
                        PRIV_REQUIRES ${deps})
 target_compile_options(${COMPONENT_LIB} PRIVATE "-std=gnu17"
                        "-include" "${CMAKE_CURRENT_LIST_DIR}/config.h" "-fno-strict-aliasing")
-if(CONFIG_CEDARMAC_SOFTAP OR CONFIG_CEDARMAC_APSTA OR CONFIG_CEDARMAC_IDF_API)
+if(CONFIG_ESP_WIFI_SOFTAP_SUPPORT)
     list(TRANSFORM authenticator PREPEND "${upstream}/")
     set_source_files_properties(ap_auth.c ${authenticator} PROPERTIES
                                 COMPILE_DEFINITIONS "HOSTAPD;CONFIG_NO_RADIUS")

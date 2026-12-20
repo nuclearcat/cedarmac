@@ -9,6 +9,17 @@ foreach(input IN LISTS inputs)
         message(FATAL_ERROR "Unexpected Wi-Fi library in CedarMAC build: ${input}")
     endif()
 endforeach()
+if(STA_ONLY)
+    # Check linked code, including a consumer that uses a prebuilt archive.
+    set(unused softap_create softap_receive ap_auth_create wpa_init wpa_receive
+               esp_now_init now_receive now_take now_radio_service rx_services_read
+               csi_receive promiscuous_receive idf_tx_submit idf_visit_tick ibss_receive)
+    list(JOIN unused "|" excluded)
+    file(STRINGS "${MAP}" unexpected REGEX "^ +0x[0-9a-fA-F]+ +(${excluded})$")
+    if(unexpected)
+        message(FATAL_ERROR "Unexpected code in station-only firmware: ${unexpected}")
+    endif()
+endif()
 if(CONSUMER)
     # Applications can use any subset of the API. The linker garbage
     # collects unused entry points, so verify its inputs here.
@@ -44,11 +55,11 @@ endif()
 if(CSI)
     list(APPEND required csi_receive csi_sync wmac_csi phy_chan_dump_cfg phy_chan_filt_set)
 endif()
-if(SOFTAP OR APSTA OR IDF_API)
+if(SOFTAP OR APSTA OR (IDF_API AND NOT STA_ONLY))
     list(APPEND required softap_create softap_receive softap_next_tx
                          ap_auth_create wpa_init wpa_receive tx_dma_ap wmac_set_ap_key)
 endif()
-if(APSTA OR IDF_API)
+if(APSTA OR (IDF_API AND NOT STA_ONLY))
     list(APPEND required wmac_ap_filter softap_radio_service)
 endif()
 if(IDF_API)
@@ -63,8 +74,11 @@ if(IDF_API)
     endif()
     list(APPEND required esp_wifi_init idf_dispatch
                          idf_scan_record join_offer tx_dma_start wpa_sm_rx_eapol personal_decrypt
-                         bip_verify ap_auth_prepare cedar_sae_start sae_check_confirm
+                         bip_verify cedar_sae_start sae_check_confirm
                          sae_derive_pt sae_prepare_commit_pt crypto_ec_init cedar_ec_release)
+    if(NOT STA_ONLY)
+        list(APPEND required ap_auth_prepare)
+    endif()
 elseif(SOFTAP)
     list(APPEND required cedarmac_softap_start)
 elseif(NOT MONITOR AND NOT NOW_ONLY)

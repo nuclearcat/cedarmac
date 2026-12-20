@@ -19,7 +19,7 @@ enum {
 // register arrays run downwards.
 static const unsigned slot[] = {
     [TXQ_CTRL] = 0, [TXQ_DATA] = 2,
-#if defined(CONFIG_CEDARMAC_APSTA) || defined(CONFIG_CEDARMAC_IDF_API)
+#if defined(CONFIG_CEDARMAC_APSTA) || (defined(CONFIG_CEDARMAC_IDF_API) && !defined(CONFIG_CEDARMAC_STA_ONLY))
     [TXQ_AP] = 1,
 #endif
 #ifdef CONFIG_CEDARMAC_ESPNOW

@@ -61,6 +61,11 @@ def main():
     headers = declared(args.build, Path(os.environ["IDF_PATH"]), Path(info["esp_wifi"]["dir"]))
     actual = provided(args.build, Path(info["cedarmac"]["dir"]))
     sdk = headers.pop("esp_wifi.h")
+    config = json.loads((args.build / "config/sdkconfig.json").read_text())
+    if config.get("CEDARMAC_STA_ONLY"):
+        if headers.pop("esp_now.h") & actual:
+            raise SystemExit("ESP-NOW was linked into the station-only archive")
+        print("Station-only build omits all ESP-NOW entry points.")
     for h, names in headers.items():
         if names - actual:
             raise SystemExit(f"Missing {h} functions " + ", ".join(sorted(names - actual)))

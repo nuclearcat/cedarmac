@@ -84,7 +84,11 @@ typedef struct {
     esp_wifi_80211_tx_done_cb_t tx_done;
     bool transmitting;
     wifi_scan_default_params_t times;
+#ifdef CONFIG_CEDARMAC_STA_ONLY
+    idf_profile_t profiles[1];
+#else
     idf_profile_t profiles[2];
+#endif
 #ifdef CONFIG_CEDARMAC_LINK_QUALITY
     cedarmac_link_quality_t quality;
     int64_t noise_time_us;
@@ -120,7 +124,11 @@ static inline bool idf_station(void)
 
 static inline bool idf_ap(void)
 {
+#ifdef CONFIG_CEDARMAC_STA_ONLY
+    return false;
+#else
     return idf.mode == WIFI_MODE_AP || idf.mode == WIFI_MODE_APSTA;
+#endif
 }
 
 esp_err_t idf_dispatch(idf_command_t *cmd);
@@ -175,5 +183,10 @@ esp_err_t idf_disconnect_client(uint16_t aid);
 void idf_radio_inactive(wifi_interface_t role, unsigned seconds);
 void idf_radio_stats(idf_stats_t *snapshot);
 void idf_ap_stats(idf_stats_t *snapshot);
+#ifdef CONFIG_CEDARMAC_STA_ONLY
+static inline bool idf_now_busy(void) { return false; }
+static inline bool idf_now_detach(void) { return true; }
+#else
 bool idf_now_busy(void);
 bool idf_now_detach(void);
+#endif

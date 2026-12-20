@@ -29,6 +29,7 @@ menu "CedarMAC Wi-Fi"
 
     config CEDARMAC_PROMISCUOUS
         bool "Build the ESP-IDF promiscuous receive API" if CEDARMAC_EXAMPLES && !CEDARMAC_MONITOR
+        depends on !CEDARMAC_STA_ONLY
         default n
         help
             Let an application register a filtered receive callback on
@@ -54,7 +55,7 @@ menu "CedarMAC Wi-Fi"
 
     config CEDARMAC_ESPNOW
         bool "Enable ESP-NOW" if CEDARMAC_EXAMPLES && !CEDARMAC_NOW_ONLY
-        depends on !CEDARMAC_MONITOR
+        depends on !CEDARMAC_MONITOR && !CEDARMAC_STA_ONLY
         default n
         help
             Provide esp_now.h for local peers. The Wi-Fi API and
@@ -107,7 +108,7 @@ menu "CedarMAC Wi-Fi"
 
     config CEDARMAC_KEY_SPLIT
         bool "Choose the SoftAP and ESP-NOW key split at startup"
-        depends on CEDARMAC_IDF_API
+        depends on CEDARMAC_IDF_API && !CEDARMAC_STA_ONLY
         default n
         help
             Divide ten pairwise entries between protected AP clients
@@ -127,7 +128,7 @@ menu "CedarMAC Wi-Fi"
 
     config CEDARMAC_IBSS
         bool "Experimental open ad-hoc networking (IBSS)"
-        depends on CEDARMAC_IDF_API
+        depends on CEDARMAC_IDF_API && !CEDARMAC_STA_ONLY
         default n
         help
             Add cedarmac_ibss_start() for direct IP traffic on a single
@@ -147,7 +148,7 @@ menu "CedarMAC Wi-Fi"
 
     config CEDARMAC_AP_STATS
         bool "SoftAP delivery counters per client"
-        depends on CEDARMAC_IDF_API
+        depends on CEDARMAC_IDF_API && !CEDARMAC_STA_ONLY
         default n
         help
             Track unicast queue depth, buffering, traffic indications,
@@ -156,6 +157,7 @@ menu "CedarMAC Wi-Fi"
 
     config CEDARMAC_CSI
         bool "Build the Channel State Information API" if CEDARMAC_EXAMPLES
+        depends on !CEDARMAC_STA_ONLY
         default n
         help
             Allow applications to request subcarrier measurements from
@@ -171,14 +173,29 @@ menu "CedarMAC Wi-Fi"
     config CEDARMAC_IDF_API
         bool "Use ESP-IDF Wi-Fi APIs and runtime network roles" if CEDARMAC_EXAMPLES
         default y if !CEDARMAC_EXAMPLES
-        select CEDARMAC_PROMISCUOUS
-        select CEDARMAC_CSI
-        select CEDARMAC_ESPNOW
         help
             Use esp_wifi.h with CedarMAC and RAM-only profiles. The
             example runs a station scan without printing identifiers.
             Select station, AP, both or null mode before esp_wifi_start.
             This build excludes the private profiles and AP test page.
+
+    config CEDARMAC_STA_ONLY
+        bool "Build only the ESP-IDF Wi-Fi station"
+        depends on CEDARMAC_IDF_API
+        default n
+        help
+            For applications using WIFI_MODE_STA only. Keep scanning,
+            WPA/WPA2/WPA3-Personal, roaming and station power saving.
+            Omit SoftAP, ESP-NOW, IBSS, monitor mode, CSI and the shared
+            raw TX and off-channel queues. Wi-Fi calls for unavailable
+            features return errors. ESP-NOW entry points are omitted.
+
+    config CEDARMAC_FULL_API
+        bool
+        default y if CEDARMAC_IDF_API && !CEDARMAC_STA_ONLY
+        select CEDARMAC_PROMISCUOUS
+        select CEDARMAC_CSI
+        select CEDARMAC_ESPNOW
 
     config CEDARMAC_SOFTAP
         bool "Run as a standalone Wi-Fi access point"
@@ -223,7 +240,7 @@ menu "CedarMAC Wi-Fi"
 
     config CEDARMAC_AP_RELAY
         bool "Allow forwarding between trusted SoftAP clients"
-        depends on CEDARMAC_SOFTAP || CEDARMAC_APSTA || CEDARMAC_IDF_API
+        depends on CEDARMAC_SOFTAP || CEDARMAC_APSTA || (CEDARMAC_IDF_API && !CEDARMAC_STA_ONLY)
         default n
         help
             Leave off to exclude client forwarding. With the Wi-Fi API,

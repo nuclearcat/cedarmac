@@ -29,7 +29,7 @@
 #ifdef CONFIG_CEDARMAC_RX_INFO
 #include "rx_services.h"
 #endif
-#if defined(CONFIG_CEDARMAC_APSTA) || defined(CONFIG_CEDARMAC_IDF_API)
+#if defined(CONFIG_CEDARMAC_APSTA) || (defined(CONFIG_CEDARMAC_IDF_API) && !defined(CONFIG_CEDARMAC_STA_ONLY))
 #define WITH_SOFTAP
 #include "softap.h"
 #include "softap_radio.h"
@@ -49,7 +49,9 @@ static uint8_t tuned_secondary;
 
 #ifdef CONFIG_CEDARMAC_IDF_API
 #include "idf_driver.h"
+#ifdef CONFIG_CEDARMAC_PROMISCUOUS
 #include "promiscuous.h"
+#endif
 #include "esp_phy_init.h"
 #include "radio_phy.h"
 #define NETWORK_MODE (personal_uses_sae(sta.security) || \
@@ -1310,7 +1312,7 @@ static uint32_t wait_for_work(void)
     if (ps.mode != PS_ACTIVE) {
         wait = 1; // Check DTIM group delivery and missed beacon deadlines.
     }
-#ifdef CONFIG_CEDARMAC_IDF_API
+#if defined(CONFIG_CEDARMAC_IDF_API) && defined(CONFIG_CEDARMAC_ESPNOW)
     // An unassociated station has no TIM. Never extend a scan, join,
     // channel visit or pending transmission with a connectionless nap.
     if (idf.disconnected_pm && idf.mode == WIFI_MODE_STA && !idf.connected &&
@@ -1395,7 +1397,7 @@ static void roam_service(int64_t now)
 #endif
 }
 
-#ifdef CONFIG_CEDARMAC_IDF_API
+#if defined(CONFIG_CEDARMAC_IDF_API) && !defined(CONFIG_CEDARMAC_STA_ONLY)
 static void visit_service(void)
 {
     if (!idf_visit_busy()) {
@@ -1447,7 +1449,9 @@ static void radio_step(void)
         return;
     }
 #ifdef CONFIG_CEDARMAC_IDF_API
+#ifndef CONFIG_CEDARMAC_STA_ONLY
     visit_service();
+#endif
     idf_scan_tick(now);
     if (!idf_visit_paused() && idf_join_tick(&sta, now)) {
         handle_event(sta_tick(&sta, now));
@@ -1553,6 +1557,8 @@ static void bind_station(void)
 #endif
 #ifdef CONFIG_CEDARMAC_ESPNOW
     sta.sync_clock = sync_beacon;
+#elif defined(CONFIG_CEDARMAC_IDF_API)
+    sta.sync_clock = idf_beacon;
 #endif
 }
 
@@ -1720,6 +1726,7 @@ net_port_t *idf_sta_port(void)
     return &port;
 }
 
+#ifndef CONFIG_CEDARMAC_STA_ONLY
 bool idf_now_busy(void)
 {
     return now_active();
@@ -1743,14 +1750,18 @@ bool idf_now_detach(void)
 {
     return now_detach();
 }
+#endif
 
 void idf_radio_inactive(wifi_interface_t role, unsigned seconds)
 {
     if (role == WIFI_IF_STA) {
         sta_set_inactive(&sta, seconds);
-    } else {
+    }
+#ifdef WITH_SOFTAP
+    else {
         softap_radio_inactive(seconds);
     }
+#endif
 }
 
 esp_err_t idf_radio_tune(uint8_t channel)
@@ -1758,6 +1769,7 @@ esp_err_t idf_radio_tune(uint8_t channel)
     return tune_channel(channel, 0);
 }
 
+#ifndef CONFIG_CEDARMAC_STA_ONLY
 esp_err_t idf_radio_visit(uint8_t channel, wifi_second_chan_t second, bool home)
 {
     unsigned secondary = home ? (link_up ? sta.ht.secondary : 0) :
@@ -1791,6 +1803,7 @@ void idf_radio_listen(bool enabled)
 {
     promiscuous_actions(ESP32_WMAC, enabled);
 }
+#endif
 
 esp_err_t idf_radio_country(const wifi_country_t *country)
 {
@@ -1913,22 +1926,28 @@ void idf_radio_stats(idf_stats_t *s)
         }
 #endif
     }
+#ifdef WITH_SOFTAP
     if (idf_ap()) {
         idf_ap_stats(s);
     }
+#endif
 }
 
 static void release_roles(void)
 {
+#ifdef WITH_SOFTAP
     if (idf_ap()) {
         softap_radio_stop();
     }
+#endif
     if (idf_station()) {
+#if defined(CONFIG_CEDARMAC_MODEM_SLEEP) || defined(CONFIG_CEDARMAC_ESPNOW)
         if (wake_timer) {
             esp_timer_stop_blocking(wake_timer, portMAX_DELAY);
             esp_timer_delete(wake_timer);
             wake_timer = NULL;
         }
+#endif
         if (port.worker) {
             esp_netif_action_stop(port.iface, NULL, 0, NULL);
         }
@@ -1940,10 +1959,16 @@ static esp_err_t prepare_roles(void)
 {
     if (idf_station()) {
         ESP_RETURN_ON_ERROR(idf_open_port(NET_PORT_STA), CLIENT_TAG, "Station interface");
+#if defined(CONFIG_CEDARMAC_MODEM_SLEEP) || defined(CONFIG_CEDARMAC_ESPNOW)
         const esp_timer_create_args_t alarm = {.callback = wake_radio, .name = "cedarmac"};
         ESP_RETURN_ON_ERROR(esp_timer_create(&alarm, &wake_timer), CLIENT_TAG, "Wake timer");
+#endif
     }
+#ifdef WITH_SOFTAP
     return idf_ap() ? softap_radio_prepare() : ESP_OK;
+#else
+    return ESP_OK;
+#endif
 }
 
 esp_err_t idf_radio_start(void)
@@ -1984,6 +2009,7 @@ esp_err_t idf_radio_start(void)
         port.worker = xTaskGetCurrentTaskHandle();
         esp_netif_action_start(port.iface, NULL, 0, NULL);
     }
+#ifdef WITH_SOFTAP
     if (idf_ap()) {
         err = softap_radio_start(idf.home);
         if (err != ESP_OK) {
@@ -1994,8 +2020,11 @@ esp_err_t idf_radio_start(void)
         }
     }
     next_noise_us = esp_timer_get_time() + noise_period_us(SOFTAP_BEACON_TU);
+#endif
     atomic_store(&radio_worker, xTaskGetCurrentTaskHandle());
+#ifdef CONFIG_CEDARMAC_RX_INFO
     rx_services_init(notify_radio);
+#endif
 #ifdef CONFIG_CEDARMAC_IBSS
     if (idf.ibss) {
         link_up = false;
@@ -2005,6 +2034,7 @@ esp_err_t idf_radio_start(void)
         return ESP_OK;
     }
 #endif
+#ifdef CONFIG_CEDARMAC_ESPNOW
     if (idf_station() || idf_ap()) {
         now_attach(idf_station() ? idf.mac[WIFI_IF_STA] : NULL,
                    idf_ap() ? idf.mac[WIFI_IF_AP] : NULL, notify_radio);
@@ -2013,6 +2043,7 @@ esp_err_t idf_radio_start(void)
             ESP_ERROR_CHECK(now_set_interval(idf.wake_interval));
         }
     }
+#endif
     return ESP_OK;
 }
 
@@ -2030,12 +2061,18 @@ esp_err_t idf_radio_stop(void)
         drain_station_tx();
     }
 #endif
+#ifdef CONFIG_CEDARMAC_RX_INFO
     rx_services_deinit();
+#endif
     atomic_store(&radio_worker, NULL);
+#ifdef CONFIG_CEDARMAC_ESPNOW
     now_keys(ESP32_WMAC);
+#endif
     release_roles();
     esp_err_t result = esp32_radio_close(mac_interrupt);
+#ifdef CONFIG_CEDARMAC_ESPNOW
     now_radio_closed();
+#endif
     mac_interrupt = NULL;
     return result;
 }
@@ -2127,6 +2164,7 @@ static void drain_station_tx(void)
     }
 }
 
+#ifndef CONFIG_CEDARMAC_STA_ONLY
 void idf_radio_drain_aux(void)
 {
     int64_t limit = now_ms() + TX_WAIT_MS;
@@ -2139,6 +2177,8 @@ void idf_radio_drain_aux(void)
         }
     }
 }
+
+#endif
 
 void idf_radio_leave(void)
 {

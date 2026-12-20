@@ -110,7 +110,7 @@ esp_err_t net_port_open(net_port_t *port, net_role_t role, const uint8_t mac[6],
     const esp_netif_netstack_config_t *stack = ESP_NETIF_NETSTACK_DEFAULT_WIFI_STA;
     settings.if_desc = "cedarmac";
     if (role == NET_PORT_AP) {
-#if defined(CONFIG_CEDARMAC_SOFTAP) || defined(CONFIG_CEDARMAC_APSTA) || defined(CONFIG_CEDARMAC_IDF_API)
+#ifdef CONFIG_ESP_WIFI_SOFTAP_SUPPORT
         settings = (esp_netif_inherent_config_t)ESP_NETIF_INHERENT_DEFAULT_WIFI_AP();
         settings.if_desc = "cedarmac-ap";
         stack = ESP_NETIF_NETSTACK_DEFAULT_WIFI_AP;

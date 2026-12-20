@@ -56,7 +56,7 @@ bool wmac_block_ack(wmac_t *mac, const uint8_t *peer, uint8_t tid, uint16_t star
 // Logical key IDs stay the same in all builds. The first four hardware
 // entries are group slots. Simultaneous mode divides them between roles.
 enum { WMAC_GROUP_KEYS = 4, WMAC_PAIRWISE_SLOT = WMAC_GROUP_KEYS };
-#if defined(CONFIG_CEDARMAC_APSTA) || defined(CONFIG_CEDARMAC_IDF_API)
+#if defined(CONFIG_CEDARMAC_APSTA) || (defined(CONFIG_CEDARMAC_IDF_API) && !defined(CONFIG_CEDARMAC_STA_ONLY))
 enum { WMAC_AP_INTERFACE = 1, WMAC_STA_GROUP_SLOTS = 2 };
 #else
 enum { WMAC_AP_INTERFACE = 0, WMAC_STA_GROUP_SLOTS = 4 };

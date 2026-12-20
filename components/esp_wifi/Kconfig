@@ -2,11 +2,11 @@
 # and wlanif interface. All radio and MAC operations belong to CedarMAC.
 config ESP_WIFI_SOFTAP_SUPPORT
     bool
-    default y if CEDARMAC_SOFTAP || CEDARMAC_APSTA || CEDARMAC_IDF_API
+    default y if CEDARMAC_SOFTAP || CEDARMAC_APSTA || (CEDARMAC_IDF_API && !CEDARMAC_STA_ONLY)
 
 config ESP_WIFI_STA_DISCONNECTED_PM_ENABLE
     bool "Allow ESP-NOW modem sleep on a disconnected station"
-    depends on CEDARMAC_IDF_API && CEDARMAC_MODEM_SLEEP
+    depends on CEDARMAC_IDF_API && CEDARMAC_MODEM_SLEEP && CEDARMAC_ESPNOW
     default y
     help
         Set sta_disconnected_pm in WIFI_INIT_CONFIG_DEFAULT. A station

@@ -5,7 +5,8 @@ entries:
     if CEDARMAC_RX_IRAM_OPT = y:
         rx_dma (noflash_text)
         rx_window (noflash_text)
-        rx_services:rx_services_read (noflash_text)
+        if CEDARMAC_RX_INFO = y:
+            rx_services:rx_services_read (noflash_text)
         esp32_radio:esp32_radio_recycle (noflash_text)
         station:sta_receive_hw (noflash_text)
         station:release_mpdu (noflash_text)

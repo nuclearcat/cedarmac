@@ -40,6 +40,31 @@ Use separate build directories and sdkconfig files when switching drivers.
 The first source build downloads and verifies the pinned hostap sources.
 The build prints `CedarMAC link check passed` after checking the linker map.
 
+## Station-only build
+
+For a product that only joins a network, enable **Component config →
+CedarMAC Wi-Fi → Build only the ESP-IDF Wi-Fi station** or add
+`CONFIG_CEDARMAC_STA_ONLY=y` to the project's `sdkconfig.defaults` before
+the first build. Keep using `WIFI_INIT_CONFIG_DEFAULT()` and `WIFI_MODE_STA`.
+The normal build still includes all roles.
+
+The station keeps WPA, WPA2, WPA3, scanning, roaming, HT and power saving.
+You can still enable [link quality](api.md#live-link-quality),
+[multi-SSID scanning](api.md#multi-ssid-scans) and
+[joining from a scan](api.md#connect-from-a-scan-result). The DHCP client
+works with `CONFIG_LWIP_DHCPS=n` if the rest of the app needs no server.
+
+| Omitted feature | What the application sees |
+| --- | --- |
+| SoftAP, APSTA and null mode | `esp_wifi_set_mode()` returns `ESP_ERR_WIFI_MODE` for any mode except STA. The default AP netif helper returns `NULL`. |
+| Promiscuous reception, CSI, raw TX and application off-channel requests | The Wi-Fi functions still link. Valid requests on a started station return `ESP_ERR_NOT_SUPPORTED`. |
+| ESP-NOW and experimental IBSS | No entry points. Exclude calls at build time or use the full driver. |
+
+Rebuild precompiled libraries with the same options as the application.
+Run `python tests/idf_api_check.py build-cedar` from the CedarMAC checkout
+with the path to the application's build directory. It checks the public
+symbols, including the absence of ESP-NOW in this configuration.
+
 ## Compare build sizes
 
 Use [ESP-IDF’s station example](https://github.com/espressif/esp-idf/tree/v6.1.1/examples/wifi/getting_started/station)

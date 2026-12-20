@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 #include "idf_profile.h"
 #include "profile_key.h"
+#include "station.h"
+#ifndef CONFIG_CEDARMAC_STA_ONLY
 #include "softap.h"
+#endif
 #include <string.h>
 
 bool idf_unicast(const uint8_t addr[6])
@@ -110,6 +113,7 @@ static esp_err_t station(idf_profile_t *p, const wifi_sta_config_t *in)
     return ESP_OK;
 }
 
+#ifndef CONFIG_CEDARMAC_STA_ONLY
 static esp_err_t access_point(idf_profile_t *p, const wifi_ap_config_t *in)
 {
     size_t n = in->ssid_len ? in->ssid_len : strnlen((const char *)in->ssid, sizeof(in->ssid));
@@ -173,6 +177,7 @@ static esp_err_t access_point(idf_profile_t *p, const wifi_ap_config_t *in)
     }
     return ESP_OK;
 }
+#endif
 
 esp_err_t idf_profile_prepare(wifi_interface_t role, const wifi_config_t *input,
                               idf_profile_t *out)
@@ -184,8 +189,18 @@ esp_err_t idf_profile_prepare(wifi_interface_t role, const wifi_config_t *input,
     if (!input) {
         return ESP_ERR_INVALID_ARG;
     }
-    esp_err_t code = role == WIFI_IF_STA ? station(out, &input->sta) :
-                     role == WIFI_IF_AP ? access_point(out, &input->ap) : ESP_ERR_WIFI_IF;
+    esp_err_t code;
+    if (role == WIFI_IF_STA) {
+        code = station(out, &input->sta);
+    } else if (role == WIFI_IF_AP) {
+#ifdef CONFIG_CEDARMAC_STA_ONLY
+        return ESP_ERR_WIFI_MODE;
+#else
+        code = access_point(out, &input->ap);
+#endif
+    } else {
+        return ESP_ERR_WIFI_IF;
+    }
     if (code != ESP_OK) {
         idf_profile_clear(out);
     }

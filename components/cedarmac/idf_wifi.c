@@ -178,7 +178,11 @@ static esp_err_t read_option(idf_op_t op, wifi_interface_t role, void *out)
 
 static net_port_t *port_for(net_role_t role)
 {
+#ifdef CONFIG_CEDARMAC_STA_ONLY
+    return role == NET_PORT_STA ? idf_sta_port() : NULL;
+#else
     return role == NET_PORT_STA ? idf_sta_port() : idf_ap_port();
+#endif
 }
 
 static esp_err_t open_port(net_role_t role, const uint8_t mac[6])
@@ -193,7 +197,8 @@ static esp_err_t open_port(net_role_t role, const uint8_t mac[6])
 
 static esp_netif_t *create_default(net_role_t role)
 {
-    if (atomic_load(&worker) == xTaskGetCurrentTaskHandle()) {
+    net_port_t *port = port_for(role);
+    if (!port || atomic_load(&worker) == xTaskGetCurrentTaskHandle()) {
         return NULL;
     }
     SemaphoreHandle_t m = api_mutex();
@@ -201,7 +206,6 @@ static esp_netif_t *create_default(net_role_t role)
         return NULL;
     }
     xSemaphoreTake(m, portMAX_DELAY);
-    net_port_t *port = port_for(role);
     uint8_t mac[6];
     if (!port->iface && idf_read_mac(role == NET_PORT_STA ? WIFI_IF_STA : WIFI_IF_AP, mac) == ESP_OK) {
         open_port(role, mac);
@@ -227,7 +231,7 @@ void esp_netif_destroy_default_wifi(void *iface)
     xSemaphoreTake(m, portMAX_DELAY);
     for (unsigned i = 0; i < 2; ++i) {
         net_port_t *port = port_for(i);
-        if (port->iface == iface && !port->worker) {
+        if (port && port->iface == iface && !port->worker) {
             net_port_close(port);
             owned[i] = false;
         }
@@ -237,15 +241,22 @@ void esp_netif_destroy_default_wifi(void *iface)
 
 esp_err_t idf_open_port(net_role_t role)
 {
+    net_port_t *port = port_for(role);
+    if (!port) {
+        return ESP_ERR_WIFI_MODE;
+    }
     const uint8_t *mac = idf.mac[role == NET_PORT_STA ? WIFI_IF_STA : WIFI_IF_AP];
-    atomic_store(&port_for(role)->drops, 0);
-    atomic_store(&port_for(role)->waits, 0);
+    atomic_store(&port->drops, 0);
+    atomic_store(&port->waits, 0);
     return open_port(role, mac);
 }
 
 void idf_release_port(net_role_t role)
 {
     net_port_t *port = port_for(role);
+    if (!port) {
+        return;
+    }
     port->worker = NULL;
     if (!owned[role]) {
         net_port_close(port);
@@ -731,10 +742,12 @@ esp_err_t esp_wifi_action_tx_req(wifi_action_tx_req_t *req)
     return req ? submit((idf_command_t){.op = IDF_ACTION_TX, .out = req}) : ESP_ERR_INVALID_ARG;
 }
 
+#ifndef CONFIG_CEDARMAC_STA_ONLY
 esp_err_t idf_now_channel(const now_channel_request_t *request)
 {
     return submit((idf_command_t){.op = IDF_NOW_CHANNEL, .input = request});
 }
+#endif
 
 esp_err_t esp_wifi_set_channel(uint8_t primary, wifi_second_chan_t second)
 {
