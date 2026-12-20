@@ -306,6 +306,10 @@ bursts to queue for the receiver. These queues can hold more packet memory
 under load. Existing `sdkconfig` files retain their own values. For
 comparable runs, check the compiler and lwIP settings in both builds.
 
+The station can run [receive and transmit functions in IRAM](integration.md#instruction-ram)
+independently. Both settings default to on with **Optimize for performance**.
+Disable either to free instruction RAM for the application.
+
 ### Wi-Fi modem sleep
 
 In `idf.py menuconfig`, open **Component config → CedarMAC Wi-Fi** and select

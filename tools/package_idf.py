@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LIBS = ("libcedarmac.a", "libcedarmac_hw.a", "libcedarmac_wpa.a", "libcedarmac_ecc.a")
 FILES = (
     "components/cedarmac/Kconfig",
+    "components/cedarmac/linker.lf",
     "components/cedarmac/include/cedarmac.h",
     "components/cedarmac/include/neighbor.h",
     "components/esp_wifi/CMakeLists.txt",

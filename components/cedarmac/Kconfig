@@ -289,6 +289,22 @@ menu "CedarMAC Wi-Fi"
             including when the AP is out of range. Runtime station profiles
             normally try all channels 1 through 11 after a channel hint.
 
+    config CEDARMAC_RX_IRAM_OPT
+        bool "Run station receive functions from IRAM"
+        default y if COMPILER_OPTIMIZATION_PERF
+        help
+            Move frequently used receive, reordering and decryption code
+            into instruction RAM. Disable to leave more IRAM for the
+            application. The radio task still needs the flash cache.
+
+    config CEDARMAC_TX_IRAM_OPT
+        bool "Run station transmit functions from IRAM"
+        default y if COMPILER_OPTIMIZATION_PERF
+        help
+            Move frequently used transmit, aggregation and encryption code
+            into instruction RAM. This is independent of the receive setting.
+            The radio task still needs the flash cache.
+
     config CEDARMAC_HT
         bool "Enable 802.11n on compatible access points"
         default y

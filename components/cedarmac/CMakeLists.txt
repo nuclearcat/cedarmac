@@ -54,7 +54,8 @@ if(CONFIG_CEDARMAC_IDF_API)
     set_source_files_properties("${country_data}" PROPERTIES
                                  COMPILE_OPTIONS -Wno-unterminated-string-initialization)
 endif()
-idf_component_register(SRCS ${role} INCLUDE_DIRS "include" PRIV_REQUIRES ${deps})
+idf_component_register(SRCS ${role} INCLUDE_DIRS "include" PRIV_REQUIRES ${deps}
+                       LDFRAGMENTS "linker.lf")
 
 if(NOT CONFIG_IDF_TARGET_ESP32)
     message(FATAL_ERROR "CedarMAC requires the original ESP32. Run idf.py set-target esp32.")

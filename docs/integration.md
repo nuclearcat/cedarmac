@@ -69,6 +69,24 @@ Static DRAM includes buffers that CedarMAC reserves at build time. Also
 check free heap after Wi-Fi starts in your own application. The drivers
 allocate different amounts of memory at runtime.
 
+### Instruction RAM
+
+Run `idf.py -B build-cedar menuconfig` and open **Component config →
+CedarMAC Wi-Fi**. Both switches default to on with **Optimize for
+performance** (`-O2`) and off otherwise. They work independently with
+source builds and prebuilt libraries.
+
+| Switch | Functions moved from flash | Extra IRAM |
+| --- | --- | ---: |
+| **Run station receive functions from IRAM**<br>`CONFIG_CEDARMAC_RX_IRAM_OPT` | Reception, reordering and decryption | 9.4 KiB |
+| **Run station transmit functions from IRAM**<br>`CONFIG_CEDARMAC_TX_IRAM_OPT` | Transmission, aggregation and encryption | 4.9 KiB |
+
+These are rounded costs for the ESP-IDF v6.1.1 station example at `-O2`.
+Both together used 14.2 KiB. Turn both off to keep these functions in
+flash, or disable one if your application needs more IRAM. Rebuild and
+check your link map for the exact cost. The radio task still needs the
+flash cache.
+
 ## Use a prebuilt library
 
 Extract `cedarmac-package.zip` and set `CEDAR` to the extracted directory.

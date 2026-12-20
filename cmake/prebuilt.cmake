@@ -1,6 +1,6 @@
 # Installed as the prebuilt cedarmac component's CMakeLists.txt.
 set(deps esp_event esp_hw_support esp_netif esp_phy esp_pm esp_timer lwip mbedtls)
-idf_component_register(INCLUDE_DIRS "include" REQUIRES ${deps})
+idf_component_register(INCLUDE_DIRS "include" REQUIRES ${deps} LDFRAGMENTS "linker.lf")
 if(CMAKE_BUILD_EARLY_EXPANSION)
     return()
 endif()

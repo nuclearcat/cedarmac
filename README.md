@@ -130,7 +130,7 @@ It measures TCP throughput, UDP loss and jitter on the ESP32. The laptop
 runner checks both ends of each transfer and reports the median over
 repeated runs.
 
-[Compare firmware size and RAM](docs/integration.md#compare-build-sizes) · [Light sleep measurements](docs/sleep.md#automatic-sleep-results-on-the-m5stickc) · [802.11n test history](docs/ht.md#matched-ht20-check)
+[Firmware size and RAM](docs/integration.md#compare-build-sizes) · [Tune IRAM use](docs/integration.md#instruction-ram) · [Light sleep measurements](docs/sleep.md#automatic-sleep-results-on-the-m5stickc) · [802.11n test history](docs/ht.md#matched-ht20-check)
 
 ## Why CedarMAC?
 

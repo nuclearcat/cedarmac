@@ -1,0 +1,53 @@
+# Place hot functions only. The radio task still needs the flash cache.
+[mapping:cedarmac]
+archive: libcedarmac.a
+entries:
+    if CEDARMAC_RX_IRAM_OPT = y:
+        rx_dma (noflash_text)
+        rx_window (noflash_text)
+        rx_services:rx_services_read (noflash_text)
+        esp32_radio:esp32_radio_recycle (noflash_text)
+        station:sta_receive_hw (noflash_text)
+        station:release_mpdu (noflash_text)
+        dot11:dot11_data (noflash_text)
+        dot11:deliver (noflash_text)
+        net_port:net_port_input (noflash_text)
+        cedarmac:receive_mpdu (noflash_text)
+        cedarmac:observe_data (noflash_text)
+        cedarmac:deliver (noflash_text)
+        protect:decrypt (noflash_text)
+        protect:personal_decrypt (noflash_text)
+        protect:personal_check_qos (noflash_text)
+        ccmp:ccmp_decrypt (noflash_text)
+        if CEDARMAC_IDF_API = y:
+            idf_driver:idf_receive (noflash_text)
+    if CEDARMAC_TX_IRAM_OPT = y:
+        net_port:send_frame (noflash_text)
+        net_port:net_port_take (noflash_text)
+        dot11:sta_encapsulate (noflash_text)
+        dot11:encode (noflash_text)
+        tx_dma:tx_dma_start (noflash_text)
+        tx_dma:tx_dma_aggregate (noflash_text)
+        tx_dma:tx_dma_room (noflash_text)
+        tx_dma:tx_dma_finish (noflash_text)
+        tx_dma:launch (noflash_text)
+        tx_control:tx_member_layout (noflash_text)
+        tx_control:tx_ampdu_complete (noflash_text)
+        cedarmac:next_data (noflash_text)
+        cedarmac:finish_tx (noflash_text)
+        protect:personal_encrypt (noflash_text)
+        ccmp:ccmp_encrypt (noflash_text)
+
+# Source builds put the WPA objects in a separate archive. The prebuilt
+# package combines them with the MAC objects in libcedarmac.a above.
+[mapping:cedarmac_wpa]
+archive: libcedarmac_wpa.a
+entries:
+    if CEDARMAC_RX_IRAM_OPT = y:
+        protect:decrypt (noflash_text)
+        protect:personal_decrypt (noflash_text)
+        protect:personal_check_qos (noflash_text)
+        ccmp:ccmp_decrypt (noflash_text)
+    if CEDARMAC_TX_IRAM_OPT = y:
+        protect:personal_encrypt (noflash_text)
+        ccmp:ccmp_encrypt (noflash_text)

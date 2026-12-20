@@ -69,7 +69,8 @@ def update(project, before, after, source, destination):
 
 def check_components(path):
     required = ["esp_wifi/CMakeLists.txt", "esp_wifi/include/esp_wifi.h",
-                "cedarmac/CMakeLists.txt", "cedarmac/Kconfig", "../cmake/integration.cmake"]
+                "cedarmac/CMakeLists.txt", "cedarmac/Kconfig", "cedarmac/linker.lf",
+                "../cmake/integration.cmake"]
     if (path / "cedarmac/cedarmac-abi.txt").is_file():
         required.append("cedarmac/libcedarmac.a")
     else:

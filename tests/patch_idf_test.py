@@ -65,6 +65,16 @@ class PatchTest(unittest.TestCase):
             self.apply("remove")
         self.assertEqual(self.project.read_bytes(), damaged)
 
+    def test_missing_linker_fragment(self):
+        is_file = Path.is_file
+        fragment = ROOT / "components/cedarmac/linker.lf"
+        with patch.object(Path, "is_file", lambda p: p != fragment and is_file(p)):
+            with self.assertRaisesRegex(ValueError, r"cedarmac/linker\.lf"):
+                self.apply("install")
+        self.assertTrue(self.stock.is_dir())
+        self.assertFalse(self.disabled.exists())
+        self.assertEqual(self.project.read_bytes(), self.original)
+
     def test_sdk_version_and_rollback(self):
         with patch.object(Path, "replace", side_effect=OSError):
             with self.assertRaises(OSError):
