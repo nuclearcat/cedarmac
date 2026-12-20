@@ -1690,7 +1690,7 @@ size_t __wrap_sta_encapsulate(const station_t *s, const uint8_t *eth, size_t len
 }
 #endif
 
-static esp_err_t priority_datagrams(bool downlink, int fixed_tid, bool full_mtu)
+static esp_err_t priority_datagrams(bool downlink, int fixed_tid, bool full_mtu, bool paced)
 {
     bool sender = downlink ? mode == WIFI_MODE_AP : mode == WIFI_MODE_STA;
     esp_netif_ip_info_t ip;
@@ -1727,6 +1727,11 @@ static esp_err_t priority_datagrams(bool downlink, int fixed_tid, bool full_mtu)
             goto done;
         }
         for (uint8_t i = 0; i < 8; ++i) {
+            // A sleeping client has four buffer slots. Leave one listen
+            // interval between bursts so each can use two service periods.
+            if (paced && i == 4) {
+                vTaskDelay(pdMS_TO_TICKS(950));
+            }
             memcpy(packet, "ac-tx", 5);
             for (size_t j = 5; j < size; ++j) {
                 packet[j] = (uint8_t)(i + j - 5);
@@ -2144,6 +2149,17 @@ static esp_err_t command(const char *line)
     }
 #endif
 #ifdef CONFIG_CEDARMAC_AP_STATS
+#ifdef CONFIG_CEDARMAC_AP_UAPSD
+    if (running && mode == WIFI_MODE_AP && !strcmp(line, "TU")) {
+        cedarmac_ap_stats_t s;
+        esp_err_t err = cedarmac_ap_get_peer_stats(first_client_aid, &s);
+        if (err == ESP_OK) {
+            printf("WIRE UAPSD %u %u %u %u %u\n", s.uapsd, (unsigned)s.uapsd_triggers,
+                   (unsigned)s.uapsd_releases, (unsigned)s.uapsd_nulls, s.depth);
+        }
+        return err;
+    }
+#endif
 #ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
     if (running && mode == WIFI_MODE_AP && !strcmp(line, "TBT")) {
         cedarmac_ap_stats_t s;
@@ -2174,11 +2190,12 @@ static esp_err_t command(const char *line)
 #endif
     if (running && (mode == WIFI_MODE_STA || mode == WIFI_MODE_AP)) {
         if (!strcmp(line, "TW") || !strcmp(line, "TD")) {
-            return priority_datagrams(false, line[1] == 'D' ? 5 : -1, false);
+            return priority_datagrams(false, line[1] == 'D' ? 5 : -1, false, false);
         }
         if (line[0] == 'T' && (line[1] == 'B' || line[1] == 'R') &&
-            line[2] >= '0' && line[2] <= '7' && (!line[3] || !strcmp(line + 3, "L"))) {
-            return priority_datagrams(line[1] == 'R', line[2] - '0', line[3] == 'L');
+            line[2] >= '0' && line[2] <= '7' && (!line[3] || !strcmp(line + 3, "L") ||
+            (line[1] == 'R' && !strcmp(line + 3, "S")))) {
+            return priority_datagrams(line[1] == 'R', line[2] - '0', line[3] == 'L', line[3] == 'S');
         }
     }
     if (running && (!strcmp(line, "TL0") || !strcmp(line, "TL1"))) {

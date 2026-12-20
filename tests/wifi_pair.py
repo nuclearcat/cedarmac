@@ -1374,6 +1374,80 @@ def ap_tx_agreements(ap, required):
     return f"AP TX active {active:#04x}, confirmed {confirmed:#04x}, {acked}/{sent} members"
 
 
+def service_snapshot(ap):
+    ap.port.write(b"TU\n")
+    fields = re.fullmatch(rb"UAPSD (\d+) (\d+) (\d+) (\d+) (\d+)", ap.wait())
+    ap.result("TU")
+    if not fields:
+        raise RuntimeError("Missing AP U-APSD counters")
+    return dict(zip(("mask", "triggers", "releases", "nulls", "depth"), map(int, fields.groups())))
+
+
+def uapsd(ap, station, legacy):
+    auth = profiles()
+    ap.command("A", auth)
+    station.command("8", auth)
+    station.command("s")
+    station.command("C")
+    ap.command("L")
+    station.command("U")
+    # Let post-DHCP multicast and address announcements finish before
+    # measuring a quiet station. Local sends legitimately end power save.
+    time.sleep(4)
+    station.command("M")
+    end = time.monotonic() + 5
+    while True:
+        time.sleep(0.15)
+        start = member_snapshot(ap)
+        before = burst_snapshot(station)
+        if (start["asleep"] and before.get("naps")) or time.monotonic() >= end:
+            break
+    mask = before.get("uapsd")
+    if not start["asleep"] or not before.get("naps") or mask is None or bool(mask) == legacy:
+        raise RuntimeError(f"Unexpected U-APSD negotiation or sleep state, mask {mask}")
+    if not legacy:
+        first = service_snapshot(ap)
+        if mask != first["mask"]:
+            raise RuntimeError("U-APSD masks disagree")
+    # Four datagrams per listen interval, two per service period.
+    # A mixed mask also exercises the other ACs through legacy wakeup.
+    scheduled = 0
+    for tid, bit in ((6, 1), (5, 2), (1, 4), (0, 8)):
+        if mask & bit:
+            scheduled += 8
+        priority_train(ap, station, [f"TR{tid}S"])
+        time.sleep(0.3)
+    after = burst_snapshot(station)
+    last = member_snapshot(ap)
+    delivered = after["service_frames"] - before["service_frames"]
+    ended = after["service_ends"] - before["service_ends"]
+    triggered = after["triggers"] - before["triggers"]
+    if (last["association"] != start["association"] or last["drops"] != start["drops"] or
+            after["naps"] <= before["naps"] or after["netif_drops"] != before["netif_drops"] or
+            delivered < scheduled or ended < scheduled // 2 or triggered < scheduled // 2 or
+            after["service_wakes"] != before["service_wakes"]):
+        raise RuntimeError(f"Expected {scheduled} scheduled deliveries, got {delivered}, "
+                           f"{triggered} triggers, {ended} completions, "
+                           f"{after['service_wakes'] - before['service_wakes']} recoveries")
+    if legacy:
+        if triggered or delivered or ended:
+            raise RuntimeError("Station triggered against a legacy AP")
+    else:
+        final = service_snapshot(ap)
+        if (final["depth"] or final["releases"] - first["releases"] < scheduled or
+                final["triggers"] - first["triggers"] < scheduled // 2):
+            raise RuntimeError(f"Unexpected AP delivery counters {first} to {final}")
+    station.command("M0")
+    station.command("U")
+    station.command("TK")
+    station.command("D")
+    ap.command("E")
+    station.command("Q")
+    ap.command("Q")
+    print(f"PASS  32 downlink packets on four ACs, U-APSD mask {mask:#x}, "
+          f"{delivered} service frames, {triggered} triggers, {ended} EOSP", flush=True)
+
+
 def priorities(ap, station, case):
     auth = profiles()
     stock = case.endswith("-idf")
@@ -1620,6 +1694,8 @@ def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=N
             timer_reconnect(reference, cedar)
         if case in ("ap-limit", "ap-multicast"):
             ap_downlink(cedar, reference, case == "ap-multicast")
+        if case in ("uapsd", "uapsd-legacy"):
+            uapsd(reference, cedar, case == "uapsd-legacy")
         if case == "ap-timing":
             ap_timing(cedar, reference)
         if case in ("ble", "ble-first", "classic", "classic-first", "classic-idf", "classic-first-idf"):
@@ -1667,6 +1743,7 @@ def main():
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor", "live-roles",
                                            "stats", "quality", "peer-stats", "ht-burst", "wmm", "amsdu",
+                                           "uapsd", "uapsd-legacy",
                                            "multi-ba", "multi-ba-both", "ap-ampdu", "ap-ampdu-idf",
                                            "ap-ampdu-both", "ap-ampdu-both-idf",
                                            "ap-ht40", "ap-ht40-idf", "ap-ht40-mixed", "ap-ht40-narrow",
@@ -1698,7 +1775,7 @@ def main():
         def board(port, name):
             return Board(stack.enter_context(serial.Serial(port, 115200, timeout=0.25,
                                                             exclusive=True)), name)
-        paired = ("ap-ampdu", "ap-ampdu-both", "ap-ht40", "ap-ht40-mixed", "ap-ht40-narrow",
+        paired = ("uapsd", "uapsd-legacy", "ap-ampdu", "ap-ampdu-both", "ap-ht40", "ap-ht40-mixed", "ap-ht40-narrow",
                   "csa-cedar", "roam", "roam-busy", "roam-repeat", "rrm", "btm", "ft", "ft-btm", "ibss")
         peer = "cedar" if args.case in paired else "idf"
         stock_pair = ("light-sleep-idf", "timer-idf", "classic-idf", "classic-first-idf")
