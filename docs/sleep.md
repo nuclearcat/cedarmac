@@ -689,6 +689,38 @@ uses 150 ms to accommodate these waits without increasing the queue
 depth. This isolates one cause of lost replies. The earlier network
 interface drops on the external AP remain unexplained.
 
+### Core affinity
+
+With the longer station HT retry chain in `6fc9d9e`, repeat the Linux
+test with fresh build directories. For the split build append these
+two settings to the same defaults on a dual-core ESP32.
+
+```ini
+CONFIG_ESP_MAIN_TASK_AFFINITY_CPU1=y
+CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU1=y
+```
+
+The radio remained on CPU 0 at priority 22. In the default build
+`app_main` ran on CPU 0 and lwIP could run on either CPU. These are
+the four consecutive 4,800-request runs on the same M5StickC Plus2.
+Each row used one association, HT20, DFS, listen interval 10 and the
+default eight-entry receive window.
+
+| Tasks | Sleep off | Maximum sleep | Longest queue wait | RX positions skipped |
+| --- | ---: | ---: | ---: | ---: |
+| Default | 2,397 / 2,400 | 2,399 / 2,400 | 45.9 ms | 4 |
+| Both on CPU 1 | 2,400 / 2,400 | 2,400 / 2,400 | 29.3 ms | 0 |
+| Both on CPU 1 | 2,400 / 2,400 | 2,400 / 2,400 | 26.6 ms | 0 |
+| Default | 2,400 / 2,400 | 2,400 / 2,400 | 25.3 ms | 0 |
+
+No run recorded a queue drop, allocation failure or ESP-NETIF drop.
+The first split run had one unconfirmed transmission despite receiving
+every reply. Both layouts had a clean run and the first run's missing
+replies coincided with skips even with sleep off. These measurements
+do not establish a CPU scheduling cause. The default affinities are
+unchanged. See [reader placement](integration.md#where-to-run-the-receiver)
+for a separate socket throughput test.
+
 ### Earlier automatic light sleep comparison
 
 For a separate check of [automatic light sleep](#automatic-light-sleep),

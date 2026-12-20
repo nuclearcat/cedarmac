@@ -220,6 +220,13 @@ at the 8 Mbit/s target too.
 
 ### Where to run the receiver
 
+On a dual-core original ESP32 the CedarMAC radio worker runs at
+priority 22 on CPU 0. The [ESP-IDF v6.1.1 defaults](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/performance/speed.html)
+place both the stock Wi-Fi task (priority 23) and `app_main` (priority 1)
+on CPU 0. The TCP/IP task can run on either CPU. Moving `app_main`
+only moves work done there. The [ICMP burst comparison](sleep.md#core-affinity)
+also moves lwIP because it generates the replies.
+
 At `-Os`, moving the four-buffer station's socket reader from
 CPU 0 to CPU 1 raised median TCP goodput from **10.44 to 20.02 Mbit/s**
 without increasing flash, static DRAM or IRAM. At the higher UDP rate,
