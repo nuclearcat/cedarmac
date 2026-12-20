@@ -167,6 +167,13 @@ void idf_carrier_reset(void);
 void idf_disconnected(unsigned reason);
 bool idf_join_tick(const station_t *sta, int64_t now);
 
+#if defined(ESP_PLATFORM) && defined(CONFIG_CEDARMAC_MODEM_SLEEP)
+#include "esp_event_base.h"
+// Manage the optional serial diagnostics outside the Wi-Fi API mutex.
+esp_event_handler_instance_t idf_power_reports_subscribe(void);
+void idf_power_reports_unsubscribe(esp_event_handler_instance_t handler);
+#endif
+
 // Platform hooks, called on the radio task.
 int64_t idf_clock_us(void);
 esp_err_t idf_read_mac(wifi_interface_t role, uint8_t mac[6]);

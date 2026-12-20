@@ -1130,9 +1130,7 @@ static void drain_rx(void)
 }
 
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
-#ifndef CONFIG_CEDARMAC_IDF_API
 static ESP_EVENT_DEFINE_BASE(PS_REPORT);
-#endif
 typedef struct {
     int64_t elapsed_ms, off_ms, longest_us;
     unsigned cycles, buffered, local, missed, failures;
@@ -1156,6 +1154,23 @@ static void print_ps(void *arg, esp_event_base_t base, int32_t id, void *data)
 #endif
 }
 
+#ifdef CONFIG_CEDARMAC_IDF_API
+esp_event_handler_instance_t idf_power_reports_subscribe(void)
+{
+    esp_event_handler_instance_t handler = NULL;
+    // A missing event loop must not prevent Wi-Fi initialization.
+    if (esp_event_handler_instance_register(PS_REPORT, 0, print_ps, NULL, &handler) != ESP_OK) {
+        return NULL;
+    }
+    return handler;
+}
+
+void idf_power_reports_unsubscribe(esp_event_handler_instance_t handler)
+{
+    esp_event_handler_instance_unregister(PS_REPORT, 0, handler);
+}
+#endif
+
 // Return true while a power transition owns the control slot or the
 // AP is buffering our traffic. Run after RX, TX completion and key timers.
 static bool power_management(void)
@@ -1171,11 +1186,9 @@ static bool power_management(void)
             .dtim = dtim_period, .policy = policy, .listen_interval = sta.listen_interval,
             .longest_us = longest_us,
         };
-#ifdef CONFIG_CEDARMAC_IDF_API
-        print_ps(NULL, NULL, 0, &report);
-#else
+        // A DFS report at 115200 baud can hold the radio task for
+        // over 50 ms. Let the event loop print a self-contained copy.
         (void)esp_event_post(PS_REPORT, 0, &report, sizeof(report), 0);
-#endif
         next_ps_log = now + 10000000;
     }
     bool pending = net_port_pending(&port) || sta.ba.window.queued ||

@@ -30,6 +30,9 @@ static StaticSemaphore_t done_storage;
 static _Atomic(TaskHandle_t) worker;
 static _Atomic(idf_command_t *) request;
 static bool owned[2];
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+static esp_event_handler_instance_t power_reports;
+#endif
 
 typedef struct {
     SemaphoreHandle_t signal;
@@ -133,6 +136,12 @@ static esp_err_t submit(idf_command_t cmd)
     if (!m) {
         return ESP_ERR_NO_MEM;
     }
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+    // Default-loop handlers can call back into the Wi-Fi API. Never
+    // acquire the event-loop lock with the API mutex held. Only the
+    // owner of a successful init retains its handler instance.
+    esp_event_handler_instance_t handler = cmd.op == IDF_INIT ? idf_power_reports_subscribe() : NULL;
+#endif
     xSemaphoreTake(m, portMAX_DELAY);
     TaskHandle_t task = atomic_load(&worker);
     esp_err_t result = ESP_OK;
@@ -161,7 +170,21 @@ static esp_err_t submit(idf_command_t cmd)
             vTaskDelete(task);
         }
     }
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+    if (result == ESP_OK && cmd.op == IDF_INIT) {
+        power_reports = handler;
+        handler = NULL;
+    } else if (result == ESP_OK && cmd.op == IDF_DEINIT) {
+        handler = power_reports;
+        power_reports = NULL;
+    }
+#endif
     xSemaphoreGive(m);
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+    if (handler) {
+        idf_power_reports_unsubscribe(handler);
+    }
+#endif
     return result;
 }
 

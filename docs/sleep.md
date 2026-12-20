@@ -188,8 +188,14 @@ a 40 MHz crystal, idle CPU cores can drop to 80 MHz with the PHY on and
 
 Enable **Print ESP-IDF clock and lock counters with sleep reports**
 (`CONFIG_CEDARMAC_DFS_REPORT`) for the test. It enables PM profiling,
-which adds overhead. Leave it off for ordinary use. To try this in
-a separate build with [a configured WPA2 profile](../README.md#standalone-run)
+which adds overhead. Leave it off for ordinary use. Both the standalone
+and ESP-IDF API builds post a copy of the counters to the default event
+loop. The radio skips a report if the queue is full. Create the loop
+before Wi-Fi initialization to receive reports in an API application.
+With profiling enabled, a synchronous report on an M5StickC Plus2 at
+115200 baud took 51–53 ms on the radio task.
+
+To try this in a separate build with [a configured WPA2 profile](../README.md#standalone-run)
 and ESP-IDF active, run the following from the project root.
 
 ```sh
