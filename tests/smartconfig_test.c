@@ -24,6 +24,16 @@ bool idf_visit_busy(void) { return busy; }
 bool idf_now_busy(void) { return false; }
 void idf_radio_listen(bool enable) { monitor = enable; }
 
+#ifdef CONFIG_CEDARMAC_AIRKISS
+static unsigned restored;
+static bool direct;
+void idf_radio_airkiss_done(void)
+{
+    assert(sc_airkiss_pending());
+    ++restored;
+}
+#endif
+
 esp_err_t idf_radio_tune(uint8_t channel)
 {
     assert(sta_in_channels(idf.channels, channel));
@@ -52,7 +62,14 @@ void sc_ack_cancel(void) { acks = 0; }
 bool sc_ack_poll(const sc_ack_t *ack)
 {
     assert(ack->type == settings.type);
-    assert(ack->token == settings.token && !memcmp(ack->phone, settings.cellphone_ip, 4));
+    const uint8_t *peer = settings.cellphone_ip;
+#ifdef CONFIG_CEDARMAC_AIRKISS
+    if (direct) {
+        assert(ack->type == SC_TYPE_AIRKISS);
+        peer = air_continuation + 26;
+    }
+#endif
+    assert(ack->token == settings.token && !memcmp(ack->phone, peer, 4));
     ++acks;
     return true;
 }
@@ -219,13 +236,42 @@ int main(void)
     assert(!strcmp((char *)settings.password, "only-a-test"));
     assert(call(IDF_SC_RESERVED, .out = extra, .value = 3) == ESP_FAIL);
     tick(80600, (const uint8_t[6]){2,0,0,0,0,9});
-    assert(!acks);
-    for (unsigned i = 0; i < 31; ++i) {
+    assert(!acks && sc_airkiss_pending());
+    sc_airkiss_reply_to(air_continuation, sizeof(air_continuation), (const uint8_t[6]){2,0,0,0,0,9});
+    for (size_t i = 0; i < sizeof(air_continuation); ++i) {
+        sc_airkiss_reply_to(air_continuation, i, settings.bssid);
+    }
+    // Wrong phone, EtherType, IPv4 layout, fragmentation, checksum,
+    // destination and UDP ports or length must leave broadcast as the fallback.
+    static const uint8_t wrong[] = {11, 13, 14, 17, 20, 21, 23, 24, 30, 35, 37, 39};
+    for (unsigned i = 0; i < sizeof(wrong); ++i) {
+        uint8_t frame[sizeof(air_continuation)];
+        memcpy(frame, air_continuation, sizeof(frame));
+        frame[wrong[i]] ^= 1;
+        sc_airkiss_reply_to(frame, sizeof(frame), settings.bssid);
+    }
+    tick(80700, settings.bssid);
+    assert(acks == 1);
+    sc_airkiss_reply_to(air_continuation, sizeof(air_continuation), settings.bssid);
+    direct = true;
+    for (unsigned i = 1; i < 31; ++i) {
         tick(80700 + i * 100, settings.bssid);
     }
+    direct = false;
     assert(acks == 30 && posts[SC_EVENT_SEND_ACK_DONE] == 1);
-    assert(sc_stop() == ESP_OK);
+    assert(!sc_airkiss_pending() && restored == 1 && sc_stop() == ESP_OK);
     puts("PASS SmartConfig AirKiss guide dwell, event delivery, AP-specific ACK and stop");
+
+    memset(posts, 0, sizeof(posts));
+    assert(call(IDF_SC_START, .input = &cfg) == ESP_OK);
+    for (int i = 0; i <= 3; ++i) {
+        tick(85000 + i * 120, NULL);
+    }
+    receive(air_open, sizeof(air_open) / sizeof(*air_open), 1, 0);
+    tick(85361, NULL);
+    assert(sc_airkiss_pending() && sc_stop() == ESP_OK);
+    assert(!sc_airkiss_pending() && restored == 2 && !acks);
+    puts("PASS AirKiss reply address validation, broadcast fallback and cancellation");
 
     // An incomplete AirKiss enrollment must release its lock so ESPTouch
     // can win on the next channel, even within the same session.

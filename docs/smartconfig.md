@@ -10,7 +10,7 @@ in C. The feature is off by default. It adds no dependency on
 | ESPTouch v1 | Supported for IPv4 |
 | ESPTouch v2 | Plain or encrypted with mode 2, up to 64 bytes of reserved data |
 | Encrypted v2 with a fixed IV | Rejected |
-| AirKiss | IPv4 broadcast setup and confirmation |
+| AirKiss | IPv4 broadcast setup, broadcast and direct replies |
 | Combined ESPTouch/AirKiss | Automatically selects ESPTouch v1 or AirKiss |
 
 **Use a disposable test network for plaintext setup.** Nearby receivers
@@ -71,7 +71,7 @@ then returns `ESP_ERR_NOT_SUPPORTED`.
 
 In ESP-IDF v6.1.1’s `wifi/smart_config` example built for ESP32 with
 `CONFIG_COMPILER_OPTIMIZATION_PERF=y`, enabling AirKiss grew the application
-image from 593,664 to 594,464 bytes. IRAM, static DRAM and the 616-byte
+image from 593,568 to 594,976 bytes (+1,408). IRAM, static DRAM and the 616-byte
 SmartConfig session allocation were unchanged. Other builds can differ.
 
 For encrypted v2, select **mode 2** in the phone app. Pass the matching
@@ -104,7 +104,10 @@ CedarMAC releases the scan reservation before the app joins. Replies wait
 for association to the indicated BSSID and a station IPv4 address. V1 sends
 to the phone on the local subnet and broadcasts. V2 broadcasts on the port
 selected by the phone. AirKiss broadcasts the setup token and station MAC
-on UDP port 10000. The AP must allow broadcast traffic between clients.
+on UDP port 10000. If setup packets from the same phone reach the station
+after it joins, CedarMAC also replies directly to that phone on the local
+subnet. Keep the app running until confirmation. Client isolation can
+prevent delivery.
 Account binding and cloud services are outside the SmartConfig API.
 
 Always stop on cancellation or failure. A second start requires a stop,
@@ -130,7 +133,8 @@ The tests supply synthetic phone frames using packet sizes from
 and [Tencent Cloud’s AirKiss sender](https://www.npmjs.com/package/qcloud-iotexplorer-appdev-plugin-wificonf-airkiss/v/3.0.118).
 The virtual ESP32 exercises AirKiss, v1, encrypted v2 and both outcomes
 of combined mode on each network.
-The open AP covers DHCP, event order and UDP replies. The WPA2 AP covers
+The open AP covers DHCP, event order and UDP replies, including AirKiss
+with and without a continuing phone transmission. The WPA2 AP covers
 key installation and association. The emulator’s protected receive trailers
 differ from ESP32 DMA, so WPA2 DHCP and phone confirmation still need a
 [hardware test](../TODO.md#-hardware-validation).

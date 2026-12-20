@@ -12,3 +12,10 @@ unsigned sc_wait(int64_t now);
 void sc_tick(int64_t now, const uint8_t *connected_ap);
 void sc_receive(const uint8_t *bytes, size_t len, uint8_t channel);
 bool sc_post(smartconfig_event_t event, const void *data, size_t size, bool log);
+
+#ifdef CONFIG_CEDARMAC_AIRKISS
+// Radio task only. The station still delivers each datagram to lwIP.
+bool sc_airkiss_pending(void);
+void idf_radio_airkiss_done(void);
+void sc_airkiss_reply_to(const uint8_t *ethernet, size_t size, const uint8_t ap[6]);
+#endif

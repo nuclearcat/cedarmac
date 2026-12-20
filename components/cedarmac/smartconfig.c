@@ -19,7 +19,13 @@ typedef struct {
     uint16_t allowed, remaining, seen;
     uint8_t phase, sent, bssid[6];
     bool fast, log, preferred, extended, found, complete, encrypted;
-    uint8_t key[16], reserved[TOUCH_RESERVED];
+    uint8_t key[16];
+    union {
+        uint8_t reserved[TOUCH_RESERVED]; // ESPTouch v2 only.
+#ifdef CONFIG_CEDARMAC_AIRKISS
+        uint8_t air_phone[6];
+#endif
+    };
     sc_ack_t ack;
 } session_t;
 
@@ -59,6 +65,13 @@ bool sc_listening(void)
     return session && session->phase <= DELIVER;
 }
 
+#ifdef CONFIG_CEDARMAC_AIRKISS
+bool sc_airkiss_pending(void)
+{
+    return session && session->phase == ACK && session->ack.type == SC_TYPE_AIRKISS;
+}
+#endif
+
 static esp_err_t tune(uint8_t channel)
 {
     if (channel == idf.current) {
@@ -85,6 +98,11 @@ esp_err_t sc_stop(void)
         if (sc_listening()) {
             err = release_radio();
         }
+#ifdef CONFIG_CEDARMAC_AIRKISS
+        if (sc_airkiss_pending()) {
+            idf_radio_airkiss_done();
+        }
+#endif
         sc_ack_cancel();
         wipe(session, sizeof(*session));
         free(session);
@@ -240,10 +258,51 @@ static void next_channel(session_t *s, int64_t now)
     s->deadline = now + (s->phase == SURVEY ? SWEEP_MS : s->fast ? 100 : 200);
 }
 
+#ifdef CONFIG_CEDARMAC_AIRKISS
+// AirKiss carries no phone IP in its setup data. After joining, the phone
+// may still be sending setup datagrams to our station. Use only their
+// headers and only for the phone and BSSID that completed this session.
+void sc_airkiss_reply_to(const uint8_t *eth, size_t size, const uint8_t ap[6])
+{
+    session_t *s = session;
+    if (!sc_airkiss_pending() ||
+        size < 14 + 20 + 8 + 1 || memcmp(ap, s->bssid, 6) ||
+        memcmp(eth + 6, s->air_phone, 6) || memcmp(eth + 12, "\x08\x00", 2)) {
+        return;
+    }
+    const uint8_t *ip = eth + 14;
+    unsigned len = (ip[2] << 8) | ip[3];
+    if (ip[0] != 0x45 || ip[9] != 17 || (ip[6] & 0xbf) || ip[7] ||
+        len < 29 || len > 28 + 511 || len > size - 14 ||
+        memcmp(ip + 16, "\xff\xff\xff\xff", 4)) {
+        return;
+    }
+    const uint8_t *udp = ip + 20;
+    unsigned src = (udp[0] << 8) | udp[1], dst = (udp[2] << 8) | udp[3];
+    unsigned datagram = (udp[4] << 8) | udp[5];
+    if (src != 10000 || dst != 10001 || datagram != len - 20) {
+        return;
+    }
+    unsigned sum = 0;
+    for (unsigned i = 0; i < 20; i += 2) {
+        sum += (ip[i] << 8) | ip[i + 1];
+    }
+    sum = (sum >> 16) + (sum & 0xffff);
+    if (sum == 0xffff) {
+        memcpy(s->ack.phone, ip + 12, 4);
+    }
+}
+#endif
+
 static void acknowledge(session_t *s, int64_t now, const uint8_t *ap)
 {
     if (s->sent == ACK_COUNT) {
         if (sc_post(SC_EVENT_SEND_ACK_DONE, NULL, 0, s->log)) {
+#ifdef CONFIG_CEDARMAC_AIRKISS
+            if (s->ack.type == SC_TYPE_AIRKISS) {
+                idf_radio_airkiss_done();
+            }
+#endif
             s->phase = FINISHED;
         }
     } else if (ap && !memcmp(ap, s->bssid, 6) && now >= s->deadline) {
@@ -287,6 +346,12 @@ void sc_tick(int64_t now, const uint8_t *connected_ap)
         if (e->type == SC_TYPE_ESPTOUCH_V2) {
             memcpy(s->reserved, s->touch.v2.reserved, sizeof(s->reserved));
         }
+#ifdef CONFIG_CEDARMAC_AIRKISS
+        if (e->type == SC_TYPE_AIRKISS) {
+            const touch_guide_t *guide = &s->touch.air_guides[s->touch.direction - 1];
+            memcpy(s->air_phone, guide->phone, sizeof(s->air_phone));
+        }
+#endif
         memcpy(s->ack.phone, e->cellphone_ip, 4);
         wipe(s->key, sizeof(s->key));
         wipe(&s->touch, sizeof(s->touch));

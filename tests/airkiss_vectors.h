@@ -6,6 +6,14 @@
 #pragma once
 #include <stdint.h>
 
+// One continuing setup datagram after joining the virtual AP. Its phone
+// uses 10.0.2.17, the same address as the ESPTouch v1 emulator fixture.
+static const uint8_t air_continuation[] = {
+    255,255,255,255,255,255, 2,0,0,0,0,2, 8,0,
+    0x45,0,0,29, 0,1,0x40,0, 64,17,0x2e,0xbf, 10,0,2,17, 255,255,255,255,
+    0x27,0x10,0x27,0x11, 0,9,0,0, 0,
+};
+
 // open, token 255
 static const uint16_t air_open[] = {
     1, 2, 3, 4, 1, 2, 3, 4, 8, 24, 42, 49,

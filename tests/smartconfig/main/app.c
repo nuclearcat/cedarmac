@@ -15,6 +15,7 @@
 #include <assert.h>
 #include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 // Android sender revision 370face1de6f22bfd9fc70abfc9e31d13c228d56,
@@ -80,6 +81,7 @@ static const sender_t senders[][2] = {
 
 static bool secure;
 static atomic_bool inject;
+static atomic_bool continuing;
 static _Atomic smartconfig_type_t sender;
 static atomic_uint acks, direct;
 static unsigned step;
@@ -88,6 +90,20 @@ enum { GOT_IP = 1, ACKED = 2, JOINED = 4 };
 
 void emu_station(bool enable);
 void __real_idf_scan_tick(int64_t now);
+void __real_idf_connected(const station_t *sta);
+
+void __wrap_idf_connected(const station_t *sta)
+{
+    __real_idf_connected(sta);
+    if (continuing) {
+        // Exercise the station's normal Ethernet delivery callback. The
+        // second AirKiss run has no more packets and uses broadcast only.
+        uint8_t *data = malloc(sizeof(air_continuation));
+        assert(data);
+        memcpy(data, air_continuation, sizeof(air_continuation));
+        sta->deliver((sta_ethernet_t){data, sizeof(air_continuation)});
+    }
+}
 
 void __wrap_idf_scan_tick(int64_t now)
 {
@@ -133,7 +149,7 @@ err_t __wrap_udp_sendto_if(struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t 
         if (ip4_addr_isbroadcast(ip_2_ip4(addr), net)) {
             atomic_fetch_add(&acks, 1);
         } else {
-            assert(v1 && ip4_addr_get_u32(ip_2_ip4(addr)) == PP_HTONL(0x0a000211));
+            assert((v1 || continuing) && ip4_addr_get_u32(ip_2_ip4(addr)) == PP_HTONL(0x0a000211));
             atomic_fetch_add(&direct, 1);
         }
     }
@@ -177,7 +193,7 @@ static void observe(void *arg, esp_event_base_t base, int32_t id, void *data)
         ESP_ERROR_CHECK(esp_wifi_connect());
     } else if (id == SC_EVENT_SEND_ACK_DONE) {
         assert(atomic_load(&acks) == 30);
-        assert(atomic_load(&direct) == (sender == SC_TYPE_ESPTOUCH ? 30 : 0));
+        assert(atomic_load(&direct) == (sender == SC_TYPE_ESPTOUCH || continuing ? 30 : 0));
         ESP_ERROR_CHECK(esp_smartconfig_stop());
         xEventGroupSetBits(result, ACKED);
     }
@@ -187,6 +203,7 @@ static void provision(smartconfig_type_t type, smartconfig_type_t phone)
 {
     step = 0;
     sender = phone;
+    continuing = !secure && type == SC_TYPE_AIRKISS;
     acks = 0;
     direct = 0;
     smartconfig_start_config_t cfg = SMARTCONFIG_START_CONFIG_DEFAULT();

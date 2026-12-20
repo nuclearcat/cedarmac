@@ -48,7 +48,9 @@ static bool send_ack(struct netif *sta)
     bool sent = false;
     ip_addr_t peer;
     IP_ADDR4(&peer, request.phone[0], request.phone[1], request.phone[2], request.phone[3]);
-    if (v1 && ip4_addr_netcmp(ip_2_ip4(&peer), netif_ip4_addr(sta), netif_ip4_netmask(sta)) &&
+    if (request.type != SC_TYPE_ESPTOUCH_V2 &&
+        ip4_addr_netcmp(ip_2_ip4(&peer), netif_ip4_addr(sta), netif_ip4_netmask(sta)) &&
+        !ip4_addr_cmp(ip_2_ip4(&peer), netif_ip4_addr(sta)) &&
         !ip4_addr_isany(ip_2_ip4(&peer)) && !ip4_addr_ismulticast(ip_2_ip4(&peer)) &&
         !ip4_addr_isbroadcast(ip_2_ip4(&peer), sta)) {
         sent = transmit(pcb, sta, &peer, port, data, size);

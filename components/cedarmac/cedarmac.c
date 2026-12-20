@@ -50,6 +50,9 @@ static uint8_t tuned_secondary;
 
 #ifdef CONFIG_CEDARMAC_IDF_API
 #include "idf_driver.h"
+#ifdef CONFIG_CEDARMAC_AIRKISS
+#include "smartconfig.h"
+#endif
 #ifdef CONFIG_CEDARMAC_PROMISCUOUS
 #include "promiscuous.h"
 #endif
@@ -1081,6 +1084,22 @@ static void deliver(sta_ethernet_t eth)
     }
 }
 
+#ifdef CONFIG_CEDARMAC_AIRKISS
+static void deliver_airkiss(sta_ethernet_t eth)
+{
+    sc_airkiss_reply_to(eth.bytes, eth.len, sta.bssid);
+    deliver(eth);
+}
+
+// Keep ordinary station delivery unchanged outside AirKiss confirmation.
+void idf_radio_airkiss_done(void)
+{
+    if (sta.deliver == deliver_airkiss) {
+        sta.deliver = deliver;
+    }
+}
+#endif
+
 static void observe_data(const uint8_t *payload, rx_phy_t phy)
 {
 #ifdef CONFIG_CEDARMAC_UAPSD
@@ -1710,6 +1729,11 @@ static void bind_station(void)
     sta.mobility.gain = CONFIG_CEDARMAC_ROAM_GAIN;
 #endif
     sta.deliver = deliver;
+#ifdef CONFIG_CEDARMAC_AIRKISS
+    if (sc_airkiss_pending()) {
+        sta.deliver = deliver_airkiss;
+    }
+#endif
     sta.observe = observe_data;
 #ifdef CONFIG_CEDARMAC_UAPSD
     sta.uapsd = CONFIG_CEDARMAC_UAPSD_ACS;
