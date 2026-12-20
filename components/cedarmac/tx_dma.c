@@ -128,7 +128,7 @@ static bool ap_valid(wmac_t *mac, const tx_frame_t *f, unsigned key_slot)
     }
     bool qos = f->payload[0] == 0x88;
     bool group = f->payload[4] & 1;
-    if ((qos && (group || f->payload[24] > 7)) || (!qos && f->rate >= TX_HT)) {
+    if ((qos && (group || (f->payload[24] & ~(7 | WMM_EOSP)))) || (!qos && f->rate >= TX_HT)) {
         return false;
     }
     if (f->payload[1] & 0x40) {
@@ -159,7 +159,7 @@ bool tx_dma_ap(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f,
     if (!qos || attempt) {
         tx_sequence(f->payload, &tx->seq, attempt);
     }
-    uint32_t access = qos ? wmm_access(f->payload[24], attempt, random)
+    uint32_t access = qos ? wmm_access(f->payload[24] & 7, attempt, random)
                           : tx_access(NULL, attempt, random);
     describe(&tx->head[TXQ_AP], f, NULL, 0);
     launch(mac, tx, TXQ_AP, f, access, wide && f->rate >= TX_HT, f->len,

@@ -369,7 +369,7 @@ static void complete(void)
         reported[meta.aid].qos = true;
         unsigned rate = tx_tenths_mbps(current.rate, meta.wide);
         ESP_LOGI(TAG, "Client %u acknowledged QoS data, TID %u, %u.%u Mbit/s",
-                 meta.aid, sent[HEADER], rate / 10, rate % 10);
+                 meta.aid, sent[HEADER] & 7, rate / 10, rate % 10);
     }
     if (current.rate >= TX_HT && !reported[meta.aid].ht_tx) {
         reported[meta.aid].ht_tx = true;
@@ -705,6 +705,9 @@ esp_err_t softap_radio_start(uint8_t channel)
     port.worker = xTaskGetCurrentTaskHandle();
     profile.channel = channel;
     profile.observe = observe;
+#ifdef CONFIG_CEDARMAC_AP_UAPSD
+    profile.uapsd = true;
+#endif
 #ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
     profile.tx_ampdu = true;
     pair.state = (tx_ampdu_t){0};

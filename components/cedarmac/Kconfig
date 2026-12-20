@@ -355,7 +355,7 @@ menu "CedarMAC Wi-Fi"
         help
             Advertise four access categories and use QoS unicast frames
             with clients that opt in. Other clients use legacy frames.
-            This does not advertise U-APSD or require admission control.
+            Admission control is not required.
 
     config CEDARMAC_AP_HT20
         bool "Offer 802.11n HT20 to SoftAP clients"
@@ -373,6 +373,15 @@ menu "CedarMAC Wi-Fi"
             Show a fixed status page at http://192.168.4.1/ for testing
             local access. No administration interface or internet access.
     endif
+
+    config CEDARMAC_AP_UAPSD
+        bool "Offer WMM U-APSD to sleeping SoftAP clients"
+        depends on CEDARMAC_AP_WMM || (CEDARMAC_IDF_API && !CEDARMAC_STA_ONLY)
+        default n
+        help
+            Accept QoS triggers for the access categories selected by each
+            client. Deliver up to the negotiated service period limit and
+            keep other queues available through legacy power saving.
 
     config CEDARMAC_AP_HT40
         bool "Allow 40 MHz channels on an 802.11n SoftAP"

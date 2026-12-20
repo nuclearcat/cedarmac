@@ -975,6 +975,87 @@ static void peer_stats(void)
 #endif
 
 #ifdef CONFIG_CEDARMAC_AP_UAPSD
+static void trigger(softap_t *ap, station_t *s, uint8_t tid, unsigned seq, bool retry, int64_t now)
+{
+    uint8_t *end = dot11_start(s, uplink, FC_QOS_NULL,
+                               TO_DS | POWER_MGMT | (retry ? RETRY : 0), s->bssid);
+    put16(uplink + SEQUENCE, seq << 4);
+    put16(end, tid);
+    softap_receive(ap, uplink, dot11_end(uplink, end + 2), 0, now);
+}
+
+static void uapsd_delivery(bool all)
+{
+    const uint8_t pmk[32] = {7, 1, 3};
+    softap_config_t cfg = lab;
+    cfg.pmk = pmk;
+    cfg.wmm = cfg.ht20 = cfg.uapsd = true;
+    softap_t *ap = softap_create(&cfg);
+    station_t s;
+    uint8_t mask = all ? WMM_UAPSD_ALL : WMM_UAPSD_VO | WMM_UAPSD_VI;
+    join_at(ap, &s, phone, 1000, pmk, HT_PEER, TX_CCK_1, AP_UAPSD | (mask << UAPSD_SHIFT));
+    handshake(ap, &s, true);
+    size_t n = sta_null_data(&s, uplink, true);
+    softap_receive(ap, uplink, n, 0, 7000);
+    queue_ip(ap, &s, 6);
+    queue_ip(ap, &s, 5);
+    queue_ip(ap, &s, 6);
+    assert(!next(ap, 8000));
+    int64_t now = SOFTAP_BEACON_US;
+    n = next(ap, now);
+    assert(n && sta_receive(&s, downlink, n, now / 1000) == STA_IDLE && tim.unicast == all);
+    if (!all) {
+        trigger(ap, &s, 0, 1, false, now);
+        assert(!next(ap, now));
+        queue_ip(ap, &s, 0);
+        now += SOFTAP_BEACON_US;
+        n = next(ap, now);
+        assert(n && sta_receive(&s, downlink, n, now / 1000) == STA_IDLE && tim.unicast);
+    }
+    trigger(ap, &s, 6, 2, false, now);
+    for (int i = 0; i < 2; ++i) {
+        n = next(ap, now);
+        assert(n && downlink[0] == FC_QOS_DATA && (downlink[1] & PROTECTED));
+        assert(downlink[HEADER] == (6 | (i ? WMM_EOSP : 0)) && (downlink[1] & MORE_DATA));
+        assert(sta_receive(&s, downlink, n, now / 1000) == STA_DATA && delivered.len == 64);
+        free(delivered.bytes);
+        delivered = (sta_ethernet_t){0};
+    }
+    assert(!next(ap, now));
+    trigger(ap, &s, 6, 2, true, now);
+    assert(!next(ap, now)); // Retried trigger cannot start a new service period.
+    uint8_t poll[20] = {0xa4};
+    memcpy(poll + RA, lab.mac, 6);
+    memcpy(poll + TA, s.mac, 6);
+    put16(poll + 2, 0xc000 | s.aid);
+    softap_receive(ap, poll, sizeof(poll), 0, now);
+    n = next(ap, now);
+    assert(n && downlink[0] == (all ? FC_NULL : FC_QOS_DATA) && !(downlink[1] & MORE_DATA));
+    if (!all) {
+        assert(!downlink[HEADER]);
+    }
+    assert(!next(ap, now));
+    trigger(ap, &s, 4, 3, false, now);
+    n = next(ap, now);
+    assert(n && downlink[HEADER] == (5 | WMM_EOSP) && !(downlink[1] & MORE_DATA));
+    assert(!next(ap, now));
+    trigger(ap, &s, 7, 4, false, now);
+    assert(next(ap, now) == QOS_HEADER + STA_FCS && downlink[0] == FC_QOS_NULL);
+    assert(downlink[1] == FROM_DS && le16(downlink + HEADER) == (7 | WMM_EOSP));
+    assert(!next(ap, now));
+    cedarmac_ap_stats_t stats;
+    assert(softap_peer_stats(ap, s.aid, &stats) && stats.uapsd == mask && !stats.depth);
+    assert(stats.uapsd_triggers == 3 && stats.uapsd_releases == 3 && stats.uapsd_nulls == 1);
+    assert(stats.poll_releases == !all && stats.asleep);
+    queue_ip(ap, &s, 5);
+    n = sta_null_data(&s, uplink, false);
+    softap_receive(ap, uplink, n, 0, now + 1);
+    assert(next(ap, now + 2) && downlink[HEADER] == 5 && !next(ap, now + 3));
+    sta_deinit(&s);
+    softap_destroy(ap);
+    personal_poll();
+}
+
 static void uapsd_negotiation(void)
 {
     softap_config_t cfg = lab;
@@ -3204,6 +3285,9 @@ int main(void)
     multimedia();
 #ifdef CONFIG_CEDARMAC_AP_UAPSD
     uapsd_negotiation();
+    uapsd_delivery(false);
+    uapsd_delivery(true);
+    puts("PASS  Protected U-APSD periods, mixed TIM, PS-Poll, trigger retries and empty EOSP");
 #endif
     ht_clients();
     ht40_clients();

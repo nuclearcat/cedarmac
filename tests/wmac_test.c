@@ -330,6 +330,11 @@ static void ap_wmm(void)
         tx.busy[TXQ_CTRL] = false;
         assert(tx_dma_ap(&r, &tx, &f, 4, false, 3, UINT32_MAX));
         assert(REG(0xd1c) == last[i] && p[22] == 0xa0 && p[1] == 0x4a);
+        tx = (tx_dma_t){0};
+        p[24] |= WMM_EOSP;
+        assert(tx_dma_ap(&r, &tx, &f, 4, false, 0, UINT32_MAX));
+        assert(REG(0xd1c) == initial[i] && (p[24] & WMM_EOSP));
+        p[24] &= ~WMM_EOSP;
     }
     puts("PASS  SoftAP WMM contention, QoS key ID offset and retry sequence preservation");
     for (unsigned rate = 16; rate < 32; ++rate) {

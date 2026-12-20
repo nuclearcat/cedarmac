@@ -11,8 +11,7 @@
 #include <stdlib.h>
 
 enum {
-    QOS_NULL = 0xc8, PS_POLL = 0xa4,
-    MORE_DATA = 0x20, ESS = 1, PRIVACY = 0x10, EAPOL = 0x888e,
+    PS_POLL = 0xa4, ESS = 1, PRIVACY = 0x10, EAPOL = 0x888e,
     AUTH_US = 5000000, IDLE_US = 300000000,
     REASON_PREVIOUS_AUTH = 2, REASON_LEAVING = 3, REASON_INACTIVE = 4, REASON_KEY_TIMEOUT = 15,
     CONTROL_LIMIT = 12, DATA_LIMIT = 4, MAX_RSN = 80, MGMT_LEN = 288, KEY_US = 12000000,
@@ -62,7 +61,7 @@ typedef struct {
     tx_ba_t tx_ba[8];
 #endif
 #ifdef CONFIG_CEDARMAC_AP_UAPSD
-    uint8_t max_sp, service_left, trigger_tid;
+    uint8_t max_sp, service_left, trigger_tid, delivery_queued;
     uint16_t trigger_seq;
 #endif
     uint16_t assoc_seq, rx_seq[17];
@@ -248,6 +247,38 @@ static client_t *find(softap_t *ap, const uint8_t *addr)
     return NULL;
 }
 
+#ifdef CONFIG_CEDARMAC_AP_UAPSD
+static bool delivery_enabled(const client_t *c, const packet_t *p)
+{
+    return p->kind == AP_PAYLOAD && p->bytes[0] == FC_QOS_DATA &&
+           (c->ht.uapsd & wmm_uapsd_bit(p->bytes[HEADER]));
+}
+#endif
+
+static unsigned legacy_pending(const softap_t *ap, const client_t *c)
+{
+    unsigned n = ap->pending[c->aid];
+#ifdef CONFIG_CEDARMAC_AP_UAPSD
+    n -= c->delivery_queued;
+#endif
+    return n;
+}
+
+static bool indicate_traffic(const softap_t *ap, unsigned aid)
+{
+    const client_t *c = &ap->clients[aid - 1];
+    if (c->pending_btm) {
+        return true;
+    }
+#ifdef CONFIG_CEDARMAC_AP_UAPSD
+    // With mixed delivery only the legacy ACs are indicated in the TIM.
+    if (c->ht.uapsd && c->ht.uapsd != WMM_UAPSD_ALL) {
+        return legacy_pending(ap, c) != 0;
+    }
+#endif
+    return ap->pending[aid] != 0;
+}
+
 static bool queue_from(softap_t *ap, unsigned aid, packet_kind_t kind, const uint8_t *f,
                        size_t len, unsigned origin)
 {
@@ -276,6 +307,11 @@ static bool queue_from(softap_t *ap, unsigned aid, packet_kind_t kind, const uin
     p->next = *at;
     *at = p;
     ++*count;
+#ifdef CONFIG_CEDARMAC_AP_UAPSD
+    if (aid && delivery_enabled(&ap->clients[aid - 1], p)) {
+        ++ap->clients[aid - 1].delivery_queued;
+    }
+#endif
     return true;
 }
 
@@ -289,6 +325,11 @@ static void discard(softap_t *ap, packet_t **at)
     packet_t *p = *at;
     if (p->kind != AP_CONTROL) {
         --ap->pending[p->aid];
+#ifdef CONFIG_CEDARMAC_AP_UAPSD
+        if (p->aid && delivery_enabled(&ap->clients[p->aid - 1], p)) {
+            --ap->clients[p->aid - 1].delivery_queued;
+        }
+#endif
 #ifdef CONFIG_CEDARMAC_AP_STATS
         if (p->aid && p->kind == AP_PAYLOAD) {
             --ap->clients[p->aid - 1].stats.depth;
@@ -449,6 +490,9 @@ bool softap_peer_stats(const softap_t *ap, unsigned aid, cedarmac_ap_stats_t *ou
     const client_t *c = &ap->clients[aid - 1];
     *out = c->stats;
     out->asleep = c->asleep;
+#ifdef CONFIG_CEDARMAC_AP_UAPSD
+    out->uapsd = c->ht.uapsd;
+#endif
 #ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
     for (unsigned tid = 0; tid < 8; ++tid) {
         if (c->tx_ba[tid].state == BA_ACTIVE) {
@@ -875,7 +919,7 @@ static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t n
         _Static_assert(SOFTAP_MAX_CLIENTS < 16, "TIM bitmap capacity");
         uint16_t bitmap = 0;
         for (unsigned i = 1; i <= ap->limit; ++i) {
-            if (ap->pending[i] || ap->clients[i - 1].pending_btm) {
+            if (indicate_traffic(ap, i)) {
                 bitmap |= 1u << i;
             }
         }
@@ -1492,6 +1536,25 @@ static void received(client_t *c, const uint8_t *f, int64_t now)
     c->asleep = f[1] & POWER_MGMT;
     c->polled = false;
     c->last_rx = now;
+#ifdef CONFIG_CEDARMAC_AP_UAPSD
+    if (!c->asleep) {
+        c->service_left = 0;
+    } else if (!c->service_left && c->ht.uapsd &&
+               (f[0] == FC_QOS_DATA || f[0] == FC_QOS_NULL)) {
+        unsigned tid = f[HEADER] & 15;
+        uint16_t seq = le16(f + SEQUENCE);
+        if ((c->ht.uapsd & wmm_uapsd_bit(tid)) &&
+            !((f[1] & RETRY) && tid == c->trigger_tid && seq == c->trigger_seq)) {
+            c->trigger_tid = tid;
+            c->trigger_seq = seq;
+            // A zero Max SP requests all currently buffered delivery units.
+            c->service_left = c->max_sp ? c->max_sp : DATA_LIMIT;
+#ifdef CONFIG_CEDARMAC_AP_STATS
+            ++c->stats.uapsd_triggers;
+#endif
+        }
+    }
+#endif
 }
 
 static unsigned receive_data(softap_t *ap, client_t *c, const rx_mpdu_t *frame, int64_t now,
@@ -1500,8 +1563,8 @@ static unsigned receive_data(softap_t *ap, client_t *c, const rx_mpdu_t *frame, 
     const uint8_t *f = frame->bytes;
     size_t len = frame->len;
     ingress_t in = {ap, c};
-    bool qos = f[0] == FC_QOS_DATA || f[0] == QOS_NULL;
-    bool null = f[0] == FC_NULL || f[0] == QOS_NULL;
+    bool qos = f[0] == FC_QOS_DATA || f[0] == FC_QOS_NULL;
+    bool null = f[0] == FC_NULL || f[0] == FC_QOS_NULL;
     size_t hdr = qos ? QOS_HEADER : HEADER;
     if (!c || !c->associated || len < hdr || (f[1] & (TO_DS | FROM_DS)) != TO_DS ||
         (qos && ((f[HEADER] & 8) || (!null && !c->wmm))) ||
@@ -1796,6 +1859,11 @@ unsigned softap_receive_phy(softap_t *ap, const uint8_t *f, size_t len, size_t s
     if (f[0] == PS_POLL) {
         if (len == 16 && c && c->online && c->asleep && same(f + RA, ap->mac) &&
             le16(f + 2) == (0xc000 | c->aid)) {
+#ifdef CONFIG_CEDARMAC_AP_UAPSD
+            if (c->service_left) {
+                return 0;
+            }
+#endif
             c->polled = true;
 #ifdef CONFIG_CEDARMAC_AP_STATS
             ++c->stats.polls;
@@ -1810,7 +1878,7 @@ unsigned softap_receive_phy(softap_t *ap, const uint8_t *f, size_t len, size_t s
     if (f[0] == FC_PROBE_REQ && !(f[1] & (TO_DS | FROM_DS))) {
         probe(ap, f, len, now);
     } else if (same(f + RA, ap->mac)) {
-        if (f[0] == FC_DATA || f[0] == FC_QOS_DATA || f[0] == FC_NULL || f[0] == QOS_NULL) {
+        if (f[0] == FC_DATA || f[0] == FC_QOS_DATA || f[0] == FC_NULL || f[0] == FC_QOS_NULL) {
             if (phy.wide && (!phy.ht || !c || !c->ht.secondary)) {
                 return 0;
             }
@@ -2000,7 +2068,17 @@ static packet_t **select_packet(softap_t *ap, bool sleepers)
             return at;
         }
         client_t *c = p->aid ? &ap->clients[p->aid - 1] : NULL;
-        if (c ? c->asleep && !c->polled : sleepers && !ap->group_ready) {
+        if (c && c->asleep) {
+            bool ready = c->polled;
+#ifdef CONFIG_CEDARMAC_AP_UAPSD
+            if (delivery_enabled(c, p)) {
+                ready = c->service_left != 0;
+            }
+#endif
+            if (!ready) {
+                continue;
+            }
+        } else if (!c && sleepers && !ap->group_ready) {
             continue;
         }
         if (p->kind == AP_REKEY) {
@@ -2125,7 +2203,24 @@ static size_t dequeue(softap_t *ap, packet_t **at, uint8_t *out, softap_tx_t *me
                 }
             }
         }
-        if (ap->pending[p->aid] > 1) {
+        unsigned pending = ap->pending[p->aid];
+#ifdef CONFIG_CEDARMAC_AP_UAPSD
+        if (c && c->asleep) {
+            if (c->service_left) {
+                pending = c->delivery_queued;
+                if (!--c->service_left || pending == 1) {
+                    c->service_left = 0;
+                    out[HEADER] |= WMM_EOSP;
+                }
+#ifdef CONFIG_CEDARMAC_AP_STATS
+                ++c->stats.uapsd_releases;
+#endif
+            } else {
+                pending = legacy_pending(ap, c);
+            }
+        }
+#endif
+        if (pending > 1) {
             out[1] |= MORE_DATA;
         }
     }
@@ -2148,7 +2243,7 @@ static size_t dequeue(softap_t *ap, packet_t **at, uint8_t *out, softap_tx_t *me
 #ifdef CONFIG_CEDARMAC_AP_AIRTIME
     if (meta->aid) {
         meta->wire_len = len + STA_FCS;
-        meta->ac = out[0] == FC_QOS_DATA ? wmm_class(out[HEADER]) : WMM_BEST_EFFORT;
+        meta->ac = out[0] == FC_QOS_DATA ? wmm_class(out[HEADER] & 7) : WMM_BEST_EFFORT;
     }
 #endif
     return dot11_end(out, out + len);
@@ -2186,7 +2281,20 @@ size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap
             size_t len = send_suggestion(ap, c, out, now);
             return management_tx(ap, c, out, len);
         }
-        if (c->polled && !c->pending_btm && !ap->pending[c->aid]) {
+#ifdef CONFIG_CEDARMAC_AP_UAPSD
+        if (c->service_left && !c->delivery_queued) {
+            // Every service period must end, including an empty one.
+            c->service_left = 0;
+            uint8_t *end = header(ap, out, FC_QOS_NULL, c->mac);
+            out[1] = FROM_DS;
+            put16(end, c->trigger_tid | WMM_EOSP);
+#ifdef CONFIG_CEDARMAC_AP_STATS
+            ++c->stats.uapsd_nulls;
+#endif
+            return dot11_end(out, end + 2);
+        }
+#endif
+        if (c->polled && !c->pending_btm && !legacy_pending(ap, c)) {
             c->polled = false;
             uint8_t *end = header(ap, out, FC_NULL, c->mac);
             out[1] = FROM_DS;

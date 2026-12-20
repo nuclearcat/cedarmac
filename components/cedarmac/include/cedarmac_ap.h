@@ -9,6 +9,10 @@ typedef struct {
     uint32_t association;
     uint32_t accepted, buffered, deferred, dropped_full, no_memory, source_left;
     uint32_t tim_beacons, polls, poll_releases;
+#ifdef CONFIG_CEDARMAC_AP_UAPSD
+    uint32_t uapsd_triggers, uapsd_releases, uapsd_nulls;
+    uint8_t uapsd; // Delivery AC mask in WMM QoS Info order.
+#endif
     uint32_t attempts, retries, acked, failed, tx_errors;
     uint8_t depth, peak;
     bool asleep, in_flight;

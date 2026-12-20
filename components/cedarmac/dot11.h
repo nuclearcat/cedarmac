@@ -12,9 +12,9 @@ enum {
     FC_PROBE_REQ = 0x40, FC_PROBE_RESP = 0x50,
     FC_BEACON = 0x80, FC_DISASSOC = 0xa0,
     FC_AUTH = 0xb0, FC_DEAUTH = 0xc0, FC_ACTION = 0xd0, FC_BAR = 0x84,
-    FC_DATA = 0x08, FC_NULL = 0x48, FC_QOS_DATA = 0x88,
+    FC_DATA = 0x08, FC_NULL = 0x48, FC_QOS_DATA = 0x88, FC_QOS_NULL = 0xc8,
     TO_DS = 1, FROM_DS = 2, MORE_FRAG = 4, RETRY = 8, POWER_MGMT = 16,
-    PROTECTED = 64, ORDER = 128,
+    MORE_DATA = 32, PROTECTED = 64, ORDER = 128,
 };
 
 static inline uint16_t le16(const uint8_t *p)
