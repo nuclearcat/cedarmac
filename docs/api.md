@@ -1319,6 +1319,20 @@ Use `--rounds 6` to extend the home-channel test.
 
 ## Hardware results
 
+Two M5StickC Plus2 boards with ESP-IDF v6.1.1 ran the
+[live role test](#changing-roles-while-running) from `9a5e5d2` twice.
+The paired CedarMAC build used DFS and AP relay support with the
+default isolation policy. The stock peer used the extra TX buffers
+from the burst test. The reference client kept one association, one
+lease and the same address while the idle station role was removed,
+added and removed again. Pings worked both ways after each change.
+An attempt to replace the occupied AP with a station was refused.
+After the client left, the new station joined the peer AP and
+received all five ping replies. The separate `combined` test also
+passed. On the first board the API lifecycle test with default API
+settings finished each of 12 cycles with eight tasks and 223,780
+bytes of free 8-bit heap.
+
 Two M5StickCs passed `key-split` with an encrypted ESP-NOW peer in
 the last reserved slot for each allocation. With six and nine keys,
 both boards ran WPA2 station and AP links simultaneously. With ten,
