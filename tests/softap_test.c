@@ -3339,6 +3339,18 @@ static void ft_sae(bool h2e)
     visit(&s, first, lab.channel, 110, FT_VALID);
     visit(&s, target, 11, 220, FT_VALID);
     assert(!session.expires);
+    // Simulate a stopped radio whose elapsed-time callbacks have not
+    // run yet. Roaming does not renew the original SAE lifetime.
+    size_t n = next(first, 350000);
+    assert(n && downlink[0] == FC_BEACON);
+    assert(sta_reassociate(&s, downlink, n - STA_FCS, lab.channel, 350) == STA_FOUND);
+    assert(sta_tick(&s, 350) == STA_SEND_REQUEST);
+    n = sta_request(&s, uplink);
+    assert(n && uplink[0] == FC_AUTH);
+    advance_sec += CEDAR_SAE_LIFETIME_S + 1;
+    softap_receive(first, uplink, n, 0, 351000);
+    advance_sec = 0;
+    assert(next(first, 351000) && downlink[0] == FC_AUTH && le16(downlink + HEADER + 4) == 53);
     sta_deinit(&s);
     softap_destroy(first);
     softap_destroy(target);

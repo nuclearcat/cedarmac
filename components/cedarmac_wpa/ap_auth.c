@@ -39,6 +39,7 @@ struct ap_ft_local {
     struct wpa_ft_pmk_cache *cache;
     uint8_t bssid[2][6], domain[2];
     uint8_t clients[4][6];
+    int64_t expires[4];
     unsigned next;
 };
 
@@ -76,10 +77,14 @@ static ap_ft_local_t *local_holder(const ap_auth_config_t *cfg)
     return NULL;
 }
 
-static void fresh_ft_sae(ap_ft_local_t *local, const uint8_t mac[6])
+static bool fresh_ft_sae(ap_ft_local_t *local, const uint8_t mac[6])
 {
     // At most one R0 and two R1 entries per roaming client. A new SAE
     // authentication replaces the previous domain state for that peer.
+    struct os_reltime now;
+    if (os_get_reltime(&now)) {
+        return false;
+    }
     unsigned i = 0;
     while (i < ARRAY_SIZE(local->clients) && memcmp(local->clients[i], mac, 6)) {
         ++i;
@@ -92,6 +97,28 @@ static void fresh_ft_sae(ap_ft_local_t *local, const uint8_t mac[6])
         wpa_ft_pmk_cache_remove(local->cache, local->clients[i]);
     }
     memcpy(local->clients[i], mac, 6);
+    local->expires[i] = (int64_t)now.sec + CEDAR_SAE_LIFETIME_S;
+    return true;
+}
+
+static bool current_ft_sae(ap_ft_local_t *local, const uint8_t mac[6])
+{
+    // The radio may have been stopped for longer than the cache lifetime.
+    // Check the original deadline even before the next hostap timer poll.
+    struct os_reltime now;
+    if (os_get_reltime(&now)) {
+        return false;
+    }
+    for (unsigned i = 0; i < ARRAY_SIZE(local->clients); ++i) {
+        if (!memcmp(local->clients[i], mac, 6)) {
+            if (now.sec < local->expires[i]) {
+                return true;
+            }
+            wpa_ft_pmk_cache_remove(local->cache, mac);
+            break;
+        }
+    }
+    return false;
 }
 
 static bool ft_peer(struct wpa_state_machine *sm)
@@ -354,7 +381,7 @@ ap_auth_t *ap_auth_create(const ap_auth_config_t *cfg, ap_send_key_t send, void 
         memcpy(config.r0_key_holder, local ? local->bssid[0] : mac, 6);
         config.r0_key_holder_len = 6;
         memcpy(config.r1_key_holder, mac, 6);
-        config.r0_key_lifetime = 3600;
+        config.r0_key_lifetime = CEDAR_SAE_LIFETIME_S;
         config.reassociation_deadline = AP_FT_REASSOC_TU;
     }
     ap_auth_t *a = calloc(1, sizeof(*a));
@@ -540,6 +567,9 @@ uint16_t ap_auth_ft(ap_auth_t *a, unsigned aid, const uint8_t mac[6], unsigned c
         return WLAN_STATUS_UNSPECIFIED_FAILURE;
     }
     ap_auth_cancel_ft(a, aid);
+    if (a->local && !current_ft_sae(a->local, mac)) {
+        return WLAN_STATUS_INVALID_PMKID;
+    }
     p->aid = aid;
     memcpy(p->mac, mac, 6);
     p->pending = wpa_auth_sta_init(a->wpa, mac, NULL);
@@ -642,8 +672,8 @@ uint16_t ap_auth_prepare(ap_auth_t *a, unsigned aid, const uint8_t mac[6], unsig
         mdie ? mdie + 2 : NULL, mdie ? mdie[1] : 0, NULL, 0, NULL, false);
     if (result == WPA_IE_OK && !request->fast) {
         result = select_sae(p, request->sae);
-        if (result == WPA_IE_OK && p->sae && ft_peer(sm)) {
-            fresh_ft_sae(a->local, mac);
+        if (result == WPA_IE_OK && p->sae && ft_peer(sm) && !fresh_ft_sae(a->local, mac)) {
+            result = WPA_INVALID_PMKID;
         }
     }
     if (result != WPA_IE_OK ||
