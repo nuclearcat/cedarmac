@@ -421,7 +421,7 @@ void softap_quality_tx(softap_t *ap, const softap_tx_t *meta, uint8_t rate,
 {
     cedarmac_link_quality_t *q = softap_quality(ap, meta->aid);
     if (q && q->association == meta->association) {
-        link_tx(q, rate, false, retries, acked, !acked, now);
+        link_tx(q, rate, meta->wide && rate >= TX_HT, retries, acked, !acked, now);
     }
 }
 #endif
@@ -520,7 +520,7 @@ static void charge_airtime(softap_t *ap, const softap_tx_t *meta, unsigned attem
 {
     client_t *c = &ap->clients[meta->aid - 1];
     uint8_t rate = tx_attempt_rate(meta->rates, attempt, meta->wire_len);
-    uint32_t us = tx_airtime_us(rate, false, meta->wire_len);
+    uint32_t us = tx_airtime_us(rate, meta->wide, meta->wire_len);
     unsigned ac = meta->ac;
     if (!attempt) {
         ap->floor[ac] = service_time(ap, c->aid, ac);
@@ -2038,6 +2038,7 @@ static size_t dequeue(softap_t *ap, packet_t **at, uint8_t *out, softap_tx_t *me
                 meta->association = c->quality.association;
 #endif
                 meta->rates = c->rates;
+                meta->wide = c->ht.secondary != 0;
                 if (c->wmm) {
 #ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
                     meta->tid = out[HEADER] & 7;

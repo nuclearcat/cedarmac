@@ -148,7 +148,7 @@ static bool ap_valid(wmac_t *mac, const tx_frame_t *f, unsigned key_slot)
 }
 
 bool tx_dma_ap(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f,
-               unsigned key_slot, unsigned attempt, uint32_t random)
+               unsigned key_slot, bool wide, unsigned attempt, uint32_t random)
 {
     if (tx->busy[TXQ_AP] || !ap_valid(mac, f, key_slot)) {
         return false;
@@ -162,7 +162,8 @@ bool tx_dma_ap(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f,
     uint32_t access = qos ? wmm_access(f->payload[24], attempt, random)
                           : tx_access(NULL, attempt, random);
     describe(&tx->head[TXQ_AP], f, NULL, 0);
-    launch(mac, tx, TXQ_AP, f, access, false, f->len, wmac_ap_index(key_slot), WMAC_AP_INTERFACE, false);
+    launch(mac, tx, TXQ_AP, f, access, wide && f->rate >= TX_HT, f->len,
+           wmac_ap_index(key_slot), WMAC_AP_INTERFACE, false);
     return true;
 }
 

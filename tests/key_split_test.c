@@ -20,7 +20,7 @@ static void access_point(unsigned slot, unsigned index)
     _Alignas(4) uint8_t bytes[96] = {8, 0x42, [4] = 2, [27] = 0x20};
     tx_frame_t f = {bytes, 64, 0};
     tx_dma_t tx = {0};
-    assert(tx_dma_ap(&mac, &tx, &f, slot, 0, 0));
+    assert(tx_dma_ap(&mac, &tx, &f, slot, false, 0, 0));
     assert((REG(0x121c) >> 17 & 0xff) == (0x40 | index));
 }
 

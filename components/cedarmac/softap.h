@@ -55,6 +55,7 @@ typedef struct {
     uint32_t epoch;
     tx_rates_t rates;
     uint8_t aid, key_slot; // Only unicast payloads train a client's rates.
+    bool wide; // HT attempts on this link may use both channels.
 #ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
     uint8_t tid;
 #endif

@@ -47,7 +47,7 @@ bool tx_dma_start(wmac_t *mac, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *fra
 // AP MPDUs share a single queue, in order. Select the peer's hardware
 // slot explicitly since each destination has a different temporal key.
 bool tx_dma_ap(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *frame,
-               unsigned key_slot, unsigned attempt, uint32_t random);
+               unsigned key_slot, bool wide, unsigned attempt, uint32_t random);
 // Pack completed frames into one DMA area. Leave headroom for the next
 // delimiter and a full-sized frame before taking another queue entry.
 typedef struct {

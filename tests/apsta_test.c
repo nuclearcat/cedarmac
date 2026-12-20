@@ -108,7 +108,7 @@ static void queues(void)
     tx_frame_t one = {p, 64, 9}, two = {q, 64, 11};
     assert(wmac_set_ap_key(&r, 4, peer, tk));
     assert(tx_dma_start(&r, &a, TXQ_DATA, &two, &(ht_link_t){0}, 0, 0));
-    assert(tx_dma_ap(&r, &b, &one, 4, 0, 0));
+    assert(tx_dma_ap(&r, &b, &one, 4, false, 0, 0));
     assert(REG(0x11e0) == (64 | (11u << 12) | (4u << 17)));
     assert(REG(0x121c) == (64 | (9u << 12) | (5u << 17) | (1u << 23)));
     assert(!REG(0xd20) && REG(0xd18) && REG(0xd10));
@@ -125,7 +125,7 @@ static void queues(void)
     p[0] = 0x80;
     p[1] = 0;
     memset(p + 4, 255, 6);
-    assert(tx_dma_ap(&r, &b, &one, 0, 0, 0));
+    assert(tx_dma_ap(&r, &b, &one, 0, false, 0, 0));
     assert(REG(0x121c) == (64 | (9u << 12)));
     assert(tx_dma_start(&r, &a, TXQ_CTRL, &two, &(ht_link_t){0}, 0, 0));
     assert(REG(0x1258) == (64 | (11u << 12) | (4u << 17)));
@@ -140,7 +140,7 @@ static void queues(void)
         p[27] = 0x20 | (group ? slot << 6 : 0);
         assert(wmac_set_ap_key(&r, slot, group ? ap : peer, tk));
         assert(tx_dma_finish(&r, &b, TXQ_AP, ap_events, &c));
-        assert(tx_dma_ap(&r, &b, &one, slot, 0, 0));
+        assert(tx_dma_ap(&r, &b, &one, slot, false, 0, 0));
         assert(((REG(0x121c) >> 17) & 0xff) == (0x40 | (slot + 1)));
     }
     puts("PASS  AP/STA separate TX slots, hardware key selection and completion ownership");

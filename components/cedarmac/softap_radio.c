@@ -245,7 +245,7 @@ static void drain_net(void)
 static bool launch(void)
 {
     current.rate = tx_attempt_rate(meta.rates, retries, current.len);
-    bool started = tx_dma_ap(ESP32_WMAC, &tx, &current, meta.key_slot, retries, esp_random());
+    bool started = tx_dma_ap(ESP32_WMAC, &tx, &current, meta.key_slot, meta.wide, retries, esp_random());
 #ifdef CONFIG_CEDARMAC_AP_STATS
     softap_tx_submission(ap, &meta, retries, started);
 #endif
@@ -311,7 +311,7 @@ static void finish_pair(tx_result_t result, const tx_completion_t *status)
 #ifdef CONFIG_CEDARMAC_LINK_QUALITY
     cedarmac_link_quality_t *q = softap_quality(ap, meta.aid);
     if (q && q->association == meta.association) {
-        link_tx(q, current.rate, false, 0, acked, result == TX_FAILED ? 2 : 0, esp_timer_get_time());
+        link_tx(q, current.rate, meta.wide, 0, acked, result == TX_FAILED ? 2 : 0, esp_timer_get_time());
     }
 #endif
     softap_block_ack_result(ap, &meta, acked);
@@ -367,13 +367,14 @@ static void complete(void)
     }
     if (!reported[meta.aid].qos) {
         reported[meta.aid].qos = true;
-        unsigned rate = tx_tenths_mbps(current.rate, false);
+        unsigned rate = tx_tenths_mbps(current.rate, meta.wide);
         ESP_LOGI(TAG, "Client %u acknowledged QoS data, TID %u, %u.%u Mbit/s",
                  meta.aid, sent[HEADER], rate / 10, rate % 10);
     }
     if (current.rate >= TX_HT && !reported[meta.aid].ht_tx) {
         reported[meta.aid].ht_tx = true;
-        ESP_LOGI(TAG, "Client %u HT20 TX acknowledged MCS%u", meta.aid, current.rate & 7);
+        ESP_LOGI(TAG, "Client %u HT%u TX acknowledged MCS%u",
+                 meta.aid, meta.wide ? 40 : 20, current.rate & 7);
     }
 }
 
