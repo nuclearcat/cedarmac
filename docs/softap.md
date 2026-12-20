@@ -150,6 +150,9 @@ To return to the existing station profile and build directory, run
   map advertises buffered frames to sleeping clients. PS-Poll retrieves
   one frame at a time. Unicast queues hold up to four frames per client,
   with a separate four-frame group queue.
+  When an awake client's queue fills, the next packet stays at the head
+  of the network queue until space opens. A full queue for a sleeping
+  client drops excess traffic so other clients can still receive data.
 - [The authenticator](../components/cedarmac_wpa/ap_auth.c) uses the
   hostapd sources shipped in the [pinned Hostap release](guide.md#source-dependency).
   WPA2 clients complete a four-way handshake on the first join.

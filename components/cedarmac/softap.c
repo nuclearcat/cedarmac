@@ -1335,11 +1335,11 @@ unsigned softap_receive(softap_t *ap, const uint8_t *f, size_t len, size_t strip
     return 0;
 }
 
-bool softap_ethernet(softap_t *ap, const uint8_t *eth, size_t len)
+softap_tx_result_t softap_ethernet(softap_t *ap, const uint8_t *eth, size_t len)
 {
     if (!eth || len < 14 || len > STA_MAX_ETHERNET || !same(eth + 6, ap->mac) ||
         (eth[12] == 0x88 && eth[13] == 0x8e)) {
-        return false;
+        return SOFTAP_TX_DROPPED;
     }
     unsigned aid = 0;
     if (eth[0] & 1) {
@@ -1348,14 +1348,19 @@ bool softap_ethernet(softap_t *ap, const uint8_t *eth, size_t len)
             online |= ap->clients[i].online;
         }
         if (!online) {
-            return false;
+            return SOFTAP_TX_DROPPED;
         }
     } else {
         client_t *c = find(ap, eth);
         if (!c || !c->online) {
-            return false;
+            return SOFTAP_TX_DROPPED;
         }
         aid = c->aid;
+        // A TX completion frees space for an awake client. A sleeping
+        // client must never stall the interface waiting for a PS-Poll.
+        if (ap->pending[aid] >= DATA_LIMIT) {
+            return c->asleep ? SOFTAP_TX_DROPPED : SOFTAP_TX_DEFERRED;
+        }
     }
     uint8_t frame[STA_MAX_TX];
     bool qos = aid && ap->clients[aid - 1].wmm;
@@ -1367,7 +1372,8 @@ bool softap_ethernet(softap_t *ap, const uint8_t *eth, size_t len)
     }
     memcpy(p, snap, sizeof(snap));
     memcpy(p + sizeof(snap), eth + 12, len - 12);
-    return enqueue(ap, aid, AP_PAYLOAD, frame, (p - frame) + 6 + len - 12);
+    return enqueue(ap, aid, AP_PAYLOAD, frame, (p - frame) + 6 + len - 12)
+               ? SOFTAP_TX_QUEUED : SOFTAP_TX_DROPPED;
 }
 
 // Select among immediately deliverable frames. Preserve FIFO within

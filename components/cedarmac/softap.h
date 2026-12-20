@@ -61,7 +61,9 @@ bool softap_switch_due(softap_t *ap, uint8_t channel, uint8_t count, int64_t now
 void softap_switched(softap_t *ap, bool tuned);
 // Returns the client AID for a delivered data frame, zero otherwise.
 unsigned softap_receive(softap_t *ap, const uint8_t *frame, size_t len, size_t stripped, int64_t now);
-bool softap_ethernet(softap_t *ap, const uint8_t *ethernet, size_t len);
+// Keep the original network packet only on SOFTAP_TX_DEFERRED.
+typedef enum { SOFTAP_TX_DROPPED, SOFTAP_TX_QUEUED, SOFTAP_TX_DEFERRED } softap_tx_result_t;
+softap_tx_result_t softap_ethernet(softap_t *ap, const uint8_t *ethernet, size_t len);
 size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap_tx_t *meta);
 void softap_tx_complete(softap_t *ap, const softap_tx_t *meta, unsigned retries, bool acked);
 uint32_t softap_epoch(const softap_t *ap);

@@ -300,7 +300,7 @@ static size_t exchange(softap_t *ap, station_t *s, int64_t now)
     assert(!delivered.bytes);
     memcpy(eth, s->mac, 6);
     memcpy(eth + 6, s->bssid, 6);
-    assert(softap_ethernet(ap, eth, sizeof(eth)));
+    assert(softap_ethernet(ap, eth, sizeof(eth)) == SOFTAP_TX_QUEUED);
     size_t n = next(ap, now);
     assert(n && sta_receive(s, downlink, n, now / 1000) == STA_DATA);
     assert(meta.aid == s->aid);
@@ -311,7 +311,7 @@ static size_t exchange(softap_t *ap, station_t *s, int64_t now)
     }
     check_packet(eth, sizeof(eth));
     memset(eth, 0xff, 6);
-    assert(softap_ethernet(ap, eth, 60));
+    assert(softap_ethernet(ap, eth, 60) == SOFTAP_TX_QUEUED);
     n = next(ap, now);
     assert(n && sta_receive(s, downlink, n, now / 1000) == STA_DATA);
     assert(!meta.aid && !meta.rates.rate[0]);
@@ -339,9 +339,10 @@ static void power_save(softap_t *ap, station_t *s)
     eth[12] = 8;
     size_t n = sta_null_data(s, uplink, true);
     softap_receive(ap, uplink, n, 0, 5000);
-    assert(softap_ethernet(ap, eth, sizeof(eth)) && softap_ethernet(ap, eth, sizeof(eth)));
+    assert(softap_ethernet(ap, eth, sizeof(eth)) == SOFTAP_TX_QUEUED);
+    assert(softap_ethernet(ap, eth, sizeof(eth)) == SOFTAP_TX_QUEUED);
     memset(eth, 0xff, 6);
-    assert(softap_ethernet(ap, eth, sizeof(eth)) && !next(ap, 6000));
+    assert(softap_ethernet(ap, eth, sizeof(eth)) == SOFTAP_TX_QUEUED && !next(ap, 6000));
     int64_t now = SOFTAP_BEACON_US;
     n = next(ap, now);
     assert(n && sta_receive(s, downlink, n, now / 1000) == STA_IDLE);
@@ -461,7 +462,7 @@ static void unicast_rate(softap_t *ap, station_t *s, unsigned half_mbps)
     memcpy(packet, s->mac, 6);
     memcpy(packet + 6, lab.mac, 6);
     packet[12] = 8;
-    assert(softap_ethernet(ap, packet, sizeof(packet)));
+    assert(softap_ethernet(ap, packet, sizeof(packet)) == SOFTAP_TX_QUEUED);
     assert(next(ap, 9000) && meta.aid == s->aid);
     assert(tx_half_mbps(meta.rates.rate[0]) == half_mbps);
     assert(!meta.rates.rate[TX_RETRY_LIMIT]);
@@ -527,7 +528,7 @@ static void ofdm(void)
         memcpy(packet + 6, lab.mac, 6);
         packet[12] = 8;
         for (unsigned i = 0; i < 24; ++i) {
-            assert(softap_ethernet(ap, packet, sizeof(packet)) && next(ap, 3000));
+            assert(softap_ethernet(ap, packet, sizeof(packet)) == SOFTAP_TX_QUEUED && next(ap, 3000));
             assert(meta.aid == s.aid && meta.rates.rate[TX_RETRY_LIMIT] == TX_OFDM_6);
             unsigned last = tx_retry_limit(meta.rates);
             for (unsigned r = 0; r <= last; ++r) {
@@ -537,7 +538,7 @@ static void ofdm(void)
         }
         assert(ht ? (meta.rates.rate[0] & 0x17) == TX_HT : meta.rates.rate[0] == TX_OFDM_6);
         memset(packet, 255, 6);
-        assert(softap_ethernet(ap, packet, sizeof(packet)) && next(ap, 4000));
+        assert(softap_ethernet(ap, packet, sizeof(packet)) == SOFTAP_TX_QUEUED && next(ap, 4000));
         assert(!meta.aid && meta.rates.rate[0] == TX_OFDM_6);
         sta_deinit(&s);
         softap_destroy(ap);
@@ -585,7 +586,47 @@ static void queue_ip(softap_t *ap, station_t *s, uint8_t tid)
     uint8_t ip[64] = {[12] = 8, [14] = 0x45, [15] = tid << 5};
     memcpy(ip, s->mac, 6);
     memcpy(ip + 6, lab.mac, 6);
-    assert(softap_ethernet(ap, ip, sizeof(ip)));
+    assert(softap_ethernet(ap, ip, sizeof(ip)) == SOFTAP_TX_QUEUED);
+}
+
+static void downlink_burst(void)
+{
+    softap_t *ap = softap_create(&lab);
+    station_t a, b;
+    assert(ap);
+    join(ap, &a, phone, 1000, NULL);
+    join(ap, &b, (const uint8_t[]){2, 8, 7, 4, 5, 6}, 2000, NULL);
+
+    uint8_t eth[STA_MAX_ETHERNET] = {[12] = 8};
+    memcpy(eth, a.mac, 6);
+    memcpy(eth + 6, lab.mac, 6);
+    // Simulate a TCP window arriving faster than the radio drains it.
+    // The producer retries the same packet after a completion.
+    for (unsigned i = 0; i < 16; ++i) {
+        eth[14] = i;
+        if (i >= 4) {
+            assert(softap_ethernet(ap, eth, sizeof(eth)) == SOFTAP_TX_DEFERRED);
+            assert(next(ap, 3000 + i) && meta.aid == a.aid);
+            assert(downlink[HEADER + 8] == i - 4);
+        }
+        assert(softap_ethernet(ap, eth, sizeof(eth)) == SOFTAP_TX_QUEUED);
+    }
+    // A full sleeping peer must not hold packets for other destinations.
+    size_t n = sta_null_data(&a, uplink, true);
+    softap_receive(ap, uplink, n, 0, 4000);
+    assert(softap_ethernet(ap, eth, sizeof(eth)) == SOFTAP_TX_DROPPED);
+    memcpy(eth, b.mac, 6);
+    assert(softap_ethernet(ap, eth, sizeof(eth)) == SOFTAP_TX_QUEUED);
+    assert(next(ap, 4100) && meta.aid == b.aid && !next(ap, 4200));
+    n = sta_null_data(&a, uplink, false);
+    softap_receive(ap, uplink, n, 0, 4300);
+    for (unsigned i = 12; i < 16; ++i) {
+        assert(next(ap, 4400 + i) && meta.aid == a.aid);
+        assert(downlink[HEADER + 8] == i);
+    }
+    assert(!next(ap, 4500));
+    softap_destroy(ap);
+    puts("PASS  SoftAP queues an awake client's burst in order and bounds sleeping peers");
 }
 
 static void multimedia(void)
@@ -1285,7 +1326,7 @@ static void secure(void)
     memcpy(eth, phone, 6);
     memcpy(eth + 6, lab.mac, 6);
     eth[12] = 8;
-    assert(!softap_ethernet(ap, eth, sizeof(eth)));
+    assert(softap_ethernet(ap, eth, sizeof(eth)) == SOFTAP_TX_DROPPED);
     softap_tick(ap, 13000000);
     sta_deinit(&a);
     softap_destroy(ap);
@@ -1499,7 +1540,7 @@ static void sleeping_transition(void)
     uint8_t eth[60] = {[12] = 8}, poll[20] = {0xa4};
     memcpy(eth, s.mac, 6);
     memcpy(eth + 6, lab.mac, 6);
-    assert(softap_ethernet(ap, eth, sizeof(eth)));
+    assert(softap_ethernet(ap, eth, sizeof(eth)) == SOFTAP_TX_QUEUED);
     memcpy(poll + RA, lab.mac, 6);
     memcpy(poll + TA, s.mac, 6);
     put16(poll + 2, 0xc000 | s.aid);
@@ -2107,6 +2148,7 @@ int main(void)
     admission();
     rate_selection();
     ofdm();
+    downlink_burst();
     multimedia();
     ht_clients();
     ht_aggregate();

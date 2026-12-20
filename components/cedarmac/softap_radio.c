@@ -181,14 +181,20 @@ static void drain_rx(void)
 static void drain_net(void)
 {
     for (unsigned i = 0; i < AP_BACKLOG; ++i) {
-        net_packet_t *packet = net_port_take(&port);
-        if (!packet) {
+        // Only this task consumes the queue. Leave the head in place
+        // until the destination can accept it, without another copy.
+        net_packet_t *packet;
+        if (xQueuePeek(port.queue, &packet, 0) != pdPASS) {
             break;
         }
-        if (!softap_ethernet(ap, packet->bytes, packet->length)) {
+        softap_tx_result_t result = softap_ethernet(ap, packet->bytes, packet->length);
+        if (result == SOFTAP_TX_DEFERRED) {
+            break;
+        }
+        if (result == SOFTAP_TX_DROPPED) {
             ++dropped;
         }
-        free(packet);
+        free(net_port_take(&port));
     }
 }
 
