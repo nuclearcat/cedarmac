@@ -29,7 +29,7 @@ Keep the numbers stable so discussions can refer to this list. The
 ### 🟡 P2 — MAC, power saving and roaming
 
 - [ ] **14.** Multiple simultaneous Block ACK agreements per direction.
-- [ ] **15.** A-MPDU receive windows larger than eight frames.
+- [x] **15.** [A-MPDU receive windows of 8, 16 or 32 frames](docs/ht.md#receive-window-size).
 - [ ] **16.** A-MSDU transmission.
 - [ ] **17.** Separate WMM queues and station priorities for voice, video, best effort and background traffic.
 - [ ] **18.** WMM unscheduled automatic power save delivery (U-APSD).
@@ -94,7 +94,7 @@ The following proposals still need a feasibility check on the original ESP32.
 - [x] 802.11b/g/n with HT20, optional HT40 and short guard intervals
 - [x] Automatic rate adaptation and legacy fallback
 - [x] A-MSDU reception and validation
-- [x] A-MPDU reception with an eight-frame reorder window
+- [x] A-MPDU reception with a configurable reorder window
 - [x] Optional A-MPDU transmission on TID 0 with selective retries
 - [x] Up to eight queued frames per A-MPDU within the negotiated window
 
@@ -497,8 +497,6 @@ validates each A-MSDU before delivering its subframes. The station can
 and retry missing members individually.
 
 - Add A-MSDU transmission.
-- Extend A-MPDU reception beyond the current eight-frame reorder
-  window. Check memory use, gap recovery and sequence wraparound.
 - Support multiple simultaneous Block ACK agreements per direction.
   The current driver supports one RX and one TX agreement concurrently.
 - Extend best-effort WMM to voice, video and background traffic

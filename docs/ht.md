@@ -18,7 +18,7 @@ ESP-IDF v6.1.1 reference build from those exercised on the board.
 | Feature | ESP-IDF reference | Earlier station |
 | --- | --- | --- |
 | 802.11n | HT20 and HT40 verified on the board | HT20 and optional HT40 verified, MCS 0–7, short or long guard interval |
-| A-MPDU | TX and RX enabled, Block ACK window settings of six in both directions | One agreement per direction, up to eight outstanding frames per window. TX sends pairs on TID 0. Both directions verified. |
+| A-MPDU | TX and RX enabled, Block ACK window settings of six in both directions | One agreement per direction, up to eight outstanding TX frames on TID 0 and up to 32 on RX. |
 | Power saving | Modem sleep available, disabled for the comparison | [Optional modem sleep](sleep.md), disabled for the comparison |
 | Authentication | WPA2 tested. WPA3-SAE and Enterprise enabled in the reference configuration. | Open, WPA, WPA2 and [WPA3-Personal](api.md#wpa3-personal). HT on open, WPA2-CCMP and WPA3-CCMP links. |
 | Role | Station tested, SoftAP support enabled | Station only |
@@ -110,7 +110,7 @@ The laptop measures application payload delivered per second.
   length before delivery and skips members with receive errors.
 * [Block ACK](../components/cedarmac_hw/wmac.c) uses one hardware receive agreement.
   [The station](../components/cedarmac/station.c) negotiates an immediate agreement with
-  up to eight outstanding MPDUs. Its [reorder window](../components/cedarmac/rx_window.c)
+  up to 32 outstanding MPDUs. Its [reorder window](../components/cedarmac/rx_window.c)
   copies only frames received ahead of a gap, handles sequence wrap and
   advances when the sender moves the window or requests a Block ACK.
   A gap can wait up to 100 ms for a delayed retry. In-order traffic
@@ -121,6 +121,41 @@ The laptop measures application payload delivered per second.
   A new key exchange invalidates buffered plaintext and pending retries.
   The receiver validates every A-MSDU subframe before handing the first
   one to lwIP. A-MSDU receive tests use generated frames up to 3,839 bytes.
+
+### Receive window size
+
+With `CONFIG_CEDARMAC_RX_AMPDU`, choose `CONFIG_CEDARMAC_RX_BA_8`
+(default), `CONFIG_CEDARMAC_RX_BA_16` or `CONFIG_CEDARMAC_RX_BA_32`.
+The station caps the peer's requested window at that limit. The
+`rx_ba_window` traffic statistic gives the negotiated value or zero
+when there is no agreement. The station TX queue stays at 16 entries.
+
+On ESP32 each slot uses 32 bytes of metadata. The API build reserves
+one array for the station and one in the scan receiver. At most
+`window - 1` out-of-order frames can need heap copies on the live
+link. For example, 31 frames of 1,536 bytes occupy 47,616 bytes before
+allocator overhead. Larger frames cost more. Watch `rx_nomem` and
+`rx_skipped` on a busy channel. Host tests fill all the out-of-order
+slots across sequence wrap, then check ordered delivery, gap expiry,
+Block ACK Request advancement and shutdown.
+
+Two M5StickC Plus2 boards ran the [paired HT20 test](sleep.md#paired-ht20-burst-test)
+with the station from `8081133` and the ESP-IDF v6.1.1 AP built with
+`CONFIG_ESP_WIFI_TX_BA_WIN=32` in addition to its burst defaults.
+Use `--case ht-burst --rx-window 16`, substituting the expected
+window. Each size negotiated as configured and returned all replies
+without reported allocation failures, skipped positions, ESP-NETIF
+drops or station TX queue drops. The image sizes include test code,
+DFS and the optional SoftAP relay.
+
+| RX slots | App bytes | DRAM BSS bytes | IRAM text bytes | Awake | Maximum sleep |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | 629888 | 65168 | 73507 | 240/240 | 240/240 |
+| 16 | 629904 | 65680 | 73519 | 240/240 | 240/240 |
+| 32 | 629936 | 66704 | 73563 | 240/240 | 240/240 |
+
+These runs verify negotiation and traffic. The AP can send shorter
+aggregates, and the counters do not measure a throughput gain.
 
 ## Transmit path
 
@@ -360,7 +395,7 @@ for completion. The third retry was the last in that build.
 The shorter wait motivated the change for large frames. These samples
 are too small to establish a reliable difference in delivery probability.
 
-The transmit queue now holds 16 frames, enough for two receive windows.
+The transmit queue now holds 16 frames, enough for two default receive windows.
 The extra eight slots cost 64 bytes on the ESP32 for pointers and lengths.
 Each queued Ethernet frame also occupies heap until the radio takes it.
 In consecutive 7,200-request HT40 tests, increasing the queue from eight
