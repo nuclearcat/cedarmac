@@ -90,10 +90,12 @@ stays the same.
 through the supported MCS set based on first-attempt ACKs in groups of
 32 frames, and reduces the rate early after two exhausted frames.
 Short GI applies to the first attempt when both ends support it for
-the selected width. Retries use long GI or a legacy rate. Data that
-starts at an HT rate gets up to four retries. If the second and third
-retries would use 6 and 1 Mbps, frames of at least 1,024 bytes repeat
-6 Mbps on the third retry. The fourth always uses the AP's basic rate.
+the selected width. Retries use long GI or a legacy rate. Station
+data that starts at an HT rate gets up to six retries. The second
+through fourth use the negotiated legacy fallback, typically 6 Mbps.
+Where that fallback is 6 Mbps and the basic rate is 1 Mbps, frames of
+at least 1,024 bytes also use 6 Mbps on the fifth retry. Other frames
+use the basic rate then. The last attempt always uses the basic rate.
 Legacy data keeps its three retries. The `data rate` log shows the
 current first-attempt PHY rate in Mbps.
 The laptop measures application payload delivered per second.
@@ -407,9 +409,16 @@ fewer waits, with no clear improvement in delivery.
 
 A diagnostic build then tried a fourth retry at the basic rate. The AP
 confirmed 22 of 28 such attempts, including 12 of 16 large frames. Four
-out of 7,200 echo replies were missing. The driver now allows that retry
+out of 7,200 echo replies were missing. The driver added that retry
 for HT data, increasing the contention window up to the AP's WMM limit.
-This adds latency for a frame that already missed four confirmations.
+
+The [Linux AP burst test](sleep.md#linux-ap-burst-test) later recorded
+replies that exhausted all four retries with sleep both on and off.
+The station now inserts two extra attempts at the legacy fallback
+before the last two tries. Each reuses the original MPDU. This trades
+some latency and airtime on congested links for additional chances
+of delivery. Control frames, SoftAP transmissions and the limit on
+repeating a whole A-MPDU are unchanged.
 
 ## Scope
 

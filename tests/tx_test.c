@@ -257,6 +257,22 @@ int main(void)
     tx_rates_t basic2 = tx_ht_rates(255, 7, tx_select_rates(rates | tx_rate_mask(4), 1));
     assert(tx_attempt_rate(basic2, TX_RETRY_LIMIT, 1554) == 1);
     puts("PASS  Large HT data retries keep 6 Mbps only when selected from advertised rates");
+    assert(tx_sta_retry_limit(legacy) == 3 && tx_sta_retry_limit(tx) == 6);
+    const uint8_t small[] = {19, 17, 11, 11, 11, 0, 0};
+    const uint8_t large[] = {19, 17, 11, 11, 11, 11, 0};
+    for (unsigned i = 0; i <= tx_sta_retry_limit(tx); ++i) {
+        assert(tx_sta_attempt_rate(tx, i, 1023) == small[i]);
+        assert(tx_sta_attempt_rate(tx, i, 1554) == large[i]);
+        assert(tx_sta_attempt_rate(cck, i, 1554) != TX_OFDM_6);
+        if (i <= tx_sta_retry_limit(legacy)) {
+            assert(tx_sta_attempt_rate(legacy, i, 1554) == legacy.rate[i]);
+        }
+        assert(tx_result(0x5000, false, i, tx_sta_retry_limit(tx), 1, 1) ==
+               (i == TX_STA_HT_RETRY_LIMIT ? TX_FAILED : TX_RETRY));
+        assert(tx_result(0x5000, false, i, tx_sta_retry_limit(tx), 1, 2) == TX_FAILED);
+    }
+    assert(tx_access(&be, TX_STA_HT_RETRY_LIMIT, UINT32_MAX) == 0x053ff3ff);
+    puts("PASS  Station HT retries extend the negotiated fallback up to the AP's WMM limit");
     assert(tx_retry_limit(legacy) == 3 && tx_retry_limit(tx) == 4);
     assert(tx_attempt_rate(tx, 4, 1554) == 0 && tx_attempt_rate(basic2, 4, 194) == 1);
     assert(tx_result(0x5000, false, 3, tx_retry_limit(legacy), 2, 2) == TX_FAILED);

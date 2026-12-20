@@ -189,6 +189,23 @@ uint8_t tx_attempt_rate(tx_rates_t rates, unsigned attempt, size_t wire_len)
     return rates.rate[attempt];
 }
 
+unsigned tx_sta_retry_limit(tx_rates_t rates)
+{
+    return rates.rate[0] >= TX_HT ? TX_STA_HT_RETRY_LIMIT : TX_RETRY_LIMIT;
+}
+
+uint8_t tx_sta_attempt_rate(tx_rates_t rates, unsigned attempt, size_t wire_len)
+{
+    assert(attempt <= tx_sta_retry_limit(rates));
+    // Repeat the negotiated legacy fallback (normally 6 Mbps) before
+    // the two final attempts. Keep the basic rate as the last resort.
+    if (rates.rate[0] >= TX_HT && attempt >= TX_RETRY_LIMIT) {
+        unsigned extra = TX_STA_HT_RETRY_LIMIT - TX_HT_RETRY_LIMIT;
+        attempt = attempt < TX_RETRY_LIMIT + extra ? TX_RETRY_LIMIT - 1 : attempt - extra;
+    }
+    return tx_attempt_rate(rates, attempt, wire_len);
+}
+
 static int rate_step(tx_feedback_t *f, unsigned retries, bool acked)
 {
     // Evaluate completed originals so a many-retry frame gets one vote.
@@ -368,7 +385,7 @@ uint32_t tx_access(const ht_link_t *data, unsigned attempt, uint32_t random)
     if (!data) {
         return tx_contention(2, 2, 2, 0, random);
     }
-    unsigned limit = data->mcs ? TX_HT_RETRY_LIMIT : TX_RETRY_LIMIT;
+    unsigned limit = data->mcs ? TX_STA_HT_RETRY_LIMIT : TX_RETRY_LIMIT;
     unsigned retry = attempt < limit ? attempt : limit;
     return data->mcs ? tx_contention(data->aifsn, data->cw_min, data->cw_max, retry, random)
                      : tx_contention(3, 4, 10, retry, random);

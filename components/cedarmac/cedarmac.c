@@ -374,7 +374,7 @@ static void finish_tx(void)
             tx_failed += result != TX_ACKED;
             continue;
         }
-        unsigned retry_limit = tx_retry_limit(data_rates);
+        unsigned retry_limit = tx_sta_retry_limit(data_rates);
         tx_result_t result = tx_result(status.pmd, failed, data_attempt, retry_limit,
                                        data_epoch, sta.tx_epoch);
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
@@ -402,7 +402,7 @@ static void finish_tx(void)
             // Reuse the same DMA buffer. Re-encapsulating would allocate
             // another sequence number and advance the CCMP/TKIP counter.
             ++data_attempt;
-            data_frame.rate = tx_attempt_rate(data_rates, data_attempt, data_frame.len);
+            data_frame.rate = tx_sta_attempt_rate(data_rates, data_attempt, data_frame.len);
             if (start_tx(TXQ_DATA, &data_frame, data_attempt)) {
                 ++tx_retries;
                 continue;
@@ -548,7 +548,7 @@ static bool recover_aggregate(void)
     while ((member = tx_ampdu_retry(&aggregate, data_epoch, sta.tx_epoch))) {
         data_frame = members[member - 1];
         data_attempt = aggregate.repeated ? 2 : 1;
-        data_frame.rate = tx_attempt_rate(data_rates, data_attempt, data_frame.len);
+        data_frame.rate = tx_sta_attempt_rate(data_rates, data_attempt, data_frame.len);
         if (start_tx(TXQ_DATA, &data_frame, data_attempt)) {
             ++tx_retries;
             return true;

@@ -8,6 +8,7 @@
 
 // The ESP32 encodes PHY rates out of order. Masks use the hardware codes.
 enum { TX_RETRY_LIMIT = 3, TX_HT_RETRY_LIMIT = TX_RETRY_LIMIT + 1, TX_HT = 0x10 };
+enum { TX_STA_HT_RETRY_LIMIT = TX_HT_RETRY_LIMIT + 2 };
 enum { TX_CCK_1 = 0, TX_OFDM_6 = 11, TX_OFDM_MASK = 0xff00 };
 typedef struct {
     // The extra HT data attempt reuses the basic rate in the last slot.
@@ -23,6 +24,9 @@ tx_rates_t tx_ht_rates(uint8_t mcs, uint8_t target, tx_rates_t legacy);
 tx_rates_t tx_link_rates(const ht_link_t *link, uint8_t target, tx_rates_t legacy);
 unsigned tx_retry_limit(tx_rates_t rates);
 uint8_t tx_attempt_rate(tx_rates_t rates, unsigned attempt, size_t wire_len);
+// Station data can contend with a long train of AP frames after wake.
+unsigned tx_sta_retry_limit(tx_rates_t rates);
+uint8_t tx_sta_attempt_rate(tx_rates_t rates, unsigned attempt, size_t wire_len);
 typedef struct {
     uint8_t frames, first_acks, exhausted;
 } tx_feedback_t;
