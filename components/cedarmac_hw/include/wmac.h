@@ -50,8 +50,9 @@ void wmac_filter(wmac_t *mac, const uint8_t station[6], const uint8_t *peer);
 void wmac_ap_filter(wmac_t *mac, const uint8_t *ap);
 // Monitor bank 3 has no local MAC and never enables an address match.
 void wmac_monitor(wmac_t *mac, bool enabled, uint32_t control_types);
-// A NULL peer invalidates the single receive agreement.
-bool wmac_block_ack(wmac_t *mac, const uint8_t *peer, uint8_t tid, uint16_t start);
+// A NULL peer invalidates only the selected receive agreement.
+enum { WMAC_STA_BA_SLOTS = 2 };
+bool wmac_block_ack(wmac_t *mac, unsigned slot, const uint8_t *peer, uint8_t tid, uint16_t start);
 
 // Logical key IDs stay the same in all builds. The first four hardware
 // entries are group slots. Simultaneous mode divides them between roles.

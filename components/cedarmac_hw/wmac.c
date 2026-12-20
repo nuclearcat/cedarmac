@@ -3,8 +3,8 @@
 
 enum {
     BSSID = 0, RECEIVER = 0x040, RX_POLICY = 0x0d8, RX_OPTIONS = 0x0f8,
-    BA_CONTROL = 0x250, BA_PEER_HI = 0x254, BA_PEER_LO = 0x258,
-    BA_WINDOW = 0x25c, BA_LOW = 0x260, BA_HIGH = 0x264,
+    BA_BASE = 0x250, BA_STRIDE = 0x20, BA_PEER_HI = 4, BA_PEER_LO = 8,
+    BA_WINDOW = 12, BA_LOW = 16, BA_HIGH = 20,
     ACK_RATES = 0x400, KEY_POLICY = 0x800,
     TSF_CONTROL = 0x205c, TSF_LOW = 0x2060, TSF_HIGH = 0x2064,
     FILTER_ENABLE = 1u << 16, SCAN_BITS = 0x110,
@@ -63,25 +63,28 @@ void wmac_monitor(wmac_t *r, bool enabled, uint32_t control_types)
     WMAC_REG(r, RX_POLICY + 12) = enabled ? 0xf0e0 : 0x700f;
 }
 
-bool wmac_block_ack(wmac_t *r, const uint8_t *peer, uint8_t tid, uint16_t start)
+bool wmac_block_ack(wmac_t *r, unsigned slot, const uint8_t *peer, uint8_t tid, uint16_t start)
 {
-    if (peer && (tid > 15 || start > 4095)) {
+    if (slot >= WMAC_STA_BA_SLOTS || (peer && (tid > 15 || start > 4095))) {
         return false;
     }
+    // ESP-IDF v6.1.1 uses 0x250 and 0x230 for the station. Each
+    // agreement has its own peer address, start and response bitmap.
+    unsigned base = BA_BASE - slot * BA_STRIDE;
     // Invalidate before reusing the bitmap for a new sequence space.
-    WMAC_REG(r, BA_CONTROL) &= ~(1u << 31);
-    WMAC_REG(r, BA_LOW) = 0;
-    WMAC_REG(r, BA_HIGH) = 0;
+    WMAC_REG(r, base) &= ~(1u << 31);
+    WMAC_REG(r, base + BA_LOW) = 0;
+    WMAC_REG(r, base + BA_HIGH) = 0;
     if (peer) {
-        WMAC_REG(r, BA_PEER_LO) = mac_lo(peer);
-        WMAC_REG(r, BA_PEER_HI) = mac_hi(peer);
+        WMAC_REG(r, base + BA_PEER_LO) = mac_lo(peer);
+        WMAC_REG(r, base + BA_PEER_HI) = mac_hi(peer);
         // The on-chip responder uses a 64-bit bitmap, independently of
         // the number of frames buffered by our software reorder window.
-        WMAC_REG(r, BA_WINDOW) = (64u << 13) | start;
-        WMAC_REG(r, BA_CONTROL) = 0xc0000005u | (tid << 12);
+        WMAC_REG(r, base + BA_WINDOW) = (64u << 13) | start;
+        WMAC_REG(r, base) = 0xc0000005u | (tid << 12);
     } else {
-        WMAC_REG(r, BA_CONTROL) |= 1u << 31;
-        WMAC_REG(r, BA_CONTROL) = 0;
+        WMAC_REG(r, base) |= 1u << 31;
+        WMAC_REG(r, base) = 0;
     }
     return true;
 }

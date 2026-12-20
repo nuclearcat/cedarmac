@@ -238,7 +238,7 @@ static void prepare_rx(void)
 #ifdef CONFIG_CEDARMAC_RX_AMPDU
 static bool configure_ba(const uint8_t *peer, uint8_t tid, uint16_t start)
 {
-    return wmac_block_ack(ESP32_WMAC, peer, tid, start);
+    return wmac_block_ack(ESP32_WMAC, 0, peer, tid, start);
 }
 #endif
 
