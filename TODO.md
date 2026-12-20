@@ -28,7 +28,7 @@ Keep the numbers stable so discussions can refer to this list. The
 
 ### 🟡 P2 — MAC, power saving and roaming
 
-- [ ] **14.** Multiple simultaneous Block ACK agreements per direction. [Three TX agreements verified](docs/ht.md#multiple-transmit-agreements) on hardware. Multiple RX agreements remain open.
+- [x] **14.** [Multiple simultaneous Block ACK agreements](docs/ht.md#two-receive-agreements). Three station TX and two RX agreements verified together on hardware.
 - [x] **15.** [A-MPDU receive windows of 8, 16 or 32 frames](docs/ht.md#receive-window-size).
 - [x] **16.** [Paired A-MSDU transmission](docs/ht.md#transmit-a-msdus) on the station.
 - [x] **17.** [Separate WMM queues and station priorities](docs/ht.md#station-priorities) for voice, video, best effort and background traffic.
@@ -498,8 +498,10 @@ validates each A-MSDU before delivering its subframes. The station can
 [aggregate up to eight queued frames](docs/ht.md#transmit-a-mpdus) on one TID
 and retry missing members individually.
 
-- Support multiple simultaneous receive Block ACK agreements.
-  The driver supports one RX and up to eight TX agreements concurrently.
+The station can maintain [two receive agreements](docs/ht.md#two-receive-agreements)
+and [eight transmit agreements](docs/ht.md#multiple-transmit-agreements) concurrently.
+The peer may accept fewer.
+
 - Implement 802.11 fragmentation and reassembly.
 - Resolve [Wi-Fi transmission failures during a Classic Bluetooth link](docs/integration.md#classic-bluetooth).
 

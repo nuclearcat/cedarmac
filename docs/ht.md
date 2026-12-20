@@ -18,7 +18,7 @@ ESP-IDF v6.1.1 reference build from those exercised on the board.
 | Feature | ESP-IDF reference | Earlier station |
 | --- | --- | --- |
 | 802.11n | HT20 and HT40 verified on the board | HT20 and optional HT40 verified, MCS 0–7, short or long guard interval |
-| A-MPDU | TX and RX enabled, Block ACK window settings of six in both directions | Up to eight TX agreements with eight frames apiece, one RX agreement with up to 32 frames. |
+| A-MPDU | TX and RX enabled, Block ACK window settings of six in both directions | Up to eight TX agreements with eight frames apiece, two RX agreements with up to 32 frames each. |
 | Power saving | Modem sleep available, disabled for the comparison | [Optional modem sleep](sleep.md), disabled for the comparison |
 | Authentication | WPA2 tested. WPA3-SAE and Enterprise enabled in the reference configuration. | Open, WPA, WPA2 and [WPA3-Personal](api.md#wpa3-personal). HT on open, WPA2-CCMP and WPA3-CCMP links. |
 | Role | Station tested, SoftAP support enabled | Station only |
@@ -154,9 +154,9 @@ routing and NAT enabled.
   bytes of metadata are common. Each member has a separate length and
   status word. The parser checks all boundaries against the actual DMA
   length before delivery and skips members with receive errors.
-* [Block ACK](../components/cedarmac_hw/wmac.c) uses one hardware receive agreement.
-  [The station](../components/cedarmac/station.c) negotiates an immediate agreement with
-  up to 32 outstanding MPDUs. Its [reorder window](../components/cedarmac/rx_window.c)
+* [Block ACK](../components/cedarmac_hw/wmac.c) uses one hardware receive slot
+  by default and optionally a second slot. [The station](../components/cedarmac/station.c)
+  negotiates up to 32 outstanding MPDUs per TID. Its [reorder window](../components/cedarmac/rx_window.c)
   copies only frames received ahead of a gap, handles sequence wrap and
   advances when the sender moves the window or requests a Block ACK.
   A gap can wait up to 100 ms for a delayed retry. In-order traffic
@@ -168,18 +168,57 @@ routing and NAT enabled.
   The receiver validates every A-MSDU subframe before handing the first
   one to lwIP. A-MSDU receive tests use generated frames up to 3,839 bytes.
 
+### Two receive agreements
+
+Enable `CONFIG_CEDARMAC_RX_BA_MULTI=y` alongside RX A-MPDU for two
+station receive agreements on different TIDs. An ESP-IDF v6.1.1
+reference station used the control words at offsets `0x250` and
+`0x230` from the Wi-Fi MAC base. On separate connections TID 0
+occupied the first slot and TID 5 or 1 used the second. Each has
+its own peer, TID, starting sequence and 64-bit hardware bitmap.
+The software caps the negotiated window below that hardware limit.
+
+A third TID receives a refusal while both slots are busy. A retry
+reuses the original slot, even if an earlier slot has become free.
+Expiry or DELBA releases only that TID's queued frames. Sleep and
+roaming wait for **both** reorder queues. The
+[host tests](../tests/aggregation_test.c) cover independent ordering,
+gap release, retry, expiry, slot reuse and shutdown.
+
+In the paired API build, enabling the second slot with eight frames
+increased static data by 624 bytes, 312 in the station and 312 in the
+scan receiver. Going from eight to 32 frames with both slots enabled
+added another 3,072 bytes. Budget separately for out-of-order payloads.
+
+For the [paired Wi-Fi test](api.md#two-board-wi-fi-test), enable this
+option and [multiple transmit agreements](#multiple-transmit-agreements)
+on the station and use the [burst defaults](../tests/espnow_peer/sdkconfig.burst.defaults)
+on the stock AP. Run `python tests/wifi_pair.py --case multi-ba-both`.
+Each of four rounds carries eight UDP datagrams per TID in each
+direction on TIDs 0, 5, 6 and 1. The runner checks the received
+payload IDs and the station's [agreement masks](api.md#diagnostics)
+on one association.
+
+Two M5StickC Plus2 boards with ESP-IDF v6.1.1, station driver
+`e633390`, DFS and AP relay compiled in returned all 768 datagrams
+over three runs with eight-frame windows. A fourth run with
+32-frame windows and TX A-MSDU enabled returned all 256. It also
+passed the [480-echo sleep test](sleep.md#paired-ht20-burst-test). In each
+case the station confirmed aggregate transmissions on TIDs 0, 5
+and 6 and delivered aggregate members on TIDs 0 and 5.
+
 ### Receive window size
 
 With `CONFIG_CEDARMAC_RX_AMPDU`, choose `CONFIG_CEDARMAC_RX_BA_8`
 (default), `CONFIG_CEDARMAC_RX_BA_16` or `CONFIG_CEDARMAC_RX_BA_32`.
 The station caps the peer's requested window at that limit. The
-`rx_ba_window` traffic statistic gives the negotiated value or zero
+`rx_ba_window` traffic statistic gives the largest active window or zero
 when there is no agreement. The station TX queue stays at 16 entries.
 
 On ESP32 each slot uses 32 bytes of metadata. The API build reserves
-one array for the station and one in the scan receiver. At most
-`window - 1` out-of-order frames can need heap copies on the live
-link. For example, 31 frames of 1,536 bytes occupy 47,616 bytes before
+one array per agreement in the station and another in the scan receiver.
+Each active agreement can hold heap copies of up to `window - 1`
+out-of-order frames. For example, 31 frames of 1,536 bytes occupy 47,616 bytes before
 allocator overhead. Larger frames cost more. Watch `rx_nomem` and
 `rx_skipped` on a busy channel. Host tests fill all the out-of-order
 slots across sequence wrap, then check ordered delivery, gap expiry,
@@ -532,6 +571,6 @@ repeating a whole A-MPDU are unchanged.
 
 The station aggregation tests used WPA2-Personal with CCMP. The
 open-network and A-MSDU receive paths have host coverage. The AP
-sent A-MPDUs in the tests. The station supports one RX agreement,
-up to eight TX agreements, one spatial stream and no background
+sent A-MPDUs in the tests. The station supports up to two RX
+agreements and eight TX agreements, one spatial stream and no background
 20/40 MHz coexistence scans. Use HT20 unless testing a known channel pair.

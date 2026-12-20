@@ -11,7 +11,7 @@ from monitor_serial import verify as verify_counts
 from espnow_pair import Board, SIZES, pair
 from espnow_checks import delivery as now_delivery, search as now_search
 from footprint.run import summary as footprint_summary, trial as footprint_trial
-from wifi_pair import (Board as WifiBoard, BLE, CLASSIC, check_sleep_steps, roam,
+from wifi_pair import (Board as WifiBoard, BLE, CLASSIC, check_agreements, check_sleep_steps, roam,
                        scan_join, sleep_snapshot, window_timing)
 from wpa3_station import results as sae_results, send_profile
 
@@ -611,6 +611,20 @@ with redirect_stdout(StringIO()):
             raise AssertionError("application silence alone must not prove the radio slept")
 print("PASS  ESP-NOW windows require individual deadlines, in-window replies and missing ACKs during gaps")
 
+
+masks = {"tx_ba_active": 97, "tx_ba_confirmed": 97, "rx_ba_active": 33, "rx_ba_received": 33}
+assert "TX active 0x61" in check_agreements(masks, False)
+assert "RX active 0x21" in check_agreements(masks, True)
+for name, mask in masks.items():
+    for tid in range(8):
+        if mask & (1 << tid):
+            try:
+                check_agreements({**masks, name: 255 ^ (1 << tid)}, True)
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError(f"missing TID {tid} in {name} accepted")
+print("PASS  Concurrent Block ACK traffic needs active and confirmed TIDs in each direction")
 
 for link in (BLE, CLASSIC):
     with patch("wifi_pair.time.sleep"):

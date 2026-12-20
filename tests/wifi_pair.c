@@ -1617,10 +1617,11 @@ size_t __wrap_sta_encapsulate(const station_t *s, const uint8_t *eth, size_t len
 }
 #endif
 
-static esp_err_t priority_datagrams(bool sender, int fixed_tid)
+static esp_err_t priority_datagrams(bool downlink, int fixed_tid)
 {
+    bool sender = downlink ? mode == WIFI_MODE_AP : mode == WIFI_MODE_STA;
     esp_netif_ip_info_t ip;
-    if (esp_netif_get_ip_info(sender ? station : ap, &ip) != ESP_OK ||
+    if (esp_netif_get_ip_info(mode == WIFI_MODE_STA ? station : ap, &ip) != ESP_OK ||
         ip.gw.addr != ESP_IP4TOADDR(192, 168, 5, 1)) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -1633,7 +1634,17 @@ static esp_err_t priority_datagrams(bool sender, int fixed_tid)
     if (sender) {
 #ifdef CONFIG_CEDARMAC_STA_WMM
         atomic_store(&tx_priorities, 0);
-        addr.sin_addr.s_addr = ip.gw.addr;
+#else
+        if (!downlink) {
+            result = ESP_ERR_NOT_SUPPORTED;
+            goto done;
+        }
+#endif
+        addr.sin_addr.s_addr = downlink ? atomic_load(&client_ip) : ip.gw.addr;
+        if (!addr.sin_addr.s_addr) {
+            result = ESP_ERR_INVALID_STATE;
+            goto done;
+        }
         for (uint8_t i = 0; i < 8; ++i) {
             uint8_t packet[] = {'a', 'c', '-', 't', 'x', i};
             int tos = (fixed_tid < 0 ? i : fixed_tid) << 5;
@@ -1642,15 +1653,13 @@ static esp_err_t priority_datagrams(bool sender, int fixed_tid)
                 goto done;
             }
         }
+#ifdef CONFIG_CEDARMAC_STA_WMM
         if (fixed_tid < 0) {
             for (int i = 0; i < 100 && atomic_load(&tx_priorities) != 255; ++i) {
                 vTaskDelay(pdMS_TO_TICKS(10));
             }
             printf("WIRE PRIORITY %u\n", atomic_load(&tx_priorities));
         }
-#else
-        result = ESP_ERR_NOT_SUPPORTED;
-        goto done;
 #endif
     } else {
         struct timeval timeout = {.tv_sec = 2};
@@ -2043,10 +2052,11 @@ static esp_err_t command(const char *line)
 #endif
     if (running && (mode == WIFI_MODE_STA || mode == WIFI_MODE_AP)) {
         if (!strcmp(line, "TW") || !strcmp(line, "TD")) {
-            return priority_datagrams(mode == WIFI_MODE_STA, line[1] == 'D' ? 5 : -1);
+            return priority_datagrams(false, line[1] == 'D' ? 5 : -1);
         }
-        if (!strncmp(line, "TB", 2) && line[2] >= '0' && line[2] <= '7' && !line[3]) {
-            return priority_datagrams(mode == WIFI_MODE_STA, line[2] - '0');
+        if (line[0] == 'T' && (line[1] == 'B' || line[1] == 'R') &&
+            line[2] >= '0' && line[2] <= '7' && !line[3]) {
+            return priority_datagrams(line[1] == 'R', line[2] - '0');
         }
     }
     if (running && (!strcmp(line, "TL0") || !strcmp(line, "TL1"))) {

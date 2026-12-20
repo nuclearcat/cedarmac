@@ -875,6 +875,10 @@ For [transmit Block ACK](ht.md#multiple-transmit-agreements),
 `tx_ba_active` and `tx_ba_confirmed` are bit masks. Bit *n* identifies
 TID *n*. The first mask reflects current agreements. The second records
 which TIDs have confirmed at least one aggregate member since association.
+For [receive agreements](ht.md#two-receive-agreements), `rx_ba_active`
+marks the currently negotiated TIDs. `rx_ba_received` marks those with
+delivered A-MPDU members since association. Reorder counters sum
+the current windows.
 
 The receive window counts holes in sequence space, including traffic
 other than the test frames. Of `rx_skipped` positions, `rx_skip_bar`
