@@ -2088,6 +2088,9 @@ void idf_radio_stats(idf_stats_t *s)
         s->rx_ba_window = w.size;
         s->rx_ba_active = w.active;
         s->rx_ba_received = received_tids;
+#ifdef CONFIG_CEDARMAC_FRAGMENT
+        s->reassembled = sta.reassembled;
+#endif
         s->tx_acked = ht_acked;
         s->delivered = rx_delivered;
 #ifdef CONFIG_CEDARMAC_TX_AMPDU

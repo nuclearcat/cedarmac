@@ -1448,6 +1448,36 @@ def uapsd(ap, station, legacy):
           f"{delivered} service frames, {triggered} triggers, {ended} EOSP", flush=True)
 
 
+def fragments(ap, station):
+    def counts():
+        ap.port.write(b"TF\n")
+        report = re.fullmatch(rb"FRAG (\d+)", ap.wait())
+        if not report:
+            raise RuntimeError("Missing SoftAP reassembly count")
+        ap.result("TF")
+        return int(report[1]), burst_snapshot(station)["reassembled"]
+
+    auth = profiles()
+    ap.command("A", auth)
+    station.command("8", auth)
+    station.command("s")
+    station.command("C")
+    ap.command("L")
+    station.command("M0")
+    station.command("U")
+    before = counts()
+    priority_train(ap, station, ["TB0", "TR0"])
+    if before != counts():
+        raise RuntimeError("Short UDP payloads unexpectedly used fragmentation")
+    priority_train(ap, station, ["TB0L", "TR0L", "TB5L", "TR5L", "TB6L", "TR6L"])
+    received = tuple(n - old for n, old in zip(counts(), before))
+    if received != (24, 24):
+        raise RuntimeError(f"Expected 24 reassembled packets per receiver, observed {received}")
+    station.command("U")
+    print("PASS  24 fragmented 1500-byte IPv4 packets each way over CCMP, short packets intact",
+          flush=True)
+
+
 def priorities(ap, station, case):
     auth = profiles()
     stock = case.endswith("-idf")
@@ -1701,6 +1731,8 @@ def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=N
         if case in ("ble", "ble-first", "classic", "classic-first", "classic-idf", "classic-first-idf"):
             link = CLASSIC if case.startswith("classic") else BLE
             coexist(reference, cedar, link, "-first" in case)
+        if case == "fragments":
+            fragments(reference, cedar)
         if case in ("wmm", "amsdu", "multi-ba", "multi-ba-both", "ap-ampdu", "ap-ampdu-both",
                     "ap-ht40", "ap-ht40-mixed", "ap-ht40-narrow"):
             priorities(reference, cedar, case)
@@ -1743,7 +1775,7 @@ def main():
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor", "live-roles",
                                            "stats", "quality", "peer-stats", "ht-burst", "wmm", "amsdu",
-                                           "uapsd", "uapsd-legacy",
+                                           "uapsd", "uapsd-legacy", "fragments",
                                            "multi-ba", "multi-ba-both", "ap-ampdu", "ap-ampdu-idf",
                                            "ap-ampdu-both", "ap-ampdu-both-idf",
                                            "ap-ht40", "ap-ht40-idf", "ap-ht40-mixed", "ap-ht40-narrow",
@@ -1775,7 +1807,7 @@ def main():
         def board(port, name):
             return Board(stack.enter_context(serial.Serial(port, 115200, timeout=0.25,
                                                             exclusive=True)), name)
-        paired = ("uapsd", "uapsd-legacy", "ap-ampdu", "ap-ampdu-both", "ap-ht40", "ap-ht40-mixed", "ap-ht40-narrow",
+        paired = ("fragments", "uapsd", "uapsd-legacy", "ap-ampdu", "ap-ampdu-both", "ap-ht40", "ap-ht40-mixed", "ap-ht40-narrow",
                   "csa-cedar", "roam", "roam-busy", "roam-repeat", "rrm", "btm", "ft", "ft-btm", "ibss")
         peer = "cedar" if args.case in paired else "idf"
         stock_pair = ("light-sleep-idf", "timer-idf", "classic-idf", "classic-first-idf")

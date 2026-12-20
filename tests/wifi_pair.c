@@ -2149,6 +2149,16 @@ static esp_err_t command(const char *line)
     }
 #endif
 #ifdef CONFIG_CEDARMAC_AP_STATS
+#ifdef CONFIG_CEDARMAC_FRAGMENT
+    if (running && mode == WIFI_MODE_AP && !strcmp(line, "TF")) {
+        cedarmac_ap_stats_t s;
+        esp_err_t err = cedarmac_ap_get_peer_stats(first_client_aid, &s);
+        if (err == ESP_OK) {
+            printf("WIRE FRAG %u\n", (unsigned)s.reassembled);
+        }
+        return err;
+    }
+#endif
 #ifdef CONFIG_CEDARMAC_AP_UAPSD
     if (running && mode == WIFI_MODE_AP && !strcmp(line, "TU")) {
         cedarmac_ap_stats_t s;
