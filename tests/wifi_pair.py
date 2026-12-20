@@ -1448,7 +1448,7 @@ def uapsd(ap, station, legacy):
           f"{delivered} service frames, {triggered} triggers, {ended} EOSP", flush=True)
 
 
-def fragments(ap, station):
+def fragments(ap, station, stock=None):
     def counts():
         ap.port.write(b"TF\n")
         report = re.fullmatch(rb"FRAG (\d+)", ap.wait())
@@ -1459,12 +1459,32 @@ def fragments(ap, station):
 
     auth = profiles()
     ap.command("A", auth)
-    station.command("8", auth)
-    station.command("s")
+    profile = "S" if station is stock else "T" if ap is stock else "8"
+    station.command(profile, auth)
+    if station is not stock:
+        station.command("s")
     station.command("C")
     ap.command("L")
     station.command("M0")
     station.command("U")
+    if stock:
+        sender = ap if station is stock else station
+        sender.port.write(b"TFT\n")
+        report = re.fullmatch(rb"THRESHOLD (\d+)", sender.wait())
+        if not report or not 256 <= int(report[1]) <= 1553:
+            raise RuntimeError("Enable transmit fragmentation below 1554 bytes on the CedarMAC sender")
+        sender.result("TFT")
+        op = "TR" if station is stock else "TB"
+        priority_train(ap, station, [op + tid for tid in ("0", "0L", "5L", "6L")])
+        station.command("U")
+        station.command("D")
+        ap.command("E")
+        for board in (station, ap):
+            board.command("Q")
+        role = "station" if station is stock else "SoftAP"
+        print(f"PASS  ESP-IDF {role} received 24 full-size CCMP packets at threshold {int(report[1])}",
+              flush=True)
+        return
     before = counts()
     priority_train(ap, station, ["TB0", "TR0"])
     if before != counts():
@@ -1733,6 +1753,9 @@ def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=N
             coexist(reference, cedar, link, "-first" in case)
         if case == "fragments":
             fragments(reference, cedar)
+        if case == "fragments-idf":
+            fragments(reference, cedar, reference)
+            fragments(cedar, reference, reference)
         if case in ("wmm", "amsdu", "multi-ba", "multi-ba-both", "ap-ampdu", "ap-ampdu-both",
                     "ap-ht40", "ap-ht40-mixed", "ap-ht40-narrow"):
             priorities(reference, cedar, case)
@@ -1775,7 +1798,7 @@ def main():
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor", "live-roles",
                                            "stats", "quality", "peer-stats", "ht-burst", "wmm", "amsdu",
-                                           "uapsd", "uapsd-legacy", "fragments",
+                                           "uapsd", "uapsd-legacy", "fragments", "fragments-idf",
                                            "multi-ba", "multi-ba-both", "ap-ampdu", "ap-ampdu-idf",
                                            "ap-ampdu-both", "ap-ampdu-both-idf",
                                            "ap-ht40", "ap-ht40-idf", "ap-ht40-mixed", "ap-ht40-narrow",

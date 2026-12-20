@@ -2148,6 +2148,12 @@ static esp_err_t command(const char *line)
         return check_quality(line[1] == 'Q');
     }
 #endif
+#ifdef CONFIG_CEDARMAC_FRAGMENT_TX
+    if (running && !strcmp(line, "TFT")) {
+        printf("WIRE THRESHOLD %d\n", CONFIG_CEDARMAC_FRAGMENT_THRESHOLD);
+        return ESP_OK;
+    }
+#endif
 #ifdef CONFIG_CEDARMAC_AP_STATS
 #ifdef CONFIG_CEDARMAC_FRAGMENT
     if (running && mode == WIFI_MODE_AP && !strcmp(line, "TF")) {
