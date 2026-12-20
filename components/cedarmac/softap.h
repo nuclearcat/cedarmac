@@ -42,6 +42,9 @@ typedef struct {
 #ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
     rx_ba_config_t configure_ba;
 #endif
+#ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
+    bool tx_ampdu;
+#endif
     void (*observe)(unsigned aid, const rx_mpdu_t *frame);
     sta_deliver_t deliver;
     void (*event)(softap_event_t event, unsigned aid);
@@ -52,6 +55,9 @@ typedef struct {
     uint32_t epoch;
     tx_rates_t rates;
     uint8_t aid, key_slot; // Only unicast payloads train a client's rates.
+#ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
+    uint8_t tid;
+#endif
 #ifdef CONFIG_CEDARMAC_AP_STATS
     uint16_t tim;
 #ifdef CONFIG_CEDARMAC_AP_AIRTIME
@@ -115,5 +121,12 @@ unsigned softap_receive_phy(softap_t *ap, const uint8_t *frame, size_t len, size
 typedef enum { SOFTAP_TX_DROPPED, SOFTAP_TX_QUEUED, SOFTAP_TX_DEFERRED } softap_tx_result_t;
 softap_tx_result_t softap_ethernet(softap_t *ap, const uint8_t *ethernet, size_t len);
 size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap_tx_t *meta);
+#ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
+// Take a second payload only when it is the scheduler's next choice on
+// the same receiver and TID. Both calls use the same service timestamp.
+size_t softap_next_member(softap_t *ap, const softap_tx_t *first, int64_t now,
+                          uint8_t out[STA_MAX_TX], softap_tx_t *second, ht_link_t *link);
+void softap_block_ack_result(softap_t *ap, const softap_tx_t *meta, unsigned acked);
+#endif
 void softap_tx_complete(softap_t *ap, const softap_tx_t *meta, unsigned retries, bool acked);
 uint32_t softap_epoch(const softap_t *ap);

@@ -374,6 +374,16 @@ menu "CedarMAC Wi-Fi"
             local access. No administration interface or internet access.
     endif
 
+    config CEDARMAC_AP_TX_AMPDU
+        bool "Send A-MPDUs to SoftAP clients"
+        depends on CEDARMAC_AP_HT20 || (CEDARMAC_IDF_API && !CEDARMAC_STA_ONLY && CEDARMAC_HT)
+        default n
+        help
+            Negotiate immediate Block ACK separately for each client and
+            priority after the first acknowledged HT unicast. Send pairs
+            of already queued frames and retry missing members individually.
+            Reserves a second full MTU buffer and per-client agreement state.
+
     config CEDARMAC_AP_RX_AMPDU
         bool "Receive A-MPDUs from SoftAP clients"
         depends on CEDARMAC_AP_HT20 || (CEDARMAC_IDF_API && !CEDARMAC_STA_ONLY && CEDARMAC_HT)

@@ -62,8 +62,21 @@ static int64_t next_report;
 static WORD_ALIGNED_ATTR rx_queue_t rx;
 #endif
 static DMA_ATTR tx_dma_t tx;
-static WORD_ALIGNED_ATTR uint8_t frame[1600];
-_Static_assert(sizeof(frame) >= STA_MAX_TX + TX_TAILROOM, "AP TX tailroom");
+enum { AP_TX_BYTES = 1600 };
+_Static_assert(AP_TX_BYTES >= TX_DELIMITER + STA_MAX_TX + TX_TAILROOM, "AP TX tailroom");
+#ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
+static WORD_ALIGNED_ATTR uint8_t buffers[2][AP_TX_BYTES];
+static uint8_t *const frame = buffers[0] + TX_DELIMITER;
+static DMA_ATTR mac_desc_t tail;
+static struct {
+    tx_ampdu_t state;
+    tx_frame_t frames[2];
+    softap_tx_t meta[2];
+    bool submitted;
+} pair;
+#else
+static WORD_ALIGNED_ATTR uint8_t frame[AP_TX_BYTES];
+#endif
 static tx_frame_t current;
 static softap_tx_t meta;
 static unsigned retries, completions, beacons, probes, received, failures, dropped;
@@ -239,6 +252,77 @@ static bool launch(void)
     return started;
 }
 
+#ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
+// Never assign another PN until all holes have been retried in sequence.
+// An association change discards both pending members.
+static void retry_members(void)
+{
+    unsigned next;
+    while ((next = tx_ampdu_retry(&pair.state, pair.meta[0].epoch, softap_epoch(ap)))) {
+        meta = pair.meta[next - 1];
+        current = pair.frames[next - 1];
+        retries = pair.submitted ? 1 : 0;
+        if (launch()) {
+            return;
+        }
+        ++failures;
+    }
+}
+
+static bool send_pair(int64_t now)
+{
+    ht_link_t link;
+    uint8_t *second = buffers[1] + TX_DELIMITER;
+    size_t n = softap_next_member(ap, &meta, now, second, &pair.meta[1], &link);
+    if (!n) {
+        return false;
+    }
+    current.rate = meta.rates.rate[0];
+    pair.meta[0] = meta;
+    pair.frames[0] = current;
+    pair.frames[1] = (tx_frame_t){.payload = second, .len = n, .rate = current.rate};
+    pair.state = (tx_ampdu_t){.count = 2, .tid = meta.tid, .first_seq = le16(frame + SEQUENCE) >> 4};
+    pair.submitted = tx_dma_ap_aggregate(ESP32_WMAC, &tx, &tail, pair.frames, 2, &link,
+                                        meta.key_slot, esp_random());
+    pair.state.in_flight = pair.submitted;
+#ifdef CONFIG_CEDARMAC_AP_STATS
+#ifdef CONFIG_CEDARMAC_AP_AIRTIME
+    tx_member_t first = tx_member_layout(current.len, pair.state.first_seq, current.rate, &link, false);
+    meta.wire_len = first.span + TX_DELIMITER + n;
+#endif
+    softap_tx_submission(ap, &meta, 0, pair.submitted);
+#endif
+    if (!pair.submitted) {
+        // The full chain was rejected before DMA took ownership. Use
+        // the two already encrypted packets as ordinary MPDUs.
+        pair.state.retry_mask = 3;
+        retry_members();
+    }
+    return true;
+}
+
+static void finish_pair(tx_result_t result, const tx_completion_t *status)
+{
+    if (meta.epoch != softap_epoch(ap)) {
+        result = TX_FAILED;
+    }
+    unsigned acked = tx_ampdu_complete(&pair.state, result, status->ba_info, status->ba_low,
+                                       status->ba_high);
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+    cedarmac_link_quality_t *q = softap_quality(ap, meta.aid);
+    if (q && q->association == meta.association) {
+        link_tx(q, current.rate, false, 0, acked, result == TX_FAILED ? 2 : 0, esp_timer_get_time());
+    }
+#endif
+    softap_block_ack_result(ap, &meta, acked);
+    softap_tx_complete(ap, &meta, 0, acked == 2);
+    if (result == TX_FAILED) {
+        failures += 2;
+    }
+    retry_members();
+}
+#endif
+
 static void complete(void)
 {
     tx_events_t events = tx_dma_ap_events(ESP32_WMAC);
@@ -248,9 +332,16 @@ static void complete(void)
     }
     ++completions;
     esp32_radio_tx_complete();
-    unsigned limit = frame[RA] & 1 ? 0 : tx_retry_limit(meta.rates);
+    const uint8_t *sent = current.payload;
+    unsigned limit = sent[RA] & 1 ? 0 : tx_retry_limit(meta.rates);
     tx_result_t outcome = tx_result(status.pmd, status.collision || status.timeout, retries,
                                     limit, meta.epoch, softap_epoch(ap));
+#ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
+    if (pair.state.in_flight) {
+        finish_pair(outcome, &status);
+        return;
+    }
+#endif
     if (outcome == TX_RETRY) {
         ++retries;
         if (launch()) {
@@ -264,7 +355,13 @@ static void complete(void)
                       outcome == TX_ACKED, esp_timer_get_time());
 #endif
     softap_tx_complete(ap, &meta, retries, outcome == TX_ACKED);
-    if (outcome != TX_ACKED || frame[0] != FC_QOS_DATA || !meta.aid ||
+#ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
+    if (pair.state.retry_mask) {
+        retry_members();
+        return;
+    }
+#endif
+    if (outcome != TX_ACKED || sent[0] != FC_QOS_DATA || !meta.aid ||
         meta.epoch != softap_epoch(ap)) {
         return;
     }
@@ -272,7 +369,7 @@ static void complete(void)
         reported[meta.aid].qos = true;
         unsigned rate = tx_tenths_mbps(current.rate, false);
         ESP_LOGI(TAG, "Client %u acknowledged QoS data, TID %u, %u.%u Mbit/s",
-                 meta.aid, frame[HEADER], rate / 10, rate % 10);
+                 meta.aid, sent[HEADER], rate / 10, rate % 10);
     }
     if (current.rate >= TX_HT && !reported[meta.aid].ht_tx) {
         reported[meta.aid].ht_tx = true;
@@ -294,6 +391,11 @@ static void pump(int64_t now)
     }
     current = (tx_frame_t){.payload = frame, .len = len};
     retries = 0;
+#ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
+    if (meta.aid && send_pair(now)) {
+        return;
+    }
+#endif
     if (!launch()) {
         ++failures;
         return;
@@ -602,6 +704,10 @@ esp_err_t softap_radio_start(uint8_t channel)
     port.worker = xTaskGetCurrentTaskHandle();
     profile.channel = channel;
     profile.observe = observe;
+#ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
+    profile.tx_ampdu = true;
+    pair.state = (tx_ampdu_t){0};
+#endif
 #ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
     profile.configure_ba = configure_ba;
 #endif

@@ -56,6 +56,10 @@ typedef struct {
     cedarmac_transition_t transition;
     int64_t transition_until;
     tx_sequences_t sequences;
+#ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
+    uint8_t eligible_tids;
+    tx_ba_t tx_ba[8];
+#endif
     uint16_t assoc_seq, rx_seq[17];
     uint16_t supported, leave_reason;
     ht_link_t ht;
@@ -110,6 +114,10 @@ struct softap {
 #ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
     rx_ba_config_t configure_ba;
     rx_ba_t ba[WMAC_AP_BA_SLOTS];
+#endif
+#ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
+    bool tx_ampdu;
+    uint8_t tx_token;
 #endif
     void (*observe)(unsigned aid, const rx_mpdu_t *frame);
     sta_deliver_t deliver;
@@ -179,6 +187,9 @@ softap_t *softap_create(const softap_config_t *cfg)
         ap->ft = cfg->mobility_domain != NULL;
 #ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
         ap->configure_ba = cfg->configure_ba;
+#endif
+#ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
+        ap->tx_ampdu = cfg->tx_ampdu && ap->ht20;
 #endif
         ap->observe = cfg->observe;
         ap->deliver = cfg->deliver;
@@ -424,6 +435,13 @@ bool softap_peer_stats(const softap_t *ap, unsigned aid, cedarmac_ap_stats_t *ou
     const client_t *c = &ap->clients[aid - 1];
     *out = c->stats;
     out->asleep = c->asleep;
+#ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
+    for (unsigned tid = 0; tid < 8; ++tid) {
+        if (c->tx_ba[tid].state == BA_ACTIVE) {
+            out->tx_ba_active |= 1u << tid;
+        }
+    }
+#endif
 #ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
     for (unsigned i = 0; i < WMAC_AP_BA_SLOTS; ++i) {
         const rx_ba_t *ba = &ap->ba[i];
@@ -569,6 +587,19 @@ static uint8_t *header(const softap_t *ap, uint8_t *f, uint8_t type, const uint8
     return f + HEADER;
 }
 
+#if defined(CONFIG_CEDARMAC_AP_TX_AMPDU) || defined(CONFIG_CEDARMAC_AP_RX_AMPDU)
+static void delba(softap_t *ap, client_t *c, uint8_t tid, bool initiator, uint16_t reason)
+{
+    uint8_t del[HEADER + 6];
+    uint8_t *body = header(ap, del, FC_ACTION, c->mac);
+    body[0] = 3;
+    body[1] = 2;
+    put16(body + 2, (tid << 12) | (initiator ? 1 << 11 : 0));
+    put16(body + 4, reason);
+    enqueue(ap, c->aid, AP_CONTROL, del, sizeof(del));
+}
+#endif
+
 void softap_tick(softap_t *ap, int64_t now)
 {
     if (ap->auth) {
@@ -598,6 +629,13 @@ void softap_tick(softap_t *ap, int64_t now)
             forget(ap, c, c->online ? REASON_INACTIVE : REASON_KEY_TIMEOUT);
         } else {
             open_port(ap, c);
+#ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
+            for (unsigned tid = 0; tid < 8 && c->eligible_tids; ++tid) {
+                if (tx_ba_poll(&c->tx_ba[tid], now / 1000)) {
+                    delba(ap, c, tid, true, 39);
+                }
+            }
+#endif
         }
     }
 #ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
@@ -606,13 +644,7 @@ void softap_tick(softap_t *ap, int64_t now)
         if (rx_ba_poll(ba, now / 1000)) {
             client_t *c = &ap->clients[ba->aid - 1];
             rx_ba_finish(ba, ap->configure_ba, now / 1000);
-            uint8_t del[HEADER + 6];
-            uint8_t *body = header(ap, del, FC_ACTION, c->mac);
-            body[0] = 3;
-            body[1] = 2;
-            put16(body + 2, ba->tid << 12);
-            put16(body + 4, 39); // Timeout
-            enqueue(ap, c->aid, AP_CONTROL, del, sizeof(del));
+            delba(ap, c, ba->tid, false, 39);
         }
     }
 #endif
@@ -1308,6 +1340,7 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
         ht = c->ht;
     } else if (ap->ht20 && wmm && r.ht && (r.ht[3] & 1)) {
         ht.mcs = r.ht[3];
+        ht.ampdu_params = r.ht[2] & 0x1f;
         ht.short20 = r.ht[0] & 0x20;
     }
     if (!status && ht.mcs) {
@@ -1513,6 +1546,22 @@ static void block_ack(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
     if (!c || !c->online || !c->ht.mcs || len < HEADER + 2 || f[24] != 3) {
         return;
     }
+#ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
+    if (f[25] == 1 && len >= HEADER + 9) {
+        uint8_t tid = (le16(f + 29) >> 2) & 15;
+        if (tid < 8 && tx_ba_response(&c->tx_ba[tid], f + HEADER, now / 1000)) {
+            delba(ap, c, tid, true, 37);
+        }
+        return;
+    }
+    if (f[25] == 2 && len >= HEADER + 6 && !(f[27] & 8)) {
+        uint8_t tid = f[27] >> 4;
+        if (tid < 8) {
+            tx_ba_stop(&c->tx_ba[tid]);
+        }
+        return;
+    }
+#endif
 #ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
     if (f[25] == 2 && len >= HEADER + 6 && (f[27] & 8)) {
         rx_ba_t *ba = agreement(ap, c, f[27] >> 4);
@@ -1879,6 +1928,14 @@ static packet_t **select_packet(softap_t *ap, bool sleepers)
         if (p->kind == AP_REKEY) {
             return at;
         }
+#ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
+        // Preserve the advertised starting sequence while a response is
+        // outstanding. Other priorities and clients can still make progress.
+        if (c && !c->asleep && p->bytes[0] == FC_QOS_DATA &&
+            c->tx_ba[p->bytes[HEADER] & 7].state == BA_WAIT) {
+            continue;
+        }
+#endif
         wmm_ac_t ac = p->bytes[0] == FC_QOS_DATA ? wmm_class(p->bytes[HEADER]) : WMM_BEST_EFFORT;
         if (first == WMM_AC_COUNT) {
             first = ac;
@@ -1915,9 +1972,107 @@ static size_t management_tx(softap_t *ap, client_t *c, uint8_t *out, size_t len)
     return dot11_end(out, out + len);
 }
 
+#ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
+static size_t request_block_ack(softap_t *ap, uint8_t *out, int64_t now)
+{
+    if (!ap->tx_ampdu || ap->target || ap->control) {
+        return 0;
+    }
+    for (unsigned i = 0; i < ap->limit; ++i) {
+        client_t *c = &ap->clients[i];
+        if (!c->eligible_tids || c->asleep) {
+            continue;
+        }
+        unsigned next = 8;
+        for (unsigned tid = 0; tid < 8; ++tid) {
+            tx_ba_t *tx = &c->tx_ba[tid];
+            if (tx->state == BA_WAIT) {
+                next = 8;
+                break;
+            }
+            if (next == 8 && (c->eligible_tids & (1u << tid)) && tx->state == BA_IDLE) {
+                next = tid;
+            }
+        }
+        if (next < 8) {
+            uint8_t *body = header(ap, out, FC_ACTION, c->mac);
+            tx_ba_t *tx = &c->tx_ba[next];
+            tx->token = ap->tx_token;
+            tx_ba_t pending = tx_ba_request(tx, next, c->sequences.qos[next], body, now / 1000);
+            size_t len = management_tx(ap, c, out, HEADER + 9);
+            if (len) {
+                ap->tx_token = pending.token;
+                *tx = pending;
+            }
+            return len;
+        }
+    }
+    return 0;
+}
+#endif
+
 int64_t softap_next_beacon(const softap_t *ap)
 {
     return ap->next_beacon;
+}
+
+static size_t dequeue(softap_t *ap, packet_t **at, uint8_t *out, softap_tx_t *meta)
+{
+    packet_t *p = *at;
+    client_t *c = p->aid ? &ap->clients[p->aid - 1] : NULL;
+    bool data = p->kind != AP_CONTROL;
+    size_t len = p->len;
+    memcpy(out, p->bytes, len);
+    if (data) {
+        if (c) {
+#ifdef CONFIG_CEDARMAC_AP_STATS
+            if (p->kind == AP_PAYLOAD) {
+                c->stats.poll_releases += c->polled;
+                meta->association = c->stats.association;
+            }
+#endif
+            c->polled = false;
+            if (p->kind == AP_PAYLOAD) {
+                meta->aid = c->aid;
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+                meta->association = c->quality.association;
+#endif
+                meta->rates = c->rates;
+                if (c->wmm) {
+#ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
+                    meta->tid = out[HEADER] & 7;
+#endif
+                    tx_sequence(out, &c->sequences, 0);
+                }
+            }
+        }
+        if (ap->pending[p->aid] > 1) {
+            out[1] |= MORE_DATA;
+        }
+    }
+    discard(ap, at);
+    if (!data) {
+        return management_tx(ap, c, out, len);
+    }
+    if (ap->auth) {
+        len = ap_auth_encrypt(ap->auth, c ? c->aid : 0, out, len, STA_MAX_TX - STA_FCS,
+                              &meta->key_slot);
+        if (!len) {
+#ifdef CONFIG_CEDARMAC_AP_STATS
+            if (meta->aid) {
+                ++c->stats.tx_errors;
+            }
+#endif
+            return 0;
+        }
+    }
+#ifdef CONFIG_CEDARMAC_AP_AIRTIME
+    if (meta->aid) {
+        meta->wire_len = len + STA_FCS;
+        meta->ac = out[0] == FC_QOS_DATA ? wmm_class(out[HEADER]) : WMM_BEST_EFFORT;
+    }
+#endif
+    return dot11_end(out, out + len);
 }
 
 size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap_tx_t *meta)
@@ -1959,63 +2114,70 @@ size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap
             return dot11_end(out, end);
         }
     }
-    packet_t **at = select_packet(ap, sleepers);
-    if (at) {
-        packet_t *p = *at;
-        client_t *c = p->aid ? &ap->clients[p->aid - 1] : NULL;
-        bool data = p->kind != AP_CONTROL;
-        size_t len = p->len;
-        memcpy(out, p->bytes, len);
-        if (data) {
-            if (c) {
-#ifdef CONFIG_CEDARMAC_AP_STATS
-                if (p->kind == AP_PAYLOAD) {
-                    c->stats.poll_releases += c->polled;
-                    meta->association = c->stats.association;
-                }
-#endif
-                c->polled = false;
-                if (p->kind == AP_PAYLOAD) {
-                    meta->aid = c->aid;
-#ifdef CONFIG_CEDARMAC_LINK_QUALITY
-                    meta->association = c->quality.association;
-#endif
-                    meta->rates = c->rates;
-                    if (c->wmm) {
-                        tx_sequence(out, &c->sequences, 0);
-                    }
-                }
-            }
-            if (ap->pending[p->aid] > 1) {
-                out[1] |= MORE_DATA;
-            }
-        }
-        discard(ap, at);
-        if (!data) {
-            return management_tx(ap, c, out, len);
-        }
-        if (ap->auth) {
-            len = ap_auth_encrypt(ap->auth, c ? c->aid : 0, out, len, STA_MAX_TX - STA_FCS,
-                                  &meta->key_slot);
-            if (!len) {
-#ifdef CONFIG_CEDARMAC_AP_STATS
-                if (meta->aid) {
-                    ++c->stats.tx_errors;
-                }
-#endif
-                return 0;
-            }
-        }
-#ifdef CONFIG_CEDARMAC_AP_AIRTIME
-        if (meta->aid) {
-            meta->wire_len = len + STA_FCS;
-            meta->ac = out[0] == FC_QOS_DATA ? wmm_class(out[HEADER]) : WMM_BEST_EFFORT;
-        }
-#endif
-        return dot11_end(out, out + len);
+#ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
+    size_t request = request_block_ack(ap, out, now);
+    if (request) {
+        return request;
     }
-    return 0;
+#endif
+    packet_t **at = select_packet(ap, sleepers);
+    return at ? dequeue(ap, at, out, meta) : 0;
 }
+
+#ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
+size_t softap_next_member(softap_t *ap, const softap_tx_t *first, int64_t now,
+                          uint8_t out[STA_MAX_TX], softap_tx_t *second, ht_link_t *link)
+{
+    if (!ap->tx_ampdu || !first->aid || first->aid > ap->limit || first->tid >= 8 ||
+        first->rates.rate[0] < TX_HT || first->epoch != ap->epoch || ap->target ||
+        now >= ap->next_beacon) {
+        return 0;
+    }
+    client_t *c = &ap->clients[first->aid - 1];
+    tx_ba_t *tx = &c->tx_ba[first->tid];
+    if (!c->online || c->asleep || tx->state != BA_ACTIVE || !ap->pending[c->aid]) {
+        return 0;
+    }
+    // Do not pass a different client, service class, or group delivery.
+    bool sleepers = false;
+    for (unsigned i = 0; i < ap->limit; ++i) {
+        sleepers |= ap->clients[i].asleep;
+    }
+    unsigned saved = ap->bypasses;
+    packet_t **at = select_packet(ap, sleepers);
+    if (!at || (*at)->kind != AP_PAYLOAD || (*at)->aid != c->aid ||
+        (*at)->bytes[0] != FC_QOS_DATA || (*at)->bytes[HEADER] != first->tid) {
+        ap->bypasses = saved;
+        return 0;
+    }
+    *second = (softap_tx_t){.epoch = ap->epoch};
+    *link = c->ht;
+    tx->last_ms = now / 1000;
+    return dequeue(ap, at, out, second);
+}
+
+void softap_block_ack_result(softap_t *ap, const softap_tx_t *meta, unsigned acked)
+{
+    if (!meta->aid || meta->aid > ap->limit || meta->tid >= 8 || meta->epoch != ap->epoch) {
+        return;
+    }
+    client_t *c = &ap->clients[meta->aid - 1];
+#ifdef CONFIG_CEDARMAC_AP_STATS
+    c->stats.tx_ampdu += 2;
+    c->stats.tx_ba_acked += acked;
+    if (acked) {
+        c->stats.tx_ba_confirmed |= 1u << meta->tid;
+    }
+#endif
+    tx_ba_t *tx = &c->tx_ba[meta->tid];
+    if (tx->state == BA_ACTIVE) {
+        tx->misses = acked ? 0 : tx->misses + 1;
+        if (tx->misses >= TX_AMPDU_STOP && tx_ba_stop(tx)) {
+            delba(ap, c, meta->tid, true, 37);
+        }
+    }
+}
+#endif
 
 void softap_tx_complete(softap_t *ap, const softap_tx_t *meta, unsigned retries, bool acked)
 {
@@ -2035,6 +2197,11 @@ void softap_tx_complete(softap_t *ap, const softap_tx_t *meta, unsigned retries,
     client_t *c = &ap->clients[meta->aid - 1];
     uint16_t supported = client_tx_rates(ap, c);
     if (c->online && c->ht.mcs) {
+#ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
+        if (ap->tx_ampdu && acked && tx_attempt_rate(meta->rates, retries, 0) >= TX_HT) {
+            c->eligible_tids |= 1u << meta->tid;
+        }
+#endif
         uint8_t current = c->rates.rate[0] & 7;
         uint8_t next = tx_feedback(&c->feedback, c->ht.mcs, current, retries, acked);
         if (next != current) {

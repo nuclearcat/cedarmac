@@ -1388,12 +1388,12 @@ static void leave(softap_t *ap, station_t *s, int64_t us)
     softap_receive(ap, uplink, dot11_end(uplink, uplink + n), 0, us);
 }
 
-#ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
+#if defined(CONFIG_CEDARMAC_AP_RX_AMPDU) || defined(CONFIG_CEDARMAC_AP_TX_AMPDU)
 static struct {
     uint8_t peer[6], tid;
     bool active;
 } ba_slots[WMAC_AP_BA_SLOTS];
-static unsigned ba_set, ba_clear, ba_delivered, ba_observed;
+static unsigned ba_set, ba_clear;
 
 static bool ba_configure(unsigned slot, const uint8_t *peer, uint8_t tid, uint16_t start)
 {
@@ -1410,6 +1410,11 @@ static bool ba_configure(unsigned slot, const uint8_t *peer, uint8_t tid, uint16
     ba_slots[slot].active = peer != NULL;
     return true;
 }
+
+#endif
+
+#ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
+static unsigned ba_delivered, ba_observed;
 
 static uint16_t ba_request(softap_t *ap, station_t *s, unsigned tid, uint16_t timeout, int64_t now)
 {
@@ -1541,6 +1546,100 @@ static void ba_order(void)
     softap_destroy(ap);
     personal_poll();
     puts("PASS  Protected AP aggregation, sequence wrap, BAR, sleep, ordered delivery and PMF DELBA");
+}
+#endif
+
+#ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
+static void tx_ba_clients(void)
+{
+    softap_config_t cfg = lab;
+    cfg.wmm = cfg.ht20 = cfg.tx_ampdu = true;
+    cfg.pmk = (const uint8_t[32]){5, 1, 2, 1};
+    cfg.pmf = CEDAR_PMF_REQUIRED;
+    softap_t *ap = softap_create(&cfg);
+    station_t a, b;
+    join_as(ap, &a, phone, 1000, cfg.pmk, HT_PEER);
+    handshake(ap, &a, true);
+    join_as(ap, &b, (uint8_t[]){2, 9, 8, 7, 6, 5}, 7000, cfg.pmk, HT_PEER);
+    handshake_at(ap, &b, true, 9000);
+    a.configure_ba = ba_configure;
+    queue_ip(ap, &a, 5);
+    assert(next(ap, 11000) && meta.aid == a.aid && meta.tid == 5);
+    softap_tx_complete(ap, &meta, 0, true);
+    size_t n = next(ap, 12000);
+    assert(n && downlink[0] == FC_ACTION && (downlink[1] & PROTECTED));
+    queue_ip(ap, &a, 5);
+    queue_ip(ap, &b, 5);
+    uint8_t request[STA_MAX_TX];
+    memcpy(request, downlink, n);
+    // The advertised starting sequence is reserved until the reply.
+    // Another client can still use the same TID.
+    assert(next(ap, 12500) && meta.aid == b.aid);
+    assert(!next(ap, 13000));
+    assert(sta_receive(&a, request, n, 14) == STA_IDLE && up && (uplink[1] & PROTECTED));
+    softap_receive(ap, uplink, up, 0, 15000);
+    up = 0;
+    cedarmac_ap_stats_t stats;
+    assert(softap_peer_stats(ap, a.aid, &stats) && stats.tx_ba_active == 0x20);
+    assert(softap_peer_stats(ap, b.aid, &stats) && !stats.tx_ba_active);
+    queue_ip(ap, &a, 5);
+    n = next(ap, 16000);
+    assert(n && meta.aid == a.aid && meta.key_slot == a.aid + 3);
+    uint8_t member[STA_MAX_TX];
+    softap_tx_t second;
+    ht_link_t link;
+    size_t m = softap_next_member(ap, &meta, 16000, member, &second, &link);
+    assert(m && second.aid == meta.aid && second.tid == 5 && meta.key_slot == second.key_slot);
+    assert(link.mcs == 255 && link.ampdu_params == 7 << 2);
+    assert(le16(downlink + SEQUENCE) == 16 && le16(member + SEQUENCE) == 32);
+    uint8_t ip[64] = {[12] = 8, [14] = 0x45, [15] = 5 << 5};
+    memcpy(ip, a.mac, 6);
+    memcpy(ip + 6, lab.mac, 6);
+    assert(sta_receive(&a, downlink, n, 16) == STA_DATA);
+    check_packet(ip, sizeof(ip));
+    assert(sta_receive(&a, member, m, 16) == STA_DATA);
+    check_packet(ip, sizeof(ip));
+    softap_block_ack_result(ap, &meta, 2);
+    assert(softap_peer_stats(ap, a.aid, &stats) && stats.tx_ba_acked == 2 &&
+           stats.tx_ampdu == 2 && stats.tx_ba_confirmed == 0x20);
+    // The next queued receiver and the next TID must retain service order.
+    queue_ip(ap, &a, 5);
+    queue_ip(ap, &b, 5);
+    queue_ip(ap, &a, 5);
+    queue_ip(ap, &a, 0);
+    assert(next(ap, 17000) && meta.aid == a.aid);
+    assert(!softap_next_member(ap, &meta, 17000, member, &second, &link));
+    assert(next(ap, 17000) && meta.aid == b.aid);
+    assert(next(ap, 17000) && meta.aid == a.aid && meta.tid == 5);
+    assert(!softap_next_member(ap, &meta, 17000, member, &second, &link));
+    assert(next(ap, 17000) && meta.aid == a.aid && !meta.tid);
+    // A sleeping client is still entitled to just one frame per PS-Poll.
+    softap_receive(ap, uplink, sta_null_data(&a, uplink, true), 0, 18000);
+    queue_ip(ap, &a, 5);
+    queue_ip(ap, &a, 5);
+    uint8_t poll[16 + STA_FCS] = {0xa4};
+    put16(poll + 2, 0xc000 | a.aid);
+    memcpy(poll + RA, lab.mac, 6);
+    memcpy(poll + TA, a.mac, 6);
+    softap_receive(ap, poll, sizeof(poll), 0, 19000);
+    assert(next(ap, 19000) && meta.aid == a.aid && (downlink[1] & 0x20));
+    assert(!softap_next_member(ap, &meta, 19000, member, &second, &link));
+    assert(!next(ap, 20000));
+    softap_receive(ap, uplink, sta_null_data(&a, uplink, false), 0, 21000);
+    assert(next(ap, 21000) && meta.aid == a.aid);
+    for (unsigned i = 0; i < TX_AMPDU_STOP; ++i) {
+        softap_block_ack_result(ap, &meta, 0);
+    }
+    n = next(ap, 22000);
+    assert(n && downlink[0] == FC_ACTION && (downlink[1] & PROTECTED));
+    assert(sta_receive(&a, downlink, n, 22) == STA_IDLE && !a.ba[0].window.size);
+    assert(softap_peer_stats(ap, a.aid, &stats) && !stats.tx_ba_active);
+    assert(ba_clear == ba_set);
+    sta_deinit(&a);
+    sta_deinit(&b);
+    softap_destroy(ap);
+    personal_poll();
+    puts("PASS  SoftAP TX Block ACK, PMF, encrypted pairs, client and TID fairness, PS-Poll and fallback");
 }
 #endif
 
@@ -2990,6 +3089,9 @@ int main(void)
 #ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
     ba_clients();
     ba_order();
+#endif
+#ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
+    tx_ba_clients();
 #endif
     ht_aggregate();
 #ifdef CONFIG_CEDARMAC_AP_MULTICAST_UNICAST

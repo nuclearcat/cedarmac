@@ -13,6 +13,10 @@ typedef struct {
     uint8_t depth, peak;
     bool asleep, in_flight;
     uint32_t group_generation; // Successful group key changes since AP start. Zero on open APs.
+#ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
+    uint32_t tx_ampdu, tx_ba_acked; // Aggregate members submitted and confirmed by Block ACK.
+    uint8_t tx_ba_active, tx_ba_confirmed;
+#endif
 #ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
     uint32_t rx_ampdu; // Aggregate members delivered to Ethernet on this association.
     uint8_t rx_ba_active, rx_ba_received; // Current agreements and delivered members by TID.
