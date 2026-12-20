@@ -45,6 +45,17 @@ void csi_init(void (*notify)(void))
     unlock();
 }
 
+void csi_radio(void (*notify)(void))
+{
+    lock();
+    atomic_store(&wake, notify);
+    if (!notify) {
+        atomic_store(&enabled, false);
+        atomic_store(&pending, false);
+    }
+    unlock();
+}
+
 void csi_deinit(void)
 {
     lock();
@@ -73,32 +84,40 @@ static void update(void)
 
 esp_err_t esp_wifi_set_csi_rx_cb(wifi_csi_cb_t cb, void *ctx)
 {
+    lock();
     if (!atomic_load(&ready)) {
+        unlock();
         return ESP_ERR_WIFI_NOT_INIT;
     }
-    lock();
     callback = cb;
     context = cb ? ctx : NULL;
     unlock();
     return ESP_OK;
 }
 
+static esp_err_t radio_status(void)
+{
+    return !atomic_load(&ready) ? ESP_ERR_WIFI_NOT_INIT :
+           !atomic_load(&wake) ? ESP_ERR_WIFI_NOT_STARTED : ESP_OK;
+}
+
 esp_err_t esp_wifi_set_csi_config(const wifi_csi_config_t *params)
 {
-    if (!atomic_load(&ready)) {
-        return ESP_ERR_WIFI_NOT_INIT;
-    }
-    if (!params || params->shift > 15 ||
-        !(params->lltf_en || params->htltf_en || params->stbc_htltf2_en)) {
-        return ESP_ERR_INVALID_ARG;
-    }
     lock();
-    config = *params;
+    esp_err_t err = radio_status();
+    if (err == ESP_OK) {
+        if (!params || params->shift > 15 ||
+            !(params->lltf_en || params->htltf_en || params->stbc_htltf2_en)) {
+            err = ESP_ERR_INVALID_ARG;
+        } else {
+            config = *params;
+        }
+    }
     unlock();
-    if (csi_enabled()) {
+    if (err == ESP_OK && csi_enabled()) {
         update();
     }
-    return ESP_OK;
+    return err;
 }
 
 esp_err_t esp_wifi_get_csi_config(wifi_csi_config_t *out)
@@ -117,13 +136,14 @@ esp_err_t esp_wifi_get_csi_config(wifi_csi_config_t *out)
 
 esp_err_t esp_wifi_set_csi(bool en)
 {
-    if (!atomic_load(&ready)) {
-        return ESP_ERR_WIFI_NOT_INIT;
-    }
-    if (atomic_exchange(&enabled, en) != en) {
+    lock();
+    esp_err_t err = radio_status();
+    bool changed = err == ESP_OK && atomic_exchange(&enabled, en) != en;
+    unlock();
+    if (changed) {
         update();
     }
-    return ESP_OK;
+    return err;
 }
 
 void csi_retune(void)

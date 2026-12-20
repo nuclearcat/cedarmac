@@ -14,6 +14,9 @@
 #include "esp_random.h"
 #endif
 #include "net_port.h"
+#ifdef CONFIG_CEDARMAC_RX_INFO
+#include "rx_services.h"
+#endif
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -69,6 +72,17 @@ static void radio_task(void *arg)
         idf_command_t *cmd = atomic_exchange(&request, NULL);
         if (cmd) {
             cmd->result = idf_dispatch(cmd);
+#ifdef CONFIG_CEDARMAC_RX_INFO
+            // Filters and callbacks belong to the initialized driver. Only
+            // the hardware settings depend on the lifetime of the radio.
+            if (cmd->result == ESP_OK) {
+                if (cmd->op == IDF_INIT) {
+                    rx_services_init(NULL);
+                } else if (cmd->op == IDF_DEINIT) {
+                    rx_services_deinit();
+                }
+            }
+#endif
             bool quit = (cmd->op == IDF_DEINIT && cmd->result == ESP_OK) ||
                         (cmd->op == IDF_INIT && cmd->result != ESP_OK);
             if (quit) {

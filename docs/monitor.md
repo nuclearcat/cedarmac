@@ -5,6 +5,10 @@ channel and reports only counts. It has no network interface, credentials,
 DHCP, packet storage or transmit path. The receiver uses a fourth
 hardware filter bank with no address or automatic acknowledgment enabled.
 
+With the ESP-IDF API you can set filters and register a callback after
+`esp_wifi_init()`. Delivery can only be enabled while Wi-Fi is running.
+Stop disables delivery. The callback and filters persist until deinit.
+
 ## Build and test
 
 In the project root, activate ESP-IDF and use a separate build directory.

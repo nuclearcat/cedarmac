@@ -7,6 +7,8 @@
 // One radio task owns receive filters, callback storage and DMA.
 void promiscuous_init(void (*notify)(void));
 void promiscuous_deinit(void);
+// Attach on start. NULL disables capture without discarding the registered callback.
+void promiscuous_radio(void (*notify)(void));
 bool promiscuous_enabled(void);
 void promiscuous_sync(wmac_t *mac);
 // Additional radio-task listener, independent of the public monitor.

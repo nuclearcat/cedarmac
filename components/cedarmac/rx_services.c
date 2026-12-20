@@ -25,6 +25,16 @@ void rx_services_init(void (*notify)(void))
 #endif
 }
 
+void rx_services_radio(void (*notify)(void))
+{
+#ifdef CONFIG_CEDARMAC_CSI
+    csi_radio(notify);
+#endif
+#ifdef CONFIG_CEDARMAC_PROMISCUOUS
+    promiscuous_radio(notify);
+#endif
+}
+
 void rx_services_deinit(void)
 {
 #ifdef CONFIG_CEDARMAC_CSI

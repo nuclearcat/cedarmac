@@ -62,7 +62,11 @@ static void configure(void)
     assert(esp_wifi_get_csi_config(&c) == ESP_ERR_WIFI_NOT_INIT);
     assert(esp_wifi_set_csi_config(&c) == ESP_ERR_WIFI_NOT_INIT);
     assert(esp_wifi_set_csi(true) == ESP_ERR_WIFI_NOT_INIT);
-    rx_services_init(wake);
+    rx_services_init(NULL);
+    assert(esp_wifi_set_csi_rx_cb(on_csi, &observed) == ESP_OK);
+    assert(esp_wifi_set_csi_config(NULL) == ESP_ERR_WIFI_NOT_STARTED);
+    assert(esp_wifi_set_csi(false) == ESP_ERR_WIFI_NOT_STARTED);
+    rx_services_radio(wake);
     assert(!csi_enabled() && !rx_services_active());
     assert(esp_wifi_get_csi_config(NULL) == ESP_ERR_INVALID_ARG);
     assert(esp_wifi_set_csi_config(NULL) == ESP_ERR_INVALID_ARG);
@@ -334,6 +338,8 @@ int main(void)
     controls();
     malformed();
     inactive();
+    rx_services_radio(NULL);
+    assert(!rx_services_active() && esp_wifi_set_csi(true) == ESP_ERR_WIFI_NOT_STARTED);
     rx_services_deinit();
     assert(!rx_services_active() && esp_wifi_set_csi(true) == ESP_ERR_WIFI_NOT_INIT);
     rx_services_init(wake);

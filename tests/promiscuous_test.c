@@ -59,7 +59,11 @@ static void configuration(void)
     wmac_filter(&mac, (uint8_t[]){2, 1, 2, 3, 4, 5}, NULL);
     wmac_ap_filter(&mac, (uint8_t[]){2, 2, 3, 4, 5, 6});
     wmac_t before = mac;
-    promiscuous_init(wake);
+    promiscuous_init(NULL);
+    assert(esp_wifi_set_promiscuous_rx_cb(count) == ESP_OK);
+    assert(esp_wifi_set_promiscuous(true) == ESP_ERR_WIFI_NOT_STARTED);
+    assert(esp_wifi_set_promiscuous(false) == ESP_OK);
+    promiscuous_radio(wake);
     assert(esp_wifi_get_promiscuous(&active) == ESP_OK && !active);
     assert(esp_wifi_get_promiscuous_filter(&f) == ESP_OK && f.filter_mask == 5);
     assert(esp_wifi_get_promiscuous_ctrl_filter(&f) == ESP_OK && !f.filter_mask);
@@ -232,6 +236,8 @@ int main(void)
     basic();
     aggregate();
     isolation();
+    promiscuous_radio(NULL);
+    assert(!promiscuous_enabled() && esp_wifi_set_promiscuous(true) == ESP_ERR_WIFI_NOT_STARTED);
     promiscuous_deinit();
     assert(!promiscuous_enabled() && esp_wifi_set_promiscuous(true) == ESP_ERR_WIFI_NOT_INIT);
     promiscuous_init(wake);

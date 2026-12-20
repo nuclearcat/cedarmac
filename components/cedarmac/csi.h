@@ -6,6 +6,8 @@
 
 void csi_init(void (*notify)(void));
 void csi_deinit(void);
+// Attach on start. NULL disables capture without discarding the registered callback.
+void csi_radio(void (*notify)(void));
 bool csi_enabled(void);
 void csi_sync(wmac_t *mac);
 void csi_retune(void);

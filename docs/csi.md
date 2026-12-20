@@ -6,6 +6,11 @@ build. Acquisition starts disabled. It keeps the radio awake while
 enabled. The driver returns to the requested power policy when the
 last feature that needs continuous reception is disabled.
 
+With the ESP-IDF API you can register the callback after
+`esp_wifi_init()`. Start Wi-Fi before configuring or enabling CSI.
+Stopping Wi-Fi disables acquisition and keeps the callback and settings
+until deinit. Enable acquisition again after a restart if needed.
+
 ## Application example
 
 After the selected CedarMAC start function succeeds, register a

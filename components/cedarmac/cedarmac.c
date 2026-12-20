@@ -2045,7 +2045,7 @@ esp_err_t idf_radio_start(void)
 #endif
     atomic_store(&radio_worker, xTaskGetCurrentTaskHandle());
 #ifdef CONFIG_CEDARMAC_RX_INFO
-    rx_services_init(notify_radio);
+    rx_services_radio(notify_radio);
 #endif
 #ifdef CONFIG_CEDARMAC_IBSS
     if (idf.ibss) {
@@ -2084,7 +2084,7 @@ esp_err_t idf_radio_stop(void)
     }
 #endif
 #ifdef CONFIG_CEDARMAC_RX_INFO
-    rx_services_deinit();
+    rx_services_radio(NULL);
 #endif
     atomic_store(&radio_worker, NULL);
 #ifdef CONFIG_CEDARMAC_ESPNOW

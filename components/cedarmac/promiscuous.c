@@ -11,7 +11,9 @@
 #include <zlib.h>
 #endif
 
-static atomic_bool ready, enabled, pending;
+enum { RADIO_STOPPED, RADIO_IDLE, RADIO_MONITOR };
+static atomic_uint radio;
+static atomic_bool ready, pending;
 static _Atomic(wifi_promiscuous_cb_t) callback;
 static atomic_uint frames, controls;
 static _Atomic(void (*)(void)) wake;
@@ -24,15 +26,25 @@ void promiscuous_init(void (*notify)(void))
     atomic_store(&frames, WIFI_PROMIS_FILTER_MASK_MGMT | WIFI_PROMIS_FILTER_MASK_DATA);
     atomic_store(&controls, 0);
     atomic_store(&callback, NULL);
-    atomic_store(&enabled, false);
+    atomic_store(&radio, notify ? RADIO_IDLE : RADIO_STOPPED);
     atomic_store(&pending, false);
     atomic_store(&ready, true);
+}
+
+void promiscuous_radio(void (*notify)(void))
+{
+    atomic_store(&wake, notify);
+    atomic_store(&radio, notify ? RADIO_IDLE : RADIO_STOPPED);
+    if (!notify) {
+        atomic_store(&pending, false);
+        actions = false;
+    }
 }
 
 void promiscuous_deinit(void)
 {
     atomic_store(&ready, false);
-    atomic_store(&enabled, false);
+    atomic_store(&radio, RADIO_STOPPED);
     atomic_store(&pending, false);
     atomic_store(&wake, NULL);
     atomic_store(&callback, NULL);
@@ -49,7 +61,7 @@ static void update(void)
 
 bool promiscuous_enabled(void)
 {
-    return atomic_load(&enabled);
+    return atomic_load(&radio) == RADIO_MONITOR;
 }
 
 void promiscuous_sync(wmac_t *mac)
@@ -83,8 +95,12 @@ esp_err_t esp_wifi_set_promiscuous(bool on)
     if (!atomic_load(&ready)) {
         return ESP_ERR_WIFI_NOT_INIT;
     }
-    if (atomic_exchange(&enabled, on) != on) {
+    // A concurrent stop must not leave delivery armed for a restart.
+    unsigned expected = on ? RADIO_IDLE : RADIO_MONITOR;
+    if (atomic_compare_exchange_strong(&radio, &expected, on ? RADIO_MONITOR : RADIO_IDLE)) {
         update();
+    } else if (on && expected == RADIO_STOPPED) {
+        return ESP_ERR_WIFI_NOT_STARTED;
     }
     return ESP_OK;
 }
