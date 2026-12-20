@@ -497,7 +497,8 @@ esp_err_t softap_radio_prepare(void)
     const idf_profile_t *p = &idf.profiles[WIFI_IF_AP];
     profile = (softap_config_t){
         .ssid = p->ssid,
-        .pmk = p->auth == WIFI_AUTH_OPEN || p->auth == WIFI_AUTH_WPA3_PSK ? NULL : p->pmk,
+        .pmk = p->auth == WIFI_AUTH_WPA2_PSK || p->auth == WIFI_AUTH_WPA2_WPA3_PSK ? p->pmk : NULL,
+        .owe = p->auth == WIFI_AUTH_OWE,
         .password = p->pwe ? p->config.ap.password : NULL, .pwe = p->pwe,
         .pmf = idf_profile_pmf(&p->config.ap.pmf_cfg),
         .mobility_domain = p->ap_ft ? p->domain : NULL,

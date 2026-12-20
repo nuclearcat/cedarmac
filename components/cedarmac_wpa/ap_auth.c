@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Adapt hostapd's authenticator to one local WPA2/WPA3-Personal BSS.
+// Adapt hostapd's authenticator to one local RSN BSS.
 #include "includes.h"
 #include "common.h"
 #include "ap/wpa_auth.h"
@@ -7,6 +7,7 @@ struct hostapd_data;
 #include "ap/pmksa_cache_auth.h"
 #include "ap/vlan.h"
 #include "ap_auth.h"
+#include "ap_owe.h"
 #include "frame_cipher.h"
 #include "port.h"
 #include "wmac.h"
@@ -24,6 +25,9 @@ typedef struct {
     bool sae, cache_after_join;
     cedar_sae_keys_t keys;
     ft_reply_t *reply;
+#ifdef CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP
+    ap_owe_reply_t *owe;
+#endif
     struct temporal_key ptk;
 } peer_t;
 
@@ -36,7 +40,7 @@ struct ap_auth {
     uint8_t pmk[32], mac[6], group_id;
     uint8_t password[63], password_len;
     uint8_t cached[WMAC_AP_CLIENTS][6], evict;
-    bool ft;
+    bool ft, owe;
     peer_t peers[WMAC_AP_CLIENTS];
     struct temporal_key gtk[WMAC_GROUP_KEYS];
     struct integrity_key igtk[2];
@@ -92,7 +96,7 @@ static const uint8_t *psk(void *ctx, const uint8_t *addr, const uint8_t *p2p,
     if (prev || !p) {
         return NULL;
     }
-    return p->sae ? p->keys.pmk : a->pmk;
+    return p->sae || a->owe ? p->keys.pmk : a->pmk;
 }
 
 // FT transfers per-station policy too. The Personal AP has one untagged
@@ -215,10 +219,16 @@ ap_auth_t *ap_auth_create(const ap_auth_config_t *cfg, ap_send_key_t send, void 
 {
     const uint8_t *mac = cfg->mac, *domain = cfg->domain;
     const char *ssid = cfg->ssid;
-    if ((unsigned)cfg->pmf > CEDAR_PMF_REQUIRED || (unsigned)cfg->pwe > CEDAR_SAE_BOTH ||
+#ifndef CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP
+    if (cfg->owe) {
+        return NULL;
+    }
+#endif
+    if ((cfg->owe && (cfg->pwe || cfg->pmk || cfg->password || domain)) ||
+        (unsigned)cfg->pmf > CEDAR_PMF_REQUIRED || (unsigned)cfg->pwe > CEDAR_SAE_BOTH ||
         (cfg->pwe && (!cfg->pmf || domain || !cfg->password || !cfg->password[0] ||
                       strnlen((const char *)cfg->password, 64) > 63)) ||
-        (!cfg->pmk && (!cfg->pwe || cfg->pmf != CEDAR_PMF_REQUIRED))) {
+        (!cfg->pmk && ((!cfg->pwe && !cfg->owe) || cfg->pmf != CEDAR_PMF_REQUIRED))) {
         return NULL;
     }
     static const struct wpa_auth_callbacks callbacks = {
@@ -238,6 +248,10 @@ ap_auth_t *ap_auth_create(const ap_auth_config_t *cfg, ap_send_key_t send, void 
         .ieee80211w = (enum mfp_options)cfg->pmf,
         .group_mgmt_cipher = cfg->pmf ? WPA_CIPHER_AES_128_CMAC : 0,
     };
+    if (cfg->owe) {
+        config.wpa_key_mgmt = WPA_KEY_MGMT_OWE;
+        config.disable_pmksa_caching = 1;
+    }
     if (cfg->pwe) {
         config.wpa_key_mgmt |= WPA_KEY_MGMT_SAE;
         config.sae_require_mfp = 1;
@@ -282,6 +296,7 @@ ap_auth_t *ap_auth_create(const ap_auth_config_t *cfg, ap_send_key_t send, void 
         wmac_enable_pmf(ESP32_WMAC, WMAC_AP_INTERFACE);
     }
 #endif
+    a->owe = cfg->owe;
     a->wpa = wpa_init(mac, &config, &callbacks, a);
     // Keep hostap's GTK callback for strict renewal on departure. If
     // periodic renewal is disabled, remove the initial timer and turn
@@ -344,6 +359,9 @@ void ap_auth_drop(ap_auth_t *a, unsigned aid)
         }
 #ifdef ESP_PLATFORM
         wmac_remove_ap_key(ESP32_WMAC, WMAC_PAIRWISE_SLOT + aid - 1);
+#endif
+#ifdef CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP
+        free(p->owe);
 #endif
         forced_memzero(p, sizeof(*p));
         if (member && a->renew_group) {
@@ -473,6 +491,7 @@ uint16_t ap_auth_prepare(ap_auth_t *a, unsigned aid, const uint8_t mac[6], unsig
     const uint8_t *ext = request->rsnxe;
     bool sae = request->sae != NULL;
     if (!p || !rsn || rsn[0] != WLAN_EID_RSN || (sae && request->fast) ||
+        (a->owe && (request->fast || sae || !request->owe_dh)) ||
         (ext && (!ext[1] || ext[1] != 1 + (ext[2] & 15))) ||
         (sae && request->h2e && (!ext || !(ext[2] & BIT(WLAN_RSNX_CAPAB_SAE_H2E))))) {
         return WLAN_STATUS_INVALID_ELEMENT;
@@ -486,6 +505,22 @@ uint16_t ap_auth_prepare(ap_auth_t *a, unsigned aid, const uint8_t mac[6], unsig
     }
     struct wpa_state_machine *sm = request->fast ? p->pending : p->sm;
     wpa_auth_set_auth_alg(sm, sae ? WLAN_AUTH_SAE : request->fast ? WLAN_AUTH_FT : WLAN_AUTH_OPEN);
+#ifdef CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP
+    if (a->owe) {
+        p->owe = malloc(sizeof(*p->owe));
+        uint16_t status = WLAN_STATUS_UNSPECIFIED_FAILURE;
+        if (p->owe) {
+            status = ap_owe_prepare(a->wpa, sm, mac, channel, rsn, request->owe_dh,
+                                    p->keys.pmk, p->owe);
+        }
+        if (status) {
+            ap_auth_drop(a, aid);
+        } else {
+            p->validated = true;
+        }
+        return status;
+    }
+#endif
     enum wpa_validate_result result = wpa_validate_wpa_ie(
         a->wpa, sm, 2407 + 5 * channel, rsn, 2u + rsn[1], ext, ext ? 2u + ext[1] : 0,
         mdie ? mdie + 2 : NULL, mdie ? mdie[1] : 0, NULL, 0, NULL, false);
@@ -522,6 +557,17 @@ bool ap_auth_assoc_ies(ap_auth_t *a, unsigned aid, const uint8_t *request, size_
     if (!p || !p->sm || !p->validated) {
         return false;
     }
+#ifdef CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP
+    if (a->owe) {
+        _Static_assert(sizeof(p->owe->ies) <= AP_FT_IE_SPACE, "OWE response space");
+        if (!p->owe || !p->owe->len) {
+            return false;
+        }
+        *used = p->owe->len;
+        memcpy(out, p->owe->ies, *used);
+        return true;
+    }
+#endif
     if (wpa_auth_sta_key_mgmt(p->sm) != WPA_KEY_MGMT_FT_PSK) {
         return true;
     }

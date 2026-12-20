@@ -160,7 +160,7 @@ personal_t *personal_create(personal_mode_t mode, const uint8_t pmk[32], bool al
         return NULL;
     }
 #endif
-#ifndef CONFIG_OWE
+#ifndef CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA
     if (mode == PERSONAL_OWE) {
         return NULL;
     }
@@ -316,7 +316,7 @@ static bool check_suites(const personal_t *p, personal_mode_t mode, cedar_pmf_t 
          (rsn && (parsed->capabilities & WPA_CAPABILITY_MFPR))) && !pmf) {
         return false;
     }
-#ifdef CONFIG_OWE
+#ifdef CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA
     if (mode == PERSONAL_OWE) {
         return pmf && parsed->key_mgmt == WPA_KEY_MGMT_OWE &&
                parsed->pairwise_cipher == WPA_CIPHER_CCMP && parsed->group_cipher == WPA_CIPHER_CCMP;
@@ -491,7 +491,7 @@ static bool association_ies(personal_t *p)
     if (wpa_sm_set_assoc_wpa_ie_default(p->sm, p->assoc_ie, &p->ie_len)) {
         return false;
     }
-#ifdef CONFIG_OWE
+#ifdef CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA
     if (p->mode == PERSONAL_OWE) {
         struct wpabuf *dh = owe_build_assoc_req(p->sm, 19);
         if (!dh || wpabuf_len(dh) > sizeof(p->assoc_ie) - p->ie_len) {
@@ -689,7 +689,7 @@ bool personal_associated(personal_t *p, const uint8_t *ies, size_t len)
     if (p->exchange) {
         return false;
     }
-#ifdef CONFIG_OWE
+#ifdef CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA
     if (p->mode == PERSONAL_OWE && owe_process_assoc_resp(p->sm, p->ap, ies, len)) {
         return false;
     }

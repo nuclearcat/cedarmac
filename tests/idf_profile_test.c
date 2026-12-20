@@ -35,6 +35,17 @@ static void enhanced_open(void)
     cfg.sta.threshold.authmode = WIFI_AUTH_OPEN;
     reject(WIFI_IF_STA, &cfg, ESP_ERR_NOT_SUPPORTED);
     puts("PASS  Enhanced Open requires explicit OWE, an empty password and protected management frames");
+
+    cfg = (wifi_config_t){.ap = {.ssid = "enhanced", .authmode = WIFI_AUTH_OWE}};
+    assert(idf_profile_prepare(WIFI_IF_AP, &cfg, &profile) == ESP_OK);
+    assert(profile.auth == WIFI_AUTH_OWE && !profile.pwe && profile.config.ap.pmf_cfg.required);
+    assert(profile.config.ap.pairwise_cipher == WIFI_CIPHER_TYPE_CCMP);
+    cfg.ap.password[0] = 'x';
+    reject(WIFI_IF_AP, &cfg, ESP_ERR_NOT_SUPPORTED);
+    cfg.ap.password[0] = 0;
+    cfg.ap.pairwise_cipher = WIFI_CIPHER_TYPE_TKIP;
+    reject(WIFI_IF_AP, &cfg, ESP_ERR_NOT_SUPPORTED);
+    puts("PASS  Enhanced Open SoftAP requires CCMP, protected management frames and no credentials");
 }
 
 static void keys(void)

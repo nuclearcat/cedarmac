@@ -234,11 +234,16 @@ void idf_nvs_test(void)
     wifi_config_t owe = {.sta = {.ssid = "enhanced", .owe_enabled = true,
                                 .threshold.authmode = WIFI_AUTH_OWE}};
     assert(call(IDF_INIT, .input = &init) == ESP_OK);
-    assert(configure(WIFI_IF_STA, &owe) == ESP_OK);
+    wifi_config_t owe_ap = {.ap = {.ssid = "enhanced-ap", .authmode = WIFI_AUTH_OWE}};
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == ESP_OK);
+    assert(configure(WIFI_IF_STA, &owe) == ESP_OK && configure(WIFI_IF_AP, &owe_ap) == ESP_OK);
     assert(call(IDF_DEINIT) == ESP_OK && call(IDF_INIT, .input = &init) == ESP_OK);
     assert(s->owe_enabled && s->threshold.authmode == WIFI_AUTH_OWE && !s->password[0]);
     assert(idf.profiles[0].auth == WIFI_AUTH_OWE && s->pmf_cfg.required);
+    assert(a->authmode == WIFI_AUTH_OWE && a->pmf_cfg.required && !a->password[0]);
+    assert(idf.profiles[1].auth == WIFI_AUTH_OWE && a->pairwise_cipher == WIFI_CIPHER_TYPE_CCMP);
     assert(call(IDF_DISABLE_PMF) == ESP_ERR_INVALID_ARG);
+    assert(call(IDF_DISABLE_PMF, .role = WIFI_IF_AP) == ESP_ERR_INVALID_ARG);
     assert(call(IDF_RESTORE) == ESP_OK && call(IDF_DEINIT) == ESP_OK);
-    puts("PASS  NVS restores the OWE-only threshold and mandatory management frame protection");
+    puts("PASS  NVS restores mandatory management frame protection for both Enhanced Open roles");
 }

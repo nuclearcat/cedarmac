@@ -178,7 +178,20 @@ static esp_err_t access_point(idf_profile_t *p, const wifi_ap_config_t *in)
     p->auth = in->authmode;
     bool pure = p->auth == WIFI_AUTH_WPA3_PSK;
     bool transition = p->auth == WIFI_AUTH_WPA2_WPA3_PSK;
-    out->pmf_cfg.capable = p->auth == WIFI_AUTH_WPA2_PSK || pure || transition;
+    bool owe = p->auth == WIFI_AUTH_OWE;
+#ifdef CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP
+    if (owe) {
+        if (in->password[0] || in->sae_pwe_h2e != WPA3_SAE_PWE_UNSPECIFIED) {
+            return ESP_ERR_NOT_SUPPORTED;
+        }
+        out->pmf_cfg.required = true;
+    }
+#else
+    if (owe) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+#endif
+    out->pmf_cfg.capable = p->auth == WIFI_AUTH_WPA2_PSK || pure || transition || owe;
     if (pure || transition) {
         p->pwe = password_method(in->sae_pwe_h2e);
         if (!p->pwe) {
@@ -193,13 +206,13 @@ static esp_err_t access_point(idf_profile_t *p, const wifi_ap_config_t *in)
         if (in->password[0] || in->pairwise_cipher != WIFI_CIPHER_TYPE_NONE) {
             return ESP_ERR_WIFI_PASSWORD;
         }
-    } else if (p->auth == WIFI_AUTH_WPA2_PSK || pure || transition) {
+    } else if (out->pmf_cfg.capable) {
         if (in->pairwise_cipher != WIFI_CIPHER_TYPE_NONE &&
             in->pairwise_cipher != WIFI_CIPHER_TYPE_CCMP) {
             return ESP_ERR_NOT_SUPPORTED;
         }
         out->pairwise_cipher = WIFI_CIPHER_TYPE_CCMP;
-        if (!pure && !profile_key(p->ssid, in->password, p->pmk)) {
+        if (!pure && !owe && !profile_key(p->ssid, in->password, p->pmk)) {
             return ESP_ERR_WIFI_PASSWORD;
         }
     } else {

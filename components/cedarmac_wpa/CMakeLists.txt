@@ -39,9 +39,13 @@ if(CONFIG_CEDARMAC_IDF_API)
     list(APPEND role profile_key.c scan_auth.c)
     list(APPEND sources crypto/sha1-pbkdf2.c)
 endif()
-if(CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA)
+if(CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP)
+    list(APPEND sources ap/ieee802_11.c)
+    list(APPEND role ap_owe.c)
+endif()
+if(CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA OR CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP)
     # Hostap's shared OWE code handles groups 19, 20 and 21. The
-    # CedarMAC station requests only group 19.
+    # CedarMAC roles support only group 19.
     list(APPEND sources crypto/sha384.c crypto/sha384-internal.c crypto/sha384-kdf.c
                         crypto/sha384-prf.c crypto/sha512.c crypto/sha512-internal.c
                         crypto/sha512-kdf.c crypto/sha512-prf.c)
@@ -67,6 +71,14 @@ if(CONFIG_ESP_WIFI_SOFTAP_SUPPORT)
     list(TRANSFORM authenticator PREPEND "${upstream}/")
     set_source_files_properties(ap_auth.c ${authenticator} PROPERTIES
                                 COMPILE_DEFINITIONS "HOSTAPD;CONFIG_NO_RADIUS")
+    if(CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP)
+        # Link only the OWE association path and its helpers from the
+        # upstream MLME. Both units must see identical hostapd types.
+        set_source_files_properties(ap_owe.c "${upstream}/ap/ieee802_11.c" PROPERTIES
+                                    COMPILE_DEFINITIONS "HOSTAPD;CONFIG_NO_RADIUS;NEED_AP_MLME")
+        set_source_files_properties("${upstream}/ap/ieee802_11.c" PROPERTIES
+                                    COMPILE_OPTIONS "-Wno-format;-Wno-unused-but-set-variable")
+    endif()
     # The upstream logger and unused MIB dump format u32 with %u. Xtensa
     # uses unsigned long for uint32_t. Both types are 32 bits here.
     set_source_files_properties("${upstream}/ap/wpa_auth.c" PROPERTIES

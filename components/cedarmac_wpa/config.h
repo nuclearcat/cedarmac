@@ -11,7 +11,7 @@
 #ifdef ESP_PLATFORM
 #include "sdkconfig.h"
 #endif
-#ifdef CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA
+#if defined(CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA) || defined(CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP)
 #define CONFIG_OWE
 #define CONFIG_SHA384
 #define CONFIG_SHA512

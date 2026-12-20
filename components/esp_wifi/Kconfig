@@ -16,6 +16,15 @@ config ESP_WIFI_ENABLE_WPA3_OWE_STA
         management frames. Set owe_enabled and WIFI_AUTH_OWE, leaving the
         password empty. Open transition partners are not followed.
 
+config ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP
+    bool "Enable Enhanced Open (OWE) for the CedarMAC SoftAP"
+    depends on CEDARMAC_IDF_API && ESP_WIFI_SOFTAP_SUPPORT
+    default n
+    help
+        Allow WIFI_AUTH_OWE on the AP interface. Each client negotiates
+        a fresh group 19 exchange, CCMP and protected management frames.
+        Leave the password empty. No open transition partner is created.
+
 # A copied stock sdkconfig must not opt a project into credential storage.
 config ESP_WIFI_NVS_ENABLED
     bool

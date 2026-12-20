@@ -22,10 +22,11 @@ typedef enum { AP_AUTHENTICATED, AP_ASSOCIATED, AP_ONLINE, AP_LEFT } softap_even
 typedef struct {
     uint8_t mac[6];
     const char *ssid;
-    const uint8_t *pmk; // 32 bytes for WPA2-CCMP. Both credentials absent selects open.
+    const uint8_t *pmk; // 32 bytes for WPA2-CCMP.
     const uint8_t *password; // NUL-terminated SAE password. Supply both for transition mode.
     cedar_sae_pwe_t pwe;
     cedar_pmf_t pmf;
+    bool owe; // No credentials. Require PMF and use group 19 for every association.
     const uint8_t *mobility_domain; // Optional two-byte domain, copied at creation.
     unsigned channel, max_clients;
     uint16_t channels; // Zero selects the standalone channel range.

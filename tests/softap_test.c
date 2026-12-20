@@ -188,7 +188,7 @@ static bool parameters(size_t len, size_t start)
 }
 
 typedef enum { LEGACY_PEER, WMM_PEER, HT_PEER, HT_LONG_GI } peer_mode_t;
-enum { USE_RRM = 1, USE_BTM = 2, USE_FT = 4, REQUIRE_PMF = 8, DISABLE_PMF = 16, USE_SCAN = 32 };
+enum { USE_RRM = 1, USE_BTM = 2, USE_FT = 4, REQUIRE_PMF = 8, DISABLE_PMF = 16, USE_SCAN = 32, USE_OWE = 64 };
 
 static void join_at(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now,
                     const uint8_t *pmk, peer_mode_t mode, uint8_t basic, unsigned options)
@@ -205,7 +205,9 @@ static void join_at(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now
     s->deliver = delivery;
     s->on_beacon = beacon;
     s->scan_mode = options & USE_SCAN ? STA_SCAN_DIRECTED : STA_SCAN_ACTIVE;
-    if (pmk) {
+    if (options & USE_OWE) {
+        assert(!pmk && sta_secure(s, PERSONAL_OWE, NULL, send));
+    } else if (pmk) {
         assert(sta_secure(s, PERSONAL_WPA2, pmk, send));
         if (options & (REQUIRE_PMF | DISABLE_PMF)) {
             assert(personal_set_pmf(s->security, options & REQUIRE_PMF ?
@@ -273,10 +275,10 @@ static void join_at(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now
         if (i) {
             assert(parameters(n, HEADER + 6) == (mode != LEGACY_PEER));
         }
-        sta_event_t expected = !i ? STA_IDLE : pmk ? STA_HANDSHAKE : STA_CONNECTED;
+        sta_event_t expected = !i ? STA_IDLE : s->security ? STA_HANDSHAKE : STA_CONNECTED;
         assert(sta_receive(s, downlink, n, now / 1000) == expected);
     }
-    assert(s->aid && s->phase == (pmk ? STA_SECURING : STA_ASSOCIATED));
+    assert(s->aid && s->phase == (s->security ? STA_SECURING : STA_ASSOCIATED));
 }
 
 static void join_as(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now,
@@ -1751,6 +1753,35 @@ static void sae_cache_limit(const softap_config_t *cfg)
     softap_destroy(ap);
 }
 
+static void enhanced_open(void)
+{
+    softap_config_t cfg = lab;
+    cfg.ht20 = cfg.wmm = cfg.owe = true;
+    assert(!softap_create(&cfg));
+    cfg.pmf = CEDAR_PMF_REQUIRED;
+    cfg.pmk = (uint8_t[32]){1};
+    assert(!softap_create(&cfg));
+    cfg.pmk = NULL;
+    softap_t *ap = softap_create(&cfg);
+    assert(ap);
+    station_t clients[2];
+    for (unsigned i = 0; i < 2; ++i) {
+        station_t *s = &clients[i];
+        const uint8_t addr[] = {2, 8, 9, 0, 1, 1 + i};
+        int64_t now = 1000 + i * 4000;
+        join_at(ap, s, addr, now, NULL, HT_PEER, TX_CCK_1, USE_OWE | (i ? USE_SCAN : 0));
+        handshake_at(ap, s, true, now + 1000);
+        assert(personal_uses_pmf(s->security) && !personal_uses_sae(s->security));
+        exchange(ap, s, now + 2000);
+    }
+    assert(clients[0].aid != clients[1].aid);
+    check_renewal(ap, &clients[0], &clients[1], 10000);
+    sta_deinit(&clients[0]);
+    sta_deinit(&clients[1]);
+    softap_destroy(ap);
+    puts("PASS  Two Enhanced Open clients, scan selection, protected traffic and group renewal");
+}
+
 static void sae_ap(void)
 {
     softap_config_t cfg = lab;
@@ -2810,6 +2841,7 @@ int main(void)
 #endif
     secure();
     sae_ap();
+    enhanced_open();
     pmf_policy();
     pmf_session();
     association_comeback();

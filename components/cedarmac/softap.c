@@ -141,8 +141,8 @@ softap_t *softap_create(const softap_config_t *cfg)
         !sta_in_channels(cfg->channels ? cfg->channels : STA_DEFAULT_CHANNELS, cfg->channel) ||
         !softap_timing_valid(cfg->beacon_interval, cfg->dtim_period, cfg->gtk_rekey_interval) ||
         (cfg->mobility_domain && (!cfg->pmk || cfg->pwe)) ||
-        (cfg->pmf && !cfg->pmk && !cfg->pwe) || (!!cfg->pwe != !!cfg->password) ||
-        ((cfg->pmk || cfg->pwe) && cfg->max_clients > wmac_ap_capacity()) ||
+        (cfg->pmf && !cfg->pmk && !cfg->pwe && !cfg->owe) || (!!cfg->pwe != !!cfg->password) ||
+        ((cfg->pmk || cfg->pwe || cfg->owe) && cfg->max_clients > wmac_ap_capacity()) ||
         !cfg->max_clients || cfg->max_clients > SOFTAP_MAX_CLIENTS) {
         return NULL;
     }
@@ -177,11 +177,11 @@ softap_t *softap_create(const softap_config_t *cfg)
         ap->on_probe = cfg->on_probe;
         ap->pwe = cfg->pwe;
         ap->sae_only = cfg->pwe && !cfg->pmk;
-        if (cfg->pmk || cfg->pwe) {
+        if (cfg->pmk || cfg->pwe || cfg->owe) {
             ap_auth_config_t policy = {
                 .mac = ap->mac, .pmk = cfg->pmk, .ssid = cfg->ssid,
                 .domain = cfg->mobility_domain, .pmf = cfg->pmf,
-                .pwe = cfg->pwe, .password = cfg->password,
+                .pwe = cfg->pwe, .password = cfg->password, .owe = cfg->owe,
                 .gtk_rekey_interval = cfg->gtk_rekey_interval,
             };
             ap->auth = ap_auth_create(&policy, send_key, ap);
@@ -817,7 +817,7 @@ static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t n
 }
 
 typedef struct {
-    const uint8_t *name, *rsn, *rsnxe, *ht, *ext, *mdie, *ftie;
+    const uint8_t *name, *rsn, *rsnxe, *ht, *ext, *mdie, *ftie, *owe_dh;
     bool wpa, have_rates, have_extended, wmm;
     uint16_t rates;
 } request_t;
@@ -898,6 +898,16 @@ static bool parse(request_t *r, const uint8_t *p, size_t len, bool ft_reassoc)
             }
             r->rsn = ie;
             break;
+#ifdef CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP
+        case 255:
+            if (ie[1] && ie[2] == 32) { // OWE Diffie-Hellman Parameter element
+                if (r->owe_dh) {
+                    return false;
+                }
+                r->owe_dh = ie;
+            }
+            break;
+#endif
         case 244:
             if (r->rsnxe || !ie[1] || ie[1] != 1 + (ie[2] & 15)) {
                 return false;
@@ -1201,7 +1211,8 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
         sae_pending_t *slot = ap->pwe ? pending_sae(ap, c->mac, false, now) : NULL;
         ap_auth_request_t request = {
             .rsn = r.rsn, .rsnxe = r.rsnxe, .mdie = r.mdie, .ies = f + fixed,
-            .len = len - fixed, .fast = fast, .h2e = slot && slot->h2e,
+            .owe_dh = r.owe_dh, .len = len - fixed, .fast = fast,
+            .h2e = slot && slot->h2e,
             .sae = slot ? cedar_sae_keys(slot->exchange) : NULL,
         };
         if (c->associated && !fast) {

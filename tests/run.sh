@@ -14,7 +14,8 @@ src=$(python3 tools/prepare_wpa.py)
 cc=${CC:-cc}
 read -ra extra <<< "${CFLAGS:-}"
 flags=(-std=gnu17 -g -ffunction-sections -fdata-sections -fno-strict-aliasing
-       -DCONFIG_CEDARMAC_WDS=1 -DCONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA=1 "${extra[@]}"
+       -DCONFIG_CEDARMAC_WDS=1 -DCONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA=1
+       -DCONFIG_ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP=1 "${extra[@]}"
        -I"$base/include" -I"$hardware/include" -I"$PWD/main" -I"$driver" -I"$driver/include")
 upstream=(-include "$base/config.h" -I"$src" -I"$src/utils")
 station=("$driver"/station.c "$driver"/candidates.c "$driver"/channel_switch.c "$driver"/roam.c "$driver"/dot11.c "$driver"/join.c
@@ -66,13 +67,18 @@ lwip_src=("$lwip"/src/core/{def,init,inet_chksum,ip,mem,memp,netif,pbuf,raw,stat
 
 authenticator=("$src"/ap/{wpa_auth,wpa_auth_ie,wpa_auth_ft,pmksa_cache_auth}.c
                "$src"/crypto/{aes-wrap,aes-siv,aes-ctr}.c)
+(
+    cd "$tmp"
+    "$cc" "${flags[@]}" "${upstream[@]}" -DHOSTAPD -DCONFIG_NO_RADIUS -DNEED_AP_MLME \
+        -c "$base/ap_owe.c" "$src/ap/ieee802_11.c"
+)
 "$cc" "${flags[@]}" "${upstream[@]}" -DHOSTAPD -DCONFIG_NO_RADIUS \
     -DCONFIG_CEDARMAC_AP_STATS=1 -DCONFIG_CEDARMAC_AP_RELAY=1 -DCONFIG_CEDARMAC_LINK_QUALITY=1 \
     -DCONFIG_CEDARMAC_AP_MULTICAST_UNICAST=1 -DCONFIG_CEDARMAC_AP_AIRTIME=1 -DCONFIG_CEDARMAC_APSTA=1 \
     -DCONFIG_CEDARMAC_KEY_SPLIT=1 -DCONFIG_CEDARMAC_SCAN_CONNECT=1 \
     -I"$base" tests/softap_test.c "$hardware"/keys.c \
     "$driver"/softap.c "$driver"/wmm.c "$driver"/rx_dma.c "$driver"/link_quality.c "${station[@]}" \
-    "$base/ap_auth.c" "${authenticator[@]}" \
+    "$base/ap_auth.c" "$tmp"/{ap_owe,ieee802_11}.o "${authenticator[@]}" \
     "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections,--wrap=os_get_reltime,--wrap=clock_gettime -o "$tmp/softap_test"
 "$tmp/softap_test"
 
@@ -229,7 +235,8 @@ EOF
 for variant in noft nosae compact; do
     dir="$tmp/$variant"
     mkdir "$dir"
-    features=(-DCONFIG_CEDARMAC_STA_ONLY=1 -UCONFIG_CEDARMAC_WDS -UCONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA)
+    features=(-DCONFIG_CEDARMAC_STA_ONLY=1 -UCONFIG_CEDARMAC_WDS
+              -UCONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA -UCONFIG_ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP)
     selected=("$base"/{personal,protect,ccmp,pmf,port,scan_auth}.c)
     backend=()
     if [[ $variant != nosae ]]; then features+=(-DCONFIG_CEDARMAC_STA_NO_FT=1); fi

@@ -10,13 +10,14 @@ typedef struct ap_auth ap_auth_t;
 typedef bool (*ap_send_key_t)(void *ctx, unsigned aid, const uint8_t *data, size_t len,
                               bool encrypt);
 
-// WPA2/WPA3-Personal with CCMP. The radio task owns the authenticator and
+// WPA2/WPA3-Personal or Enhanced Open with CCMP. The radio task owns the authenticator and
 // calls personal_poll() for its timers. AID zero denotes group traffic.
 typedef struct {
     const uint8_t *mac, *pmk, *domain, *password;
     const char *ssid;
     cedar_pmf_t pmf;
     cedar_sae_pwe_t pwe;
+    bool owe;
     uint16_t gtk_rekey_interval; // Seconds. Zero disables only periodic renewal.
 } ap_auth_config_t;
 ap_auth_t *ap_auth_create(const ap_auth_config_t *cfg, ap_send_key_t send, void *ctx);
@@ -30,7 +31,7 @@ uint16_t ap_auth_ft(ap_auth_t *auth, unsigned aid, const uint8_t mac[6],
                     const uint8_t *ies, size_t len, uint8_t out[AP_FT_IE_SPACE], size_t *used);
 void ap_auth_cancel_ft(ap_auth_t *auth, unsigned aid);
 typedef struct {
-    const uint8_t *rsn, *rsnxe, *mdie, *ies;
+    const uint8_t *rsn, *rsnxe, *mdie, *ies, *owe_dh;
     const cedar_sae_keys_t *sae;
     bool h2e;
     size_t len;

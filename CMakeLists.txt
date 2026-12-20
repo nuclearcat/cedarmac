@@ -24,6 +24,8 @@ add_custom_command(TARGET ${firmware} POST_BUILD
                            "-DSTA_ONLY=${CONFIG_CEDARMAC_STA_ONLY}"
                            "-DNO_FT=${CONFIG_CEDARMAC_STA_NO_FT}"
                            "-DNO_SAE=${CONFIG_CEDARMAC_STA_NO_SAE}"
+                           "-DOWE_STA=${CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA}"
+                           "-DOWE_AP=${CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP}"
                            "-DIBSS=${CONFIG_CEDARMAC_IBSS}"
                            -P "${verify_map}"
                    VERBATIM)

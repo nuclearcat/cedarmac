@@ -88,6 +88,12 @@ if(IDF_API)
     list(APPEND required esp_wifi_init idf_dispatch
                          idf_scan_record join_offer tx_dma_start wpa_sm_rx_eapol personal_decrypt
                          bip_verify)
+    if(OWE_STA)
+        list(APPEND required owe_build_assoc_req owe_process_assoc_resp)
+    endif()
+    if(OWE_AP)
+        list(APPEND required ap_owe_prepare owe_process_rsn_ie)
+    endif()
     if(NOT NO_SAE)
         list(APPEND required cedar_sae_start sae_check_confirm
                              sae_derive_pt sae_prepare_commit_pt crypto_ec_init cedar_ec_release)
