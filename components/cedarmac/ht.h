@@ -13,6 +13,7 @@ typedef struct {
     uint8_t secondary; // IEEE HT Operation offset, 1 above, 3 below, 0 for HT20
     bool short20, short40;
     uint8_t ampdu_params;
+    uint8_t uapsd; // Trigger/delivery ACs offered, then accepted by both peers.
 } ht_link_t;
 
 enum { HT_CAP_LEN = 28, HT_REQUEST_LEN = HT_CAP_LEN + 9, HT_BSS_LEN = HT_CAP_LEN + 24 };

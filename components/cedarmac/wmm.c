@@ -14,11 +14,12 @@ static const struct {
     [WMM_VOICE]       = {3, 2, 2,  3, 47},
 };
 
-size_t wmm_parameters(uint8_t out[WMM_PARAM_LEN])
+size_t wmm_parameters(uint8_t out[WMM_PARAM_LEN], bool uapsd)
 {
-    // Parameter set 0, version 1. No U-APSD or admission control.
+    // Parameter set 0, version 1. No admission control.
     static const uint8_t prefix[] = {221, 24, 0, 0x50, 0xf2, 2, 1, 1, 0, 0};
     memcpy(out, prefix, sizeof(prefix));
+    out[8] = uapsd ? WMM_AP_UAPSD : 0;
     for (unsigned ac = 0; ac < 4; ++ac) {
         unsigned index = params[ac].aci;
         uint8_t *p = out + sizeof(prefix) + 4 * index;
@@ -56,6 +57,17 @@ wmm_ac_t wmm_class(uint8_t tid)
         WMM_VIDEO, WMM_VIDEO, WMM_VOICE, WMM_VOICE,
     };
     return tid < 8 ? classes[tid] : WMM_BEST_EFFORT;
+}
+
+uint8_t wmm_uapsd_bit(uint8_t tid)
+{
+    static const uint8_t bits[] = {WMM_UAPSD_BK, WMM_UAPSD_BE, WMM_UAPSD_VI, WMM_UAPSD_VO};
+    return tid < 8 ? bits[wmm_class(tid)] : 0;
+}
+
+uint8_t wmm_trigger_tid(uint8_t mask)
+{
+    return mask & WMM_UAPSD_VO ? 6 : mask & WMM_UAPSD_VI ? 5 : mask & WMM_UAPSD_BE ? 0 : 1;
 }
 
 uint8_t wmm_uplink(const wmm_edca_t *edca, const uint8_t *ethernet, size_t len)

@@ -33,7 +33,7 @@ typedef struct {
     uint16_t channels; // Zero selects the standalone channel range.
     uint16_t beacon_interval, gtk_rekey_interval; // TU and seconds, respectively.
     uint8_t dtim_period; // Zero selects the default of one beacon.
-    bool hidden, wmm, ht20, disable_11b;
+    bool hidden, wmm, ht20, disable_11b, uapsd;
 #ifdef CONFIG_CEDARMAC_AP_RELAY
     bool relay;
 #endif

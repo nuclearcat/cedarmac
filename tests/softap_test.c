@@ -172,10 +172,10 @@ static void country(void)
     puts("PASS  Restricted join cycle and Country IE in SoftAP beacons and probe responses");
 }
 
-static bool parameters(size_t len, size_t start)
+static bool parameters(size_t len, size_t start, bool uapsd)
 {
-    static const uint8_t expected[] = {
-        221, 24, 0, 0x50, 0xf2, 2, 1, 1, 0, 0,
+    const uint8_t expected[] = {
+        221, 24, 0, 0x50, 0xf2, 2, 1, 1, uapsd ? WMM_AP_UAPSD : 0, 0,
         3, 0xa4, 0, 0, 0x27, 0xa4, 0, 0, 0x42, 0x43, 94, 0, 0x62, 0x32, 47, 0,
     };
     assert(len >= start + STA_FCS);
@@ -196,6 +196,7 @@ typedef enum { LEGACY_PEER, WMM_PEER, HT_PEER, HT_LONG_GI } peer_mode_t;
 enum {
     USE_RRM = 1, USE_BTM = 2, USE_FT = 4, REQUIRE_PMF = 8, DISABLE_PMF = 16,
     USE_SCAN = 32, USE_OWE = 64, FORCE_HT20 = 128, INTOLERANT = 256,
+    AP_UAPSD = 512, UAPSD_SHIFT = 10,
 };
 
 static void join_at(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now,
@@ -209,6 +210,7 @@ static void join_at(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now
     s->ht_enabled = mode == HT_PEER || mode == HT_LONG_GI;
     s->allow_sgi = mode == HT_PEER;
     s->allow_ht40 = !(options & FORCE_HT20);
+    s->uapsd = (options >> UAPSD_SHIFT) & WMM_UAPSD_ALL;
     s->submit = send;
     s->deliver = delivery;
     s->on_beacon = beacon;
@@ -232,7 +234,7 @@ static void join_at(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now
     }
     assert(n && downlink[0] == FC_PROBE_RESP && meta.rates.rate[0] == basic);
     if (mode != LEGACY_PEER) {
-        assert(parameters(n, HEADER + 12));
+        assert(parameters(n, HEADER + 12, options & AP_UAPSD));
     }
 #ifdef CONFIG_CEDARMAC_SCAN_CONNECT
     if (options & USE_SCAN) {
@@ -288,7 +290,7 @@ static void join_at(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now
             assert(meta.rates.rate[r] == basic);
         }
         if (i) {
-            assert(parameters(n, HEADER + 6) == (mode != LEGACY_PEER));
+            assert(parameters(n, HEADER + 6, options & AP_UAPSD) == (mode != LEGACY_PEER));
         }
         sta_event_t expected = !i ? STA_IDLE : s->security ? STA_HANDSHAKE : STA_CONNECTED;
         assert(sta_receive(s, downlink, n, now / 1000) == expected);
@@ -972,6 +974,38 @@ static void peer_stats(void)
 }
 #endif
 
+#ifdef CONFIG_CEDARMAC_AP_UAPSD
+static void uapsd_negotiation(void)
+{
+    softap_config_t cfg = lab;
+    cfg.wmm = cfg.ht20 = true;
+    uint8_t bits[] = {8, 4, 4, 8, 2, 2, 1, 1};
+    for (unsigned tid = 0; tid < 8; ++tid) {
+        assert(wmm_uapsd_bit(tid) == bits[tid] && !wmm_uapsd_bit(tid + 8));
+    }
+    for (unsigned mask = 0; mask <= WMM_UAPSD_ALL; ++mask) {
+        if (mask) {
+            assert(wmm_uapsd_bit(wmm_trigger_tid(mask)) & mask);
+        }
+        for (unsigned enabled = 0; enabled < 2; ++enabled) {
+            cfg.uapsd = enabled;
+            softap_t *ap = softap_create(&cfg);
+            station_t s;
+            unsigned flags = (enabled ? AP_UAPSD : 0) | (mask << UAPSD_SHIFT);
+            join_at(ap, &s, phone, 1000, NULL, HT_PEER, TX_CCK_1, flags);
+            unsigned negotiated = enabled ? mask : 0;
+            assert(s.ht.uapsd == negotiated);
+            uint8_t info[HT_REQUEST_LEN];
+            assert(ht_request(info, &s.ht) == sizeof(info));
+            assert(info[sizeof(info) - 1] == (negotiated ? WMM_SP_TWO | negotiated : 0));
+            sta_deinit(&s);
+            softap_destroy(ap);
+        }
+    }
+    puts("PASS  WMM U-APSD negotiates all 16 AC masks and falls back on legacy APs");
+}
+#endif
+
 static void multimedia(void)
 {
     static const wmm_ac_t priority[] = {
@@ -996,7 +1030,7 @@ static void multimedia(void)
     softap_t *ap = softap_create(&cfg);
     station_t a, b, legacy;
     size_t n = next(ap, 0);
-    assert(parameters(n, HEADER + 12));
+    assert(parameters(n, HEADER + 12, false));
     join_as(ap, &a, phone, 1000, NULL, WMM_PEER);
     join_as(ap, &b, (const uint8_t[]){2, 8, 7, 4, 5, 6}, 2000, NULL, WMM_PEER);
     join(ap, &legacy, (const uint8_t[]){2, 9, 8, 3, 2, 1}, 3000, NULL);
@@ -3168,6 +3202,9 @@ int main(void)
     peer_stats();
 #endif
     multimedia();
+#ifdef CONFIG_CEDARMAC_AP_UAPSD
+    uapsd_negotiation();
+#endif
     ht_clients();
     ht40_clients();
 #ifdef CONFIG_CEDARMAC_AP_RX_AMPDU

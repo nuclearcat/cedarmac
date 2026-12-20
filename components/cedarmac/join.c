@@ -163,6 +163,16 @@ static ht_link_t capabilities(const station_t *s, const uint8_t *tags, size_t le
     if (!s->allow_ht40 || unscanned) {
         ht.secondary = 0;
     }
+    ht.uapsd &= s->uapsd;
+    if (!ht.edca[WMM_VOICE].aifsn) {
+        ht.uapsd &= ~WMM_UAPSD_VO;
+    }
+    if (!ht.edca[WMM_VIDEO].aifsn) {
+        ht.uapsd &= ~WMM_UAPSD_VI;
+    }
+    if (!ht.edca[WMM_BACKGROUND].aifsn) {
+        ht.uapsd &= ~WMM_UAPSD_BK;
+    }
     ht.short20 &= s->allow_sgi;
     ht.short40 &= s->allow_sgi && ht.secondary;
     return ht;
@@ -317,6 +327,8 @@ bool join_reply(const station_t *s, const uint8_t *f, size_t len, join_reply_t *
         // Intersect the confirmation with the offer we actually accepted.
         ht_link_t ht = capabilities(s, f + fixed, len - fixed, s->channel);
         ht.mcs &= s->ht.mcs;
+        // Never add a category the association request did not enable.
+        ht.uapsd &= s->ht.uapsd;
         if (ht.secondary != s->ht.secondary) {
             ht.secondary = 0;
         }

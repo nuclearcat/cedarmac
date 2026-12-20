@@ -163,6 +163,7 @@ typedef struct {
     bool directed_result;
 #endif
     bool scan_fallback, ht_enabled, allow_ht40, allow_sgi, disable_11b;
+    uint8_t uapsd; // Requested WMM AC mask. Zero keeps legacy power saving.
     ht_link_t ht; // AP offer while joining, confirmed settings after association
     int64_t legacy_until_ms, ht20_until_ms;
     uint16_t listen_interval; // Beacon periods, fixed before association.

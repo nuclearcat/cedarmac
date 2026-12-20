@@ -68,6 +68,7 @@ ht_link_t ht_parse(const uint8_t *ies, size_t len, uint8_t channel)
                 return legacy;
             }
             wmm = true;
+            link.uapsd = (v[6] & WMM_AP_UAPSD) ? WMM_UAPSD_ALL : 0;
         }
     }
     if (!wide) {
@@ -126,6 +127,9 @@ size_t ht_request(uint8_t out[HT_REQUEST_LEN], const ht_link_t *link)
     static const uint8_t info[] = {VENDOR, 7, 0, 0x50, 0xf2, 2, 0, 1, 0};
     capabilities(out, link);
     memcpy(out + HT_CAP_LEN, info, sizeof(info));
+    if (link->uapsd) {
+        out[HT_REQUEST_LEN - 1] = WMM_SP_TWO | link->uapsd;
+    }
     return HT_REQUEST_LEN;
 }
 

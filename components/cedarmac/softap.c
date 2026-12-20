@@ -61,6 +61,10 @@ typedef struct {
     uint8_t eligible_tids;
     tx_ba_t tx_ba[8];
 #endif
+#ifdef CONFIG_CEDARMAC_AP_UAPSD
+    uint8_t max_sp, service_left, trigger_tid;
+    uint16_t trigger_seq;
+#endif
     uint16_t assoc_seq, rx_seq[17];
     uint16_t supported, leave_reason;
     ht_link_t ht;
@@ -98,7 +102,7 @@ struct softap {
     uint8_t mac[6], ssid[STA_MAX_SSID], ssid_len, channel, secondary, limit;
     uint16_t channels;
     uint8_t country[6];
-    bool hidden, wmm, ht20, disable_11b, ft;
+    bool hidden, wmm, ht20, disable_11b, ft, uapsd;
 #ifdef CONFIG_CEDARMAC_AP_RELAY
     bool relay;
 #endif
@@ -189,6 +193,9 @@ softap_t *softap_create(const softap_config_t *cfg)
         ap->clock_us = cfg->clock_us;
 #endif
         ap->wmm = cfg->wmm;
+#ifdef CONFIG_CEDARMAC_AP_UAPSD
+        ap->uapsd = cfg->uapsd && ap->wmm;
+#endif
         ap->ht20 = cfg->ht20 && cfg->wmm;
         ap->disable_11b = cfg->disable_11b;
         ap->ft = cfg->mobility_domain != NULL;
@@ -908,14 +915,15 @@ static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t n
     }
     p = mobility_ies(ap, p);
     if (ap->wmm) {
-        p += wmm_parameters(p);
+        p += wmm_parameters(p, ap->uapsd);
     }
     return p - f;
 }
 
 typedef struct {
     const uint8_t *name, *rsn, *rsnxe, *ht, *ext, *mdie, *ftie, *owe_dh;
-    bool wpa, have_rates, have_extended, wmm;
+    bool wpa, have_rates, have_extended;
+    const uint8_t *wmm;
     uint16_t rates;
 } request_t;
 
@@ -1019,7 +1027,7 @@ static bool parse(request_t *r, const uint8_t *p, size_t len, bool ft_reassoc)
                 if (r->wmm || ie[1] != 7 || ie[7] != 1) {
                     return false;
                 }
-                r->wmm = true;
+                r->wmm = ie;
             }
             break;
         }
@@ -1396,7 +1404,7 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
     }
     p = mobility_ies(ap, p);
     if (!status && wmm) {
-        p += wmm_parameters(p);
+        p += wmm_parameters(p, ap->uapsd);
     }
     if (!enqueue(ap, c->aid, AP_CONTROL, reply, p - reply) || status) {
         return;
@@ -1415,6 +1423,15 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
     c->assoc_seq = le16(f + SEQUENCE);
     c->supported = r.rates;
     c->ht = ht;
+#ifdef CONFIG_CEDARMAC_AP_UAPSD
+    if (ap->uapsd && wmm) {
+        uint8_t info = r.wmm[8];
+        c->ht.uapsd = info & WMM_UAPSD_ALL;
+        c->max_sp = ((info >> 5) & 3) * 2;
+        c->trigger_tid = 0xff;
+        c->service_left = 0;
+    }
+#endif
     c->rates = tx_link_rates(&c->ht, 3, tx_select_rates(client_tx_rates(ap, c), TX_CCK_1));
     notify(ap, c, AP_ASSOCIATED);
     if (ap->auth && !ap_auth_start(ap->auth, c->aid)) {
