@@ -2044,6 +2044,17 @@ static esp_err_t command(const char *line)
     }
 #endif
 #ifdef CONFIG_CEDARMAC_AP_STATS
+#ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
+    if (running && mode == WIFI_MODE_AP && !strcmp(line, "TBT")) {
+        cedarmac_ap_stats_t s;
+        esp_err_t err = cedarmac_ap_get_peer_stats(first_client_aid, &s);
+        if (err == ESP_OK) {
+            printf("WIRE APTX %u %u %u %u\n", s.tx_ba_active, s.tx_ba_confirmed,
+                   (unsigned)s.tx_ba_acked, (unsigned)s.tx_ampdu);
+        }
+        return err;
+    }
+#endif
 #ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
     if (running && mode == WIFI_MODE_AP && !strcmp(line, "TBA")) {
         cedarmac_ap_stats_t s;

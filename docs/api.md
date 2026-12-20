@@ -988,6 +988,13 @@ marks priorities with at least one delivered member. Bit *n* represents
 TID *n*. Closing one agreement clears its active bit and retains its
 delivery history until the client leaves.
 
+With [SoftAP TX A-MPDU](softap.md#sending-a-mpdus), `tx_ba_active`
+and `tx_ba_confirmed` report the active and confirmed downlink TIDs.
+`tx_ampdu` counts members sent in pairs and `tx_ba_acked` counts those
+confirmed by the corresponding Block ACKs. A pair is one DMA attempt.
+The AP records a complete acknowledgement only when both bits are set.
+Individual retries have their own attempts and completions.
+
 ### IPv4 startup traffic
 
 The API example increases `CONFIG_CEDARMAC_ARP_QUEUE_LEN` from 3 to

@@ -33,7 +33,7 @@ Keep the numbers stable so discussions can refer to this list. The
 - [x] **16.** [Paired A-MSDU transmission](docs/ht.md#transmit-a-msdus) on the station.
 - [x] **17.** [Separate WMM queues and station priorities](docs/ht.md#station-priorities) for voice, video, best effort and background traffic.
 - [ ] **18.** WMM unscheduled automatic power save delivery (U-APSD).
-- [ ] **19.** SoftAP HT40 and A-MPDU support. [A-MPDU reception](docs/softap.md#receiving-a-mpdus) verified with three active agreements. AP transmit aggregation and HT40 remain.
+- [ ] **19.** SoftAP HT40 and A-MPDU support. [RX](docs/softap.md#receiving-a-mpdus) and [TX](docs/softap.md#sending-a-mpdus) aggregation verified together. HT40 remains.
 - [ ] **20.** WPA3 fast roaming with FT-SAE.
 - [ ] **21.** 802.11k link and beacon measurements and Multi-Band Operation (MBO).
 - [ ] **22.** 802.11 fragmentation and reassembly.

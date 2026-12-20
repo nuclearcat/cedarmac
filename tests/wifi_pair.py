@@ -1361,11 +1361,27 @@ def ap_agreements(ap, required):
     return f"AP RX active {active:#04x}, delivered {received:#04x}, {count} members"
 
 
+def ap_tx_agreements(ap, required):
+    ap.port.write(b"TBT\n")
+    report = re.fullmatch(rb"APTX (\d+) (\d+) (\d+) (\d+)", ap.wait())
+    if not report:
+        raise RuntimeError("Missing SoftAP transmit agreement statistics")
+    ap.result("TBT")
+    active, confirmed, acked, sent = map(int, report.groups())
+    if active & confirmed & required != required or not 0 < acked <= sent or sent % 2:
+        raise RuntimeError(f"Expected AP transmit mask {required:#04x}, got {active:#04x} active, "
+                           f"{confirmed:#04x} confirmed, {acked}/{sent} aggregate members")
+    return f"AP TX active {active:#04x}, confirmed {confirmed:#04x}, {acked}/{sent} members"
+
+
 def priorities(ap, station, case):
     auth = profiles()
-    stock = case == "ap-ampdu-idf"
+    stock = case in ("ap-ampdu-idf", "ap-ampdu-both-idf")
+    cedar_ap = case.startswith("ap-ampdu")
     ap.command("A", auth)
-    profile = {"ap-ampdu-idf": "S", "ap-ampdu": "8"}.get(case, "T")
+    profile = "8" if cedar_ap else "T"
+    if stock:
+        profile = "S"
     station.command(profile, auth)
     if not stock:
         station.command("s")
@@ -1378,8 +1394,8 @@ def priorities(ap, station, case):
     # Start with best effort, video and voice on the same association.
     # Interleave a fourth priority after the first round. An AP can
     # decline it without disturbing the other three.
-    multi = case in ("multi-ba", "multi-ba-both", "ap-ampdu", "ap-ampdu-idf")
-    both = case == "multi-ba-both"
+    multi = cedar_ap or case in ("multi-ba", "multi-ba-both")
+    both = case in ("multi-ba-both", "ap-ampdu-both", "ap-ampdu-both-idf")
     operations = ["TB0", "TB5", "TB6", "TB1"] if multi else ["TD" if case == "amsdu" else "TW"]
     if both:
         operations.extend(["TR0", "TR5", "TR6", "TR1"])
@@ -1393,9 +1409,11 @@ def priorities(ap, station, case):
             raise RuntimeError("Priority traffic needs HT confirmations and no handoff or reorder drops")
         if multi:
             summary = check_agreements(after, both)
-            if case == "ap-ampdu":
+            if cedar_ap:
                 summary += ", " + ap_agreements(ap, 0x61)
         station.command("TK")
+    if cedar_ap and both:
+        summary += ", " + ap_tx_agreements(ap, 0x21)
     station.command("D")
     ap.command("E")
     station.command("Q")
@@ -1591,9 +1609,9 @@ def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=N
         if case in ("ble", "ble-first", "classic", "classic-first", "classic-idf", "classic-first-idf"):
             link = CLASSIC if case.startswith("classic") else BLE
             coexist(reference, cedar, link, "-first" in case)
-        if case in ("wmm", "amsdu", "multi-ba", "multi-ba-both", "ap-ampdu"):
+        if case in ("wmm", "amsdu", "multi-ba", "multi-ba-both", "ap-ampdu", "ap-ampdu-both"):
             priorities(reference, cedar, case)
-        if case == "ap-ampdu-idf":
+        if case in ("ap-ampdu-idf", "ap-ampdu-both-idf"):
             priorities(cedar, reference, case)
         if case in ("ht-burst", "ble-burst", "classic-burst"):
             link = {"ble-burst": BLE, "classic-burst": CLASSIC}.get(case)
@@ -1633,6 +1651,7 @@ def main():
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor", "live-roles",
                                            "stats", "quality", "peer-stats", "ht-burst", "wmm", "amsdu",
                                            "multi-ba", "multi-ba-both", "ap-ampdu", "ap-ampdu-idf",
+                                           "ap-ampdu-both", "ap-ampdu-both-idf",
                                            "ap-limit", "ap-multicast", "ap-timing", "key-split", "ibss",
                                            "multi-scan", "scan-connect", "ofdm", "strongest", "security-sort",
                                            "timer", "timer-idf", "ble", "ble-first", "ble-burst",
@@ -1661,7 +1680,7 @@ def main():
         def board(port, name):
             return Board(stack.enter_context(serial.Serial(port, 115200, timeout=0.25,
                                                             exclusive=True)), name)
-        paired = ("ap-ampdu", "csa-cedar", "roam", "roam-busy", "roam-repeat", "rrm", "btm", "ft", "ft-btm", "ibss")
+        paired = ("ap-ampdu", "ap-ampdu-both", "csa-cedar", "roam", "roam-busy", "roam-repeat", "rrm", "btm", "ft", "ft-btm", "ibss")
         peer = "cedar" if args.case in paired else "idf"
         stock_pair = ("light-sleep-idf", "timer-idf", "classic-idf", "classic-first-idf")
         first = "idf" if args.case in stock_pair else "cedar"

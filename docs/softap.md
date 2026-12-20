@@ -57,6 +57,7 @@ Open **Component config → CedarMAC Wi-Fi** in menuconfig. The supplied AP defa
 | `CONFIG_CEDARMAC_AP_CLIENTS` | 4 | Limit the AP to 1–4 simultaneous clients. |
 | `CONFIG_CEDARMAC_AP_WMM` | On | Offer Wi-Fi Multimedia (WMM) and use QoS data with clients that opt in. |
 | `CONFIG_CEDARMAC_AP_HT20` | On with WMM | Offer single-stream 802.11n on the primary 20 MHz channel. |
+| `CONFIG_CEDARMAC_AP_TX_AMPDU` | Off | [Send queued downlink pairs](#sending-a-mpdus) to awake HT clients. |
 | `CONFIG_CEDARMAC_AP_RX_AMPDU` | Off | [Receive aggregates](#receiving-a-mpdus) on up to three client and priority pairs. |
 | `CONFIG_CEDARMAC_AP_PAGE` | On | Serve one static page at the AP address on port 80. Disable it for a DHCP-only connectivity check. |
 | `CONFIG_CEDARMAC_AP_HIDDEN` | Off | Omit the name from beacons and respond only to probes for the exact name. |
@@ -447,6 +448,39 @@ v6.1.1 with eight-frame AP windows delivered all 384 datagrams over
 three runs per station driver. The stock station runs recorded 89, 90
 and 89 delivered aggregate members over their respective associations.
 The counters include other traffic on the association.
+
+### Sending A-MPDUs
+
+`CONFIG_CEDARMAC_AP_TX_AMPDU=y` enables transmit aggregation independently
+of the receive option. After an acknowledged HT unicast, the AP requests
+an immediate Block ACK on that priority. It keeps separate state for
+each client and TID, with one request outstanding per client. A missing
+reply can delay that priority for 200 ms. Explicit refusal or eight
+consecutive bursts without a confirmed member stop aggregation on the
+affected priority. Other priorities can still use Block ACK.
+
+The AP pairs frames only when the scheduler would already serve the
+same awake client and TID twice in a row. It keeps the four-frame
+queue per client and allocates one extra 1,600-byte DMA buffer. Each
+member keeps its own sequence and CCMP packet number. The AP retries
+unconfirmed frames individually in sequence order and discards pending
+retries when the association changes. A PS-Poll still releases one frame.
+
+To test both directions, enable both aggregation options and AP
+statistics. Use the [receive test](#receiving-a-mpdus) roles above,
+with two receive agreements on the CedarMAC station.
+
+| Paired case | Station | Uplink TIDs | Downlink TIDs |
+| --- | --- | --- | --- |
+| `ap-ampdu-both-idf` | ESP-IDF v6.1.1 | 0, 5, 1 | 0, 5 |
+| `ap-ampdu-both` | CedarMAC | 0, 5, 6 | 0, 5 |
+
+With driver `4ecb49a` the two M5StickC Plus2 boards delivered all
+256 small UDP datagrams per run in three runs per station driver.
+The AP saw Block ACKs for 52 of 54 aggregate members with the
+CedarMAC station and 104 of 144 with the stock station. These
+are [association counters](api.md#diagnostics). Individual retries can
+complete delivery when a member or acknowledgement is lost.
 
 ## AP timing
 
