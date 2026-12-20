@@ -252,6 +252,17 @@ esp_err_t idf_ap_btm(bool enabled)
     return enabled ? ESP_OK : ESP_ERR_WIFI_STATE;
 }
 
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+esp_err_t idf_ap_measure(unsigned aid, const cedarmac_measure_type_t *type, cedarmac_measurement_t *result)
+{
+    if (result) {
+        *result = (cedarmac_measurement_t){.type = CEDARMAC_MEASURE_LINK, .status = CEDARMAC_MEASURE_PENDING};
+        return aid == 1 ? ESP_OK : ESP_ERR_NOT_FOUND;
+    }
+    return aid == 1 && *type == CEDARMAC_MEASURE_LINK ? ESP_OK : ESP_ERR_WIFI_STATE;
+}
+#endif
+
 esp_err_t idf_ap_ft(unsigned aid, cedarmac_ft_status_t *status)
 {
     if (aid != 1) {
@@ -477,6 +488,9 @@ static void lifecycle(void)
     assert(call(IDF_AP_DOMAIN) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_AP_ISOLATION, .value = true) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_AP_FT) == ESP_ERR_WIFI_MODE);
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+    assert(call(IDF_AP_MEASURE) == ESP_ERR_WIFI_MODE);
+#endif
 #ifdef CONFIG_CEDARMAC_LINK_QUALITY
     assert(call(IDF_STA_QUALITY) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_AP_QUALITY) == ESP_ERR_WIFI_MODE);
@@ -542,6 +556,14 @@ static void lifecycle(void)
     assert(call(IDF_AP_NEIGHBORS) == ESP_OK);
     assert(call(IDF_AP_BTM, .value = true) == ESP_OK);
     assert(call(IDF_AP_TRANSITION, .value = 1) == ESP_OK);
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+    cedarmac_measure_type_t measurement = CEDARMAC_MEASURE_LINK;
+    cedarmac_measurement_t sample;
+    assert(call(IDF_AP_MEASURE, .value = 1, .input = &measurement) == ESP_OK);
+    assert(call(IDF_AP_MEASURE, .value = 1, .out = &sample) == ESP_OK);
+    assert(sample.type == measurement && sample.status == CEDARMAC_MEASURE_PENDING);
+    assert(call(IDF_AP_MEASURE, .value = 2, .out = &sample) == ESP_ERR_NOT_FOUND);
+#endif
     assert(call(IDF_AP_SWITCH, .value = 12) == ESP_ERR_INVALID_ARG);
     busy = true;
     assert(call(IDF_AP_SWITCH, .value = 1) == ESP_ERR_WIFI_STATE);

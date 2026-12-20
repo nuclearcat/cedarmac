@@ -23,6 +23,9 @@
 #include "now_radio.h"
 #endif
 #include "softap.h"
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+#include "radio_phy.h"
+#endif
 #include "softap_radio.h"
 #include "tx_dma.h"
 
@@ -499,6 +502,17 @@ esp_err_t idf_ap_btm(bool enabled)
 {
     return softap_set_btm(ap, enabled) ? ESP_OK : ESP_ERR_WIFI_STATE;
 }
+
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+esp_err_t idf_ap_measure(unsigned aid, const cedarmac_measure_type_t *type, cedarmac_measurement_t *result)
+{
+    int64_t now = esp_timer_get_time();
+    if (result) {
+        return softap_measurement(ap, aid, result, now) ? ESP_OK : ESP_ERR_NOT_FOUND;
+    }
+    return softap_measure(ap, aid, *type, radio_phy_power() / 4, now) ? ESP_OK : ESP_ERR_WIFI_STATE;
+}
+#endif
 
 esp_err_t idf_ap_transition(unsigned aid, cedarmac_transition_t *result)
 {

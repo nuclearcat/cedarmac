@@ -2,6 +2,9 @@
 #pragma once
 
 #include "idf_profile.h"
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+#include "cedarmac_measurement.h"
+#endif
 #include "idf_country.h"
 #include "idf_tx.h"
 #include "idf_offchannel.h"
@@ -45,6 +48,9 @@ typedef enum {
     IDF_SET_PS, IDF_GET_PS, IDF_CONNECT, IDF_DISCONNECT,
     IDF_ROAM, IDF_ROAMING, IDF_RRM, IDF_BTM, IDF_AP_NEIGHBORS, IDF_AP_BTM, IDF_AP_TRANSITION,
     IDF_AP_DOMAIN, IDF_AP_ISOLATION, IDF_STA_FT, IDF_AP_FT,
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+    IDF_AP_MEASURE,
+#endif
 #ifdef CONFIG_CEDARMAC_LINK_QUALITY
     IDF_STA_QUALITY, IDF_AP_QUALITY,
 #endif
@@ -196,6 +202,9 @@ bool idf_radio_rrm(bool request);
 bool idf_radio_btm(const idf_btm_query_t *query);
 esp_err_t idf_ap_neighbors(const cedarmac_neighbor_t *entries, size_t count);
 esp_err_t idf_ap_btm(bool enabled);
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+esp_err_t idf_ap_measure(unsigned aid, const cedarmac_measure_type_t *type, cedarmac_measurement_t *result);
+#endif
 esp_err_t idf_ap_transition(unsigned aid, cedarmac_transition_t *result);
 esp_err_t idf_ap_ft(unsigned aid, cedarmac_ft_status_t *status);
 #ifdef CONFIG_CEDARMAC_AP_STATS

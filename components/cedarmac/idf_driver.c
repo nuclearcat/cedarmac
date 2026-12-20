@@ -1774,12 +1774,19 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         *(int64_t *)cmd->out = tsf_time(cmd->role);
         return ESP_OK;
 #ifdef CONFIG_CEDARMAC_STA_ONLY
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+    case IDF_AP_MEASURE:
+#endif
     case IDF_AP_BTM: case IDF_AP_FT: case IDF_AP_TRANSITION: case IDF_AP_NEIGHBORS:
     case IDF_AP_SWITCH: case IDF_CLIENTS: case IDF_CLIENT_AID: case IDF_DISCONNECT_CLIENT:
         return ESP_ERR_WIFI_MODE;
 #else
     case IDF_AP_BTM:
         return idf_ap() ? idf_ap_btm(cmd->value) : ESP_ERR_WIFI_MODE;
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+    case IDF_AP_MEASURE:
+        return idf_ap() ? idf_ap_measure(cmd->value, cmd->input, cmd->out) : ESP_ERR_WIFI_MODE;
+#endif
     case IDF_AP_FT:
         return idf_ap() ? idf_ap_ft(cmd->value, cmd->out) : ESP_ERR_WIFI_MODE;
 #endif

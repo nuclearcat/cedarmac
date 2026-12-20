@@ -104,6 +104,14 @@ esp_err_t cedarmac_ap_get_peer_stats(uint16_t aid, cedarmac_ap_stats_t *stats);
 esp_err_t cedarmac_ap_set_peer_limit(uint16_t aid, uint32_t association, uint32_t kbps);
 #endif
 #endif
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+#include "cedarmac_measurement.h"
+// One dialog per online client. Starts asynchronously. Read status until
+// complete (two-second timeout). A new request replaces the last result.
+// A channel change, disconnect or AP stop discards the result.
+esp_err_t cedarmac_ap_measure(uint16_t aid, cedarmac_measure_type_t type);
+esp_err_t cedarmac_ap_get_measurement(uint16_t aid, cedarmac_measurement_t *result);
+#endif
 // Set the current SoftAP's neighbor reports. A count of zero disables
 // reporting. A stopped AP discards its list.
 esp_err_t cedarmac_ap_set_neighbors(const cedarmac_neighbor_t *entries, size_t count);

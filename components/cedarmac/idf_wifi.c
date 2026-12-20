@@ -513,6 +513,24 @@ esp_err_t cedarmac_ap_get_link_quality(uint16_t aid, cedarmac_link_quality_t *ou
 }
 #endif
 
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+esp_err_t cedarmac_ap_measure(uint16_t aid, cedarmac_measure_type_t type)
+{
+    if (!aid || type < CEDARMAC_MEASURE_LINK || type > CEDARMAC_MEASURE_PASSIVE) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return submit((idf_command_t){.op = IDF_AP_MEASURE, .value = aid, .input = &type});
+}
+
+esp_err_t cedarmac_ap_get_measurement(uint16_t aid, cedarmac_measurement_t *result)
+{
+    if (!aid || !result) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return submit((idf_command_t){.op = IDF_AP_MEASURE, .value = aid, .out = result});
+}
+#endif
+
 esp_err_t cedarmac_ap_get_ft_status(uint16_t aid, cedarmac_ft_status_t *status)
 {
     if (!aid || !status) {
