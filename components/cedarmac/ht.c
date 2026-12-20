@@ -7,25 +7,22 @@
 
 enum { HT_CAP = 45, HT_OPERATION = 61, VENDOR = 221 };
 
-static bool best_effort(ht_link_t *link, const uint8_t *wmm)
+static bool parse_edca(ht_link_t *link, const uint8_t *wmm)
 {
-    // WMM Parameter element. The AP may order the four ACs arbitrarily.
+    // ACI is the on-air index. The AP may order its four records arbitrarily.
+    static const wmm_ac_t classes[] = {WMM_BEST_EFFORT, WMM_BACKGROUND, WMM_VIDEO, WMM_VOICE};
     unsigned seen = 0;
     for (unsigned i = 8; i < 24; i += 4) {
-        unsigned ac = (wmm[i] >> 5) & 3;
+        wmm_ac_t ac = classes[(wmm[i] >> 5) & 3];
         seen |= 1u << ac;
-        if (ac == 0) {
-            link->aifsn = wmm[i] & 15;
-            link->cw_min = wmm[i + 1] & 15;
-            link->cw_max = wmm[i + 1] >> 4;
-            // No admission control or backoff beyond the 10-bit MAC field.
-            if ((wmm[i] & 0x10) || link->aifsn < 2 ||
-                link->cw_min > link->cw_max || link->cw_max > 10) {
-                return false;
-            }
+        wmm_edca_t p = {wmm[i] & 15, wmm[i + 1] & 15, wmm[i + 1] >> 4};
+        // Use only categories that don't need admission control and
+        // whose complete contention window fits the 10-bit MAC field.
+        if (!(wmm[i] & 0x10) && p.aifsn >= 2 && p.cw_min <= p.cw_max && p.cw_max <= 10) {
+            link->edca[ac] = p;
         }
     }
-    return seen == 15;
+    return seen == 15 && link->edca[WMM_BEST_EFFORT].aifsn;
 }
 
 ht_link_t ht_parse(const uint8_t *ies, size_t len, uint8_t channel)
@@ -67,7 +64,7 @@ ht_link_t ht_parse(const uint8_t *ies, size_t len, uint8_t channel)
                 link.secondary = 3;
             }
         } else if (ie[0] == VENDOR && n >= 5 && !memcmp(v, "\x00\x50\xf2\x02\x01", 5)) {
-            if (wmm || n != 24 || v[5] != 1 || !best_effort(&link, v)) {
+            if (wmm || n != 24 || v[5] != 1 || !parse_edca(&link, v)) {
                 return legacy;
             }
             wmm = true;

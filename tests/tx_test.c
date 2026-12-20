@@ -219,11 +219,11 @@ int main(void)
     assert(tx_access(&be, 0, UINT32_MAX) == 0x0300f3ff);
     assert(tx_access(&be, 1, UINT32_MAX) == 0x0301f3ff);
     assert(tx_access(&be, UINT32_MAX, UINT32_MAX) == 0x0307f3ff);
-    be = (ht_link_t){.mcs = 255, .aifsn = 5, .cw_min = 5, .cw_max = 6};
+    be = (ht_link_t){.mcs = 255, .edca[WMM_BEST_EFFORT] = {5, 5, 6}};
     assert(tx_access(&be, 0, UINT32_MAX) == 0x0501f3ff);
     assert(tx_access(&be, 3, UINT32_MAX) == 0x0503f3ff);
     assert(tx_access(&be, TX_HT_RETRY_LIMIT, UINT32_MAX) == 0x0503f3ff);
-    be.cw_max = 10;
+    be.edca[WMM_BEST_EFFORT].cw_max = 10;
     assert(tx_access(&be, TX_HT_RETRY_LIMIT, UINT32_MAX) == 0x051ff3ff);
     assert(tx_plcp0_flags(0, false) == 0x00600000);
     assert(tx_plcp0_flags(12, true) == 0x01600000);

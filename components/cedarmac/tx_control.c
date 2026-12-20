@@ -380,15 +380,24 @@ uint32_t tx_contention(unsigned aifsn, unsigned min, unsigned max,
     return (aifsn << 24) | (backoff << 12) | 0x3ff;
 }
 
-uint32_t tx_access(const ht_link_t *data, unsigned attempt, uint32_t random)
+uint32_t tx_ac_access(const ht_link_t *data, wmm_ac_t ac, unsigned attempt, uint32_t random)
 {
     if (!data) {
         return tx_contention(2, 2, 2, 0, random);
     }
     unsigned limit = data->mcs ? TX_STA_HT_RETRY_LIMIT : TX_RETRY_LIMIT;
     unsigned retry = attempt < limit ? attempt : limit;
-    return data->mcs ? tx_contention(data->aifsn, data->cw_min, data->cw_max, retry, random)
-                     : tx_contention(3, 4, 10, retry, random);
+    if (!data->mcs) {
+        return tx_contention(3, 4, 10, retry, random);
+    }
+    // The AP can update contention parameters between attempts.
+    wmm_edca_t p = data->edca[ac].aifsn ? data->edca[ac] : data->edca[WMM_BEST_EFFORT];
+    return tx_contention(p.aifsn, p.cw_min, p.cw_max, retry, random);
+}
+
+uint32_t tx_access(const ht_link_t *data, unsigned attempt, uint32_t random)
+{
+    return tx_ac_access(data, WMM_BEST_EFFORT, attempt, random);
 }
 
 uint32_t noise_period_us(uint16_t beacon_tu)

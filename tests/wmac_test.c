@@ -137,7 +137,8 @@ static void single(void)
     _Alignas(4) uint8_t ctrl[80] = {0xb0}, packet[160] = {0x88, 0x41};
     tx_dma_t tx = {0};
     tx_frame_t f = {ctrl, 34, 0}, data = {packet, 128, 0x1f};
-    ht_link_t link = {.mcs = 0xff, .aifsn = 3, .cw_min = 4, .cw_max = 10, .short20 = true};
+    ht_link_t link = {.mcs = 0xff, .short20 = true,
+                      .edca[WMM_BEST_EFFORT] = {3, 4, 10}, .edca[WMM_VOICE] = {2, 2, 3}};
     assert(!tx_dma_start(&r, &tx, TXQ_COUNT, &f, &link, 0, 0));
     f.len = 27;
     assert(!tx_dma_start(&r, &tx, TXQ_CTRL, &f, &link, 0, 0));
@@ -178,6 +179,19 @@ static void single(void)
     assert(tx_dma_start(&r, &tx, TXQ_DATA, &data, &link, 1, 9));
     assert(tx.seq.qos[0] == 1 && packet[1] == 0x49);
     puts("PASS  Control and data slots, HT20 SGI, status snapshots, error clearing and retries");
+
+    tx.busy[TXQ_DATA] = false;
+    packet[24] = 6;
+    assert(tx_dma_start(&r, &tx, TXQ_DATA, &data, &link, 0, UINT32_MAX));
+    assert(REG(0xd0c) == 0x020033ff && tx.seq.qos[6] == 1);
+    tx.busy[TXQ_DATA] = false;
+    assert(tx_dma_start(&r, &tx, TXQ_DATA, &data, &link, 2, UINT32_MAX));
+    assert(REG(0xd0c) == 0x020073ff && tx.seq.qos[6] == 1);
+    tx.busy[TXQ_DATA] = false;
+    packet[24] = 5; // no video parameter
+    assert(tx_dma_start(&r, &tx, TXQ_DATA, &data, &link, 0, UINT32_MAX));
+    assert(REG(0xd0c) == 0x0300f3ff && tx.seq.qos[5] == 1);
+    puts("PASS  Station voice access, bounded retry contention and best-effort fallback");
 }
 
 static void broadcast_probe(void)

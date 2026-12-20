@@ -909,8 +909,9 @@ static void handle_event(sta_event_t event)
 #endif
         if (sta.ht.mcs) {
             data_rates = tx_link_rates(&sta.ht, 3, data_rates);
+            wmm_edca_t be = sta.ht.edca[WMM_BEST_EFFORT];
             ESP_LOGI(CLIENT_TAG, "HT%u negotiated, AP MCS mask 0x%02x, WMM BE AIFSN %u CW %u-%u",
-                     sta.ht.secondary ? 40 : 20, sta.ht.mcs, sta.ht.aifsn, sta.ht.cw_min, sta.ht.cw_max);
+                     sta.ht.secondary ? 40 : 20, sta.ht.mcs, be.aifsn, be.cw_min, be.cw_max);
         }
         noise_us = noise_period_us(sta.beacon_interval_tu);
         next_noise_us = esp_timer_get_time() + noise_us;

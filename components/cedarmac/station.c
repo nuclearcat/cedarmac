@@ -809,9 +809,7 @@ static sta_event_t refresh_link(station_t *s, const join_offer_t *ap, int64_t no
         return leave(s, STA_DISCONNECTED, 0, now);
     }
     if (s->ht.mcs) {
-        s->ht.aifsn = ht->aifsn;
-        s->ht.cw_min = ht->cw_min;
-        s->ht.cw_max = ht->cw_max;
+        memcpy(s->ht.edca, ht->edca, sizeof(s->ht.edca));
         s->ht.ampdu_params = ht->ampdu_params;
     }
     s->deadline_ms = now + s->inactive_ms;

@@ -849,13 +849,22 @@ static void ht_association(void)
     assert(lost.ht.mcs && !lost.ht.secondary);
     beacon[41 + 66] = 4; // updated WMM best effort AIFSN
     assert(sta_receive(&wide, beacon, sizeof(beacon), now) == STA_IDLE);
-    assert(wide.ht.aifsn == 4);
+    assert(wide.ht.edca[WMM_BEST_EFFORT].aifsn == 4);
+    assert(wide.ht.edca[WMM_BACKGROUND].aifsn == 7);
+    assert(wide.ht.edca[WMM_VIDEO].cw_min == 3 && wide.ht.edca[WMM_VOICE].cw_max == 3);
+    beacon[41 + 70] |= 0x10; // admission required for video
+    beacon[41 + 75] = 0xb2; // voice CW exceeds the hardware limit
+    assert(sta_receive(&wide, beacon, sizeof(beacon), now) == STA_IDLE);
+    assert(!wide.ht.edca[WMM_VIDEO].aifsn && !wide.ht.edca[WMM_VOICE].aifsn);
+    assert(wide.ht.edca[WMM_BEST_EFFORT].aifsn == 4 && wide.ht.edca[WMM_BACKGROUND].aifsn == 7);
+    puts("PASS  Per-category WMM updates and fallback when admission or large CW is required");
     beacon[41 + 31] = 0;
     assert(sta_receive(&wide, beacon, sizeof(beacon), now) == STA_DISCONNECTED);
     assert(!wide.ht.secondary);
     puts("PASS  HT40 channel pairs, guard interval, WMM updates and AP bandwidth withdrawal");
     assert(sta_receive(&sta, frame, sizeof(frame), now) == STA_CONNECTED);
-    assert(sta.ht.mcs == 15 && sta.ht.aifsn == 3 && sta.ht.cw_min == 4 && sta.ht.cw_max == 10);
+    wmm_edca_t be = sta.ht.edca[WMM_BEST_EFFORT];
+    assert(sta.ht.mcs == 15 && be.aifsn == 3 && be.cw_min == 4 && be.cw_max == 10);
     uint8_t payload[STA_MAX_ETHERNET] = {0};
     memcpy(payload + 6, mac, 6);
     assert(sta_encapsulate(&sta, payload, sizeof(payload), tx) == 1538);

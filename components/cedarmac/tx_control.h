@@ -74,5 +74,6 @@ typedef struct {
 void tx_sequence(uint8_t *frame, tx_sequences_t *sequences, unsigned attempt);
 uint32_t tx_contention(unsigned aifsn, unsigned min, unsigned max,
                        unsigned attempt, uint32_t random);
+uint32_t tx_ac_access(const ht_link_t *link, wmm_ac_t ac, unsigned attempt, uint32_t random);
 uint32_t tx_access(const ht_link_t *data, unsigned attempt, uint32_t random);
 uint32_t noise_period_us(uint16_t beacon_tu);

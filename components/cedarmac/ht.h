@@ -4,11 +4,12 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include "wmm.h"
 
 // Single spatial stream. A zero MCS mask selects legacy rates and framing.
 typedef struct {
     uint8_t mcs;
-    uint8_t aifsn, cw_min, cw_max; // AC_BE, CW exponents from WMM
+    wmm_edca_t edca[WMM_AC_COUNT];
     uint8_t secondary; // IEEE HT Operation offset, 1 above, 3 below, 0 for HT20
     bool short20, short40;
     uint8_t ampdu_params;

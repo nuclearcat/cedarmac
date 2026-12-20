@@ -112,7 +112,11 @@ bool tx_dma_start(wmac_t *mac, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *fra
     }
     tx_sequence(frame->payload, &tx->seq, attempt);
     describe(&tx->head[q], frame, NULL, 0);
-    uint32_t access = tx_access(q == TXQ_DATA ? link : NULL, attempt, random);
+    wmm_ac_t ac = WMM_BEST_EFFORT;
+    if (q == TXQ_DATA && frame->payload[0] == 0x88) {
+        ac = wmm_class(frame->payload[data_address_end(frame->payload)] & 15);
+    }
+    uint32_t access = tx_ac_access(q == TXQ_DATA ? link : NULL, ac, attempt, random);
     launch(mac, tx, q, frame, access, link->secondary != 0, frame->len, WMAC_PAIRWISE_SLOT, 0, false);
     return true;
 }
