@@ -29,6 +29,7 @@ typedef struct {
     bool owe; // No credentials. Require PMF and use group 19 for every association.
     const uint8_t *mobility_domain; // Optional two-byte domain, copied at creation.
     unsigned channel, max_clients;
+    uint8_t secondary; // IEEE HT offset (1 above, 3 below), zero for a 20 MHz BSS.
     uint16_t channels; // Zero selects the standalone channel range.
     uint16_t beacon_interval, gtk_rekey_interval; // TU and seconds, respectively.
     uint8_t dtim_period; // Zero selects the default of one beacon.
@@ -80,6 +81,7 @@ static inline bool softap_timing_valid(uint16_t interval, uint8_t dtim, uint16_t
 
 softap_t *softap_create(const softap_config_t *config);
 int64_t softap_next_beacon(const softap_t *ap);
+uint8_t softap_secondary(const softap_t *ap);
 void softap_destroy(softap_t *ap);
 typedef struct {
     uint8_t mac[6];

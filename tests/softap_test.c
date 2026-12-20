@@ -193,7 +193,10 @@ static bool parameters(size_t len, size_t start)
 }
 
 typedef enum { LEGACY_PEER, WMM_PEER, HT_PEER, HT_LONG_GI } peer_mode_t;
-enum { USE_RRM = 1, USE_BTM = 2, USE_FT = 4, REQUIRE_PMF = 8, DISABLE_PMF = 16, USE_SCAN = 32, USE_OWE = 64 };
+enum {
+    USE_RRM = 1, USE_BTM = 2, USE_FT = 4, REQUIRE_PMF = 8, DISABLE_PMF = 16,
+    USE_SCAN = 32, USE_OWE = 64, FORCE_HT20 = 128, INTOLERANT = 256,
+};
 
 static void join_at(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now,
                     const uint8_t *pmk, peer_mode_t mode, uint8_t basic, unsigned options)
@@ -205,7 +208,7 @@ static void join_at(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now
     s->disable_11b = basic == TX_OFDM_6;
     s->ht_enabled = mode == HT_PEER || mode == HT_LONG_GI;
     s->allow_sgi = mode == HT_PEER;
-    s->allow_ht40 = true;
+    s->allow_ht40 = !(options & FORCE_HT20);
     s->submit = send;
     s->deliver = delivery;
     s->on_beacon = beacon;
@@ -253,6 +256,13 @@ static void join_at(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now
         assert(len);
         if (i) {
             assert(!!(le16(uplink + HEADER) & RM_CAPABLE) == s->rrm.supported);
+        }
+        if (i && (options & INTOLERANT)) {
+            ie_reader_t r = {uplink + HEADER + 4, len - STA_FCS - HEADER - 4};
+            const uint8_t *ie;
+            while ((ie = ie_next(&r)) && ie[0] != 45) {}
+            assert(ie && ie[1] == 26);
+            uplink[(ie - uplink) + 3] |= 0x40;
         }
         if (i && mode == WMM_PEER) {
             static const uint8_t info[] = {221, 7, 0, 0x50, 0xf2, 2, 0, 1, 0x0f};
@@ -1304,6 +1314,79 @@ static void multicast_clients(bool relay)
     puts("PASS  Protected per-client IPv4/IPv6 multicast, source exclusion, TIM and bounded queues");
 }
 #endif
+
+static void ht40_clients(void)
+{
+    const unsigned all = 0x3ffe;
+    for (unsigned primary = 1; primary <= 13; ++primary) {
+        uint16_t channel = 1u << primary;
+        assert(ht_secondary(primary, all) == (primary <= 7 ? 1 : 3));
+        assert(!ht_secondary(primary, channel));
+        assert(!ht_secondary(primary, all ^ channel));
+        if (primary <= 9) {
+            assert(ht_secondary(primary, channel | (channel << 4)) == 1);
+        }
+        if (primary >= 5) {
+            assert(ht_secondary(primary, channel | (channel >> 4)) == 3);
+        }
+    }
+    assert(!ht_secondary(0, 0xffff) && !ht_secondary(14, 0xffff));
+    softap_config_t cfg = lab;
+    cfg.secondary = 1;
+    assert(!softap_create(&cfg));
+    cfg.wmm = cfg.ht20 = true;
+    cfg.channels = 1u << lab.channel;
+    assert(!softap_create(&cfg));
+    cfg.channels = STA_DEFAULT_CHANNELS;
+    softap_t *ap = softap_create(&cfg);
+    assert(ap && softap_secondary(ap) == 1 && !softap_switch_due(ap, 1, 3, 0));
+    station_t a, b;
+    join_as(ap, &a, phone, 1000, NULL, HT_PEER);
+    assert(a.ht.secondary == 1 && a.ht.short40 && a.ht.short20);
+    join_at(ap, &b, (uint8_t[]){2, 7, 6, 5, 4, 3}, 2000, NULL, HT_PEER, TX_CCK_1, FORCE_HT20);
+    assert(b.ht.mcs && !b.ht.secondary && b.ht.short20);
+    queue_ip(ap, &a, 0);
+    assert(next(ap, 3000) && meta.wide && meta.aid == a.aid);
+    queue_ip(ap, &b, 0);
+    assert(next(ap, 4000) && !meta.wide && meta.aid == b.aid);
+    size_t n = next(ap, SOFTAP_BEACON_US);
+    assert(n && downlink[0] == FC_BEACON && !meta.wide);
+    ie_reader_t r = {downlink + 36, n - 36 - STA_FCS};
+    const uint8_t *ie;
+    while ((ie = ie_next(&r)) && ie[0] != 61) {}
+    assert(ie && ie[2] == lab.channel && ie[3] == 5 && (ie[4] & 3) == 2);
+    uint8_t *body = dot11_start(&b, uplink, FC_ACTION, 0, b.bssid);
+    memcpy(body, (uint8_t[]){4, 0, 72, 1, 1}, 5);
+    n = dot11_end(uplink, body + 5);
+    softap_receive(ap, uplink, n, 0, 103000);
+    assert(softap_secondary(ap) == 1);
+    body[4] = 4;
+    softap_receive(ap, uplink, n, 0, 104000);
+    assert(!softap_secondary(ap));
+    queue_ip(ap, &a, 0);
+    assert(next(ap, 105000) && !meta.wide && meta.aid == a.aid);
+    n = next(ap, 2 * SOFTAP_BEACON_US);
+    assert(n && !ht_parse(downlink + 36, n - 36 - STA_FCS, lab.channel).secondary);
+    sta_deinit(&a);
+    sta_deinit(&b);
+    softap_destroy(ap);
+
+    ap = softap_create(&cfg);
+    assert(ap);
+    join_at(ap, &a, phone, 1000, NULL, HT_PEER, TX_CCK_1, INTOLERANT);
+    assert(!softap_secondary(ap) && a.ht.mcs && !a.ht.secondary);
+    sta_deinit(&a);
+    softap_destroy(ap);
+
+    cfg.channel = 11;
+    cfg.secondary = 3;
+    ap = softap_create(&cfg);
+    assert(ap && softap_secondary(ap) == 3);
+    n = next(ap, SOFTAP_BEACON_US);
+    assert(n && ht_parse(downlink + 36, n - 36 - STA_FCS, cfg.channel).secondary == 3);
+    softap_destroy(ap);
+    puts("PASS  SoftAP selects a permitted secondary and serves both HT20 and HT40 clients");
+}
 
 static void ht_clients(void)
 {
@@ -3086,6 +3169,7 @@ int main(void)
 #endif
     multimedia();
     ht_clients();
+    ht40_clients();
 #ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
     ba_clients();
     ba_order();

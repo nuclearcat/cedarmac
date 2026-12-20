@@ -76,6 +76,19 @@ ht_link_t ht_parse(const uint8_t *ies, size_t len, uint8_t channel)
     return !reader.left && cap && operation && wmm && link.mcs ? link : legacy;
 }
 
+uint8_t ht_secondary(uint8_t primary, uint16_t channels)
+{
+    if (!primary || primary > 13 || !(channels & (1u << primary))) {
+        return 0;
+    }
+    bool above = primary <= 9 && (channels & (1u << (primary + 4)));
+    bool below = primary >= 5 && (channels & (1u << (primary - 4)));
+    if (above && (!below || primary <= 7)) {
+        return 1;
+    }
+    return below ? 3 : 0;
+}
+
 uint8_t ht_center(uint8_t primary, uint8_t secondary)
 {
     return secondary == 1 ? primary + 2 : secondary == 3 ? primary - 2 : primary;
@@ -116,12 +129,14 @@ size_t ht_request(uint8_t out[HT_REQUEST_LEN], const ht_link_t *link)
     return HT_REQUEST_LEN;
 }
 
-size_t ht_bss20(uint8_t out[HT_BSS_LEN], uint8_t channel, bool mixed)
+size_t ht_bss(uint8_t out[HT_BSS_LEN], uint8_t channel, uint8_t secondary, bool mixed, bool narrow)
 {
-    capabilities(out, &(ht_link_t){.short20 = true});
-    // Primary only, no secondary offset. Set Non-Greenfield Present,
-    // HT protection mode 3 for a mixed BSS, and MCS 0 as the basic MCS.
-    uint8_t operation[24] = {HT_OPERATION, 22, channel, 0, mixed ? 7 : 4, [8] = 1};
+    capabilities(out, &(ht_link_t){.short20 = true, .short40 = true, .secondary = secondary});
+    // Non-Greenfield Present and MCS 0 as the basic MCS. Use protection
+    // mode 3 with legacy stations or mode 2 with HT20-only stations.
+    uint8_t protection = mixed ? 3 : secondary && narrow ? 2 : 0;
+    uint8_t offset = secondary ? 4 | secondary : 0;
+    uint8_t operation[24] = {HT_OPERATION, 22, channel, offset, 4 | protection, [8] = 1};
     memcpy(out + HT_CAP_LEN, operation, sizeof(operation));
     return HT_BSS_LEN;
 }

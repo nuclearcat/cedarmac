@@ -17,6 +17,7 @@ enum {
     REASON_PREVIOUS_AUTH = 2, REASON_LEAVING = 3, REASON_INACTIVE = 4, REASON_KEY_TIMEOUT = 15,
     CONTROL_LIMIT = 12, DATA_LIMIT = 4, MAX_RSN = 80, MGMT_LEN = 288, KEY_US = 12000000,
     BTM_VALID_BEACONS = 50,
+    PUBLIC_ACTION = 4, BSS_COEX = 0, BSS_COEX_IE = 72, COEX_INTOLERANT = 2, COEX_REQUEST_20 = 4,
 };
 _Static_assert((int)SOFTAP_MAX_CLIENTS <= (int)WMAC_AP_CLIENTS, "Missing AP pairwise key slots");
 
@@ -94,7 +95,7 @@ typedef struct packet {
 } packet_t;
 
 struct softap {
-    uint8_t mac[6], ssid[STA_MAX_SSID], ssid_len, channel, limit;
+    uint8_t mac[6], ssid[STA_MAX_SSID], ssid_len, channel, secondary, limit;
     uint16_t channels;
     uint8_t country[6];
     bool hidden, wmm, ht20, disable_11b, ft;
@@ -159,6 +160,11 @@ softap_t *softap_create(const softap_config_t *cfg)
         !cfg->max_clients || cfg->max_clients > SOFTAP_MAX_CLIENTS) {
         return NULL;
     }
+    uint16_t channels = cfg->channels ? cfg->channels : STA_DEFAULT_CHANNELS;
+    if (cfg->secondary && (!cfg->ht20 || !cfg->wmm ||
+        cfg->secondary != ht_secondary(cfg->channel, channels))) {
+        return NULL;
+    }
     size_t len = strnlen(cfg->ssid, STA_MAX_SSID + 1);
     if (len > STA_MAX_SSID) {
         return NULL;
@@ -169,7 +175,8 @@ softap_t *softap_create(const softap_config_t *cfg)
         memcpy(ap->ssid, cfg->ssid, len);
         ap->ssid_len = len;
         ap->channel = cfg->channel;
-        ap->channels = cfg->channels ? cfg->channels : STA_DEFAULT_CHANNELS;
+        ap->channels = channels;
+        ap->secondary = cfg->secondary;
         ap->limit = cfg->max_clients;
         ap->inactive_us = IDLE_US;
         ap->beacon_us = (cfg->beacon_interval ? cfg->beacon_interval : SOFTAP_BEACON_TU) * 1024;
@@ -730,14 +737,22 @@ static void cancel_suggestions(softap_t *ap)
     }
 }
 
-static bool mixed_bss(const softap_t *ap)
+uint8_t softap_secondary(const softap_t *ap)
 {
+    return ap->secondary;
+}
+
+static size_t ht_elements(const softap_t *ap, uint8_t *out, bool narrow)
+{
+    bool mixed = false;
     for (unsigned i = 0; i < ap->limit; ++i) {
-        if (ap->clients[i].associated && !ap->clients[i].ht.mcs) {
-            return true;
+        const client_t *c = &ap->clients[i];
+        if (c->associated) {
+            mixed |= !c->ht.mcs;
+            narrow |= !c->ht.secondary;
         }
     }
-    return false;
+    return ht_bss(out, ap->channel, ap->secondary, mixed, narrow);
 }
 
 void softap_set_country(softap_t *ap, uint16_t channels, const uint8_t *country_ie)
@@ -760,7 +775,7 @@ void softap_set_country(softap_t *ap, uint16_t channels, const uint8_t *country_
 
 bool softap_switch_due(softap_t *ap, uint8_t channel, uint8_t count, int64_t now)
 {
-    if (!sta_in_channels(ap->channels, channel) || channel == ap->channel) {
+    if (ap->secondary || !sta_in_channels(ap->channels, channel) || channel == ap->channel) {
         return false;
     }
     if (!ap->target) {
@@ -774,18 +789,23 @@ bool softap_switch_due(softap_t *ap, uint8_t channel, uint8_t count, int64_t now
     return ap->target == channel && now >= ap->switch_at;
 }
 
+static void discard_old_channel_ies(softap_t *ap)
+{
+    for (packet_t **at = &ap->queue; *at;) {
+        uint8_t type = (*at)->bytes[0];
+        if (type == FC_PROBE_RESP || type == FC_ASSOC_RESP || type == FC_REASSOC_RESP) {
+            discard(ap, at);
+        } else {
+            at = &(*at)->next;
+        }
+    }
+}
+
 void softap_switched(softap_t *ap, bool tuned)
 {
     if (tuned && ap->target) {
         ap->channel = ap->target;
-        // Queued discovery frames can still contain the old DS and HT IEs.
-        for (packet_t **at = &ap->queue; *at;) {
-            if ((*at)->bytes[0] == FC_PROBE_RESP || (*at)->bytes[0] == FC_ASSOC_RESP) {
-                discard(ap, at);
-            } else {
-                at = &(*at)->next;
-            }
-        }
+        discard_old_channel_ies(ap);
     }
     ap->target = 0;
     ap->switch_at = 0;
@@ -884,7 +904,7 @@ static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t n
         *p++ = 0x80 | 123; // SAE H2E-only BSS membership selector
     }
     if (ap->ht20) {
-        p += ht_bss20(p, ap->channel, mixed_bss(ap));
+        p += ht_elements(ap, p, false);
     }
     p = mobility_ies(ap, p);
     if (ap->wmm) {
@@ -1240,6 +1260,26 @@ static void authenticate(softap_t *ap, const uint8_t *f, size_t len, int64_t now
     enqueue(ap, c ? c->aid : 0, AP_CONTROL, reply, HEADER + 6 + used);
 }
 
+// Stay narrow for the rest of this BSS. The radio task observes the
+// changed offset and retunes before transmitting the next frame.
+static void narrow_bss(softap_t *ap)
+{
+    if (!ap->secondary) {
+        return;
+    }
+    ap->secondary = 0;
+    discard_old_channel_ies(ap);
+    for (unsigned i = 0; i < ap->limit; ++i) {
+        client_t *c = &ap->clients[i];
+        if (c->ht.secondary) {
+            c->ht.secondary = 0;
+            c->ht.short40 = false;
+            c->rates = tx_link_rates(&c->ht, c->rates.rate[0] & 7,
+                                     tx_select_rates(client_tx_rates(ap, c), TX_CCK_1));
+        }
+    }
+}
+
 static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, int64_t now)
 {
     bool reassoc = f[0] == FC_REASSOC_REQ;
@@ -1342,9 +1382,16 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
         ht.mcs = r.ht[3];
         ht.ampdu_params = r.ht[2] & 0x1f;
         ht.short20 = r.ht[0] & 0x20;
+        if (!status && (r.ht[1] & 0x40)) { // Forty MHz Intolerant
+            narrow_bss(ap);
+        }
+        if (ap->secondary && (r.ht[0] & 2)) {
+            ht.secondary = ap->secondary;
+            ht.short40 = r.ht[0] & 0x40;
+        }
     }
     if (!status && ht.mcs) {
-        p += ht_bss20(p, ap->channel, mixed_bss(ap));
+        p += ht_elements(ap, p, !ht.secondary);
     }
     p = mobility_ies(ap, p);
     if (!status && wmm) {
@@ -1746,6 +1793,9 @@ unsigned softap_receive_phy(softap_t *ap, const uint8_t *f, size_t len, size_t s
         probe(ap, f, len, now);
     } else if (same(f + RA, ap->mac)) {
         if (f[0] == FC_DATA || f[0] == FC_QOS_DATA || f[0] == FC_NULL || f[0] == QOS_NULL) {
+            if (phy.wide && (!phy.ht || !c || !c->ht.secondary)) {
+                return 0;
+            }
             rx_mpdu_t frame = {.bytes = f, .len = len, .stripped = stripped, .phy = phy};
 #ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
             if (f[0] == FC_QOS_DATA && c && c->online && len >= QOS_HEADER) {
@@ -1757,6 +1807,16 @@ unsigned softap_receive_phy(softap_t *ap, const uint8_t *f, size_t len, size_t s
 #endif
             return phy.aggregate ? 0 : receive_data(ap, c, &frame, now, false);
         } else if (same(f + ADDR3, ap->mac) && !(f[1] & (TO_DS | FROM_DS))) {
+            // 20/40 coexistence is a Public Action, including on PMF
+            // links. Only honor a width reduction from an online client.
+            if (ap->secondary && c && c->online && f[0] == FC_ACTION && !(f[1] & PROTECTED) &&
+                len >= HEADER + 5 && f[24] == PUBLIC_ACTION && f[25] == BSS_COEX &&
+                f[26] == BSS_COEX_IE && f[27] == 1) {
+                if (f[28] & (COEX_INTOLERANT | COEX_REQUEST_20)) {
+                    narrow_bss(ap);
+                }
+                return 0;
+            }
             if (f[0] == FC_ACTION || f[0] == FC_DISASSOC || f[0] == FC_DEAUTH) {
                 if (c && ap_auth_uses_pmf(ap->auth, c->aid)) {
                     f = ap_auth_open_mgmt(ap->auth, c->aid, f, &len, stripped);

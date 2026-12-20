@@ -17,7 +17,9 @@ typedef struct {
 
 enum { HT_CAP_LEN = 28, HT_REQUEST_LEN = HT_CAP_LEN + 9, HT_BSS_LEN = HT_CAP_LEN + 24 };
 ht_link_t ht_parse(const uint8_t *ies, size_t len, uint8_t channel);
-size_t ht_bss20(uint8_t out[HT_BSS_LEN], uint8_t channel, bool mixed);
+// Choose a secondary four channels away inside the permitted mask, or zero.
+uint8_t ht_secondary(uint8_t primary, uint16_t channels);
+size_t ht_bss(uint8_t out[HT_BSS_LEN], uint8_t channel, uint8_t secondary, bool mixed, bool narrow);
 size_t ht_request(uint8_t out[HT_REQUEST_LEN], const ht_link_t *link);
 uint8_t ht_center(uint8_t primary, uint8_t secondary);
 uint8_t ht_phy_mode(uint8_t secondary);
