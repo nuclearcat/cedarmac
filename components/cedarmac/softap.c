@@ -1519,30 +1519,17 @@ softap_tx_result_t softap_ethernet(softap_t *ap, const uint8_t *eth, size_t len)
     return send_ethernet(ap, eth, len, 0);
 }
 
-// Origin is set only by client_msdu after source and access checks. Use
-// the receiving client's queue, power-save state and outbound key.
-static softap_tx_result_t send_ethernet(softap_t *ap, const uint8_t *eth, size_t len, unsigned origin)
+static softap_tx_result_t queue_ethernet(softap_t *ap, client_t *c, const uint8_t *eth,
+                                         size_t len, unsigned origin)
 {
-    unsigned aid = 0;
-    if (eth[0] & 1) {
-        bool online = false;
-        for (unsigned i = 0; i < ap->limit; ++i) {
-            online |= ap->clients[i].online && i + 1 != origin;
-        }
-        if (!online) {
-            return SOFTAP_TX_DROPPED;
-        }
-    } else {
-        client_t *c = find(ap, eth);
-        if (!c || !c->online || c->aid == origin) {
-            return SOFTAP_TX_DROPPED;
-        }
-        aid = c->aid;
+    unsigned aid = c ? c->aid : 0;
+    if (c) {
         // A TX completion frees space for an awake client. A sleeping
         // client must never stall the interface waiting for a PS-Poll.
         if (ap->pending[aid] >= DATA_LIMIT) {
-            // A received packet has no network queue to defer to.
-            bool drop = c->asleep || origin;
+            // A forwarded frame has no network queue to defer to. A
+            // multicast retry would duplicate copies already queued.
+            bool drop = c->asleep || origin || (eth[0] & 1);
 #ifdef CONFIG_CEDARMAC_AP_STATS
             if (drop) {
                 ++c->stats.dropped_full;
@@ -1554,8 +1541,8 @@ static softap_tx_result_t send_ethernet(softap_t *ap, const uint8_t *eth, size_t
         }
     }
     uint8_t frame[STA_MAX_TX];
-    bool qos = aid && ap->clients[aid - 1].wmm;
-    uint8_t *p = header(ap, frame, qos ? FC_QOS_DATA : FC_DATA, eth);
+    bool qos = c && c->wmm;
+    uint8_t *p = header(ap, frame, qos ? FC_QOS_DATA : FC_DATA, c ? c->mac : eth);
     frame[1] = FROM_DS;
 #ifdef CONFIG_CEDARMAC_AP_RELAY
     if (origin) {
@@ -1570,8 +1557,7 @@ static softap_tx_result_t send_ethernet(softap_t *ap, const uint8_t *eth, size_t
     memcpy(p + sizeof(snap), eth + 12, len - 12);
     bool queued = queue_from(ap, aid, AP_PAYLOAD, frame, (p - frame) + 6 + len - 12, origin);
 #ifdef CONFIG_CEDARMAC_AP_STATS
-    if (aid) {
-        client_t *c = &ap->clients[aid - 1];
+    if (c) {
         if (queued) {
             ++c->stats.accepted;
             c->stats.buffered += c->asleep;
@@ -1584,6 +1570,53 @@ static softap_tx_result_t send_ethernet(softap_t *ap, const uint8_t *eth, size_t
     }
 #endif
     return queued ? SOFTAP_TX_QUEUED : SOFTAP_TX_DROPPED;
+}
+
+#ifdef CONFIG_CEDARMAC_AP_MULTICAST_UNICAST
+// Only convert untagged IP traffic with a matching Ethernet group address.
+// In particular, leave broadcasts, ARP and link-layer control groups alone.
+static bool ip_multicast(const uint8_t *eth, size_t len)
+{
+    const uint8_t *ip = eth + 14;
+    if (eth[12] == 8 && eth[13] == 0 && len >= 34 && ip[0] >> 4 == 4 &&
+        (ip[0] & 15) >= 5 && (ip[0] & 15) * 4u <= len - 14 && (ip[16] & 0xf0) == 0xe0) {
+        return eth[0] == 1 && eth[1] == 0 && eth[2] == 0x5e &&
+               eth[3] == (ip[17] & 0x7f) && eth[4] == ip[18] && eth[5] == ip[19];
+    }
+    return eth[12] == 0x86 && eth[13] == 0xdd && len >= 54 && ip[0] >> 4 == 6 &&
+           ip[24] == 0xff && eth[0] == 0x33 && eth[1] == 0x33 && !memcmp(eth + 2, ip + 36, 4);
+}
+#endif
+
+// Only client_msdu can supply an origin after checking the source and
+// isolation policy. Each delivery uses its recipient's queue and key.
+static softap_tx_result_t send_ethernet(softap_t *ap, const uint8_t *eth, size_t len, unsigned origin)
+{
+    if (!(eth[0] & 1)) {
+        client_t *c = find(ap, eth);
+        return c && c->online && c->aid != origin ? queue_ethernet(ap, c, eth, len, origin) :
+               SOFTAP_TX_DROPPED;
+    }
+#ifdef CONFIG_CEDARMAC_AP_MULTICAST_UNICAST
+    bool convert = ip_multicast(eth, len);
+#endif
+    softap_tx_result_t result = SOFTAP_TX_DROPPED;
+    for (unsigned i = 0; i < ap->limit; ++i) {
+        client_t *c = &ap->clients[i];
+        if (!c->online || c->aid == origin) {
+            continue;
+        }
+#ifdef CONFIG_CEDARMAC_AP_MULTICAST_UNICAST
+        if (convert) {
+            if (queue_ethernet(ap, c, eth, len, origin) == SOFTAP_TX_QUEUED) {
+                result = SOFTAP_TX_QUEUED;
+            }
+            continue;
+        }
+#endif
+        return queue_ethernet(ap, NULL, eth, len, origin);
+    }
+    return result;
 }
 
 // Select among immediately deliverable frames. Preserve FIFO within

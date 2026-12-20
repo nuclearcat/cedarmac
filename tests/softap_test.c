@@ -1086,6 +1086,95 @@ static void isolation(bool relay, bool secure)
            secure ? "WPA2 and receiver keys" : "group delivery, A-MSDU and reconnect");
 }
 
+#ifdef CONFIG_CEDARMAC_AP_MULTICAST_UNICAST
+static void multicast_copy(softap_t *ap, station_t *peer, const uint8_t *eth, int64_t now)
+{
+    size_t n = next(ap, now);
+    assert(n && meta.aid == peer->aid && same(downlink + RA, peer->mac));
+    assert(downlink[0] == FC_QOS_DATA && (downlink[1] & PROTECTED));
+    assert(sta_receive(peer, downlink, n, now / 1000) == STA_DATA);
+    uint8_t expected[64];
+    memcpy(expected, eth, sizeof(expected));
+    memcpy(expected, peer->mac, 6);
+    check_packet(expected, sizeof(expected));
+}
+
+static void multicast_clients(bool relay)
+{
+    const uint8_t key[32] = {1, 6, 7}, second[] = {2, 6, 7, 8, 9, 10};
+    softap_config_t cfg = lab;
+    cfg.wmm = cfg.ht20 = true;
+    cfg.pmk = key;
+#ifdef CONFIG_CEDARMAC_AP_RELAY
+    cfg.relay = relay;
+#endif
+    softap_t *ap = softap_create(&cfg);
+    station_t a, b;
+    uint8_t v4[64] = {1, 0, 94, 2, 3, 4, [12] = 8, [14] = 0x45, [17] = 50,
+                      [30] = 239, 130, 3, 4};
+    uint8_t v6[64] = {0x33, 0x33, 1, 2, 3, 4, [12] = 0x86, 0xdd, 0x60,
+                      [19] = 10, [38] = 0xff, 2, [50] = 1, 2, 3, 4};
+    memcpy(v4 + 6, lab.mac, 6);
+    memcpy(v6 + 6, lab.mac, 6);
+    assert(softap_ethernet(ap, v4, sizeof(v4)) == SOFTAP_TX_DROPPED);
+    join_as(ap, &a, phone, 1000, key, HT_PEER);
+    handshake_at(ap, &a, true, 2000);
+    join_as(ap, &b, second, 3000, key, HT_PEER);
+    handshake_at(ap, &b, true, 4000);
+    assert(softap_ethernet(ap, v4, sizeof(v4)) == SOFTAP_TX_QUEUED);
+    multicast_copy(ap, &a, v4, 5000);
+    multicast_copy(ap, &b, v4, 5100);
+    assert(!next(ap, 5200));
+
+    // The AP still sees the original destination. Forward only to b,
+    // never back to a or across the isolation boundary.
+    memcpy(v4 + 6, a.mac, 6);
+    size_t n = sta_encapsulate(&a, v4, sizeof(v4), uplink);
+    assert(n && softap_receive(ap, uplink, n, 0, 5300) == a.aid);
+    check_packet(v4, sizeof(v4));
+    if (relay) {
+        multicast_copy(ap, &b, v4, 5400);
+    }
+    assert(!next(ap, 5500));
+
+    // A sleeping client gets an individual TIM bit. Other recipients
+    // continue to receive traffic even once the sleep queue is full.
+    n = sta_null_data(&a, uplink, true);
+    assert(n);
+    softap_receive(ap, uplink, n, 0, 5600);
+    for (int i = 0; i < 5; ++i) {
+        v6[63] = i;
+        assert(softap_ethernet(ap, v6, sizeof(v6)) == SOFTAP_TX_QUEUED);
+        multicast_copy(ap, &b, v6, 5700 + i * 2);
+        assert(!next(ap, 5701 + i * 2));
+    }
+#ifdef CONFIG_CEDARMAC_AP_STATS
+    cedarmac_ap_stats_t stats;
+    assert(softap_peer_stats(ap, a.aid, &stats) && stats.depth == 4 &&
+           stats.buffered == 4 && stats.dropped_full == 1 && !stats.deferred);
+#endif
+    int64_t now = SOFTAP_BEACON_US;
+    n = next(ap, now);
+    assert(n && sta_receive(&a, downlink, n, now / 1000) == STA_IDLE);
+    assert(tim.unicast && !tim.group && meta.tim == (1u << a.aid));
+    n = sta_null_data(&a, uplink, false);
+    softap_receive(ap, uplink, n, 0, ++now);
+    for (int i = 0; i < 4; ++i) {
+        v6[63] = i;
+        multicast_copy(ap, &a, v6, ++now);
+    }
+    assert(!next(ap, ++now));
+    // A mismatched multicast mapping stays on the group path.
+    v6[5]++;
+    assert(softap_ethernet(ap, v6, sizeof(v6)) == SOFTAP_TX_QUEUED);
+    assert(next(ap, ++now) && !meta.aid && same(downlink + RA, v6) && !next(ap, ++now));
+    sta_deinit(&a);
+    sta_deinit(&b);
+    softap_destroy(ap);
+    puts("PASS  Protected per-client IPv4/IPv6 multicast, source exclusion, TIM and bounded queues");
+}
+#endif
+
 static void ht_clients(void)
 {
     softap_config_t cfg = lab;
@@ -2580,6 +2669,12 @@ int main(void)
     multimedia();
     ht_clients();
     ht_aggregate();
+#ifdef CONFIG_CEDARMAC_AP_MULTICAST_UNICAST
+    multicast_clients(false);
+#ifdef CONFIG_CEDARMAC_AP_RELAY
+    multicast_clients(true);
+#endif
+#endif
     isolation(false, false);
     isolation(false, true);
 #ifdef CONFIG_CEDARMAC_AP_RELAY

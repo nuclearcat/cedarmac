@@ -284,6 +284,18 @@ menu "CedarMAC Wi-Fi"
             starts on the station's first successful connection and both
             roles stay on that channel until reboot.
 
+    config CEDARMAC_AP_MULTICAST_UNICAST
+        bool "Deliver IP multicast to each SoftAP client by unicast"
+        depends on CEDARMAC_SOFTAP || CEDARMAC_APSTA || (CEDARMAC_IDF_API && !CEDARMAC_STA_ONLY)
+        default n
+        help
+            Send untagged IPv4 and IPv6 multicast with the recipient's
+            unicast rate, key, ACK and power-save queue. Each online
+            client except the source receives a copy regardless of group
+            membership. Broadcast stays on the normal DTIM path. This
+            increases airtime and queue use with every additional client
+            and never enables forwarding between isolated clients.
+
     config CEDARMAC_AP_RELAY
         bool "Allow forwarding between trusted SoftAP clients"
         depends on CEDARMAC_SOFTAP || CEDARMAC_APSTA || (CEDARMAC_IDF_API && !CEDARMAC_STA_ONLY)

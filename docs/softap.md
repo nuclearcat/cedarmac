@@ -60,6 +60,7 @@ Open **Component config → CedarMAC Wi-Fi** in menuconfig. The supplied AP defa
 | `CONFIG_CEDARMAC_AP_PAGE` | On | Serve one static page at the AP address on port 80. Disable it for a DHCP-only connectivity check. |
 | `CONFIG_CEDARMAC_AP_HIDDEN` | Off | Omit the name from beacons and respond only to probes for the exact name. |
 | `CONFIG_CEDARMAC_AP_OPEN` | Off | For isolated tests only. Anyone in range can join and traffic is unencrypted. |
+| `CONFIG_CEDARMAC_AP_MULTICAST_UNICAST` | Off | [Send IP multicast as individual unicast frames](#multicast-to-unicast) to each online client. |
 | `CONFIG_CEDARMAC_AP_RELAY` | Off | Allow local forwarding on a trusted AP. See [client isolation](#client-isolation) for the difference between API and standalone builds. |
 
 With the open option enabled, `CONFIG_CEDARMAC_AP_SSID` and
@@ -97,12 +98,31 @@ examples, enabling the build option directly enables forwarding.
 Forwarding stays within the BSS. The AP validates the source and all
 subframes first. It queues unicast for the receiving station, preserves
 the sender address and uses the receiver's power-save and key state.
-Group deliveries use the AP group queue. Leaving the BSS removes queued
+By default, group deliveries use the AP group queue. Leaving the BSS removes queued
 traffic belonging to the departing station. [IPv4 routing and NAT](#ipv4-routing-and-nat)
 work independently of this setting.
 
 Isolation controls the MAC's relay path. An application's own bridging,
 routing or proxy code needs its own access policy.
+
+## Multicast to unicast
+
+Set `CONFIG_CEDARMAC_AP_MULTICAST_UNICAST=y` to send one unicast
+copy of an IP multicast packet to each online client except the
+sender. The receiver address changes while the IP destination and
+payload stay intact. On a protected AP, each copy uses that client's
+pairwise key. Individual acknowledgements, retries and power-save
+buffering apply, including the client's TIM bit. This can help a
+sleeping client that misses group traffic at a DTIM.
+
+The option covers untagged IPv4 and IPv6 packets whose Ethernet
+address matches their IP multicast group. Broadcast, ARP and other
+group traffic keep normal group delivery. The AP does not track
+group membership. Every eligible client consumes airtime and queue
+space even when only one subscribes. A full queue drops just that
+client's copy without resending successful copies. The
+[isolation policy](#client-isolation) still controls client-to-client
+traffic. AP services receive the original multicast packet once.
 
 ## Simultaneous station and AP
 
