@@ -286,6 +286,19 @@ unsigned tx_ampdu_complete(tx_ampdu_t *a, tx_result_t result, uint32_t info,
     return count;
 }
 
+uint8_t tx_ampdu_repeat_rate(const tx_ampdu_t *a, tx_rates_t rates, unsigned window,
+                             uint32_t frame_epoch, uint32_t link_epoch)
+{
+    if (a->in_flight || a->repeated || frame_epoch != link_epoch || rates.rate[0] < TX_HT ||
+        a->count < 2 || a->count > TX_BA_LIMIT || a->count > window ||
+        a->misses >= TX_AMPDU_STOP || a->retry_mask != (1u << a->count) - 1u) {
+        return 0;
+    }
+    // At the lowest MCS, the normal first fallback can already be legacy.
+    // Stay at that MCS with the long guard interval for this one HT retry.
+    return rates.rate[1] >= TX_HT ? rates.rate[1] : rates.rate[0] & ~8u;
+}
+
 unsigned tx_ampdu_retry(tx_ampdu_t *a, uint32_t frame_epoch, uint32_t link_epoch)
 {
     if (frame_epoch != link_epoch) {

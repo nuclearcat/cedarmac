@@ -51,13 +51,17 @@ tx_result_t tx_result(uint32_t pmd, bool queue_error, unsigned attempt, unsigned
                       uint32_t frame_epoch, uint32_t link_epoch);
 bool tx_clear_key_reply(const uint8_t *frame, size_t len);
 typedef struct {
-    bool in_flight;
+    bool in_flight, repeated;
     uint8_t count, retry_mask, misses;
     uint16_t first_seq;
     unsigned sent, members, acked, partial, missed;
 } tx_ampdu_t;
 unsigned tx_ampdu_complete(tx_ampdu_t *a, tx_result_t result, uint32_t info,
                            uint32_t low, uint32_t high);
+// A first attempt with no acknowledged members may be repeated as one
+// aggregate. Return the long-GI HT retry rate or zero for single retries.
+uint8_t tx_ampdu_repeat_rate(const tx_ampdu_t *a, tx_rates_t rates, unsigned window,
+                             uint32_t frame_epoch, uint32_t link_epoch);
 // One-based member index, in sequence order. Zero means nothing to retry.
 unsigned tx_ampdu_retry(tx_ampdu_t *a, uint32_t frame_epoch, uint32_t link_epoch);
 typedef struct {

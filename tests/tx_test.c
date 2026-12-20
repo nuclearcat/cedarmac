@@ -28,6 +28,12 @@ int main(void)
             tx_ampdu_t a = {.count = width, .first_seq = 4095, .in_flight = true};
             unsigned acked = tx_ampdu_complete(&a, TX_ACKED, 4095 - 31, bits << 31, bits >> 1);
             assert(!a.in_flight && acked == (unsigned)__builtin_popcount(bits));
+            tx_rates_t rates = {{31, 19, 11, 0}};
+            assert(tx_ampdu_repeat_rate(&a, rates, width, 3, 3) == (bits ? 0 : 19));
+            assert(!tx_ampdu_repeat_rate(&a, rates, width - 1, 3, 3));
+            assert(!tx_ampdu_repeat_rate(&a, rates, width, 3, 4));
+            a.repeated = true;
+            assert(!tx_ampdu_repeat_rate(&a, rates, width, 3, 3));
             assert(a.acked == acked && a.partial == (acked && acked < width) && a.missed == !acked);
             for (unsigned i = 0; i < width; ++i) {
                 if (!(bits & (1u << i))) {
@@ -43,6 +49,26 @@ int main(void)
         assert(loss.misses == i && tx_ampdu_retry(&loss, 9, 9) == 1);
         assert(!tx_ampdu_retry(&loss, 9, 10) && !loss.retry_mask); // intervening EAPOL
     }
+    tx_ampdu_t all = {.count = 8, .retry_mask = 255};
+    tx_rates_t slow = {{24, 11, 11, 0}};
+    assert(tx_ampdu_repeat_rate(&all, slow, 8, 9, 9) == TX_HT);
+    all.misses = TX_AMPDU_STOP;
+    assert(!tx_ampdu_repeat_rate(&all, slow, 8, 9, 9));
+    all.misses = 1;
+    all.in_flight = true;
+    assert(!tx_ampdu_repeat_rate(&all, slow, 8, 9, 9));
+    all.in_flight = false;
+    tx_rates_t legacy_only = {{9, 10, 11, 0}};
+    assert(!tx_ampdu_repeat_rate(&all, legacy_only, 8, 9, 9));
+    // Lost first bitmap, then a partial response to the one whole retry.
+    all.first_seq = 4093;
+    all.in_flight = all.repeated = true;
+    assert(tx_ampdu_complete(&all, TX_ACKED, 4093, 0x77, 0) == 6);
+    assert(!all.misses && all.retry_mask == 0x88);
+    assert(!tx_ampdu_repeat_rate(&all, slow, 8, 9, 9));
+    assert(tx_ampdu_retry(&all, 9, 9) == 4);
+    assert(tx_ampdu_retry(&all, 9, 9) == 8);
+    assert(!tx_ampdu_retry(&all, 9, 9));
     assert(tx_ampdu_complete(&loss, TX_ACKED, 0, 255, 0) == TX_BA_LIMIT && !loss.misses);
     assert(!tx_ampdu_complete(&loss, TX_FAILED, 0, 0, 0) && !loss.retry_mask);
     puts("PASS  TX aggregate selective retries for two to eight members, stale bitmap and key rollover");

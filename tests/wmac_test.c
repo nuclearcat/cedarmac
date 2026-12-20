@@ -317,10 +317,10 @@ static void pair(void)
     tx.seq.qos[0] = 4095;
     mac_desc_t tail;
     b[28] = 2;
-    assert(!tx_dma_aggregate(&r, &tx, &tail, frames, 2, &link, 0));
+    assert(!tx_dma_aggregate(&r, &tx, &tail, frames, 2, &link, false, 0));
     assert(tx.seq.qos[0] == 4095 && !REG(0xd10));
     b[28] = 0;
-    assert(tx_dma_aggregate(&r, &tx, &tail, frames, 2, &link, 0));
+    assert(tx_dma_aggregate(&r, &tx, &tail, frames, 2, &link, false, 0));
     const mac_desc_t *head = &tx.head[TXQ_DATA];
     assert(head->control == 0xa0069089 && head->buffer == a && head->next == &tail);
     assert(tail.control == 0xe0067087 && tail.buffer == b && !tail.next);
@@ -356,6 +356,7 @@ static void aggregate(void)
         frames[i] = (tx_frame_t){buf + p.used + TX_DELIMITER, 91 + i, 31};
         frames[i].payload[0] = 0x88;
         frames[i].payload[1] = 0x41;
+        frames[i].payload[26] = 23 + i;
         assert(tx_dma_room(&p, &frames[i], &link, sizeof(buf), MAX_FRAME));
         assert(!(p.used & 3) && p.wire == (i + 1) * 300);
     }
@@ -365,15 +366,15 @@ static void aggregate(void)
     tx_dma_t tx = {0};
     tx.seq.qos[0] = 4093;
     frames[7].payload[1] = 1;
-    assert(!tx_dma_aggregate(&r, &tx, tail, frames, 8, &link, 0));
+    assert(!tx_dma_aggregate(&r, &tx, tail, frames, 8, &link, false, 0));
     frames[7].payload[1] = 0x41;
     frames[7].rate--;
-    assert(!tx_dma_aggregate(&r, &tx, tail, frames, 8, &link, 0));
+    assert(!tx_dma_aggregate(&r, &tx, tail, frames, 8, &link, false, 0));
     frames[7].rate++;
-    assert(!tx_dma_aggregate(&r, &tx, tail, frames, 9, &link, 0));
-    assert(!tx_dma_aggregate(&r, &tx, tail, frames, 1, &link, 0));
-    assert(!tx_dma_aggregate(&r, &tx, NULL, frames, 8, &link, 0));
-    assert(!tx_dma_aggregate(&r, &tx, tail, NULL, 8, &link, 0));
+    assert(!tx_dma_aggregate(&r, &tx, tail, frames, 9, &link, false, 0));
+    assert(!tx_dma_aggregate(&r, &tx, tail, frames, 1, &link, false, 0));
+    assert(!tx_dma_aggregate(&r, &tx, NULL, frames, 8, &link, false, 0));
+    assert(!tx_dma_aggregate(&r, &tx, tail, NULL, 8, &link, false, 0));
     // Each MPDU is legal in isolation, but three full MPDUs overflow
     // the aggregate length field. Reject before modifying any member.
     _Alignas(4) uint8_t large[3][TX_DELIMITER + MAX_FRAME + TX_TAILROOM] = {0};
@@ -382,12 +383,12 @@ static void aggregate(void)
         large[i][TX_DELIMITER] = 0x88;
         oversized[i] = (tx_frame_t){large[i] + TX_DELIMITER, MAX_FRAME, 31};
     }
-    assert(!tx_dma_aggregate(&r, &tx, tail, oversized, 3, &link, 0));
+    assert(!tx_dma_aggregate(&r, &tx, tail, oversized, 3, &link, false, 0));
     assert(!large[0][0] && !oversized[0].payload[22] && !tx.busy[TXQ_DATA]);
     assert(tx.seq.qos[0] == 4093 && !REG(0xd10) && !frames[0].payload[22]);
 
-    assert(tx_dma_aggregate(&r, &tx, tail, frames, 8, &link, 0));
-    assert(!tx_dma_aggregate(&r, &tx, tail, frames, 8, &link, 0));
+    assert(tx_dma_aggregate(&r, &tx, tail, frames, 8, &link, false, 0));
+    assert(!tx_dma_aggregate(&r, &tx, tail, frames, 8, &link, false, 0));
     assert(tx.seq.qos[0] == 5);
     assert((REG(0x11ec) & 4095) == 7 * 300 + 4 + 98);
     mac_desc_t *d = &tx.head[TXQ_DATA];
@@ -404,6 +405,31 @@ static void aggregate(void)
         d = d->next;
     }
     assert(!d);
+
+    // A lost Block ACK permits a single HT retry of the whole burst.
+    // Reject an inconsistent sequence before modifying any member.
+    tx_completion_t c;
+    assert(tx_dma_finish(&r, &tx, TXQ_DATA, (tx_events_t){.errors = 4}, &c));
+    frames[7].payload[22] ^= 16;
+    assert(!tx_dma_aggregate(&r, &tx, tail, frames, 8, &link, true, 0));
+    assert(!tx.busy[TXQ_DATA] && tx.seq.qos[0] == 5 && frames[0].payload[1] == 0x41);
+    frames[7].payload[22] ^= 16;
+    for (unsigned i = 0; i < TX_BA_LIMIT; ++i) {
+        frames[i].rate = TX_HT;
+    }
+    assert(tx_dma_aggregate(&r, &tx, tail, frames, 8, &link, true, 0));
+    assert(tx.seq.qos[0] == 5 && ((REG(0x11e0) >> 12) & 31) == TX_HT);
+    d = &tx.head[TXQ_DATA];
+    for (unsigned i = 0; i < TX_BA_LIMIT; ++i) {
+        unsigned seq = (4093 + i) & 4095;
+        assert(d && d->buffer[3] == (uint8_t)seq);
+        assert(frames[i].payload[22] == (uint8_t)(seq << 4) && frames[i].payload[23] == seq >> 4);
+        assert(frames[i].payload[1] == 0x49 && frames[i].payload[26] == 23 + i);
+        frames[i].rate = 31;
+        d = d->next;
+    }
+    assert(!d);
+    puts("PASS  HT retry reuses all original sequence and packet numbers across wrap");
 
     // Test the two independent limits before fetching a new packet.
     p = (tx_packing_t){0};

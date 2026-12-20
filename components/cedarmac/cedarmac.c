@@ -268,7 +268,7 @@ static void finish_aggregate(tx_result_t result, uint32_t info, uint32_t low, ui
         }
         ht_tx_mcs |= 1u << (data_frame.rate & 7);
         for (unsigned i = 0; i < acked; ++i) {
-            update_rate(0, true);
+            update_rate(aggregate.repeated, true);
         }
     } else if (aggregate.misses == TX_AMPDU_SLOW_DOWN) {
         // A brief run of lost Block ACKs is common at the top MCS.
@@ -438,6 +438,23 @@ static bool next_data(tx_frame_t *frame, uint8_t *buf)
 }
 
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
+static bool start_aggregate(bool retry)
+{
+    if (!tx_dma_aggregate(ESP32_WMAC, &tx, data_tail, members, aggregate.count,
+                          &sta.ht, retry, esp_random())) {
+        return false;
+    }
+    sta.tx_ba.last_ms = now_ms();
+    aggregate.in_flight = true;
+    aggregate.repeated = retry;
+    aggregate.retry_mask = 0;
+    ++aggregate.sent;
+    aggregate.members += aggregate.count;
+    data_attempt = retry;
+    data_frame = members[0];
+    return true;
+}
+
 static bool send_aggregate(void)
 {
     // Never wait for another packet. Reserve enough space for an MTU
@@ -455,11 +472,7 @@ static bool send_aggregate(void)
     }
     aggregate.count = count;
     aggregate.first_seq = tx.seq.qos[0];
-    if (tx_dma_aggregate(ESP32_WMAC, &tx, data_tail, members, count, &sta.ht, esp_random())) {
-        sta.tx_ba.last_ms = now_ms();
-        aggregate.in_flight = true;
-        ++aggregate.sent;
-        aggregate.members += count;
+    if (start_aggregate(false)) {
         tx_frames += count;
     } else {
         tx_failed += count;
@@ -471,10 +484,23 @@ static bool recover_aggregate(void)
 {
     // Drain holes in sequence order before allocating any new CCMP PN.
     // Retry the original MPDU and discard stale copies after a key change.
+    if (aggregate.retry_mask && sta.tx_ba.state == BA_ACTIVE) {
+        uint8_t rate = tx_ampdu_repeat_rate(&aggregate, data_rates, sta.tx_ba.window,
+                                            data_epoch, sta.tx_epoch);
+        if (rate) {
+            for (unsigned i = 0; i < aggregate.count; ++i) {
+                members[i].rate = rate;
+            }
+            if (start_aggregate(true)) {
+                tx_retries += aggregate.count;
+                return true;
+            }
+        }
+    }
     unsigned member;
     while ((member = tx_ampdu_retry(&aggregate, data_epoch, sta.tx_epoch))) {
         data_frame = members[member - 1];
-        data_attempt = 1;
+        data_attempt = aggregate.repeated ? 2 : 1;
         data_frame.rate = tx_attempt_rate(data_rates, data_attempt, data_frame.len);
         if (start_tx(TXQ_DATA, &data_frame, data_attempt)) {
             ++tx_retries;

@@ -320,8 +320,9 @@ menu "CedarMAC Wi-Fi"
         help
             Request an immediate Block ACK agreement for TID 0 after
             an acknowledged HT transmission. Combine up to eight queued
-            frames within the peer's window and retry missing members
-            individually. Reserves space for two full-size frames.
+            frames within the peer's window. After a complete miss,
+            retry the burst once. Retry individual holes in order.
+            Reserves space for two full-size frames.
             Disable to send individual MPDUs.
 
     config CEDARMAC_RX_AMPDU

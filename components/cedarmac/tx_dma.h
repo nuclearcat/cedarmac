@@ -56,7 +56,7 @@ typedef struct {
 bool tx_dma_room(tx_packing_t *p, const tx_frame_t *last, const ht_link_t *link,
                  size_t capacity, size_t max_frame);
 bool tx_dma_aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_frame_t *frames,
-                      unsigned count, const ht_link_t *link, uint32_t random);
+                      unsigned count, const ht_link_t *link, bool retry, uint32_t random);
 tx_events_t tx_dma_events(wmac_t *mac);
 tx_events_t tx_dma_ap_events(wmac_t *mac);
 #ifdef CONFIG_CEDARMAC_ESPNOW

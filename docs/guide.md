@@ -295,8 +295,10 @@ Block ACK** to run HT without receive aggregation.
 The station negotiates a separate Block ACK agreement for TID 0 in an idle
 gap. It groups up to eight queued packets, subject to the peer's window
 and space in the transmit buffer. A lone packet goes out immediately.
-Missing members are retried individually. After repeated missed Block ACKs it
-reduces the rate, then returns to individual frames for this association.
+If no member is acknowledged, the station can retry the burst once.
+A partial acknowledgment triggers individual retries for the missing
+frames. Repeated misses reduce the rate and eventually end aggregation
+for this association.
 
 The [project defaults](../sdkconfig.defaults) select **Optimize for performance**
 (`-O2`), increase the lwIP TCP receive window to 23,040 bytes and allow

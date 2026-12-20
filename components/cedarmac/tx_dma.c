@@ -174,12 +174,13 @@ bool tx_dma_room(tx_packing_t *p, const tx_frame_t *last, const ht_link_t *link,
 }
 
 bool tx_dma_aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_frame_t *frames,
-                      unsigned count, const ht_link_t *link, uint32_t random)
+                      unsigned count, const ht_link_t *link, bool retry, uint32_t random)
 {
     if (!tail || !frames || !link || tx->busy[TXQ_DATA] || count < 2 || count > TX_BA_LIMIT) {
         return false;
     }
     uint32_t prefix[TX_BA_LIMIT];
+    unsigned first = tx->seq.qos[0] - (retry ? count : 0);
     unsigned length = 0;
     for (unsigned i = 0; i < count; ++i) {
         const tx_frame_t *f = &frames[i];
@@ -187,8 +188,11 @@ bool tx_dma_aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_fram
             (f->payload[24] & 15) || ((f->payload[1] ^ frames[0].payload[1]) & 0x40)) {
             return false;
         }
-        tx_member_t member = tx_member_layout(f->len, tx->seq.qos[0] + i, f->rate,
-                                              link, i + 1 == count);
+        unsigned seq = (first + i) & 0xfff;
+        if (retry && (f->payload[22] != (uint8_t)(seq << 4) || f->payload[23] != seq >> 4)) {
+            return false;
+        }
+        tx_member_t member = tx_member_layout(f->len, seq, f->rate, link, i + 1 == count);
         if (!member.span || length + member.span > DMA_CAPACITY_MASK) {
             return false;
         }
@@ -197,11 +201,11 @@ bool tx_dma_aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_fram
     }
     // Assign sequence numbers only after the entire chain is valid.
     for (unsigned i = 0; i < count; ++i) {
-        tx_sequence(frames[i].payload, &tx->seq, 0);
+        tx_sequence(frames[i].payload, &tx->seq, retry);
         mac_desc_t *d = i ? &tail[i - 1] : &tx->head[TXQ_DATA];
         describe(d, &frames[i], i + 1 == count ? NULL : &tail[i], prefix[i]);
     }
-    launch(mac, tx, TXQ_DATA, frames, tx_access(link, 0, random), link->secondary != 0,
+    launch(mac, tx, TXQ_DATA, frames, tx_access(link, retry, random), link->secondary != 0,
            length, WMAC_PAIRWISE_SLOT, 0, false);
     return true;
 }

@@ -138,10 +138,16 @@ for a maximum-size frame and checks both the DMA buffer and the ESP32's
 12-bit aggregate length. The latter includes delimiters and any spacing
 the peer requests.
 
-The station retries missing members individually, in sequence order,
-before admitting new data. Each retry retains its original sequence
-and CCMP packet number. Three consecutive bursts with no confirmed
-members reduce the rate. Eight close the agreement.
+If no member is acknowledged, the station can retry the entire burst
+once at an HT fallback rate with a long guard interval. This consumes
+one retry per member. A partial Block ACK skips that step. The station
+then retries only the missing members, in sequence order, before
+admitting new data. Each retry retains the original sequence and CCMP
+packet number. A key change cancels pending retries.
+
+Three consecutive bursts with no confirmed members reduce the rate.
+Eight close the agreement. The burst and member counters include
+repeated aggregates.
 
 The following hardware details were checked against ESP-IDF v6.1.1
 (`051e4c4eb20`) on an ESP32-PICO-D4, using a separate reference build.
