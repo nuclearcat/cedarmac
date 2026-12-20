@@ -313,7 +313,8 @@ station submits one request at a time during idle gaps. New arrivals
 can wait up to 200 ms for a response. The peer can decline individual
 priorities or limit the number of simultaneous agreements. Each
 accepted TID has its own sequence space, window, timeout and missed
-Block ACK count.
+Block ACK count. Enabling all eight adds 224 bytes of static RAM in
+the ESP32 paired firmware across the station and the scan receiver.
 
 Use the [paired test](api.md#two-board-wi-fi-test) with the option on
 the station. Run `python tests/wifi_pair.py --case multi-ba`. The

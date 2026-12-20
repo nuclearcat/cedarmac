@@ -109,10 +109,9 @@ enum { STA_TX_TIDS = 8 };
 #else
 enum { STA_TX_TIDS = 1 };
 #endif
-typedef enum { BA_IDLE, BA_WAIT, BA_BACKOFF, BA_ACTIVE, BA_STOPPED } sta_tx_ba_state_t;
+enum { BA_IDLE, BA_WAIT, BA_BACKOFF, BA_ACTIVE, BA_STOPPED };
 typedef struct {
-    sta_tx_ba_state_t state;
-    uint8_t token, window, attempts, misses;
+    uint8_t state, token, window, attempts, misses;
     uint16_t timeout_tu;
     int64_t last_ms;
 } sta_tx_ba_t;
