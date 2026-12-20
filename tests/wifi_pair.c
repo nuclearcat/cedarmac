@@ -50,8 +50,8 @@
 enum { LOCAL = 4, OTHER = 5 };
 static const uint8_t domain[2] = {0x63, 0x6d};
 static bool domain_ap;
-static bool expect_sae;
-enum { FULL_SAE = 1, CACHED_SAE = 2, PSK_AUTH = 4 };
+static bool expect_sae, expect_owe;
+enum { FULL_SAE = 1, CACHED_SAE = 2, PSK_AUTH = 4, OWE_AUTH = 8 };
 static atomic_uint auth_path, ap_auth_path;
 
 #ifdef CONFIG_CEDARMAC_SCAN_CONNECT
@@ -96,7 +96,8 @@ uint16_t __wrap_ap_auth_prepare(ap_auth_t *auth, unsigned aid, const uint8_t *ma
 {
     uint16_t status = __real_ap_auth_prepare(auth, aid, mac, channel, request);
     if (!status) {
-        ap_auth_path = !ap_auth_uses_sae(auth, aid) ? PSK_AUTH :
+        ap_auth_path = request->owe_dh ? OWE_AUTH :
+                       !ap_auth_uses_sae(auth, aid) ? PSK_AUTH :
                        request->sae ? FULL_SAE : CACHED_SAE;
     }
     return status;
@@ -410,6 +411,7 @@ static esp_err_t set_profiles(const char *line)
         }
         domain_ap = line[0] == 'f' || staged;
         expect_sae = strchr("123", line[0]) != NULL;
+        expect_owe = line[0] == 'y';
         ap_auth_path = 0;
         // A roaming fixture can restart as the second AP during a single dwell.
         if ((line[0] == '0' || domain_ap) && !use_psk(cfg.ap.ssid, cfg.ap.password)) {
@@ -919,7 +921,8 @@ static esp_err_t client(void)
     }
 #ifdef CONFIG_CEDARMAC_IDF_API
     // The ESP-IDF reference station reuses its SAE session on the second join.
-    unsigned expected = !expect_sae ? PSK_AUTH : joined == 1 ? FULL_SAE : CACHED_SAE;
+    unsigned expected = expect_owe ? OWE_AUTH : !expect_sae ? PSK_AUTH :
+                        joined == 1 ? FULL_SAE : CACHED_SAE;
     if (ap_auth_path != expected) {
         return ESP_ERR_INVALID_RESPONSE;
     }

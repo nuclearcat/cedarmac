@@ -108,7 +108,7 @@ on the original ESP32 with ESP-IDF v6.1.1. Notes under each feature describe Ced
 | Open, WPA and WPA2-Personal<br>*Legacy WPA on station only* | ✅ | ✅ |
 | [WPA3-Personal](docs/api.md#wpa3-personal)<br>*Station and SoftAP, SAE group 19, WPA2/WPA3 transition mode* | ✅ | ✅ |
 | [Protected management frames](docs/api.md#protected-management-frames)<br>*Optional or required, CCMP and BIP-CMAC-128* | ✅ | ✅ |
-| [Enhanced Open](docs/api.md#enhanced-open)<br>*OWE-only station, group 19* | 🟡 | ✅ |
+| [Enhanced Open](docs/api.md#enhanced-open)<br>*OWE-only station and SoftAP, group 19* | ✅ | ✅ |
 | [Enterprise](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-security.html) | ❌ | ✅ |
 | [Modem sleep and dynamic frequency scaling](docs/sleep.md)<br>*Minimum, maximum and configurable listen interval* | ✅ | ✅ |
 | [Automatic light sleep while connected](docs/sleep.md#automatic-light-sleep)<br>*Opt in with either modem sleep policy after DHCP* | ✅ | ✅ |

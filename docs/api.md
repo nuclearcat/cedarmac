@@ -129,7 +129,8 @@ busy AP and a final station join on the same radio start.
   `WIFI_AUTH_WPA2_WPA3_PSK`. After [explicitly disabling PMF](#protected-management-frames),
   the station joins with WPA2 and reports `WIFI_AUTH_WPA2_PSK`.
   A separate scan still reports both suites.
-- The AP supports open, WPA2-Personal, WPA3-Personal and mixed WPA2/WPA3.
+- The AP supports open, [Enhanced Open](#enhanced-open), WPA2-Personal,
+  WPA3-Personal and mixed WPA2/WPA3.
   It supports hidden names, [four clients by default](#sharing-pairwise-keys),
   and [configurable beacon, DTIM and group renewal intervals](softap.md#ap-timing).
   Protected networks use CCMP. Use `esp_wifi_ap_get_sta_aid()` to find
@@ -321,10 +322,18 @@ ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &network));
 The station requests group 19, uses CCMP and requires protected management
 frames. The hostap supplicant starts a fresh exchange on every connection.
 The connection event and AP record both report `WIFI_AUTH_OWE`.
-OWE encrypts the wireless link without authenticating the identity of the
-AP. Keep application-layer authentication such as HTTPS enabled.
 
-This profile joins only an OWE BSS. Select its SSID directly. An open
+For a SoftAP, enable `CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP=y` and set
+`ap.authmode = WIFI_AUTH_OWE` with an empty password. The hostapd
+authenticator uses group 19, CCMP and mandatory PMF. It generates
+a fresh key for each association and reuses its response if the
+association reply needs retransmission. Neither role caches OWE sessions.
+
+[OWE](https://www.rfc-editor.org/rfc/rfc8110.html) encrypts the wireless
+link without authenticating the identity of the AP. Keep application-layer
+authentication such as HTTPS enabled.
+
+The station profile joins only an OWE BSS. Select its SSID directly. An open
 transition partner, an open threshold with `owe_enabled`, FT and a
 password are unsupported. A build without the option rejects OWE profiles.
 [Flash storage](#flash-storage) preserves the OWE-only selection.
@@ -1024,8 +1033,7 @@ No measurements or `WIFI_EVENT_FTM_REPORT` events are produced.
 
 No declarations are missing from the tested ESP32 build. This count
 measures link compatibility. Some settings return `ESP_ERR_NOT_SUPPORTED`.
-Enterprise authentication, OWE transition mode and OWE SoftAP remain
-outside the supported subset.
+Enterprise authentication and OWE transition mode remain outside the supported subset.
 [Flash storage](#flash-storage) requires an explicit build option.
 
 The [ESP-IDF behavior comparison](idf-behavior.md) checks return codes,
@@ -1141,11 +1149,14 @@ The `pmf` case requires management protection on both roles. Each station
 joins twice, obtains DHCP and exchanges pings in both directions. The
 station disconnects first. After reconnecting, the AP ends the link.
 
-The `owe` case uses the same two departures against a stock ESP-IDF AP.
-Enable `CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA=y` in the CedarMAC test build
-and `CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP=y` on the reference board.
-Two ESP32-PICO-V3-02 boards running ESP-IDF 6.1.1 verified both joins,
-the negotiated mode, the AP record, DHCP and ten pings per join.
+The `owe` case uses the same two departures in both directions.
+Enable `CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA=y` and
+`CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP=y` on both boards, or run
+`owe-station` or `owe-ap` for just the corresponding CedarMAC role.
+Two M5StickC Plus2 boards running ESP-IDF 6.1.1 verified all four joins,
+the negotiated mode, the AP record, DHCP and ten pings per join against
+the stock implementation. The host test connects two stations and
+checks protected traffic and group key renewal when one leaves.
 
 The `wpa3` case checks both SAE methods and WPA2/WPA3 transition mode
 in both directions. Each station also joins a mixed AP with PMF
