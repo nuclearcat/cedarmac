@@ -12,7 +12,7 @@
 #include "reports.h"
 #include "transition.h"
 #include "ht.h"
-#include "rx_window.h"
+#include "rx_ba.h"
 #ifdef CONFIG_CEDARMAC_WDS
 #include "cedarmac_wds.h"
 #endif
@@ -79,8 +79,6 @@ typedef struct {
 typedef void (*sta_deliver_t)(sta_ethernet_t packet);
 // Called once per accepted MPDU, including delayed releases and A-MSDUs.
 typedef void (*sta_observe_t)(const uint8_t *frame, rx_phy_t phy);
-// A NULL peer clears just the selected receive Block ACK slot.
-typedef bool (*sta_ba_config_t)(unsigned slot, const uint8_t *peer, uint8_t tid, uint16_t start);
 #ifdef CONFIG_CEDARMAC_RX_BA_MULTI
 enum { STA_RX_AGREEMENTS = 2 };
 #else
@@ -94,13 +92,6 @@ typedef struct {
     uint8_t count, period;
     bool unicast, group;
 } sta_tim_t;
-
-typedef struct {
-    rx_window_t window;
-    uint8_t tid, token;
-    uint16_t start, timeout_tu;
-    int64_t last_ms;
-} sta_ba_t;
 
 // Each outbound agreement is independent of the AP's receive-side
 // ADDBA request, even when both use the same TID.
@@ -196,8 +187,8 @@ typedef struct {
     sta_observe_t observe;
     void (*on_beacon)(sta_tim_t tim);
     void (*sync_clock)(uint64_t timestamp, int8_t rssi);
-    sta_ba_config_t configure_ba;
-    sta_ba_t ba[STA_RX_AGREEMENTS];
+    rx_ba_config_t configure_ba;
+    rx_ba_t ba[STA_RX_AGREEMENTS];
     sta_tx_ba_t tx_ba[STA_TX_TIDS];
     sta_phase_t phase;
 } station_t;

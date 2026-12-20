@@ -660,7 +660,7 @@ static rx_summary_t rx_summary(void)
 {
     rx_summary_t total = {0};
     for (unsigned slot = 0; slot < STA_RX_AGREEMENTS; ++slot) {
-        const sta_ba_t *ba = &sta.ba[slot];
+        const rx_ba_t *ba = &sta.ba[slot];
         const rx_window_t *w = &ba->window;
         if (w->size) {
             total.active |= 1u << ba->tid;

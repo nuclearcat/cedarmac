@@ -18,7 +18,7 @@ else()
     endif()
     if(NOT CONFIG_CEDARMAC_SOFTAP)
         list(APPEND role "cedarmac.c" "join.c" "station.c" "candidates.c" "channel_switch.c"
-                         "roam.c" "rrm.c" "transition.c" "rx_window.c")
+                         "roam.c" "rrm.c" "transition.c" "rx_window.c" "rx_ba.c")
     endif()
 endif()
 if(CONFIG_ESP_WIFI_SOFTAP_SUPPORT)
