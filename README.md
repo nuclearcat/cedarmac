@@ -2,10 +2,10 @@
 
 **Open-source Wi-Fi and ESP-NOW for the original ESP32.** CedarMAC replaces
 Espressif’s precompiled Wi-Fi MAC and ESP-NOW libraries. Your app still calls
-[`esp_wifi_connect()`](https://github.com/nuclearcat/cedarmac/blob/e6b6e5dc686397d4648a7ec68f2b2351cf59fb20/components/cedarmac/idf_wifi.c#L294).
-Now you can follow it [into the driver](https://github.com/nuclearcat/cedarmac/blob/e6b6e5dc686397d4648a7ec68f2b2351cf59fb20/components/cedarmac/idf_driver.c#L897-L907).
+[`esp_wifi_connect()`](https://github.com/nuclearcat/cedarmac/blob/458326f06564eba7869e6ebcd4e72da2a7d9d9e5/components/cedarmac/idf_wifi.c#L349).
+Now you can follow it [into the driver](https://github.com/nuclearcat/cedarmac/blob/458326f06564eba7869e6ebcd4e72da2a7d9d9e5/components/cedarmac/idf_driver.c#L1258-L1292).
 
-[Build](#build-your-project) · [Features](#feature-comparison) · [Benchmarks](#benchmarks) · [Why CedarMAC?](#why-cedarmac) · [Sponsor a feature](#support-development)
+[Build](#build-your-project) · [Features](#feature-comparison) · [Roadmap](#roadmap-status) · [Benchmarks](#benchmarks) · [Why CedarMAC?](#why-cedarmac) · [Sponsor a feature](#support-development)
 
 Run an 802.11b/g/n station, access point or both. CedarMAC builds
 [WPA2 and WPA3-Personal authentication](NOTICE.md#hostap-and-test-data) from source.
@@ -102,7 +102,7 @@ on the original ESP32 with ESP-IDF v6.1.1. Notes under each feature describe Ced
 | --- | :---: | :---: |
 | [Station, SoftAP and APSTA](docs/softap.md)<br>*One shared channel, [four AP clients by default](docs/api.md#sharing-pairwise-keys), [optional IPv4 routing and NAT](docs/softap.md#ipv4-routing-and-nat)* | ✅ | ✅ |
 | [802.11b/g/n](docs/ht.md)<br>*Station and [SoftAP](docs/softap.md#ht40) HT20/HT40* | ✅ | ✅ |
-| [A-MPDU / A-MSDU](docs/ht.md#receive-path)<br>*Eight MPDUs per TX window and up to 32 per RX window, [optional paired A-MSDU TX](docs/ht.md#transmit-a-msdus) on the station* | 🟡 | ✅ |
+| [A-MPDU / A-MSDU](docs/ht.md#receive-path)<br>*Station supports up to [eight TX](docs/ht.md#multiple-transmit-agreements) and [two RX](docs/ht.md#two-receive-agreements) Block ACK agreements, plus [paired A-MSDU TX](docs/ht.md#transmit-a-msdus)* | 🟡 | ✅ |
 | [Active, passive and hidden scans](docs/scan.md)<br>*Optional directed probes* | ✅ | ✅ |
 | [Roaming](docs/scan.md#roaming)<br>*802.11k neighbors and [measurements](docs/scan.md#80211k-measurements), 11v BTM, 11r FT-PSK and FT-SAE, [2.4 GHz MBO](docs/api.md#multi-band-operation)* | 🟡 | ✅ |
 | Open, WPA and WPA2-Personal<br>*Legacy WPA on station only* | ✅ | ✅ |
@@ -121,10 +121,10 @@ on the original ESP32 with ESP-IDF v6.1.1. Notes under each feature describe Ced
 | [Dynamic carrier sense](docs/api.md#dynamic-carrier-sense)<br>*Station sensitivity follows the AP beacon signal* | ✅ | ✅ |
 | [Raw 802.11 transmission](docs/api.md#raw-80211-transmission)<br>*Discovery, action and non-QoS data frames* | ✅ | ✅ |
 | [Off-channel requests](docs/api.md#off-channel-requests)<br>*Station visits up to 500 ms while connected, AP stays on its channel* | 🟡 | ✅ |
-| [Wi-Fi and Bluetooth coexistence](docs/integration.md#bluetooth-le)<br>*One NimBLE link during station traffic and Wi-Fi restart* | 🟡 | ✅ |
+| [Wi-Fi and Bluetooth coexistence](docs/integration.md#bluetooth-le)<br>*One NimBLE link passed traffic and restart tests. [Classic Bluetooth](docs/integration.md#classic-bluetooth) still disrupts Wi-Fi.* | 🟡 | ✅ |
 | [FTM ranging](docs/api.md#fine-timing-measurement)<br>*Original ESP32, compatibility calls only* | ❌ | ❌ |
 | [Wi-Fi API](docs/api.md#api-inventory)<br>*89 of 89 `esp_wifi.h` functions, [some options differ](docs/api.md#remaining-gaps)* | 🟡 | ✅ |
-| [Flash-backed profiles](docs/api.md#flash-storage)<br>*Opt in with `CONFIG_CEDARMAC_NVS=y`. Tested in QEMU* | ✅ | ✅ |
+| [Flash-backed profiles](docs/api.md#flash-storage)<br>*Opt in with `CONFIG_CEDARMAC_NVS=y`. Restart and reset verified in QEMU and on [two M5StickC Plus2 boards](docs/api.md#test-with-a-disposable-partition).* | ✅ | ✅ |
 
 Two M5StickCs verified [live link quality](docs/api.md#live-link-quality),
 [multi-SSID scans](docs/api.md#multi-ssid-scans) and
@@ -133,7 +133,35 @@ The [community checklist](TODO.md#implementing-community-wishes) tracks testing 
 [ESP-NOW deadlines](docs/espnow.md#retry-limits-and-packet-deadlines),
 [four-address bridging](docs/wds.md) and [ad-hoc Wi-Fi](docs/ibss.md).
 
-[Hardware tests](docs/api.md#hardware-results) · [Driver internals](docs/guide.md#what-runs-on-the-board) · [Roadmap](TODO.md)
+[Hardware tests](docs/api.md#hardware-results) · [Driver internals](docs/guide.md#what-runs-on-the-board)
+
+## Roadmap status
+
+**20 of 29 items are complete**, including all nine P2 items. Eight remain
+open and the Arduino package is deferred. The numbers below match the
+[roadmap checklist](TODO.md#progress-checklist).
+
+| Priority | Completed | Remaining |
+| --- | --- | --- |
+| **P0** Production readiness | #1 NVS profiles · [#5 Two-client SoftAP](docs/softap.md#two-client-test) | [#2 HT20 burst loss with maximum modem sleep](docs/sleep.md#packet-loss-after-joining) · [#3 Security verification (14 open checks)](SECURITY.md) · [#4 ESP-IDF behavior differences](docs/idf-behavior.md) |
+| **P1** Applications | #8 Deep sleep with fast reconnect · #9 Manual light sleep · #11 Enhanced Open · [#12 AP timing and rekeying](docs/softap.md#ap-timing) · [#13 Connection retries and AP selection](docs/scan.md#candidate-retries) | [#7 Classic Bluetooth coexistence](docs/integration.md#classic-bluetooth) · #10 WPA2/WPA3-Enterprise · [#6 Arduino and WiFiMulti](https://github.com/nuclearcat/cedarmac/issues/13) (deferred) |
+| **P2** MAC, power saving and roaming | #14 Multiple Block ACK agreements · [#15 Configurable RX windows](docs/ht.md#receive-window-size) · #16 Paired A-MSDU TX<br>[#17 WMM queues](docs/ht.md#station-priorities) · [#18 U-APSD](docs/sleep.md#u-apsd) · #19 SoftAP HT40 and A-MPDU<br>[#20 FT-SAE](docs/scan.md#ft-sae) · #21 802.11k measurements and MBO · [#22 Unicast fragmentation](docs/ht.md#fragmentation-and-reassembly) | None |
+| **P3** Networking | [#24 APSTA routing and NAT](docs/softap.md#ipv4-routing-and-nat) · [#27 Client limits and airtime scheduling](docs/softap.md#per-client-downlink-limits-and-airtime) · [#28 Multicast to unicast](docs/softap.md#multicast-to-unicast) · [#29 Optional station protocols](docs/integration.md#station-protocol-costs) | [#23 WDS with two wired clients](docs/wds.md#volunteer-hardware-check) · [#25 Linux IBSS interoperability](docs/ibss.md#volunteer-hardware-check) · #26 Multiple virtual SoftAP SSIDs |
+
+**ESP-IDF compatibility.** In the [v6.1.1 comparison](docs/idf-behavior.md#results),
+306 of 319 calls matched in return value and selected outputs. Event count
+and order matched in all 22 stages. Five stages differed in secondary-channel
+fields.
+
+**Maximum modem sleep.** The [paired HT20 burst test](docs/sleep.md#paired-ht20-burst-test)
+returned 720/720 replies with sleep off and 720/720 with maximum sleep.
+Packet loss on the original external AP remains unexplained.
+
+**Hardware coverage.** The two-client test filled both configured slots
+and checked sleep delivery, group rekeying and slot reuse. APSTA routing
+and NAT passed in QEMU. [Further hardware checks](TODO.md#-hardware-validation)
+include four simultaneous clients, routing with a physical client and
+airtime sharing under sustained load.
 
 ## Benchmarks
 
@@ -143,6 +171,11 @@ with stock ESP-IDF. The [four-buffer build](docs/integration.md#receive-buffers)
 saves 28,144 bytes of IRAM and uses 9,356 more bytes of static DRAM than stock.
 After DHCP, it left [31,596 more bytes of free heap](docs/integration.md#station-heap-and-throughput)
 than full CedarMAC on an M5StickC.
+
+In a separate [eight-profile comparison](docs/integration.md#station-protocol-costs)
+on two M5StickC Plus2 boards, omitting FT and SAE reduced the four-buffer
+station image by **52,656 bytes**. The comparison includes flash, DRAM,
+IRAM, free heap after DHCP, TCP throughput and UDP delivery.
 
 Test your own access point with the [iPerf 2 receiver](docs/guide.md#benchmark-laptop-to-esp32-throughput).
 It measures TCP throughput, UDP loss and jitter on the ESP32. The laptop
