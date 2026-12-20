@@ -1148,6 +1148,17 @@ Use `--rounds 6` to extend the home-channel test.
 
 ## Hardware results
 
+On two M5StickCs with ESP-IDF v6.1.1, `quality` passed twice with
+CedarMAC as the station and twice as the AP. Both roles reported TX
+and RX rates and background noise after bidirectional pings. Disconnect
+invalidated the old readings and reconnect changed the `association`
+value used to distinguish sets of counters.
+
+With a stock ESP-IDF AP, `multi-scan` found a hidden network listed
+last among four names. In `scan-connect` the station joined the chosen
+hidden BSSID with zero additional discovery dwells. Each case passed
+three times, including WPA2, DHCP and ping.
+
 An M5StickC ran ESP-IDF v6.1.1's `examples/wifi/getting_started/station`
 with the [SDK patch](integration.md#install-in-a-dedicated-sdk-checkout).
 The example source was unchanged. Only the flash size (4 MB) and temporary

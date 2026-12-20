@@ -226,22 +226,22 @@ the original requests and credit the people who raised them.
   [CedarMAC #9](https://github.com/nuclearcat/cedarmac/issues/9) ·
   [ESP-IDF #16135](https://github.com/espressif/esp-idf/issues/16135) ·
   [ESP-IDF #5586](https://github.com/espressif/esp-idf/issues/5586)
-  - [ ] Run the paired `--case quality` check in both directions, including
-    disconnect and reuse of an association ID.
+  - [x] Verify rates, noise and fresh counters after reconnect in both
+    roles with `--case quality` on two M5StickCs.
 
 - [x] **[Multi-SSID scans](docs/api.md#multi-ssid-scans).** Search up to
   four names in one channel pass. The [standalone station](docs/scan.md#saved-networks)
   can share the pass across saved profiles while preserving priority.
   [CedarMAC #10](https://github.com/nuclearcat/cedarmac/issues/10) ·
   [ESP-IDF #15558](https://github.com/espressif/esp-idf/issues/15558)
-  - [ ] Run the paired `--case multi-scan` check with the hidden AP last.
+  - [x] Run the paired `--case multi-scan` check with the hidden AP last.
 
 - [x] **[Connect from a recent scan](docs/api.md#connect-from-a-scan-result).**
   Select a BSSID and maximum age, then start normal authentication
   without another discovery pass. Keep ordinary scans available as fallback.
   [CedarMAC #11](https://github.com/nuclearcat/cedarmac/issues/11) ·
   [ESP-IDF #9103](https://github.com/espressif/esp-idf/issues/9103)
-  - [ ] Run the paired `--case scan-connect` check for direct WPA2 connection
+  - [x] Run the paired `--case scan-connect` check for direct WPA2 connection
     to the selected hidden AP without a second scan.
 
 ## Power management
