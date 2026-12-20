@@ -561,8 +561,8 @@ The event contains a `wifi_event_neighbor_report_t`. Byte zero of
 `n_report` is the dialog token. The remaining `report_len - 1` bytes
 are the AP's information elements. Handle a null event pointer on
 timeout or cancellation. The event loop owns the data. Internal
-automatic queries are silent. Link and beacon measurements are outside
-the current implementation.
+automatic queries are silent. This API reports neighbor-list support
+independently of the AP's ability to request measurements.
 
 An active SoftAP can advertise its own list with
 `cedarmac_ap_set_neighbors(entries, count)`. The driver copies up to
@@ -570,6 +570,39 @@ eight [entries](../components/cedarmac/include/neighbor.h). Specify global opera
 81 for 20 MHz, or 83 or 84 for a 40 MHz neighbor. The AP only answers
 associated, authorized clients. Pass `NULL, 0` to stop reporting. An AP
 restart clears the list.
+
+### Link and beacon measurements
+
+Set `CONFIG_CEDARMAC_RRM_MEASUREMENTS=y` on the CedarMAC roles that
+participate. A station also needs `config.sta.rm_enabled = true` at
+association. A SoftAP can request a report from an authorized client
+that advertised the requested measurement. It needs no neighbor list.
+
+Use `cedarmac_ap_measure(aid, type)` with the current association ID.
+Poll `cedarmac_ap_get_measurement(aid, &result)` from an application
+task. The [result](../components/cedarmac/include/cedarmac_measurement.h)
+includes the dialog token and one of the following outcomes.
+
+| Status suffix | Meaning |
+| --- | --- |
+| `PENDING` | Waiting for delivery or a matching response, up to two seconds |
+| `READY` | A link or beacon report was received |
+| `EMPTY` | The peer has no matching sample |
+| `REFUSED` or `INCAPABLE` | The peer declined or does not implement this request |
+| `TIMEOUT` | No matching response by the deadline |
+
+The getter returns `ESP_ERR_NOT_FOUND` before the first request or after
+the client leaves, a channel switch starts or the AP stops. A new request
+replaces the previous result. A busy client, an inactive association or a
+missing capability returns `ESP_ERR_WIFI_STATE` from the request. The AP
+announces queued requests to sleeping clients in the TIM. Negotiated PMF
+applies in both directions.
+
+[Report types and timing](scan.md#80211k-measurements) describe how the
+station obtains a sample. RCPI in the range 0 through 220 represents
+`RCPI / 2.0 - 110` dBm, with 0 also representing weaker signals. A value
+of 255 indicates an unavailable measurement. The CedarMAC station has no
+RSNI estimate and returns 255 for that field.
 
 ### BSS transition management
 
@@ -1266,6 +1299,22 @@ reference build. If a saved configuration predates this setting,
 enable it in menuconfig. Both report cases require two different
 tokens, the supplied neighbor details, a timeout event when the AP
 stops responding and bidirectional traffic.
+
+Enable `CONFIG_CEDARMAC_RRM_MEASUREMENTS=y` and the pair build's
+`CONFIG_CEDARMAC_AP_STATS=y` on CedarMAC for `--case measurements`
+(two CedarMAC boards) or `--case measurements-idf` (CedarMAC AP and
+stock station). The reference station also needs
+`CONFIG_ESP_WIFI_11KV_SUPPORT=y` and `CONFIG_ESP_WIFI_SCAN_CACHE=y`
+to advertise all three capabilities. The test requires PMF, distinct
+dialog tokens, valid link margin and RCPI, matching channel and BSSID
+for both beacon reports and pings in both directions.
+
+Both station implementations returned all three reports on two
+M5StickC Plus2 boards on channel 6. The passive interval was 205 TU.
+On the ESP-IDF 6.1.1 station the table request returned `EMPTY` when
+sent immediately after a passive measurement. The test reads the
+initial association cache first. An empty report is valid even if the
+peer advertised table support.
 
 The `btm` and `btm-idf` cases use an intentionally absent second
 BSSID. Each station queries the AP, receives a suggestion, then handles

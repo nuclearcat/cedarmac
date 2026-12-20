@@ -282,6 +282,27 @@ does not advertise neighbor reporting, the station starts the usual
 survey straight away. A missing answer costs up to one second once
 the request has gone out. Another automatic query waits 30 seconds.
 
+## 802.11k measurements
+
+The optional [measurement API](api.md#link-and-beacon-measurements)
+uses a single request per dialog. It works on the associated channel.
+The AP requests only its own BSSID. A station answers the current AP
+and never leaves the channel to collect samples.
+
+| Measurement | CedarMAC station response |
+| --- | --- |
+| `CEDARMAC_MEASURE_LINK` | Transmit power setting in dBm, request RSSI expressed as RCPI and link margin relative to −96 dBm |
+| `CEDARMAC_MEASURE_TABLE` | Last validated serving beacon on this channel, less than three beacon intervals old |
+| `CEDARMAC_MEASURE_PASSIVE` | First matching beacon received during the requested interval, with an estimated start TSF |
+
+A passive request from CedarMAC lasts two beacon intervals plus five
+time units (TU), capped at 1000 TU. One TU is 1024 µs. The passive
+station stays awake. It reports an empty result when it did not see a
+beacon in that window. The table mode does not initiate a new scan.
+Only fixed report fields are available. Active measurements, off-channel
+reports, repeated or delayed measurements and full beacon bodies are
+outside this implementation.
+
 ## 802.11v BSS transitions
 
 Enable `CONFIG_CEDARMAC_BSS_TRANSITION` on a standalone station to

@@ -35,7 +35,7 @@ Keep the numbers stable so discussions can refer to this list. The
 - [x] **18.** [WMM unscheduled automatic power save delivery (U-APSD)](docs/sleep.md#u-apsd) with all or selected access categories and legacy fallback.
 - [x] **19.** [SoftAP HT40](docs/softap.md#ht40) with [RX](docs/softap.md#receiving-a-mpdus) and [TX](docs/softap.md#sending-a-mpdus) A-MPDUs verified together on two ESP32s.
 - [x] **20.** [WPA3 fast roaming with FT-SAE](docs/scan.md#ft-sae). Protected handoffs verified on two ESP32s with one DHCP lease.
-- [ ] **21.** 802.11k link and beacon measurements and Multi-Band Operation (MBO).
+- [ ] **21.** [802.11k link and beacon measurements](docs/scan.md#80211k-measurements) and Multi-Band Operation (MBO).
 - [x] **22.** [802.11 fragmentation and reassembly](docs/ht.md#fragmentation-and-reassembly) for unicast infrastructure traffic. Both directions verified on two ESP32s.
 
 ### 🟢 P3 — Bridges, ad-hoc networking and proposals
