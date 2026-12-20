@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "tx_dma.h"
+#include "data_header.h"
 #include "wmm.h"
 
 #include <stdatomic.h>
@@ -31,7 +32,7 @@ static bool valid(const tx_frame_t *f)
 {
     return f->payload && !((uintptr_t)f->payload & 3) && f->rate < 32 &&
            f->len >= 28 && f->len <= DMA_CAPACITY_MASK - TX_TAILROOM &&
-           (f->payload[0] != 0x88 || f->len >= 30);
+           (f->payload[0] != 0x88 || f->len >= data_header_size(f->payload) + 4);
 }
 
 static void describe(mac_desc_t *desc, const tx_frame_t *frame, mac_desc_t *next, uint32_t prefix)
@@ -185,7 +186,8 @@ bool tx_dma_aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_fram
     for (unsigned i = 0; i < count; ++i) {
         const tx_frame_t *f = &frames[i];
         if (!valid(f) || f->rate != frames[0].rate || f->payload[0] != 0x88 ||
-            (f->payload[24] & 15) || ((f->payload[1] ^ frames[0].payload[1]) & 0x40)) {
+            (f->payload[data_address_end(f->payload)] & 15) ||
+            ((f->payload[1] ^ frames[0].payload[1]) & 0x40)) {
             return false;
         }
         unsigned seq = (first + i) & 0xfff;

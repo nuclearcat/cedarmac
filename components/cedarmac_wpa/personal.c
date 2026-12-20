@@ -259,6 +259,13 @@ static bool advertises_h2e(const personal_ies_t *ies)
     return ies->rsnxe && ies->rsnxe[1] && (ies->rsnxe[2] & BIT(WLAN_RSNX_CAPAB_SAE_H2E));
 }
 
+#ifdef CONFIG_CEDARMAC_WDS
+void personal_require_ccmp(personal_t *p)
+{
+    p->ccmp_only = true;
+}
+#endif
+
 static bool parse_suites(const personal_t *p, const personal_ies_t *ies, struct wpa_ie_data *parsed)
 {
     bool rsn = p->mode != PERSONAL_WPA;
@@ -267,6 +274,12 @@ static bool parse_suites(const personal_t *p, const personal_ies_t *ies, struct 
         (unsigned)parsed->proto != (rsn ? WPA_PROTO_RSN : WPA_PROTO_WPA)) {
         return false;
     }
+#ifdef CONFIG_CEDARMAC_WDS
+    if (p->ccmp_only && (!rsn || !(parsed->pairwise_cipher & WPA_CIPHER_CCMP) ||
+                         parsed->group_cipher != WPA_CIPHER_CCMP)) {
+        return false;
+    }
+#endif
     bool pmf = can_protect(p, parsed);
     if ((p->pmf_policy == CEDAR_PMF_REQUIRED ||
          (rsn && (parsed->capabilities & WPA_CAPABILITY_MFPR))) && !pmf) {

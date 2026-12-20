@@ -342,6 +342,17 @@ static void pair(void)
     assert(head->buffer == frames[0].payload && !head->next && head->control == 0xc0065085);
     assert(tx.seq.qos[0] == 1 && a[5] == 0x49 && a[26] == 0xf0 && a[27] == 0xff);
     puts("PASS  HT40 pair DMA, wrapped sequence, Block ACK snapshot and isolated member retry");
+#ifdef CONFIG_CEDARMAC_WDS
+    tx = (tx_dma_t){0};
+    a[5] = b[5] = 0x43;
+    a[28] = b[28] = 2; // Address 4, first byte
+    b[34] = 1; // TID, after address 4
+    assert(!tx_dma_aggregate(&r, &tx, &tail, frames, 2, &link, false, 0));
+    b[34] = 0;
+    assert(tx_dma_aggregate(&r, &tx, &tail, frames, 2, &link, false, 0));
+    assert(tx.seq.qos[0] == 2 && !tx.seq.qos[2] && a[28] == 2 && b[28] == 2);
+    puts("PASS  WDS aggregation and sequencing use the QoS field after address 4");
+#endif
 }
 
 static void aggregate(void)

@@ -377,6 +377,26 @@ esp_err_t cedarmac_get_key_split(unsigned *ap, unsigned *now)
 }
 #endif
 
+#ifdef CONFIG_CEDARMAC_WDS
+esp_err_t cedarmac_wds_configure(const cedarmac_wds_config_t *config)
+{
+    return submit((idf_command_t){.op = IDF_WDS_CONFIG, .input = config});
+}
+
+esp_err_t cedarmac_wds_transmit(const void *frame, size_t length)
+{
+    if (!frame || length < 14 || length > STA_MAX_ETHERNET) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return submit((idf_command_t){.op = IDF_WDS_TX, .input = frame, .value = (int)length});
+}
+
+esp_err_t idf_wds_queue(const uint8_t *frame, size_t len)
+{
+    return net_port_send(idf_sta_port(), frame, len);
+}
+#endif
+
 esp_err_t cedarmac_ap_set_isolation(bool isolated)
 {
     return set(IDF_AP_ISOLATION, isolated);

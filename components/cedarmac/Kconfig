@@ -115,6 +115,16 @@ menu "CedarMAC Wi-Fi"
             default remains four AP clients and six ESP-NOW peers.
             This reserves space for up to ten AP clients in an AP build.
 
+    config CEDARMAC_WDS
+        bool "Experimental four-address station for Ethernet bridging"
+        depends on CEDARMAC_IDF_API
+        default n
+        help
+            Enable cedarmac_wds_configure() for a station attached to
+            an AP with four-address support. Register the wired clients
+            and a receive callback before starting Wi-Fi. This requires
+            an open or CCMP network and a separate Ethernet driver.
+
     config CEDARMAC_AP_STATS
         bool "SoftAP delivery counters per client"
         depends on CEDARMAC_IDF_API

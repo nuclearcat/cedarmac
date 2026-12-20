@@ -114,6 +114,13 @@ idf.py -B build-life -D SDKCONFIG="$PWD/sdkconfig.life" \
   as well. `WIFI_STORAGE_FLASH` is unsupported. A credential compiled into
   an application remains readable from the firmware.
 
+### Four-address station
+
+The [experimental Ethernet bridge](wds.md) lets registered wired clients
+keep their MAC addresses behind a single station. Enable
+`CONFIG_CEDARMAC_WDS` and call `cedarmac_wds_configure()` before start.
+This requires a compatible AP. Hardware verification is pending.
+
 ### Sharing pairwise keys
 
 Enable `CONFIG_CEDARMAC_KEY_SPLIT` in a Wi-Fi API build to divide ten

@@ -200,10 +200,12 @@ so verify each proposal on the original ESP32.
   [CedarMAC #6](https://github.com/nuclearcat/cedarmac/issues/6) ·
   [ESP-IDF #11697](https://github.com/espressif/esp-idf/issues/11697)
 
-- [ ] **Prototype transparent four-address bridging (WDS).** Check whether
-  the radio can exchange four-address frames with a compatible Linux or
-  OpenWrt AP. Verify that two downstream devices keep distinct MAC
-  addresses and receive DHCP leases from the upstream network without NAT.
+- [ ] **Prototype transparent four-address bridging (WDS).** The
+  [opt-in station bridge](docs/wds.md) passes two independent lwIP
+  leases, forwarding checks and WPA2 rekey tests in memory. Verify
+  radio reception, ACKs and wired DHCP on a compatible Linux or OpenWrt AP
+  with the [hardware procedure](docs/wds.md#volunteer-hardware-check).
+  [CedarMAC #7](https://github.com/nuclearcat/cedarmac/issues/7) ·
   [esp-iot-bridge #16](https://github.com/espressif/esp-iot-bridge/issues/16) ·
   [ESP-IDF #16094](https://github.com/espressif/esp-idf/issues/16094)
 

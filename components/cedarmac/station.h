@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "data_header.h"
 #include "personal.h"
 #include "candidates.h"
 #include "channel_switch.h"
@@ -12,6 +13,9 @@
 #include "transition.h"
 #include "ht.h"
 #include "rx_window.h"
+#ifdef CONFIG_CEDARMAC_WDS
+#include "cedarmac_wds.h"
+#endif
 
 enum {
     STA_MAX_SSID = 32,
@@ -25,7 +29,11 @@ enum {
     STA_LINK_TIMEOUT_MS = 10000,
     STA_MAX_AID = 2007,
     STA_MAX_ETHERNET = 1514, // Ethernet II header + 1500-byte MTU
+#ifdef CONFIG_CEDARMAC_WDS
+    STA_MAX_TX = 32 + 1508 + 16 + 4, // Four addresses, QoS, LLC, CCMP and FCS
+#else
     STA_MAX_TX = 1536 + 20,  // header, LLC/SNAP, MTU, FCS and maximum TKIP overhead
+#endif
     STA_FCS = 4,
 };
 
@@ -158,6 +166,9 @@ typedef struct {
     sta_key_reply_t key_reply;
     sta_submit_t submit;
     sta_deliver_t deliver;
+#ifdef CONFIG_CEDARMAC_WDS
+    const cedarmac_wds_config_t *wds;
+#endif
     sta_observe_t observe;
     void (*on_beacon)(sta_tim_t tim);
     void (*sync_clock)(uint64_t timestamp, int8_t rssi);

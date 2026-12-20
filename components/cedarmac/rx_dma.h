@@ -10,7 +10,14 @@
 
 // Two full MTUs fit in a slot. Even with CSI the ring can hold
 // three maximum-length completions at the same time.
-enum { RX_POOL = 10, RX_BUFFER_SIZE = 3136, RX_PREFIX = 24, RX_MAX_PPDU = RX_PREFIX + 8192 };
+enum {
+    RX_POOL = 10, RX_PREFIX = 24, RX_MAX_PPDU = RX_PREFIX + 8192,
+#ifdef CONFIG_CEDARMAC_WDS
+    RX_BUFFER_SIZE = RX_PREFIX + 2 * 1560,
+#else
+    RX_BUFFER_SIZE = 3136,
+#endif
+};
 
 // The largest ESP32 training field set is 612 bytes (HT40 with STBC).
 // Only DMA assembly needs the extra space. Downstream frames retain

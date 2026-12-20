@@ -1632,6 +1632,84 @@ static void key_allocations(void)
 }
 #endif
 
+#ifdef CONFIG_CEDARMAC_WDS
+static unsigned wds_sent;
+
+esp_err_t idf_wds_queue(const uint8_t *frame, size_t len)
+{
+    assert(len == 64 && frame[12] == 8);
+    return ++wds_sent == 1 ? ESP_OK : ESP_ERR_NO_MEM;
+}
+
+static void wired_receive(void *arg, const uint8_t *frame, size_t len)
+{
+    (void)arg;
+    (void)frame;
+    (void)len;
+    assert(false);
+}
+
+static void wds_commands(void)
+{
+    assert(call(IDF_INIT) == ESP_OK);
+    cedarmac_wds_config_t cfg = {
+        .clients = {{2, 4, 6, 0, 0, 1}, {2, 4, 6, 0, 0, 2}}, .count = 2,
+        .receive = wired_receive,
+    };
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == ESP_OK);
+    assert(call(IDF_WDS_CONFIG, .input = &cfg) == ESP_ERR_WIFI_MODE);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_STA) == ESP_OK);
+    assert(call(IDF_WDS_CONFIG, .input = &cfg) == ESP_ERR_WIFI_SSID);
+    wifi_config_t c = {0};
+    memcpy(c.sta.ssid, "test", 4);
+    idf_profile_t p;
+    assert(idf_profile_prepare(WIFI_IF_STA, &c, &p) == ESP_OK);
+    assert(call(IDF_SET_CONFIG, .input = &p, .profile_generation = idf_profile_generation()) == ESP_OK);
+    for (unsigned i = 0; i < 6; ++i) {
+        cedarmac_wds_config_t bad = cfg;
+        switch (i) {
+        case 0: bad.count = 0; break;
+        case 1: bad.count = CEDARMAC_WDS_CLIENTS + 1; break;
+        case 2: bad.receive = NULL; break;
+        case 3: bad.clients[0][0] |= 1; break;
+        case 4: memcpy(bad.clients[0], bad.clients[1], 6); break;
+        case 5: memcpy(bad.clients[0], idf.mac[0], 6); break;
+        }
+        assert(call(IDF_WDS_CONFIG, .input = &bad) == ESP_ERR_INVALID_ARG && !idf.wds.count);
+    }
+    assert(call(IDF_WDS_CONFIG, .input = &cfg) == ESP_OK);
+    cfg.count = 0;
+    assert(idf.wds.count == 2);
+    assert(call(IDF_SET_MAC, .input = cfg.clients[1]) == ESP_ERR_WIFI_MAC);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == ESP_ERR_WIFI_MODE);
+    assert(call(IDF_START) == ESP_OK);
+    assert(call(IDF_WDS_CONFIG) == ESP_ERR_WIFI_NOT_STOPPED);
+    assert(call(IDF_SET_CONFIG, .input = &p, .profile_generation = idf_profile_generation()) ==
+           ESP_ERR_WIFI_NOT_STOPPED);
+    uint8_t frame[64] = {2, 4, 6, 0, 0, 3, [12] = 8};
+    memcpy(frame + 6, cfg.clients[0], 6);
+    idf_command_t send = {.op = IDF_WDS_TX, .input = frame, .value = sizeof(frame)};
+    assert(idf_dispatch(&send) == ESP_ERR_WIFI_NOT_CONNECT);
+    assert(call(IDF_CONNECT) == ESP_OK);
+    memcpy(sta.bssid, bssid, 6);
+    sta.phase = STA_ASSOCIATED;
+    sta.aid = 9;
+    sta.channel = 6;
+    idf_connected(&sta);
+    assert(idf_dispatch(&send) == ESP_OK);
+    assert(idf_dispatch(&send) == ESP_ERR_NO_MEM);
+    frame[11] = 3;
+    assert(idf_dispatch(&send) == ESP_ERR_INVALID_ARG && wds_sent == 2);
+    assert(call(IDF_DISCONNECT) == ESP_OK);
+    assert(idf_dispatch(&send) == ESP_ERR_WIFI_NOT_CONNECT);
+    assert(call(IDF_STOP) == ESP_OK && idf.wds.count == 2);
+    assert(call(IDF_SET_CONFIG, .input = &p, .profile_generation = idf_profile_generation()) == ESP_OK);
+    assert(!idf.wds.count);
+    assert(call(IDF_DEINIT) == ESP_OK);
+    puts("PASS  WDS station profile, address registration, queue pressure and disconnect");
+}
+#endif
+
 int main(void)
 {
     lifecycle();
@@ -1646,6 +1724,9 @@ int main(void)
     raw_frames();
     visits();
     peer_visits();
+#ifdef CONFIG_CEDARMAC_WDS
+    wds_commands();
+#endif
 #ifdef CONFIG_CEDARMAC_KEY_SPLIT
     key_allocations();
 #endif

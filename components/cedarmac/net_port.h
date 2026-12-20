@@ -41,6 +41,8 @@ esp_err_t net_port_open(net_port_t *port, net_role_t role, const uint8_t mac[6],
                         unsigned depth, TickType_t max_wait);
 // The caller frees the returned packet after consuming its contents.
 net_packet_t *net_port_take(net_port_t *port);
+// Queue a copy. Never waits for a free slot when called by the radio task.
+esp_err_t net_port_send(net_port_t *port, const void *data, size_t length);
 bool net_port_pending(const net_port_t *port);
 void net_port_flush(net_port_t *port);
 // Transfers ownership of the heap buffer to ESP-NETIF, including on failure.

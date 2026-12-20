@@ -320,6 +320,16 @@ static err_t link_output(struct netif *n, struct pbuf *p)
     assert(p->tot_len <= sizeof(frame));
     assert(pbuf_copy_partial(p, frame, p->tot_len, 0) == p->tot_len);
     tx_len = sta_encapsulate(&sta, frame, p->tot_len, tx);
+#ifdef CONFIG_CEDARMAC_WDS
+    if (sta.wds) {
+        assert(tx_len == (size_t)p->tot_len + 28 && tx[0] == 8 && tx[1] == 3);
+        assert(!memcmp(tx + 4, ap, 6) && !memcmp(tx + 10, mac, 6));
+        assert(!memcmp(tx + 16, frame, 6) && !memcmp(tx + 24, n->hwaddr, 6));
+        assert(!memcmp(tx + 30, "\xaa\xaa\x03\0\0\0", 6));
+        assert(!memcmp(tx + 36, frame + 12, p->tot_len - 12));
+        return ERR_OK;
+    }
+#endif
     assert(tx_len == (size_t)p->tot_len + 22 && tx[0] == 8 && tx[1] == 1);
     assert(!memcmp(tx + 4, ap, 6) && !memcmp(tx + 10, mac, 6));
     assert(!memcmp(tx + 16, frame, 6) && !memcmp(tx + 24, "\xaa\xaa\x03\0\0\0", 6));
@@ -350,21 +360,36 @@ static void deliver(struct netif *n, uint8_t *frame, size_t len)
     assert(n->input(p, n) == ERR_OK);
 }
 
-static void dhcp_reply(struct netif *n, uint8_t type)
+static void dhcp_reply(struct netif *n, uint8_t type, uint8_t host)
 {
     // 802.11, LLC/SNAP, IPv4, UDP, BOOTP/DHCP, FCS
-    enum { DHCP_OFFSET = 24 + 8 + 20 + 8 };
-    assert(tx_len >= DHCP_OFFSET + 243 + STA_FCS);
+    size_t hdr = 24;
+#ifdef CONFIG_CEDARMAC_WDS
+    if (sta.wds) {
+        hdr = 30;
+    }
+#endif
+    size_t offset = hdr + 8 + 20 + 8;
+    assert(tx_len >= offset + 243 + STA_FCS);
     assert(!memcmp(tx + 16, all, 6));
-    assert(tx[30] == 8 && tx[31] == 0 && tx[41] == 17 && tx[53] == 68 && tx[55] == 67);
-    assert(tx[DHCP_OFFSET + 242] == (type == DHCP_OFFER ? DHCP_DISCOVER : DHCP_REQUEST));
-    uint8_t frame[DHCP_OFFSET + sizeof(struct dhcp_msg) + STA_FCS] = {0};
+    const uint8_t *llc = tx + hdr;
+    assert(llc[6] == 8 && llc[7] == 0 && llc[17] == 17 && llc[29] == 68 && llc[31] == 67);
+    assert(tx[offset + 242] == (type == DHCP_OFFER ? DHCP_DISCOVER : DHCP_REQUEST));
+    assert(!memcmp(tx + offset + 28, n->hwaddr, 6)); // BOOTP chaddr
+    uint8_t frame[30 + 8 + 20 + 8 + sizeof(struct dhcp_msg) + STA_FCS] = {0};
+    size_t length = offset + sizeof(struct dhcp_msg) + STA_FCS;
     header(frame, 8, all);
     frame[1] = 2;
     memcpy(frame + 16, router, 6);
-    memcpy(frame + 24, "\xaa\xaa\x03\0\0\0\x08\0", 8);
-    uint8_t *ip = frame + 32;
-    uint16_t ip_len = sizeof(frame) - 32 - STA_FCS;
+    if (hdr == 30) {
+        header(frame, 8, mac);
+        frame[1] = 3;
+        memcpy(frame + 16, n->hwaddr, 6);
+        memcpy(frame + 24, router, 6);
+    }
+    memcpy(frame + hdr, "\xaa\xaa\x03\0\0\0\x08\0", 8);
+    uint8_t *ip = frame + hdr + 8;
+    uint16_t ip_len = 20 + 8 + sizeof(struct dhcp_msg);
     ip[0] = 0x45;
     ip[2] = ip_len >> 8;
     ip[3] = ip_len & 255;
@@ -378,18 +403,18 @@ static void dhcp_reply(struct netif *n, uint8_t type)
     ip[24] = (ip_len - 20) >> 8;
     ip[25] = (ip_len - 20) & 255;
 
-    struct dhcp_msg *msg = (void *)(frame + DHCP_OFFSET);
+    struct dhcp_msg *msg = (void *)(frame + offset);
     msg->op = 2;
     msg->htype = 1;
     msg->hlen = 6;
-    memcpy(&msg->xid, tx + DHCP_OFFSET + 4, 4);
-    memcpy(msg->chaddr, mac, 6);
-    memcpy(&msg->yiaddr, "\xc0\x00\x02\x2a", 4);
+    memcpy(&msg->xid, tx + offset + 4, 4);
+    memcpy(msg->chaddr, n->hwaddr, 6);
+    memcpy(&msg->yiaddr, (uint8_t[]){192, 0, 2, host}, 4);
     msg->cookie = lwip_htonl(DHCP_MAGIC_COOKIE);
     uint8_t options[] = {53, 1, type, 54, 4, 192, 0, 2, 1, 1, 4, 255, 255, 255, 0,
                          3, 4, 192, 0, 2, 1, 51, 4, 0, 0, 14, 16, 255};
     memcpy(msg->options, options, sizeof(options));
-    deliver(n, frame, sizeof(frame));
+    deliver(n, frame, length);
 }
 
 static u8_t check_echo(void *arg, struct raw_pcb *pcb, struct pbuf *p, const ip_addr_t *addr)
@@ -446,8 +471,8 @@ static void test_network(void)
     netif_set_link_up(&n);
     netif_set_up(&n);
     assert(dhcp_start(&n) == ERR_OK);
-    dhcp_reply(&n, DHCP_OFFER);
-    dhcp_reply(&n, DHCP_ACK);
+    dhcp_reply(&n, DHCP_OFFER, 42);
+    dhcp_reply(&n, DHCP_ACK, 42);
     for (unsigned i = 0; i < 150 && !dhcp_supplied_address(&n); ++i) {
         acd_tmr();
     }
@@ -480,6 +505,164 @@ static void test_network(void)
     dhcp_cleanup(&n);
     netif_remove(&n);
 }
+
+#ifdef CONFIG_CEDARMAC_WDS
+static unsigned wired_frames, local_frames;
+
+static void local_rx(sta_ethernet_t packet)
+{
+    ++local_frames;
+    free(packet.bytes);
+}
+
+static void wired_rx(void *ctx, const uint8_t *f, size_t len)
+{
+    assert((f[0] & 1) || !memcmp(f, ctx, 6));
+    assert(!memcmp(f + 6, router, 6));
+    ++wired_frames;
+    eth.bytes = malloc(len);
+    assert(eth.bytes);
+    eth.len = len;
+    memcpy(eth.bytes, f, len);
+}
+
+static void bridge_dhcp(void)
+{
+    cedarmac_wds_config_t cfg = {
+        .clients = {{2, 5, 0, 0, 1, 1}, {2, 5, 0, 0, 1, 2}}, .count = 2,
+        .receive = wired_rx,
+    };
+    sta.wds = &cfg;
+    sta.deliver = local_rx;
+    struct netif lan[2] = {0};
+    for (unsigned i = 0; i < 2; ++i) {
+        struct netif *n = lan + i;
+        cfg.arg = cfg.clients[i];
+        assert(netif_add(n, NULL, NULL, NULL, NULL, netif_setup, ethernet_input));
+        memcpy(n->hwaddr, cfg.clients[i], 6);
+        netif_set_link_up(n);
+        netif_set_up(n);
+        assert(dhcp_start(n) == ERR_OK);
+        dhcp_reply(n, DHCP_OFFER, 50 + i);
+        dhcp_reply(n, DHCP_ACK, 50 + i);
+        for (unsigned j = 0; j < 150 && !dhcp_supplied_address(n); ++j) {
+            acd_tmr();
+        }
+    }
+    assert(wired_frames == 4 && !local_frames);
+    for (unsigned i = 0; i < 2; ++i) {
+        assert(dhcp_supplied_address(lan + i));
+        assert(lan[i].ip_addr.addr == lwip_htonl(0xc0000232 + i));
+        assert(lan[i].gw.addr == lwip_htonl(0xc0000201));
+        dhcp_release_and_stop(lan + i);
+        dhcp_cleanup(lan + i);
+        netif_remove(lan + i);
+    }
+    puts("PASS  Two lwIP clients behind one four-address station retain independent DHCP leases");
+
+    uint8_t data[STA_MAX_ETHERNET + 1] = {0};
+    memcpy(data, all, 6);
+    memcpy(data + 6, cfg.clients[0], 6);
+    data[12] = 8;
+    assert(sta_encapsulate(&sta, data, STA_MAX_ETHERNET, tx) == STA_MAX_ETHERNET + 28);
+    assert(!sta_encapsulate(&sta, data, sizeof(data), tx));
+    assert(!sta_encapsulate(&sta, data, 13, tx));
+    for (unsigned i = 0; i < 4; ++i) {
+        unsigned type = (unsigned[]){0x888e, 0x8100, 0x88a8, 42}[i];
+        data[12] = type >> 8;
+        data[13] = type;
+        assert(!sta_encapsulate(&sta, data, 64, tx));
+    }
+    data[12] = 8;
+    data[13] = 0;
+    memcpy(data, cfg.clients[1], 6);
+    assert(!sta_encapsulate(&sta, data, 64, tx));
+    memcpy(data, all, 6);
+    data[11] = 3;
+    assert(!sta_encapsulate(&sta, data, 64, tx));
+    memcpy(data + 6, mac, 6);
+    assert(sta_encapsulate(&sta, data, 64, tx) == 92 && !memcmp(tx + 24, mac, 6));
+    puts("PASS  WDS uplink enforces MTU, registered sources and local Ethernet boundaries");
+
+    uint8_t frame[64] = {0x88, 3};
+    header(frame, 0x88, mac);
+    memcpy(frame + 16, all, 6);
+    memcpy(frame + 24, router, 6);
+    frame[30] = 3;
+    memcpy(frame + 32, "\xaa\xaa\x03\0\0\0\x08\0", 8);
+    for (size_t i = 0; i < 32 + 8 + STA_FCS; ++i) {
+        assert(sta_receive(&sta, frame, i, ++now) == STA_IDLE);
+    }
+    assert(sta_receive(&sta, frame, sizeof(frame), ++now) == STA_DATA);
+    assert(wired_frames == 5 && local_frames == 1);
+    free(eth.bytes);
+    frame[1] |= 8;
+    assert(sta_receive(&sta, frame, sizeof(frame), ++now) == STA_IDLE);
+    frame[30] = 4; // same sequence on another TID
+    assert(sta_receive(&sta, frame, sizeof(frame), ++now) == STA_DATA);
+    free(eth.bytes);
+    frame[1] = 3;
+    memcpy(frame + 24, cfg.clients[1], 6);
+    assert(sta_receive(&sta, frame, sizeof(frame), ++now) == STA_IDLE);
+    memcpy(frame + 24, router, 6);
+    memcpy(frame + 16, router, 6);
+    assert(sta_receive(&sta, frame, sizeof(frame), ++now) == STA_IDLE);
+    memcpy(frame + 16, all, 6);
+    frame[10] ^= 2;
+    assert(sta_receive(&sta, frame, sizeof(frame), ++now) == STA_IDLE);
+    frame[10] ^= 2;
+    memcpy(frame + 4, all, 6);
+    assert(sta_receive(&sta, frame, sizeof(frame), ++now) == STA_IDLE);
+    memcpy(frame + 4, mac, 6);
+    memcpy(frame + 16, cfg.clients[0], 6);
+    frame[38] = 0x88;
+    frame[39] = 0x8e;
+    assert(sta_receive(&sta, frame, sizeof(frame), ++now) == STA_IDLE);
+    sta.wds = NULL;
+    frame[38] = 8;
+    frame[39] = 0;
+    assert(sta_receive(&sta, frame, sizeof(frame), ++now) == STA_IDLE);
+    assert(wired_frames == 6 && local_frames == 2);
+    puts("PASS  WDS broadcast delivery, retry filtering, peer checks and reflection suppression");
+
+    sta.wds = &cfg;
+    // Some APs distribute group traffic over their three-address BSS.
+    header(frame, 8, all);
+    frame[1] = 2;
+    memcpy(frame + 16, router, 6);
+    memcpy(frame + 24, "\xaa\xaa\x03\0\0\0\x08\x06", 8);
+    assert(sta_receive(&sta, frame, sizeof(frame), ++now) == STA_DATA);
+    assert(wired_frames == 7 && local_frames == 3);
+    free(eth.bytes);
+
+    uint8_t aggregate[32 + 24 + 22 + STA_FCS] = {0};
+    header(aggregate, 0x88, mac);
+    aggregate[1] = 3;
+    memcpy(aggregate + 24, router, 6);
+    aggregate[30] = 0x80;
+    for (unsigned i = 0; i < 2; ++i) {
+        uint8_t *sub = aggregate + 32 + 24 * i;
+        memcpy(sub, i ? cfg.clients[1] : mac, 6);
+        memcpy(sub + 6, router, 6);
+        sub[13] = 8;
+        memcpy(sub + 14, frame + 24, 8);
+    }
+    uint8_t saved = sta.ht.mcs;
+    sta.ht.mcs = 1;
+    aggregate[56 + 5] = 3; // unknown last destination invalidates both
+    assert(sta_receive(&sta, aggregate, sizeof(aggregate), ++now) == STA_IDLE);
+    assert(wired_frames == 7 && local_frames == 3);
+    aggregate[56 + 5] = 2;
+    assert(sta_receive(&sta, aggregate, sizeof(aggregate), ++now) == STA_DATA);
+    assert(wired_frames == 8 && local_frames == 4);
+    free(eth.bytes);
+    eth = (sta_ethernet_t){0};
+    sta.ht.mcs = saved;
+    sta.wds = NULL;
+    sta.deliver = capture;
+    puts("PASS  WDS handles three-address groups and validates mixed A-MSDUs before delivery");
+}
+#endif
 
 static void data_frames(void)
 {
@@ -697,6 +880,9 @@ int main(void)
     data_frames();
     sta.deliver = capture;
     test_network();
+#ifdef CONFIG_CEDARMAC_WDS
+    bridge_dhcp();
+#endif
     test_disconnect();
     ht_association();
 }

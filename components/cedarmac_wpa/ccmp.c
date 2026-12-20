@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Shared station and SoftAP CCMP-128 framing with hostap's AES-CCM.
 #include "frame_cipher.h"
+#include "data_header.h"
 #include "crypto/aes_wrap.h"
 #include "common/ieee802_11_defs.h"
 
@@ -10,10 +11,16 @@ static bool robust_header(const uint8_t *f)
            !(f[1] & 0x87) && !(f[22] & 15);
 }
 
+#ifdef CONFIG_CEDARMAC_WDS
+enum { MAX_AAD = 30 };
+#else
+enum { MAX_AAD = 24 };
+#endif
+
 // CCMP-128, IEEE 802.11. Duration, sequence number and mutable header bits
 // are excluded from authentication. The hardware assigns the sequence at TX.
 static size_t aad_nonce(const uint8_t *frame, size_t hdr, uint64_t pn,
-                        uint8_t aad[24], uint8_t nonce[13])
+                        uint8_t aad[MAX_AAD], uint8_t nonce[13])
 {
     bool mgmt = (frame[0] & 0x0c) == 0;
     aad[0] = mgmt ? frame[0] : frame[0] & 0x8f;
@@ -21,21 +28,31 @@ static size_t aad_nonce(const uint8_t *frame, size_t hdr, uint64_t pn,
     memcpy(aad + 2, frame + 4, 18);
     aad[20] = frame[22] & 15;
     aad[21] = 0;
-    aad[22] = hdr == 26 ? frame[24] & 15 : 0;
-    aad[23] = 0;
-    nonce[0] = mgmt ? 0x10 : aad[22];
+    size_t n = 22;
+#ifdef CONFIG_CEDARMAC_WDS
+    if (hdr > 26) {
+        memcpy(aad + n, frame + 24, 6);
+        n += 6;
+    }
+#endif
+    nonce[0] = mgmt ? 0x10 : 0;
+    if (frame[0] == 0x88) {
+        nonce[0] = frame[hdr - 2] & 15;
+        aad[n++] = nonce[0];
+        aad[n++] = 0;
+    }
     memcpy(nonce + 1, frame + 10, 6);
     for (unsigned i = 0; i < 6; ++i) {
         nonce[12 - i] = pn >> (8 * i);
     }
-    return hdr - 2;
+    return n;
 }
 
 size_t ccmp_encrypt(struct cipher_buffer *work, struct temporal_key *key, unsigned key_id,
                     uint8_t *f, size_t hdr, size_t len, size_t capacity)
 {
     if (key->alg != WPA_ALG_CCMP || key_id > 3 || key->tx_pn >= UINT64_C(0xffffffffffff) ||
-        (hdr != 24 && hdr != 26) || len < hdr + 2 || len > hdr + MAX_LLC ||
+        len < 24 || hdr != data_header_size(f) || len < hdr + 2 || len > hdr + MAX_LLC ||
         len + 16 > capacity || (f[1] & 0x40) ||
         ((f[0] & 0x0c) == 0 ? hdr != 24 || key_id || (f[4] & 1) || !robust_header(f)
                             : len < hdr + 8)) {
@@ -58,7 +75,7 @@ size_t ccmp_encrypt(struct cipher_buffer *work, struct temporal_key *key, unsign
         return len + 16;
     }
 #endif
-    uint8_t aad[24], nonce[13];
+    uint8_t aad[MAX_AAD], nonce[13];
     size_t aad_len = aad_nonce(f, hdr, pn, aad, nonce);
     if (aes_ccm_ae(key->material, 16, nonce, 8, work->plain, payload, aad, aad_len,
                    work->crypt, out + payload)) {
@@ -72,7 +89,7 @@ const uint8_t *ccmp_decrypt(struct cipher_buffer *work, struct temporal_key *key
                             const uint8_t *f, size_t hdr, size_t *length,
                             size_t stripped, bool commit)
 {
-    if (key->alg != WPA_ALG_CCMP || (hdr != 24 && hdr != 26) ||
+    if (key->alg != WPA_ALG_CCMP || *length < 24 || hdr != data_header_size(f) ||
         (stripped && stripped != 8) || *length < hdr + 18 - stripped || !(f[1] & 0x40)) {
         return NULL;
     }
@@ -86,15 +103,16 @@ const uint8_t *ccmp_decrypt(struct cipher_buffer *work, struct temporal_key *key
     }
     size_t payload = *length - hdr - 16 + stripped;
     uint64_t pn = ((uint64_t)WPA_GET_LE32(iv + 4) << 16) | WPA_GET_LE16(iv);
-    unsigned stream = mgmt ? 17 : hdr == 26 ? f[24] & 15 : 16;
-    bool amsdu = hdr == 26 && (f[24] & 0x80);
+    bool qos = f[0] == 0x88;
+    unsigned stream = mgmt ? 17 : qos ? f[hdr - 2] & 15 : 16;
+    bool amsdu = qos && (f[hdr - 2] & 0x80);
     if ((amsdu && (f[4] & 1)) || payload > (amsdu ? CEDARMAC_MAX_AMSDU : MAX_LLC) ||
         pn <= key->rx_pn[stream]) {
         return NULL;
     }
     // Only a successful hardware integrity check may supply stripped data.
     if (!stripped) {
-        uint8_t aad[24], nonce[13];
+        uint8_t aad[MAX_AAD], nonce[13];
         size_t aad_len = aad_nonce(f, hdr, pn, aad, nonce);
         memcpy(work->crypt, data, payload);
         if (aes_ccm_ad(key->material, 16, nonce, 8, work->crypt, payload, aad, aad_len,

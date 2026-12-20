@@ -17,10 +17,8 @@ static bool enqueue(net_port_t *port, net_packet_t *packet)
     return xQueueSendToBack(port->queue, &packet, port->max_wait) == pdPASS;
 }
 
-static esp_err_t send_frame(void *driver, void *data, size_t length, void *pbuf)
+esp_err_t net_port_send(net_port_t *port, const void *data, size_t length)
 {
-    (void)pbuf;
-    net_port_t *port = driver;
     if (!data || length < 14 || length > STA_MAX_ETHERNET) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -43,9 +41,15 @@ static esp_err_t send_frame(void *driver, void *data, size_t length, void *pbuf)
     return ESP_ERR_NO_MEM;
 }
 
+static esp_err_t send_frame(void *driver, void *data, size_t length, void *pbuf)
+{
+    (void)pbuf;
+    return net_port_send(driver, data, length);
+}
+
 static esp_err_t send_raw(void *driver, void *data, size_t length)
 {
-    return send_frame(driver, data, length, NULL);
+    return net_port_send(driver, data, length);
 }
 
 static void release_input(void *driver, void *allocation)

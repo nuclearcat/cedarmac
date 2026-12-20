@@ -48,6 +48,15 @@ esp_err_t cedarmac_set_power_save(cedarmac_ps_t policy);
 esp_err_t cedarmac_set_modem_sleep(bool enabled);
 #else
 #include "neighbor.h"
+#ifdef CONFIG_CEDARMAC_WDS
+#include "cedarmac_wds.h"
+// Configure after setting the STA profile and before starting Wi-Fi.
+// The driver copies the configuration. Pass NULL while stopped to disable.
+esp_err_t cedarmac_wds_configure(const cedarmac_wds_config_t *config);
+// Queue a copy of an untagged Ethernet II frame from a registered client.
+// Call from task context outside the radio callback. ESP_OK means queued.
+esp_err_t cedarmac_wds_transmit(const void *frame, size_t length);
+#endif
 #ifdef CONFIG_CEDARMAC_KEY_SPLIT
 // Choose how many of ten pairwise keys belong to ESP-NOW before Wi-Fi
 // starts. The remaining keys belong to protected SoftAP clients.

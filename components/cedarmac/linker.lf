@@ -22,6 +22,7 @@ entries:
         if CEDARMAC_IDF_API = y:
             idf_driver:idf_receive (noflash_text)
     if CEDARMAC_TX_IRAM_OPT = y:
+        net_port:net_port_send (noflash_text)
         net_port:send_frame (noflash_text)
         net_port:net_port_take (noflash_text)
         dot11:sta_encapsulate (noflash_text)

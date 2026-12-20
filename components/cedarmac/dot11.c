@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "dot11.h"
 #include "tx_control.h"
+#ifdef CONFIG_CEDARMAC_WDS
+#include "wds.h"
+#endif
 
 #include <stdlib.h>
 
@@ -73,6 +76,18 @@ static size_t encode(const station_t *s, uint8_t *out, const uint8_t *dest, uint
     }
     uint8_t type = !control && s->ht.mcs ? FC_QOS_DATA : FC_DATA;
     uint8_t *body = dot11_start(s, out, type, TO_DS, dest);
+#ifdef CONFIG_CEDARMAC_WDS
+    if (!control && s->wds) {
+        // dest points at the Ethernet header. Keep both LAN addresses
+        // intact, even for packets from the station's own network stack.
+        out[1] |= FROM_DS;
+        memcpy(out + HEADER, dest + 6, 6);
+        body += 6;
+        if (type == FC_QOS_DATA) {
+            put16(body - 2, 0);
+        }
+    }
+#endif
     memcpy(body, rfc1042, sizeof(rfc1042));
     body[6] = protocol >> 8;
     body[7] = protocol;
@@ -89,9 +104,18 @@ static size_t encode(const station_t *s, uint8_t *out, const uint8_t *dest, uint
 
 size_t sta_encapsulate(const station_t *s, const uint8_t *eth, size_t len, uint8_t out[STA_MAX_TX])
 {
-    if (s->phase != STA_ASSOCIATED || len < ETH_HEADER || len > STA_MAX_ETHERNET ||
-        !same(eth + 6, s->mac) || be16(eth + 12) == EAPOL) {
+    if (s->phase != STA_ASSOCIATED || !eth || len < ETH_HEADER || len > STA_MAX_ETHERNET ||
+        be16(eth + 12) == EAPOL) {
         return 0;
+    }
+    if (!same(eth + 6, s->mac)) {
+#ifdef CONFIG_CEDARMAC_WDS
+        if (!s->wds || !wds_uplink(s->wds, s->mac, s->bssid, eth, len)) {
+            return 0;
+        }
+#else
+        return 0;
+#endif
     }
     return encode(s, out, eth, be16(eth + 12), eth + ETH_HEADER, len - ETH_HEADER, false);
 }
@@ -141,9 +165,22 @@ sta_ethernet_t dot11_ethernet(const dot11_msdu_t *m)
     return (sta_ethernet_t){eth, n};
 }
 
+typedef struct {
+    station_t *sta;
+    bool four;
+} station_rx_t;
+
 static bool station_msdu(void *ctx, const dot11_msdu_t *m, bool commit)
 {
-    station_t *s = ctx;
+    station_rx_t *rx = ctx;
+    station_t *s = rx->sta;
+#ifdef CONFIG_CEDARMAC_WDS
+    unsigned route = s->wds ? wds_route(s->wds, s->mac, rx->four, m->dest, m->src,
+                                        be16(m->llc + 6)) : WDS_LOCAL;
+    if (s->wds && !commit) {
+        return route != 0;
+    }
+#endif
     if (!commit) {
         return (m->dest[0] & 1) || same(m->dest, s->mac);
     }
@@ -151,6 +188,15 @@ static bool station_msdu(void *ctx, const dot11_msdu_t *m, bool commit)
     if (!packet.bytes) {
         return false;
     }
+#ifdef CONFIG_CEDARMAC_WDS
+    if (route & WDS_WIRED) {
+        s->wds->receive(s->wds->arg, packet.bytes, packet.len);
+    }
+    if (!(route & WDS_LOCAL)) {
+        free(packet.bytes);
+        return true;
+    }
+#endif
     s->deliver(packet);
     return true;
 }
@@ -219,13 +265,25 @@ sta_event_t dot11_data(station_t *s, const uint8_t *f, size_t len, int64_t now, 
         return STA_IDLE;
     }
     bool qos = f[0] == FC_QOS_DATA;
-    size_t header = qos ? QOS_HEADER : HEADER;
-    if (len < header + LLC_HEADER || (f[1] & (FROM_DS | TO_DS)) != FROM_DS ||
+    size_t header = data_header_size(f);
+    station_rx_t rx = {s, data_address_end(f) == 30};
+    if (len < header + LLC_HEADER || !(f[1] & FROM_DS) ||
         !same(f + TA, s->bssid) || (!(f[RA] & 1) && !same(f + RA, s->mac))) {
         return STA_IDLE;
     }
 
     dot11_msdu_t m = {f + RA, f + ADDR3, f + header, len - header};
+    if (f[1] & TO_DS) {
+#ifdef CONFIG_CEDARMAC_WDS
+        if (!s->wds || (f[RA] & 1)) {
+            return STA_IDLE;
+        }
+        m.dest = f + ADDR3;
+        m.src = f + HEADER;
+#else
+        return STA_IDLE;
+#endif
+    }
     bool encrypted = f[1] & PROTECTED;
     if (encrypted) {
         if (!s->security) {
@@ -238,9 +296,9 @@ sta_event_t dot11_data(station_t *s, const uint8_t *f, size_t len, int64_t now, 
         }
     }
 
-    bool bundled = qos && (f[HEADER] & 0x80);
+    bool bundled = qos && (f[header - 2] & 0x80);
     if (!bundled) {
-        if (!valid_msdu(&m) || !station_msdu(s, &m, false)) {
+        if (!valid_msdu(&m) || !station_msdu(&rx, &m, false)) {
             return STA_IDLE;
         }
         if (be16(m.llc + 6) == EAPOL) {
@@ -250,14 +308,14 @@ sta_event_t dot11_data(station_t *s, const uint8_t *f, size_t len, int64_t now, 
     if (!s->deliver || s->phase != STA_ASSOCIATED || (s->security && !encrypted)) {
         return STA_IDLE;
     }
-    unsigned stream = qos ? (f[HEADER] & 15) : 16;
+    unsigned stream = qos ? (f[header - 2] & 15) : 16;
     uint16_t seq = le16(f + SEQUENCE);
     if ((f[1] & RETRY) && s->last_seq[stream] == seq) {
         return STA_IDLE;
     }
     bool sent = bundled ? s->ht.mcs && !(f[RA] & 1) &&
-                          dot11_amsdu(NULL, m.llc, m.len, station_msdu, s)
-                        : station_msdu(s, &m, true);
+                          dot11_amsdu(NULL, m.llc, m.len, station_msdu, &rx)
+                        : station_msdu(&rx, &m, true);
     if (!sent) {
         return STA_IDLE;
     }

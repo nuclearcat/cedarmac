@@ -41,6 +41,9 @@ void personal_select(personal_t *p, personal_mode_t mode, const uint8_t pmk[32])
 void personal_destroy(personal_t *p);
 // Inspect a scan result without resetting the live supplicant or installing keys.
 bool personal_compatible(const personal_t *p, const personal_ies_t *ies);
+#ifdef CONFIG_CEDARMAC_WDS
+void personal_require_ccmp(personal_t *p);
+#endif
 bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t mac[6],
                       const uint8_t bssid[6], const uint8_t *ssid, size_t ssid_len);
 size_t personal_assoc_ie(const personal_t *p, uint8_t *dest, size_t capacity);
@@ -59,7 +62,7 @@ const char *personal_cipher(const personal_t *p, bool group);
 int64_t personal_blocked_until(const personal_t *p);
 void personal_poll(void);
 
-// TX accepts one three-address data frame without FCS and returns the new
+// TX accepts one data frame without FCS and returns the new
 // length, or 0. On ESP32, transmit the result using the MAC pairwise slot.
 // RX returns the authenticated LLC packet, valid until the next RX or reset.
 size_t personal_encrypt(personal_t *p, uint8_t *frame, size_t len, size_t capacity);

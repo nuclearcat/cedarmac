@@ -10,6 +10,9 @@
 struct personal {
     personal_mode_t mode;
     bool allow_ft;
+#ifdef CONFIG_CEDARMAC_WDS
+    bool ccmp_only;
+#endif
     cedar_pmf_t pmf_policy;
     cedar_sae_pwe_t pwe;
     uint8_t password[63], password_len;

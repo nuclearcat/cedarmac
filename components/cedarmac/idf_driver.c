@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 // The radio task owns the command state. Callers can read the profile generation.
 #include "idf_driver.h"
+#ifdef CONFIG_CEDARMAC_WDS
+#include "wds.h"
+#endif
 #include "dot11.h"
 #include "radio_phy.h"
 #include <limits.h>
@@ -694,6 +697,11 @@ static esp_err_t configure(idf_command_t *cmd)
         if (!idf_unicast(cmd->input) || !memcmp(cmd->input, idf.mac[1u - role], 6)) {
             return ESP_ERR_WIFI_MAC;
         }
+#ifdef CONFIG_CEDARMAC_WDS
+        if (role == WIFI_IF_STA && wds_contains(&idf.wds, cmd->input)) {
+            return ESP_ERR_WIFI_MAC;
+        }
+#endif
         memcpy(idf.mac[role], cmd->input, 6);
         return ESP_OK;
     }
@@ -718,6 +726,14 @@ static esp_err_t configure(idf_command_t *cmd)
 #ifdef CONFIG_CEDARMAC_KEY_SPLIT
         if (role == WIFI_IF_AP && !fits(profile, wmac_ap_capacity())) {
             return ESP_ERR_INVALID_ARG;
+        }
+#endif
+#ifdef CONFIG_CEDARMAC_WDS
+        if (role == WIFI_IF_STA && idf.wds.count) {
+            if (idf.started) {
+                return ESP_ERR_WIFI_NOT_STOPPED;
+            }
+            idf.wds = (cedarmac_wds_config_t){0};
         }
 #endif
         idf_profile_clear(&idf.profiles[role]);
@@ -790,6 +806,20 @@ static esp_err_t station_command(idf_command_t *cmd)
         return ESP_ERR_WIFI_MODE;
     }
     switch (cmd->op) {
+#ifdef CONFIG_CEDARMAC_WDS
+    case IDF_WDS_TX:
+        if (!idf.wds.count || idf.mode != WIFI_MODE_STA) {
+            return ESP_ERR_WIFI_MODE;
+        }
+        if (!idf.connected || idf.roaming) {
+            return ESP_ERR_WIFI_NOT_CONNECT;
+        }
+        if (!wds_uplink(&idf.wds, idf.mac[WIFI_IF_STA], association.ap.bssid,
+                        cmd->input, cmd->value)) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        return idf_wds_queue(cmd->input, cmd->value);
+#endif
     case IDF_CONNECT: {
         if (idf.connected || idf.connecting || idf.scanning || channel_reserved()) {
             return ESP_ERR_WIFI_STATE;
@@ -919,6 +949,32 @@ static esp_err_t station_command(idf_command_t *cmd)
 esp_err_t idf_dispatch(idf_command_t *cmd)
 {
     switch (cmd->op) {
+#ifdef CONFIG_CEDARMAC_WDS
+    case IDF_WDS_CONFIG: {
+        if (idf.started) {
+            return ESP_ERR_WIFI_NOT_STOPPED;
+        }
+        const cedarmac_wds_config_t *cfg = cmd->input;
+        const idf_profile_t *p = &idf.profiles[WIFI_IF_STA];
+        if (cfg) {
+            if (idf.mode != WIFI_MODE_STA) {
+                return ESP_ERR_WIFI_MODE;
+            }
+            if (!p->ssid[0]) {
+                return ESP_ERR_WIFI_SSID;
+            }
+            if (p->auth == WIFI_AUTH_WPA_PSK) {
+                return ESP_ERR_NOT_SUPPORTED;
+            }
+            if (!wds_valid(cfg, idf.mac[WIFI_IF_STA]) ||
+                (p->config.sta.bssid_set && wds_contains(cfg, p->config.sta.bssid))) {
+                return ESP_ERR_INVALID_ARG;
+            }
+        }
+        idf.wds = cfg ? *cfg : (cedarmac_wds_config_t){0};
+        return ESP_OK;
+    }
+#endif
 #ifdef CONFIG_CEDARMAC_KEY_SPLIT
     case IDF_KEY_SPLIT: return key_split(cmd);
 #endif
@@ -983,6 +1039,11 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         if (idf.started && idf.mode != (wifi_mode_t)cmd->value) {
             return ESP_ERR_WIFI_NOT_STOPPED;
         }
+#ifdef CONFIG_CEDARMAC_WDS
+        if (idf.wds.count && cmd->value != WIFI_MODE_STA) {
+            return ESP_ERR_WIFI_MODE;
+        }
+#endif
         idf.mode = cmd->value;
         if (idf_ap()) {
             idf.width[WIFI_IF_STA] = WIFI_BW20;

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
-// Data protection for three-address frames. The ESP32 MAC handles transmit
+// Data protection for station frames. The ESP32 MAC handles transmit
 // encryption and can verify the CCMP MIC or TKIP ICV on receive.
 // The RSN supplicant supplies separate transmit/receive Michael keys for TKIP.
 #include "private.h"
+#include "data_header.h"
 #include "crypto/aes_i.h"
 #include "crypto/crypto.h"
 #include "utils/crc32.h"
@@ -101,16 +102,20 @@ size_t personal_encrypt(personal_t *p, uint8_t *f, size_t len, size_t capacity)
     struct temporal_key *key = &p->ptk;
     bool tkip = key->alg == WPA_ALG_TKIP;
     size_t extra = tkip ? 20 : 16;
-    // Only ordinary data and three-address QoS data with a single MSDU.
-    size_t hdr = len && f[0] == 0x88 ? 26 : 24;
+    if (len < 24 || (f[0] != 8 && f[0] != 0x88)) {
+        return 0;
+    }
+    size_t hdr = data_header_size(f);
+    bool four = hdr > 26;
     if (len < hdr + 8 || len > hdr + MAX_LLC || capacity < len + extra ||
-        (hdr == 26 ? tkip || (f[24] & 0x80) : f[0] != 0x08) ||
-        (f[1] != 1 && f[1] != 2) || (!tkip && key->alg != WPA_ALG_CCMP) ||
+        (f[0] == 0x88 && (tkip || (f[hdr - 2] & 0x80))) ||
+        (four ? f[1] != 3 || tkip || (f[4] & 1) : (f[1] != 1 && f[1] != 2)) ||
+        (!tkip && key->alg != WPA_ALG_CCMP) ||
         key->tx_pn >= PN_MAX || p->failed) {
         return 0;
     }
 #ifdef ESP_PLATFORM
-    if (f[1] != 1 || !wmac_has_pairwise_key(ESP32_WMAC)) {
+    if (!(f[1] & 1) || !wmac_has_pairwise_key(ESP32_WMAC)) {
         return 0;
     }
 #endif
@@ -158,8 +163,8 @@ static void mic_failure(personal_t *p, bool pairwise, int64_t now)
 static const uint8_t *decrypt(personal_t *p, const uint8_t *f, size_t hdr,
                               size_t *length, int64_t now, size_t stripped, bool commit)
 {
-    if (p->failed || (hdr != 24 && hdr != 26) || *length < hdr + 8 || !(f[1] & 0x40) ||
-        (f[0] & 0x0c) != 8) {
+    if (p->failed || *length < 24 || hdr != data_header_size(f) || *length < hdr + 8 ||
+        !(f[1] & 0x40) || (f[0] != 8 && f[0] != 0x88) || (hdr > 26 && (f[4] & 1))) {
         return NULL;
     }
     const uint8_t *iv = f + hdr, *data = iv + 8;
@@ -172,7 +177,7 @@ static const uint8_t *decrypt(personal_t *p, const uint8_t *f, size_t hdr,
     if (key->alg == WPA_ALG_CCMP) {
         return ccmp_decrypt(&p->work, key, f, hdr, length, stripped, commit);
     }
-    if (key->alg != WPA_ALG_TKIP || (stripped && stripped != 4) ||
+    if (hdr > 26 || key->alg != WPA_ALG_TKIP || (stripped && stripped != 4) ||
         *length < hdr + 28 - stripped || iv[1] != ((iv[0] | 0x20) & 0x7f) ||
         (hdr == 26 && (f[24] & 0x80))) {
         return NULL;
@@ -214,5 +219,5 @@ const uint8_t *personal_decrypt(personal_t *p, const uint8_t *f, size_t hdr,
 bool personal_check_qos(personal_t *p, const uint8_t *f, size_t length, size_t stripped)
 {
     return length >= 26 && f[0] == 0x88 && !(f[4] & 1) && p->ptk.alg == WPA_ALG_CCMP &&
-           decrypt(p, f, 26, &length, 0, stripped, false);
+           decrypt(p, f, data_header_size(f), &length, 0, stripped, false);
 }

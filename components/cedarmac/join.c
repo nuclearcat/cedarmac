@@ -3,6 +3,9 @@
 #include "dot11.h"
 #include "ie.h"
 #include "tx_control.h"
+#ifdef CONFIG_CEDARMAC_WDS
+#include "wds.h"
+#endif
 
 enum {
     SSID = 0, RATES = 1, DS = 3, TIM = 5, RSN = 48, MORE_RATES = 50,
@@ -230,6 +233,11 @@ bool join_announcement(const station_t *s, const uint8_t *f, size_t len, join_of
 
 bool join_compatible(const station_t *s, const join_offer_t *ap)
 {
+#ifdef CONFIG_CEDARMAC_WDS
+    if (s->wds && wds_contains(s->wds, ap->peer)) {
+        return false;
+    }
+#endif
     if (!ap->interval || !ap->rates || (s->disable_11b && !(ap->rates & TX_OFDM_MASK))) {
         return false;
     }

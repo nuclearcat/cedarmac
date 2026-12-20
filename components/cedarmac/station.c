@@ -66,6 +66,11 @@ bool sta_secure(station_t *s, personal_mode_t mode, const uint8_t pmk[32], sta_s
         return false;
     }
     s->security = session;
+#ifdef CONFIG_CEDARMAC_WDS
+    if (s->wds) {
+        personal_require_ccmp(session);
+    }
+#endif
     s->submit = submit;
     return true;
 }
@@ -908,15 +913,23 @@ static void handle_bar(station_t *s, const uint8_t *f, size_t len, int64_t now)
 static sta_event_t handle_data(station_t *s, const uint8_t *f, size_t len,
                                int64_t now, size_t stripped, rx_phy_t phy)
 {
-    if (len > QOS_HEADER + CEDARMAC_MAX_AMSDU + 16) {
+    size_t end = data_address_end(f);
+    if (len > end + 2 + CEDARMAC_MAX_AMSDU + 16) {
+        return STA_IDLE;
+    }
+    bool from_ap = (f[1] & (TO_DS | FROM_DS)) == FROM_DS;
+#ifdef CONFIG_CEDARMAC_WDS
+    from_ap |= s->wds && end == 30;
+#endif
+    if (!from_ap) {
         return STA_IDLE;
     }
     rx_mpdu_t frame = {
         .bytes = f, .epoch = s->tx_epoch, .len = len, .stripped = stripped, .phy = phy,
     };
     sta_ba_t *ba = &s->ba;
-    bool reorder = ba->window.size && f[0] == FC_QOS_DATA && len >= QOS_HEADER + 8 &&
-                   (f[1] & (TO_DS | FROM_DS)) == FROM_DS && (f[HEADER] & 15) == ba->tid &&
+    bool reorder = ba->window.size && f[0] == FC_QOS_DATA && len >= end + 2 + 8 &&
+                   (f[end] & 15) == ba->tid &&
                    same(f + RA, s->mac) && same(f + TA, s->bssid);
     if (!reorder) {
         return deliver_frame(s, &frame, now);

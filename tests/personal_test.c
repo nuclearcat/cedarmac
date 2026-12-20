@@ -123,6 +123,25 @@ static sta_event_t receive(station_t *sta, uint8_t *frame, size_t length)
     return event;
 }
 
+#ifdef CONFIG_CEDARMAC_WDS
+static unsigned wired_count;
+
+static void wired_reply(void *arg, const uint8_t *frame, size_t len)
+{
+    unsigned *count = arg;
+    assert(len == STA_MAX_ETHERNET && !memcmp(frame + 6, ap, 6));
+    assert(frame[12] == 8 && !frame[13]);
+    for (unsigned i = 0; i < 1500; ++i) {
+        assert(frame[14 + i] == (uint8_t)i);
+    }
+    ++*count;
+}
+
+static const cedarmac_wds_config_t bridge = {
+    .count = 1, .clients = {{2, 9, 10, 22, 0, 6}}, .receive = wired_reply, .arg = &wired_count,
+};
+#endif
+
 static void join(station_t *sta, struct wpa_authenticator *auth, personal_mode_t mode,
                  const uint8_t station_key[32], sta_scan_mode_t scan_mode)
 {
@@ -136,6 +155,11 @@ static void join(station_t *sta, struct wpa_authenticator *auth, personal_mode_t
     sta->listen_interval = 3;
     sta->ht_enabled = true;
     sta->deliver = capture;
+#ifdef CONFIG_CEDARMAC_WDS
+    if (scan_mode == STA_SCAN_DIRECTED) {
+        sta->wds = &bridge;
+    }
+#endif
     assert(sta_secure(sta, mode, station_key, send_to_ap));
     assert(sta_tick(sta, now) == STA_TUNE && sta->channel == channel);
     assert(sta_probe(sta, now) == active);
@@ -303,9 +327,17 @@ static void protected_data(station_t *sta)
     }
     memcpy(eth.bytes, ap, 6);
     memcpy(eth.bytes + 6, client, 6);
-    n = sta_encapsulate(sta, eth.bytes, eth.len, frame);
-    assert(n && n <= STA_MAX_TX && frame[1] == 0x41);
     size_t hdr = sta->ht.mcs ? 26 : 24;
+    unsigned control = 0x41;
+#ifdef CONFIG_CEDARMAC_WDS
+    if (sta->wds) {
+        memcpy(eth.bytes + 6, bridge.clients[0], 6);
+        hdr += 6;
+        control |= 2;
+    }
+#endif
+    n = sta_encapsulate(sta, eth.bytes, eth.len, frame);
+    assert(n && n <= STA_MAX_TX && frame[1] == control);
     assert(frame[0] == (sta->ht.mcs ? 0x88 : 0x08));
     // Simulate a missed ACK. The authenticator must accept the retried
     // protected MPDU once, with its original sequence and packet numbers.
@@ -315,12 +347,31 @@ static void protected_data(station_t *sta)
     tx_sequence(frame, &sequence, 0);
     tx_sequence(frame, &sequence, 1);
     assert((sta->ht.mcs ? sequence.qos[0] : sequence.legacy) == 124);
-    assert(frame[1] == 0x49 && sta->security->ptk.tx_pn == pn);
+    assert(frame[1] == (control | 8) && sta->security->ptk.tx_pn == pn);
     n -= STA_FCS;
     size_t retry_len = n;
     const uint8_t *llc = personal_decrypt(&authenticator, frame, hdr, &n, now, 0);
     assert(llc && n == MAX_LLC && !memcmp(llc + 6, eth.bytes + 12, eth.len - 12));
     assert(!personal_decrypt(&authenticator, frame, hdr, &retry_len, now, 0));
+#ifdef CONFIG_CEDARMAC_WDS
+    if (sta->wds) {
+        assert(hdr == 32 && !memcmp(frame + 24, bridge.clients[0], 6));
+        unsigned before = wired_count;
+        memset(frame, 0, sizeof(frame));
+        header(frame, 0x88, client);
+        frame[1] = 3;
+        memcpy(frame + 16, bridge.clients[0], 6);
+        memcpy(frame + 24, ap, 6);
+        frame[30] = 5;
+        memcpy(frame + 32, llc, MAX_LLC);
+        n = personal_encrypt(&authenticator, frame, hdr + MAX_LLC, sizeof(frame) - STA_FCS);
+        assert(n == STA_MAX_TX - STA_FCS);
+        assert(personal_check_qos(sta->security, frame, n, 0));
+        assert(sta_receive(sta, frame, n + STA_FCS, ++now) == STA_DATA);
+        assert(sta_receive(sta, frame, n + STA_FCS, ++now) == STA_IDLE);
+        assert(wired_count == before + 1 && !delivered.bytes);
+    }
+#endif
     free(eth.bytes);
 }
 
@@ -368,6 +419,19 @@ static void handshake(personal_mode_t mode, int cipher, int group_cipher, sta_sc
     assert(auth && wpa_init_keys(auth) == 0);
     peer = wpa_auth_sta_init(auth, client, NULL);
     assert(peer);
+#ifdef CONFIG_CEDARMAC_WDS
+    if (cipher == WPA_CIPHER_TKIP || group_cipher == WPA_CIPHER_TKIP || mode == PERSONAL_WPA) {
+        size_t n;
+        const uint8_t *ie = wpa_auth_get_wpa_ie(auth, &n);
+        assert(ie && n >= 2);
+        personal_ies_t offer = {.rsn = ie[0] == 48 ? ie : NULL, .wpa = ie[0] == 221 ? ie : NULL};
+        assert(sta_init(&sta, client, "lab", 1));
+        sta.wds = &bridge;
+        assert(sta_secure(&sta, mode, pmk, send_to_ap));
+        assert(!personal_compatible(sta.security, &offer));
+        sta_deinit(&sta);
+    }
+#endif
     join(&sta, auth, mode, (const uint8_t[32]){1}, scan_mode);
     bool sleep = scan_mode != STA_SCAN_PASSIVE;
     sta_set_scan_sleep(&sta, sleep);
@@ -513,6 +577,44 @@ static void qos_ccmp(void)
     puts("PASS  QoS CCMP nonce, header, integrity and per-TID replay counters");
 }
 
+#ifdef CONFIG_CEDARMAC_WDS
+static void wds_ccmp(void)
+{
+    // Independent Python AESCCM references, eight-byte tag, PN 1.
+    // AAD is FC, A1/A2/A3, fragment, A4, then the optional masked QoS.
+    static const uint8_t expected[][20] = {
+        {0x2a, 0x1b, 0x72, 0x8d, 0x53, 0xf5, 0x14, 0xbe, 0xfe, 0x46,
+         0x8f, 0x63, 0xa6, 0xb2, 0xa0, 0xa6, 0x58, 0xf9, 0x92, 0xc1},
+        {0xc5, 0x2a, 0xa8, 0x13, 0x9b, 0x8d, 0xcd, 0x2d, 0x53, 0x16,
+         0x13, 0x9f, 0xaa, 0x59, 0x61, 0x74, 0x2c, 0xc7, 0xf7, 0xab},
+    };
+    for (unsigned qos = 0; qos < 2; ++qos) {
+        personal_t p = {0};
+        p.ptk.alg = WPA_ALG_CCMP;
+        for (unsigned i = 0; i < 16; ++i) {
+            p.ptk.material[i] = i;
+        }
+        size_t hdr = 30 + 2 * qos;
+        uint8_t f[64] = {qos ? 0x88 : 8, 3};
+        memcpy(f + 4, ap, 6);
+        memcpy(f + 10, client, 6);
+        memcpy(f + 16, ap, 6);
+        memcpy(f + 24, bridge.clients[0], 6);
+        f[30] = 5;
+        memcpy(f + hdr, "\xaa\xaa\x03\0\0\0\x08\0\1\2\3\4", 12);
+        size_t n = personal_encrypt(&p, f, hdr + 12, sizeof(f));
+        assert(n == hdr + 28 && !memcmp(f + hdr + 8, expected[qos], 20));
+        assert(!personal_decrypt(&p, f, hdr - 6, &n, now, 0));
+        f[29] ^= 1;
+        assert(!personal_decrypt(&p, f, hdr, &n, now, 0));
+        f[29] ^= 1;
+        assert(personal_decrypt(&p, f, hdr, &n, now, 0) && n == 12);
+        assert(p.ptk.rx_pn[qos ? 5 : 16] == 1);
+    }
+    puts("PASS  Four-address CCMP matches both independent reference frames including address 4");
+}
+#endif
+
 static void saved_profiles(void)
 {
     const uint8_t other[32] = {4};
@@ -648,5 +750,10 @@ int main(void)
     handshake(PERSONAL_WPA, WPA_CIPHER_TKIP, WPA_CIPHER_TKIP, STA_SCAN_PASSIVE);
     handshake(PERSONAL_WPA2, WPA_CIPHER_CCMP, WPA_CIPHER_CCMP, STA_SCAN_ACTIVE);
     handshake(PERSONAL_WPA2, WPA_CIPHER_CCMP, WPA_CIPHER_CCMP, STA_SCAN_DIRECTED);
+#ifdef CONFIG_CEDARMAC_WDS
+    assert(wired_count == 2);
+    puts("PASS  WDS keeps WPA2 control local and exchanges full MTUs before and after rekey");
+    wds_ccmp();
+#endif
     handshake(PERSONAL_WPA, WPA_CIPHER_TKIP, WPA_CIPHER_TKIP, STA_SCAN_ACTIVE);
 }

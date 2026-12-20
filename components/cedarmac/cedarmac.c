@@ -77,9 +77,9 @@ static _Atomic(TaskHandle_t) radio_worker;
 #define TX_DEPTH (2 * RX_WINDOW)
 #define TX_WAIT_MS 50
 
-_Static_assert(STA_MAX_TX + TX_TAILROOM <= DMA_BUFFER_SIZE, "TX descriptor needs 32 bytes of tailroom");
+_Static_assert(TX_DELIMITER + STA_MAX_TX + TX_TAILROOM <= DMA_BUFFER_SIZE, "TX slot is too small");
 _Static_assert(RX_PREFIX + 2 * STA_MAX_TX <= RX_BUFFER_SIZE, "two frames must fit one RX slot");
-_Static_assert(RX_PREFIX + 4 + 26 + CEDARMAC_MAX_AMSDU + 16 + 3 <= RX_MAX_PPDU,
+_Static_assert(RX_PREFIX + 4 + 32 + CEDARMAC_MAX_AMSDU + 16 + 3 <= RX_MAX_PPDU,
                "RX completion must fit one A-MSDU");
 #ifndef CONFIG_CEDARMAC_IDF_API
 _Static_assert(sizeof(TEST_SSID) > 1 && sizeof(TEST_SSID) <= STA_MAX_SSID + 1,
@@ -913,7 +913,7 @@ static void observe_data(const uint8_t *payload, rx_phy_t phy)
         ps_activity(&ps, esp_timer_get_time());
     }
 #endif
-    if (payload[0] == 0x88 && (payload[24] & 0x80)) {
+    if (payload[0] == 0x88 && (payload[data_address_end(payload)] & 0x80)) {
         ++rx_amsdu;
     }
     if (sta.ht.mcs && phy.ht && phy.mcs < 8 && !(payload[4] & 1)) {
@@ -1883,6 +1883,9 @@ esp_err_t idf_radio_join(void)
         return ESP_ERR_INVALID_ARG;
     }
     bind_station();
+#ifdef CONFIG_CEDARMAC_WDS
+    sta.wds = idf.wds.count ? &idf.wds : NULL;
+#endif
     sta.listen_interval = c->listen_interval;
     sta.channels = idf.channels;
     sta.probe_channels = idf.probe_channels;

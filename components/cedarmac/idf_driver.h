@@ -22,6 +22,9 @@ typedef enum {
 #ifdef CONFIG_CEDARMAC_KEY_SPLIT
     IDF_KEY_SPLIT,
 #endif
+#ifdef CONFIG_CEDARMAC_WDS
+    IDF_WDS_CONFIG, IDF_WDS_TX,
+#endif
     IDF_SET_MODE, IDF_GET_MODE, IDF_STORAGE, IDF_SET_CONFIG, IDF_GET_CONFIG,
     IDF_SET_MAC, IDF_GET_MAC, IDF_SET_PROTOCOL, IDF_GET_PROTOCOL, IDF_SET_11B,
     IDF_SET_WIDTH, IDF_GET_WIDTH, IDF_SET_CHANNEL, IDF_GET_CHANNEL, IDF_GET_HOME, IDF_AP_SWITCH,
@@ -70,6 +73,9 @@ typedef struct {
     bool transmitting;
     wifi_scan_default_params_t times;
     idf_profile_t profiles[2];
+#ifdef CONFIG_CEDARMAC_WDS
+    cedarmac_wds_config_t wds;
+#endif
     bool started, connecting, connected, scanning, roaming;
     bool disconnected_pm;
     bool dynamic_cs;
@@ -121,6 +127,9 @@ esp_err_t idf_radio_start(void);
 esp_err_t idf_radio_stop(void);
 void idf_radio_step(void);
 esp_err_t idf_radio_join(void);
+#ifdef CONFIG_CEDARMAC_WDS
+esp_err_t idf_wds_queue(const uint8_t *frame, size_t len);
+#endif
 bool idf_radio_roam(const uint8_t *target, uint8_t channel);
 bool idf_radio_rrm(bool request);
 bool idf_radio_btm(const idf_btm_query_t *query);

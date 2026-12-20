@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "tx_control.h"
+#include "data_header.h"
 #include <assert.h>
 #include <string.h>
 
@@ -344,7 +345,8 @@ void tx_sequence(uint8_t *frame, tx_sequences_t *sequences, unsigned attempt)
         frame[1] |= 0x08;
         return;
     }
-    uint16_t *next = frame[0] == 0x88 ? &sequences->qos[frame[24] & 15] : &sequences->legacy;
+    uint16_t *next = frame[0] == 0x88 ? &sequences->qos[frame[data_address_end(frame)] & 15]
+                                      : &sequences->legacy;
     frame[1] &= ~0x08;
     frame[22] = (*next & 15) << 4;
     frame[23] = *next >> 4;

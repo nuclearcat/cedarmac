@@ -13,11 +13,13 @@ driver=$PWD/components/cedarmac
 src=$(python3 tools/prepare_wpa.py)
 cc=${CC:-cc}
 read -ra extra <<< "${CFLAGS:-}"
-flags=(-std=gnu17 -g -ffunction-sections -fdata-sections -fno-strict-aliasing "${extra[@]}"
+flags=(-std=gnu17 -g -ffunction-sections -fdata-sections -fno-strict-aliasing
+       -DCONFIG_CEDARMAC_WDS=1 "${extra[@]}"
        -I"$base/include" -I"$hardware/include" -I"$PWD/main" -I"$driver" -I"$driver/include")
 upstream=(-include "$base/config.h" -I"$src" -I"$src/utils")
 station=("$driver"/station.c "$driver"/candidates.c "$driver"/channel_switch.c "$driver"/roam.c "$driver"/dot11.c "$driver"/join.c
-         "$driver"/rrm.c "$driver"/reports.c "$driver"/transition.c "$driver"/ht.c "$driver"/tx_control.c "$driver"/rx_window.c)
+         "$driver"/rrm.c "$driver"/reports.c "$driver"/transition.c "$driver"/ht.c "$driver"/tx_control.c "$driver"/rx_window.c
+         "$driver"/wds.c)
 mapfile -t sources < "$base/sources.txt"
 (
     cd "$tmp"

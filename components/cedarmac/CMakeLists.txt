@@ -46,6 +46,9 @@ if(CONFIG_CEDARMAC_MODEM_SLEEP OR CONFIG_CEDARMAC_ESPNOW)
 endif()
 
 if(CONFIG_CEDARMAC_IDF_API)
+    if(CONFIG_CEDARMAC_WDS)
+        list(APPEND role wds.c)
+    endif()
     set(country_data "${IDF_PATH}/components/esp_wifi/regulatory/esp_wifi_regulatory.c")
     list(APPEND role idf_wifi.c idf_driver.c idf_profile.c idf_scan.c idf_vendor.c
                      idf_stats.c idf_btm.c idf_country.c idf_tx.c idf_offchannel.c
