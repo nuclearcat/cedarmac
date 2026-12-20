@@ -1550,6 +1550,88 @@ static void peer_visits(void)
     puts("PASS  ESP-NOW off-channel payload copy, DMA drain, independent TX and visit results");
 }
 
+#ifdef CONFIG_CEDARMAC_KEY_SPLIT
+static void key_allocations(void)
+{
+    unsigned ap_count, now_count;
+    wifi_init_config_t cfg = {.espnow_max_encrypt_num = -1};
+    assert(call(IDF_INIT, .input = &cfg) == ESP_ERR_INVALID_ARG);
+    cfg.espnow_max_encrypt_num = 8;
+    assert(call(IDF_INIT, .input = &cfg) == ESP_OK);
+    assert(call(IDF_KEY_SPLIT, .out = &ap_count, .extra = &now_count) == ESP_OK);
+    assert(ap_count == 2 && now_count == 8);
+    assert(call(IDF_KEY_SPLIT, .value = 11) == ESP_ERR_INVALID_ARG);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == ESP_OK);
+    idf_profile_t p = {.auth = WIFI_AUTH_WPA2_PSK, .config.ap.channel = 6};
+    p.ssid[0] = 't';
+    p.config.ap.max_connection = 3;
+    assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &p,
+                .profile_generation = idf_profile_generation()) == ESP_ERR_INVALID_ARG);
+    p.config.ap.max_connection = 2;
+    assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &p,
+                .profile_generation = idf_profile_generation()) == ESP_OK);
+    assert(call(IDF_KEY_SPLIT, .value = 9) == ESP_ERR_INVALID_ARG && wmac_now_capacity() == 8);
+    assert(call(IDF_START) == ESP_OK);
+    assert(call(IDF_KEY_SPLIT, .value = 6) == ESP_ERR_WIFI_NOT_STOPPED);
+    assert(call(IDF_STOP) == ESP_OK);
+    p.ap_default_limit = true;
+    assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &p,
+                .profile_generation = idf_profile_generation()) == ESP_OK);
+    assert(call(IDF_KEY_SPLIT, .value = 9) == ESP_OK);
+    assert(idf.profiles[1].config.ap.max_connection == 1);
+    assert(call(IDF_KEY_SPLIT, .value = 0) == ESP_OK);
+    assert(idf.profiles[1].config.ap.max_connection == WMAC_DEFAULT_AP);
+    assert(call(IDF_KEY_SPLIT, .value = 10) == ESP_ERR_INVALID_ARG);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_STA) == ESP_OK);
+    assert(call(IDF_KEY_SPLIT, .value = 10) == ESP_OK);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_AP) == ESP_OK);
+    assert(call(IDF_START) == ESP_ERR_INVALID_ARG);
+    p.auth = WIFI_AUTH_OPEN;
+    assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &p,
+                .profile_generation = idf_profile_generation()) == ESP_OK);
+    assert(call(IDF_START) == ESP_OK && call(IDF_STOP) == ESP_OK);
+    assert(call(IDF_RESTORE) == ESP_OK && wmac_now_capacity() == 10);
+    puts("PASS  ESP-IDF startup allocation, protected AP limits, live refusal and open AP");
+
+    wmac_t mac = {0};
+    uint8_t frame[NOW_MAX_WIRE], data[] = {5};
+    for (unsigned count = 0; count <= WMAC_SHARED_KEYS; ++count) {
+        assert(call(IDF_KEY_SPLIT, .value = count) == ESP_OK);
+        assert(call(IDF_START) == ESP_OK);
+        now_attach(idf.mac[0], NULL, now_wake);
+        now_home(1, true, false);
+        assert(esp_now_init() == ESP_OK && esp_now_set_pmk((uint8_t[16]){7}) == ESP_OK);
+        esp_now_peer_info_t peer = {.peer_addr = {2, 77}, .ifidx = WIFI_IF_STA, .encrypt = true};
+        for (unsigned i = 0; i < count; ++i) {
+            peer.peer_addr[5] = i + 1;
+            memset(peer.lmk, i + 1, sizeof(peer.lmk));
+            assert(esp_now_add_peer(&peer) == ESP_OK);
+        }
+        peer.peer_addr[5] = 20;
+        assert(esp_now_add_peer(&peer) == ESP_ERR_ESPNOW_FULL);
+        peer.encrypt = false;
+        assert(esp_now_add_peer(&peer) == ESP_OK);
+        assert(esp_now_send(NULL, data, sizeof(data)) == ESP_OK);
+        assert(call(IDF_KEY_SPLIT, .value = 6) == ESP_ERR_WIFI_NOT_STOPPED);
+        assert(call(IDF_STOP) == ESP_ERR_WIFI_STATE);
+        now_keys(&mac);
+        now_tx_t tx;
+        for (unsigned i = 0; i <= count; ++i) {
+            assert(now_take(&mac, frame, &tx) && tx.len);
+            assert(tx.key_slot == (i == count ? WMAC_NOW_CLEAR : i));
+            assert(!!(frame[1] & PROTECTED) == (i != count));
+            now_complete(&tx, true);
+        }
+        assert(!now_take(&mac, frame, &tx));
+        assert(esp_now_deinit() == ESP_OK && call(IDF_STOP) == ESP_OK);
+        now_keys(&mac);
+        assert(!WMAC_REG(&mac, 0x814));
+    }
+    assert(call(IDF_DEINIT) == ESP_OK && wmac_now_capacity() == WMAC_DEFAULT_NOW);
+    puts("PASS  ESP-NOW enforces each encrypted peer limit, preserves queued sends and restarts cleanly");
+}
+#endif
+
 int main(void)
 {
     lifecycle();
@@ -1564,4 +1646,7 @@ int main(void)
     raw_frames();
     visits();
     peer_visits();
+#ifdef CONFIG_CEDARMAC_KEY_SPLIT
+    key_allocations();
+#endif
 }

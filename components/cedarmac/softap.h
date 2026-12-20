@@ -3,15 +3,13 @@
 
 #include "station.h"
 #include "tx_control.h"
-#ifdef ESP_PLATFORM
-#include "sdkconfig.h"
-#endif
+#include "wmac.h"
 #ifdef CONFIG_CEDARMAC_AP_STATS
 #include "cedarmac_ap.h"
 #endif
 
 enum {
-    SOFTAP_MAX_CLIENTS = 4,
+    SOFTAP_MAX_CLIENTS = WMAC_AP_CLIENTS,
     SOFTAP_BEACON_TU = 100,
     SOFTAP_BEACON_US = SOFTAP_BEACON_TU * 1024,
 };
@@ -42,7 +40,7 @@ typedef struct {
     tx_rates_t rates;
     uint8_t aid, key_slot; // Only unicast payloads train a client's rates.
 #ifdef CONFIG_CEDARMAC_AP_STATS
-    uint8_t tim;
+    uint16_t tim;
     uint32_t association;
 #endif
 } softap_tx_t;

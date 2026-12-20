@@ -25,7 +25,7 @@ static const uint8_t rates[] = {0x82, 0x84, 0x8b, 0x96, 12, 18, 24, 36};
 static const uint8_t extended[] = {48, 72, 96, 108};
 static const uint8_t snap[] = {0xaa, 0xaa, 3, 0, 0, 0};
 // Fixed fields, SSID, rates, DS, TIM, Country, CSA, ERP, RSN, extended rates and WMM.
-_Static_assert(HEADER + 12 + 2 + STA_MAX_SSID + 2 + sizeof(rates) + 3 + 6 + 8 + 5 + 3 +
+_Static_assert(HEADER + 12 + 2 + STA_MAX_SSID + 2 + sizeof(rates) + 3 + 7 + 8 + 5 + 3 +
                MAX_RSN + 2 + sizeof(extended) + 1 + HT_BSS_LEN + RM_IE_LEN + BTM_IE_LEN +
                WMM_PARAM_LEN <= MGMT_LEN,
                "AP management frame too large");
@@ -128,6 +128,7 @@ softap_t *softap_create(const softap_config_t *cfg)
         !sta_in_channels(cfg->channels ? cfg->channels : STA_DEFAULT_CHANNELS, cfg->channel) ||
         (cfg->mobility_domain && (!cfg->pmk || cfg->pwe)) ||
         (cfg->pmf && !cfg->pmk && !cfg->pwe) || (!!cfg->pwe != !!cfg->password) ||
+        ((cfg->pmk || cfg->pwe) && cfg->max_clients > wmac_ap_capacity()) ||
         !cfg->max_clients || cfg->max_clients > SOFTAP_MAX_CLIENTS) {
         return NULL;
     }
@@ -652,16 +653,18 @@ static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t n
     p = tag(p, 1, rates, sizeof(rates));
     p = tag(p, 3, &ap->channel, 1);
     if (beacon) {
-        // Every beacon is a DTIM. AIDs 1..4 fit in the first bitmap octet.
-        uint8_t tim[] = {0, 1, ap->pending[0] != 0, 0};
+        // AID zero is reserved for group traffic. Omit a trailing zero octet.
+        _Static_assert(SOFTAP_MAX_CLIENTS < 16, "TIM bitmap capacity");
+        uint16_t bitmap = 0;
         for (unsigned i = 1; i <= ap->limit; ++i) {
             if (ap->pending[i] || ap->clients[i - 1].pending_btm) {
-                tim[3] |= 1u << i;
+                bitmap |= 1u << i;
             }
         }
-        p = tag(p, 5, tim, sizeof(tim));
+        uint8_t tim[] = {0, 1, ap->pending[0] != 0, bitmap, bitmap >> 8};
+        p = tag(p, 5, tim, tim[4] ? 5 : 4);
 #ifdef CONFIG_CEDARMAC_AP_STATS
-        meta->tim = tim[3];
+        meta->tim = bitmap;
 #else
         (void)meta;
 #endif

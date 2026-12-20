@@ -145,7 +145,7 @@ network interface is active. Reception starts in continuous mode.
 
 | Operation | CedarMAC behavior |
 | --- | --- |
-| Peers | Register 20 addresses by default. [Configure 1–256 entries](#peer-capacity) independently of the six CCMP keys. Enumeration skips broadcast. |
+| Peers | Register 20 addresses by default. [Configure 1–256 entries](#peer-capacity) independently of the [CCMP key split](api.md#sharing-pairwise-keys). Enumeration skips broadcast. |
 | Sending | Register a peer before sending. Channel zero follows the active channel. An explicit channel must match. The default rate is 1 Mbit/s. Per-peer rates cover 802.11b/g and one-stream HT20. |
 | Broadcast | Add the all-ones address as a clear peer. Passing `NULL` to `esp_now_send` sends to every registered peer. Broadcast has no receiver ACK. |
 | Messages | Receive v1 and v2. Send v2 with up to six vendor elements. Keep messages at or below 250 bytes for older peers. |
@@ -393,8 +393,10 @@ The [key adapter](../components/cedarmac_wpa/now_key.c) uses hostap AES
 to encrypt the LMK under the shared PMK for the hardware key table.
 An independent per-session key wraps the peer table's LMKs in RAM.
 This does not defend against a reader of all device memory. The
-original ESP32 MAC handles CCMP and integrity checking. Key entries
-19–24 and transmit slot 3 are separate from station and AP traffic.
+original ESP32 MAC handles CCMP and integrity checking. ESP-NOW uses
+entries 19–24 by default. A Wi-Fi API build can [choose a different
+split](api.md#sharing-pairwise-keys) before startup. Transmit slot 3
+is separate from station and AP traffic.
 ESP-NOW shares that slot with [raw 802.11 transmission](api.md#raw-80211-transmission).
 
 The driver checks protected packet numbers per peer and rejects

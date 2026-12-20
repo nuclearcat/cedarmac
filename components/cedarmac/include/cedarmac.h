@@ -48,6 +48,12 @@ esp_err_t cedarmac_set_power_save(cedarmac_ps_t policy);
 esp_err_t cedarmac_set_modem_sleep(bool enabled);
 #else
 #include "neighbor.h"
+#ifdef CONFIG_CEDARMAC_KEY_SPLIT
+// Choose how many of ten pairwise keys belong to ESP-NOW before Wi-Fi
+// starts. The remaining keys belong to protected SoftAP clients.
+esp_err_t cedarmac_set_key_split(unsigned espnow_keys);
+esp_err_t cedarmac_get_key_split(unsigned *ap_keys, unsigned *espnow_keys);
+#endif
 // AP profiles start isolated. Set after esp_wifi_set_config and before
 // esp_wifi_start. Disabling isolation requires CONFIG_CEDARMAC_AP_RELAY.
 esp_err_t cedarmac_ap_set_isolation(bool isolated);

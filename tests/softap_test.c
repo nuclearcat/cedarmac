@@ -78,7 +78,7 @@ static void discovery(void)
     cfg.channel = 12;
     assert(!softap_create(&cfg));
     cfg.channel = 1;
-    cfg.max_clients = 5;
+    cfg.max_clients = SOFTAP_MAX_CLIENTS + 1;
     assert(!softap_create(&cfg));
     cfg = lab;
     cfg.hidden = true;
@@ -580,6 +580,55 @@ static void handshake(softap_t *ap, station_t *s, bool correct)
 {
     handshake_at(ap, s, correct, 5000);
 }
+
+#ifdef CONFIG_CEDARMAC_KEY_SPLIT
+static void large_ap(void)
+{
+    softap_config_t cfg = lab;
+    cfg.pmk = (const uint8_t[32]){1, 6, 7};
+    cfg.max_clients = WMAC_SHARED_KEYS;
+    assert(!softap_create(&cfg));
+    assert(wmac_partition_keys(0));
+    softap_t *ap = softap_create(&cfg);
+    assert(ap);
+    station_t sta[WMAC_SHARED_KEYS];
+    for (unsigned i = 0; i < WMAC_SHARED_KEYS; ++i) {
+        uint8_t client[6] = {2, 9, 8, 7, 6, i};
+        join(ap, &sta[i], client, 1000 + i * 2000, cfg.pmk);
+        assert(sta[i].aid == i + 1);
+        handshake_at(ap, &sta[i], true, 1500 + i * 2000);
+        exchange(ap, &sta[i], 2000 + i * 2000);
+    }
+    station_t *last = &sta[WMAC_SHARED_KEYS - 1];
+    size_t n = sta_null_data(last, uplink, true);
+    softap_receive(ap, uplink, n, 0, 40000);
+    uint8_t eth[64] = {[12] = 8};
+    memcpy(eth, last->mac, 6);
+    memcpy(eth + 6, lab.mac, 6);
+    assert(softap_ethernet(ap, eth, sizeof(eth)) == SOFTAP_TX_QUEUED);
+    assert(!next(ap, 50000));
+    n = next(ap, SOFTAP_BEACON_US);
+    assert(n && downlink[0] == FC_BEACON);
+    for (unsigned i = 0; i < WMAC_SHARED_KEYS; ++i) {
+        assert(sta_receive(&sta[i], downlink, n, 103) == STA_IDLE);
+        assert(tim.unicast == (&sta[i] == last));
+    }
+    uint8_t poll[20] = {0xa4};
+    memcpy(poll + RA, lab.mac, 6);
+    memcpy(poll + TA, last->mac, 6);
+    put16(poll + 2, 0xc000 | last->aid);
+    softap_receive(ap, poll, sizeof(poll), 0, SOFTAP_BEACON_US + 1);
+    n = next(ap, SOFTAP_BEACON_US + 2);
+    assert(n && meta.aid == last->aid && sta_receive(last, downlink, n, 104) == STA_DATA);
+    check_packet(eth, sizeof(eth));
+    for (unsigned i = 0; i < WMAC_SHARED_KEYS; ++i) {
+        sta_deinit(&sta[i]);
+    }
+    softap_destroy(ap);
+    assert(wmac_partition_keys(WMAC_DEFAULT_NOW));
+    puts("PASS  Ten WPA2 clients, two-octet beacon bitmap and protected delivery after PS-Poll");
+}
+#endif
 
 static void queue_ip(softap_t *ap, station_t *s, uint8_t tid)
 {
@@ -2368,6 +2417,9 @@ int main(void)
     rate_selection();
     ofdm();
     downlink_burst();
+#ifdef CONFIG_CEDARMAC_KEY_SPLIT
+    large_ap();
+#endif
 #ifdef CONFIG_CEDARMAC_AP_STATS
     peer_stats();
 #endif

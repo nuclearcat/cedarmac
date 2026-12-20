@@ -25,7 +25,7 @@
 #endif
 enum { PEERS = CONFIG_CEDARMAC_ESPNOW_MAX_PEERS, QUEUE_SIZE = 8, RECENT = 32 };
 _Static_assert(PEERS >= 1 && PEERS <= 256, "peer table size");
-_Static_assert(WMAC_NOW_KEYS == ESP_NOW_MAX_ENCRYPT_PEER_NUM, "encrypted peers");
+_Static_assert(WMAC_DEFAULT_NOW == ESP_NOW_MAX_ENCRYPT_PEER_NUM, "encrypted peers");
 _Static_assert(WIFI_IF_STA == 0 && WIFI_IF_AP == 1, "interface numbering");
 
 // Each queued message holds a snapshot of its outstanding destinations.
@@ -390,7 +390,8 @@ static unsigned free_slot(void)
             used |= 1u << ctx.peers[i].slot;
         }
     }
-    for (unsigned i = 0; i < WMAC_NOW_KEYS; ++i) {
+    unsigned limit = wmac_now_capacity();
+    for (unsigned i = 0; i < limit; ++i) {
         if (!(used & (1u << i))) {
             return i;
         }
@@ -1326,7 +1327,8 @@ void now_keys(wmac_t *mac)
     lock();
     // Never rewrite a key table while the radio is using an ESP-NOW slot.
     if (!ctx.sending) {
-        for (unsigned i = 0; i < WMAC_NOW_KEYS; ++i) {
+        unsigned limit = wmac_now_capacity();
+        for (unsigned i = 0; i < limit; ++i) {
             wmac_remove_now_key(mac, i);
         }
         for (unsigned i = 0; i < PEERS; ++i) {

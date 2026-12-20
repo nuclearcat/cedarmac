@@ -100,8 +100,8 @@ idf.py -B build-life -D SDKCONFIG="$PWD/sdkconfig.life" \
   the station joins with WPA2 and reports `WIFI_AUTH_WPA2_PSK`.
   A separate scan still reports both suites.
 - The AP supports open, WPA2-Personal, WPA3-Personal and mixed WPA2/WPA3.
-  It supports hidden names, 1–4 clients, a 100 TU beacon interval and
-  DTIM period 1. Protected networks use CCMP and a one-hour group rekey
+  It supports hidden names, [four clients by default](#sharing-pairwise-keys),
+  a 100 TU beacon interval and DTIM period 1. Protected networks use CCMP and a one-hour group rekey
   interval. Use `esp_wifi_ap_get_sta_aid()` to find
   an associated client's ID. An ID of zero in `esp_wifi_deauth_sta()`
   disconnects all clients of this local AP.
@@ -113,6 +113,43 @@ idf.py -B build-life -D SDKCONFIG="$PWD/sdkconfig.life" \
   stale submission returns `ESP_ERR_WIFI_STATE`. Clear application copies
   as well. `WIFI_STORAGE_FLASH` is unsupported. A credential compiled into
   an application remains readable from the firmware.
+
+### Sharing pairwise keys
+
+Enable `CONFIG_CEDARMAC_KEY_SPLIT` in a Wi-Fi API build to divide ten
+pairwise entries between SoftAP and ESP-NOW. The default is six for
+ESP-NOW and four for SoftAP. Station keys and the two group key slots
+per Wi-Fi role stay separate. The option increases the AP's client
+and authenticator storage to support ten clients.
+
+Choose the split at initialization or change it while stopped.
+
+```c
+wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
+init.espnow_max_encrypt_num = 8;
+ESP_ERROR_CHECK(esp_wifi_init(&init));
+
+unsigned ap_keys, now_keys;
+ESP_ERROR_CHECK(cedarmac_get_key_split(&ap_keys, &now_keys)); // 2 and 8
+ESP_ERROR_CHECK(cedarmac_set_key_split(3));                   // 7 and 3
+```
+
+- The setter takes the ESP-NOW reservation, from 0 through 10. An
+  encrypted peer needs both a key and a [peer table entry](espnow.md#peer-capacity).
+  Clear peers only use table entries. An open AP uses no pairwise keys.
+- Set `wifi_ap_config_t.max_connection` explicitly to accept more than
+  four clients. Zero defaults to four, reduced to the available slots
+  for a protected AP. An explicit protected limit that exceeds the
+  allocation returns `ESP_ERR_INVALID_ARG`. Ten ESP-NOW keys leave no
+  room for a protected AP.
+- Finish sends, call `esp_now_deinit()` if active and stop Wi-Fi before
+  changing the split. A live change returns `ESP_ERR_WIFI_NOT_STOPPED`.
+  Stop/start and `esp_wifi_restore()` preserve the reservation. Deinit
+  releases it.
+
+Host tests cover all eleven splits, ten simultaneous WPA2 clients and
+traffic indications beyond AID 7. Reassigned entries still need on-air
+validation on the original ESP32.
 
 ### WPA3-Personal
 
@@ -135,7 +172,8 @@ are unsupported.
 ### SAE session caching
 
 After a successful four-way handshake, CedarMAC keeps one PMKSA for the
-station and up to four for SoftAP in RAM. Each expires one hour after the
+station and up to four for SoftAP in RAM (ten with the optional key
+split compiled in). Each expires one hour after the
 original handshake. Reconnecting never extends that deadline. Replacing a
 profile, stopping Wi-Fi or resetting the board clears the corresponding cache.
 

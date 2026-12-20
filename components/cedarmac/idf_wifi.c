@@ -272,7 +272,10 @@ esp_err_t esp_wifi_init(const wifi_init_config_t *c)
         c->rx_mgmt_buf_type || c->rx_mgmt_buf_num || c->beacon_max_len || c->mgmt_sbuf_num ||
         c->ampdu_rx_enable != supported.ampdu_rx_enable || c->rx_ba_win ||
         c->ampdu_tx_enable != supported.ampdu_tx_enable || c->amsdu_tx_enable ||
-        c->csi_enable != supported.csi_enable || c->espnow_max_encrypt_num != supported.espnow_max_encrypt_num ||
+        c->csi_enable != supported.csi_enable ||
+#ifndef CONFIG_CEDARMAC_KEY_SPLIT
+        c->espnow_max_encrypt_num != supported.espnow_max_encrypt_num ||
+#endif
         c->feature_caps || (c->sta_disconnected_pm && !supported.sta_disconnected_pm) ||
         c->tx_hetb_queue_num || c->dump_hesigb_enable ||
         c->privacy_enhancements || c->rmac_auto_reset_int) {
@@ -358,6 +361,21 @@ esp_err_t esp_wifi_statis_dump(uint32_t modules)
     esp_err_t err = get(IDF_GET_STATS, &snapshot);
     return err == ESP_OK ? idf_stats_write(stdout, modules, &snapshot) : err;
 }
+
+#ifdef CONFIG_CEDARMAC_KEY_SPLIT
+esp_err_t cedarmac_set_key_split(unsigned count)
+{
+    return count <= WMAC_SHARED_KEYS ? set(IDF_KEY_SPLIT, count) : ESP_ERR_INVALID_ARG;
+}
+
+esp_err_t cedarmac_get_key_split(unsigned *ap, unsigned *now)
+{
+    if (!ap || !now || ap == now) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return submit((idf_command_t){.op = IDF_KEY_SPLIT, .out = ap, .extra = now});
+}
+#endif
 
 esp_err_t cedarmac_ap_set_isolation(bool isolated)
 {

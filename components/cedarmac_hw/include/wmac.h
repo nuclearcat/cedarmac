@@ -70,17 +70,29 @@ bool wmac_set_key(wmac_t *mac, unsigned index, const uint8_t peer[6],
 bool wmac_has_pairwise_key(const wmac_t *mac);
 void wmac_clear_keys(wmac_t *mac);
 
+// The radio task alone changes ownership, between complete driver stops.
+enum { WMAC_DEFAULT_AP = 4, WMAC_DEFAULT_NOW = 6, WMAC_SHARED_KEYS = WMAC_DEFAULT_AP + WMAC_DEFAULT_NOW };
+#ifdef CONFIG_CEDARMAC_KEY_SPLIT
+enum { WMAC_AP_CLIENTS = WMAC_SHARED_KEYS, WMAC_NOW_KEYS = WMAC_SHARED_KEYS };
+bool wmac_partition_keys(unsigned now);
+unsigned wmac_now_capacity(void);
+#else
+enum { WMAC_AP_CLIENTS = WMAC_DEFAULT_AP, WMAC_NOW_KEYS = WMAC_DEFAULT_NOW };
+static inline unsigned wmac_now_capacity(void) { return WMAC_DEFAULT_NOW; }
+#endif
+static inline unsigned wmac_ap_capacity(void) { return WMAC_SHARED_KEYS - wmac_now_capacity(); }
+
 // AP group key IDs 1/2 and one pairwise slot per AID. Only the TX
 // descriptor needs the physical index, all other callers use logical slots.
-enum { WMAC_AP_CLIENTS = 4, WMAC_AP_SLOTS = WMAC_GROUP_KEYS + WMAC_AP_CLIENTS };
+enum { WMAC_AP_SLOTS = WMAC_GROUP_KEYS + WMAC_AP_CLIENTS };
 unsigned wmac_ap_index(unsigned slot);
 bool wmac_set_ap_key(wmac_t *mac, unsigned slot, const uint8_t peer[6], const uint8_t tk[16]);
 bool wmac_ap_key_enabled(const wmac_t *mac, unsigned slot);
 void wmac_remove_ap_key(wmac_t *mac, unsigned slot);
 void wmac_clear_ap_keys(wmac_t *mac);
 
-// ESP-NOW uses six separate pairwise entries at the high end of the table.
-enum { WMAC_NOW_KEYS = 6, WMAC_NOW_CLEAR = WMAC_NOW_KEYS };
+// The clear sentinel stays outside the largest possible allocation.
+enum { WMAC_NOW_CLEAR = WMAC_NOW_KEYS };
 unsigned wmac_now_index(unsigned slot);
 bool wmac_set_now_key(wmac_t *mac, unsigned iface, unsigned slot,
                       const uint8_t peer[6], const uint8_t lmk[16]);

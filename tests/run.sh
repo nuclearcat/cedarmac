@@ -54,7 +54,9 @@ mapfile -t sources < "$base/sources.txt"
 authenticator=("$src"/ap/{wpa_auth,wpa_auth_ie,wpa_auth_ft,pmksa_cache_auth}.c
                "$src"/crypto/{aes-wrap,aes-siv,aes-ctr}.c)
 "$cc" "${flags[@]}" "${upstream[@]}" -DHOSTAPD -DCONFIG_NO_RADIUS \
-    -DCONFIG_CEDARMAC_AP_STATS=1 -DCONFIG_CEDARMAC_AP_RELAY=1 -I"$base" tests/softap_test.c \
+    -DCONFIG_CEDARMAC_AP_STATS=1 -DCONFIG_CEDARMAC_AP_RELAY=1 \
+    -DCONFIG_CEDARMAC_APSTA=1 -DCONFIG_CEDARMAC_KEY_SPLIT=1 \
+    -I"$base" tests/softap_test.c "$hardware"/keys.c \
     "$driver"/softap.c "$driver"/wmm.c "$driver"/rx_dma.c "${station[@]}" \
     "$base/ap_auth.c" "${authenticator[@]}" \
     "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections,--wrap=os_get_reltime -o "$tmp/softap_test"
@@ -82,6 +84,10 @@ authenticator=("$src"/ap/{wpa_auth,wpa_auth_ie,wpa_auth_ft,pmksa_cache_auth}.c
 "$cc" "${flags[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_APSTA=1 tests/apsta_test.c \
     "$hardware"/{wmac,keys}.c "$driver"/{tx_dma,tx_control,rx_dma,wmm}.c -o "$tmp/apsta_test"
 "$tmp/apsta_test"
+"$cc" "${flags[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_APSTA=1 -DCONFIG_CEDARMAC_ESPNOW=1 \
+    -DCONFIG_CEDARMAC_KEY_SPLIT=1 tests/key_split_test.c "$hardware"/keys.c \
+    "$driver"/{tx_dma,tx_control,wmm}.c -o "$tmp/key_split_test"
+"$tmp/key_split_test"
 
 "$cc" "${flags[@]}" -Wall -Wextra tests/benchmark_host.c main/benchmark.c -o "$tmp/benchmark_host"
 python3 tests/benchmark_test.py "$tmp/benchmark_host"
@@ -180,7 +186,7 @@ country=("$driver"/idf_country.c "$tmp/domains.o")
 "$tmp/idf_stats"
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_HT=1 -DCONFIG_CEDARMAC_MODEM_SLEEP=1 \
     -DCONFIG_CEDARMAC_HT40=1 -DCONFIG_CEDARMAC_IDF_API=1 -DCONFIG_CEDARMAC_AP_STATS=1 \
-    -DCONFIG_CEDARMAC_AP_RELAY=1 \
+    -DCONFIG_CEDARMAC_AP_RELAY=1 -DCONFIG_CEDARMAC_KEY_SPLIT=1 \
     tests/idf_driver_test.c "$driver"/{idf_driver,idf_scan,idf_profile,idf_vendor,idf_btm,idf_tx,idf_offchannel}.c "${station[@]}" "${country[@]}" \
     "$driver"/{now,now_frame,now_window}.c "$hardware"/{wmac,keys}.c "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o} \
     "$tmp"/{scan_auth.o,profile_key.o,sha1-pbkdf2.o,cedarmac_wpa.a} -pthread -lcrypto -Wl,--gc-sections -o "$tmp/idf_driver"

@@ -301,6 +301,7 @@ net_port_t *idf_ap_port(void)
 
 esp_err_t idf_clients(wifi_sta_list_t *list, const uint8_t *mac, uint16_t *aid)
 {
+    _Static_assert(SOFTAP_MAX_CLIENTS <= ESP_WIFI_MAX_CONN_NUM, "ESP-IDF AP station list capacity");
     if (list) {
         *list = (wifi_sta_list_t){0};
     }

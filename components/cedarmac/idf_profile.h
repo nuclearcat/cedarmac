@@ -13,6 +13,9 @@ typedef struct {
     uint8_t pmk[32];
     cedar_pmksa_t session;
     bool ap_ft;
+#ifdef CONFIG_CEDARMAC_KEY_SPLIT
+    bool ap_default_limit;
+#endif
 #ifdef CONFIG_CEDARMAC_AP_RELAY
     bool ap_relay;
 #endif

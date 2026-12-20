@@ -105,6 +105,16 @@ menu "CedarMAC Wi-Fi"
             completion reasons for each registered address. Static RAM use
             scales with the configured table size.
 
+    config CEDARMAC_KEY_SPLIT
+        bool "Choose the SoftAP and ESP-NOW key split at startup"
+        depends on CEDARMAC_IDF_API
+        default n
+        help
+            Divide ten pairwise entries between protected AP clients
+            and encrypted ESP-NOW peers before starting Wi-Fi. The
+            default remains four AP clients and six ESP-NOW peers.
+            This reserves space for up to ten AP clients in an AP build.
+
     config CEDARMAC_AP_STATS
         bool "SoftAP delivery counters per client"
         depends on CEDARMAC_IDF_API

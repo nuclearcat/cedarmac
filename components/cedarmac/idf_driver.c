@@ -551,6 +551,44 @@ bool idf_join_tick(const station_t *sta, int64_t now)
     return idf.connecting || idf.connected;
 }
 
+#ifdef CONFIG_CEDARMAC_KEY_SPLIT
+// Called on the radio task after the potentially slow profile preparation.
+// Only implicit limits may shrink to fit. An open AP uses no pairwise keys.
+static bool fits(const idf_profile_t *p, unsigned capacity)
+{
+    return p->auth == WIFI_AUTH_OPEN ||
+           (capacity && (p->ap_default_limit || p->config.ap.max_connection <= capacity));
+}
+
+static void adjust_limit(idf_profile_t *p)
+{
+    if (p->ap_default_limit && p->auth != WIFI_AUTH_OPEN) {
+        unsigned count = wmac_ap_capacity();
+        p->config.ap.max_connection = count < WMAC_DEFAULT_AP ? count : WMAC_DEFAULT_AP;
+    }
+}
+
+static esp_err_t key_split(const idf_command_t *cmd)
+{
+    if (cmd->out) {
+        *(unsigned *)cmd->out = wmac_ap_capacity();
+        *(unsigned *)cmd->extra = wmac_now_capacity();
+        return ESP_OK;
+    }
+    if (idf.started || idf_now_busy()) {
+        return ESP_ERR_WIFI_NOT_STOPPED;
+    }
+    unsigned now = cmd->value;
+    idf_profile_t *ap = &idf.profiles[WIFI_IF_AP];
+    if (now > WMAC_SHARED_KEYS || (idf_ap() && !fits(ap, WMAC_SHARED_KEYS - now))) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    wmac_partition_keys(now);
+    adjust_limit(ap);
+    return ESP_OK;
+}
+#endif
+
 static esp_err_t start(void)
 {
     if (idf.started) {
@@ -561,6 +599,11 @@ static esp_err_t start(void)
         if (!ap->ssid[0]) {
             return ESP_ERR_WIFI_SSID;
         }
+#ifdef CONFIG_CEDARMAC_KEY_SPLIT
+        if (!fits(ap, wmac_ap_capacity())) {
+            return ESP_ERR_INVALID_ARG;
+        }
+#endif
         if (!sta_in_channels(idf.channels, ap->config.ap.channel)) {
             return ESP_ERR_INVALID_ARG;
         }
@@ -672,8 +715,18 @@ static esp_err_t configure(idf_command_t *cmd)
         if (ch && !sta_in_channels(idf.channels, ch)) {
             return ESP_ERR_INVALID_ARG;
         }
+#ifdef CONFIG_CEDARMAC_KEY_SPLIT
+        if (role == WIFI_IF_AP && !fits(profile, wmac_ap_capacity())) {
+            return ESP_ERR_INVALID_ARG;
+        }
+#endif
         idf_profile_clear(&idf.profiles[role]);
         idf.profiles[role] = *profile;
+#ifdef CONFIG_CEDARMAC_KEY_SPLIT
+        if (role == WIFI_IF_AP) {
+            adjust_limit(&idf.profiles[role]);
+        }
+#endif
         return ESP_OK;
     }
     case IDF_SET_PROTOCOL:
@@ -866,20 +919,41 @@ static esp_err_t station_command(idf_command_t *cmd)
 esp_err_t idf_dispatch(idf_command_t *cmd)
 {
     switch (cmd->op) {
+#ifdef CONFIG_CEDARMAC_KEY_SPLIT
+    case IDF_KEY_SPLIT: return key_split(cmd);
+#endif
     case IDF_INIT:
     case IDF_DEINIT:
     case IDF_RESTORE: {
         if (idf.started) {
             return ESP_ERR_WIFI_NOT_STOPPED;
         }
+#ifdef CONFIG_CEDARMAC_KEY_SPLIT
+        if (idf_now_busy()) {
+            return ESP_ERR_WIFI_NOT_STOPPED;
+        }
+#endif
         if (cmd->op == IDF_DEINIT) {
             clear();
+#ifdef CONFIG_CEDARMAC_KEY_SPLIT
+            wmac_partition_keys(WMAC_DEFAULT_NOW);
+#endif
             return ESP_OK;
         }
         const wifi_init_config_t *cfg = cmd->input;
+#ifdef CONFIG_CEDARMAC_KEY_SPLIT
+        unsigned count = cmd->op == IDF_RESTORE ? wmac_now_capacity() :
+                         cfg ? (unsigned)cfg->espnow_max_encrypt_num : WMAC_DEFAULT_NOW;
+        if (count > WMAC_SHARED_KEYS) {
+            return ESP_ERR_INVALID_ARG;
+        }
+#endif
         bool disconnected_pm = cmd->op == IDF_INIT ? cfg && cfg->sta_disconnected_pm : idf.disconnected_pm;
         esp_err_t err = reset();
         if (err == ESP_OK) {
+#ifdef CONFIG_CEDARMAC_KEY_SPLIT
+            wmac_partition_keys(count);
+#endif
             idf.disconnected_pm = disconnected_pm;
         }
         return err;

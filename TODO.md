@@ -193,9 +193,11 @@ so verify each proposal on the original ESP32.
   [ESP-IDF #19584](https://github.com/espressif/esp-idf/issues/19584)
 
 - [ ] **Share hardware key slots between SoftAP and ESP-NOW at startup.**
-  Let one firmware image select the split before starting either role.
-  Test both capacity limits and restart with a different split. While
-  either role is active, reject changes and verify that traffic continues.
+  [Select the split while stopped](docs/api.md#sharing-pairwise-keys).
+  Host tests cover all eleven allocations, ten WPA2 clients, independent
+  key cleanup and rejected live changes. Verify reassigned slots, restart
+  and simultaneous traffic on hardware.
+  [CedarMAC #6](https://github.com/nuclearcat/cedarmac/issues/6) ·
   [ESP-IDF #11697](https://github.com/espressif/esp-idf/issues/11697)
 
 - [ ] **Prototype transparent four-address bridging (WDS).** Check whether

@@ -140,7 +140,8 @@ ring and interrupt. It dispatches received frames using the two receiver
 matches. Each role owns a MAC address, network interface, DHCP state and
 transmit queue. The [key table](../components/cedarmac_hw/keys.c) keeps
 two group key generations per role, the station pairwise key and up to
-four client pairwise keys. Station reconnection keeps the AP running
+four client pairwise keys by default. Wi-Fi API builds can [change the
+key split](api.md#sharing-pairwise-keys). Station reconnection keeps the AP running
 with its existing keys and leases.
 
 Follow the [phone test](#phone-test) for one page visit. The

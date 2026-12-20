@@ -6,9 +6,36 @@
 enum {
     IF0_POLICY = 0x800, ACTIVE = 0x814, TABLE = 0x1400,
     STRIDE = 40, KEY_OFFSET = 8, TEMPORAL_BYTES = 16,
-    NOW_LAST = 24, NOW_FIRST = NOW_LAST + 1 - WMAC_NOW_KEYS,
+    NOW_LAST = 24,
     DATA_ONLY = 0x10000, ALL_TRAFFIC = 0x30000, KEY_CONTROL = 0x103,
 };
+
+#ifdef CONFIG_CEDARMAC_KEY_SPLIT
+_Static_assert(WMAC_AP_INTERFACE == 1, "split requires the shared Wi-Fi radio");
+static unsigned reserved_now = WMAC_DEFAULT_NOW;
+
+bool wmac_partition_keys(unsigned now)
+{
+    if (now > WMAC_SHARED_KEYS) {
+        return false;
+    }
+    reserved_now = now;
+    return true;
+}
+
+unsigned wmac_now_capacity(void)
+{
+    return reserved_now;
+}
+
+// Reuse exactly the physical entries already owned by the two roles.
+// The AP allocates from the front, ESP-NOW from the back.
+static unsigned pairwise(unsigned position)
+{
+    return position < WMAC_DEFAULT_AP ? WMAC_PAIRWISE_SLOT + 1 + position
+                                       : NOW_LAST + 1 - WMAC_SHARED_KEYS + position;
+}
+#endif
 
 static uint32_t word(const uint8_t *p)
 {
@@ -48,7 +75,8 @@ void wmac_clear_keys(wmac_t *r)
 static uint32_t key_info(unsigned iface, unsigned index, unsigned id,
                          const uint8_t peer[6], wmac_cipher_t cipher, bool pmf)
 {
-    unsigned usage = index < WMAC_GROUP_KEYS ? 6u : (index >= NOW_FIRST || pmf ? 3u : 2u);
+    // Pairwise key ID 3 identifies ESP-NOW regardless of physical entry.
+    unsigned usage = index < WMAC_GROUP_KEYS ? 6u : (id == 3 || pmf ? 3u : 2u);
     return peer[4] | (peer[5] << 8) | ((uint32_t)cipher << 18) |
            (usage << 21) | (iface << 24) | (id << 30);
 }
@@ -118,8 +146,14 @@ unsigned wmac_ap_index(unsigned slot)
     if (slot >= WMAC_AP_SLOTS || (WMAC_AP_INTERFACE && (slot == 0 || slot == 3))) {
         return UINT32_MAX;
     }
-    // Shared mode gives physical slots 2/3 and 5..8 to AP identifiers
-    // 1/2 and 4..7. Station pairwise traffic continues to use slot 4.
+#ifdef CONFIG_CEDARMAC_KEY_SPLIT
+    if (slot >= WMAC_GROUP_KEYS) {
+        unsigned position = slot - WMAC_GROUP_KEYS;
+        return position < wmac_ap_capacity() ? pairwise(position) : UINT32_MAX;
+    }
+#endif
+    // Shared mode gives physical slots 2/3 to AP group IDs 1/2.
+    // Station pairwise traffic continues to use slot 4.
     return slot + WMAC_AP_INTERFACE;
 }
 
@@ -155,7 +189,11 @@ void wmac_clear_ap_keys(wmac_t *r)
 
 unsigned wmac_now_index(unsigned slot)
 {
+#ifdef CONFIG_CEDARMAC_KEY_SPLIT
+    return slot < wmac_now_capacity() ? pairwise(WMAC_SHARED_KEYS - 1 - slot) : UINT32_MAX;
+#else
     return slot < WMAC_NOW_KEYS ? NOW_LAST - slot : UINT32_MAX;
+#endif
 }
 
 bool wmac_set_now_key(wmac_t *r, unsigned iface, unsigned slot,
@@ -163,16 +201,17 @@ bool wmac_set_now_key(wmac_t *r, unsigned iface, unsigned slot,
 {
     // ESP32 ESP-NOW key entries use key type 3 and selector 3 even
     // though there is only one LMK per unicast peer.
-    return iface <= WMAC_AP_INTERFACE && slot < WMAC_NOW_KEYS && peer && !(peer[0] & 1) &&
-           program_key(r, iface, wmac_now_index(slot), 3, peer, WMAC_CCMP, lmk);
+    unsigned index = wmac_now_index(slot);
+    return iface <= WMAC_AP_INTERFACE && index != UINT32_MAX && peer && !(peer[0] & 1) &&
+           program_key(r, iface, index, 3, peer, WMAC_CCMP, lmk);
 }
 
 bool wmac_now_key_matches(const wmac_t *r, unsigned iface, unsigned slot, const uint8_t peer[6])
 {
-    if (iface > WMAC_AP_INTERFACE || slot >= WMAC_NOW_KEYS || !peer) {
+    unsigned index = wmac_now_index(slot);
+    if (iface > WMAC_AP_INTERFACE || index == UINT32_MAX || !peer) {
         return false;
     }
-    unsigned index = wmac_now_index(slot);
     unsigned base = TABLE + STRIDE * index;
     return (WMAC_REG(r, ACTIVE) & (1u << index)) && WMAC_REG(r, base) == word(peer) &&
            WMAC_REG(r, base + 4) == key_info(iface, index, 3, peer, WMAC_CCMP, false);
@@ -180,7 +219,8 @@ bool wmac_now_key_matches(const wmac_t *r, unsigned iface, unsigned slot, const 
 
 void wmac_remove_now_key(wmac_t *r, unsigned slot)
 {
-    if (slot < WMAC_NOW_KEYS) {
-        clear_entry(r, wmac_now_index(slot));
+    unsigned index = wmac_now_index(slot);
+    if (index != UINT32_MAX) {
+        clear_entry(r, index);
     }
 }

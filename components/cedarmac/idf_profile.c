@@ -133,7 +133,10 @@ static esp_err_t access_point(idf_profile_t *p, const wifi_ap_config_t *in)
     clear_padding(out->ssid, n, out->password);
     out->ssid_len = n;
     out->channel = in->channel ? in->channel : 1;
-    out->max_connection = in->max_connection ? in->max_connection : SOFTAP_MAX_CLIENTS;
+    out->max_connection = in->max_connection ? in->max_connection : WMAC_DEFAULT_AP;
+#ifdef CONFIG_CEDARMAC_KEY_SPLIT
+    p->ap_default_limit = !in->max_connection;
+#endif
     out->beacon_interval = SOFTAP_BEACON_TU;
     out->dtim_period = 1;
     memcpy(p->ssid, in->ssid, n);
