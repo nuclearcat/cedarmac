@@ -239,7 +239,10 @@ sta_event_t sta_roam_commit(station_t *sta, roam_scan_t *visit, int64_t now);
 void sta_rrm_reset(station_t *sta);
 bool sta_rrm_request(station_t *sta, int64_t now, bool automatic);
 void sta_rrm_step(station_t *sta, int64_t now, bool ready);
-void sta_rrm_response(station_t *sta, const uint8_t *body, size_t len, int64_t now);
+void sta_rrm_response(station_t *sta, const uint8_t *body, size_t len, int64_t now, int8_t rssi);
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+void sta_rrm_beacon(station_t *sta, uint64_t tsf, int8_t rssi, int64_t now);
+#endif
 void sta_btm_reset(station_t *sta);
 bool sta_btm_query(station_t *sta, unsigned reason, const neighbor_list_t *list, int64_t now);
 void sta_btm_request(station_t *sta, const uint8_t *body, size_t len, int64_t now);

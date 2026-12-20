@@ -1338,7 +1338,7 @@ static bool power_management(void)
     pending |= aggregate.retry_mask != 0;
 #endif
     if (pending || sta.sa_query.until_ms || sta.csa.target || sta.roam.phase ||
-        sta.btm.phase || sta.rrm.queued || sta.rrm.pending ||
+        sta.btm.phase || rrm_busy(&sta.rrm) ||
         policy == CEDARMAC_PS_NONE || !atomic_load(&has_ip) ||
         (tx.busy[TXQ_CTRL] && !null_pending)) {
         ps_activity(&ps, now);
@@ -1456,7 +1456,7 @@ static uint32_t wait_for_work(void)
     }
 #endif
     if (sta.key_reply.frame || sta.sa_query.until_ms || sta.roam.phase ||
-        sta.btm.phase || sta.rrm.queued || sta.rrm.pending) {
+        sta.btm.phase || rrm_busy(&sta.rrm)) {
         wait = 1;
     }
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
@@ -1530,12 +1530,12 @@ static void roam_service(int64_t now)
     }
     bool ready = !tx.busy[TXQ_CTRL];
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
-    if (sta.rrm.queued || sta.rrm.pending || sta.btm.phase || sta.roam.phase) {
+    if (rrm_busy(&sta.rrm) || sta.btm.phase || sta.roam.phase) {
         ps_activity(&ps, esp_timer_get_time());
         ready &= ps.mode == PS_ACTIVE;
     }
 #endif
-    if (sta.rrm.queued || sta.rrm.pending) {
+    if (rrm_busy(&sta.rrm)) {
         sta_rrm_step(&sta, now, ready);
     }
 #ifdef CONFIG_CEDARMAC_ESPNOW
@@ -1566,7 +1566,7 @@ static void visit_service(void)
     bool ready = !tx.busy[TXQ_CTRL] && !tx.busy[TXQ_DATA] && now_radio_idle();
     bool conflict = sta.sa_query.until_ms || sta.csa.target || sta.roam.phase ||
                     sta.btm.phase || sta.reassociating ||
-                    sta.rrm.queued || sta.rrm.pending || sta.key_reply.frame;
+                    rrm_busy(&sta.rrm) || sta.key_reply.frame;
     if (link_up) {
         ready &= !sta_rx_pending(&sta) && !sta_tx_ba_waiting(&sta);
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
@@ -2393,6 +2393,9 @@ esp_err_t idf_radio_join(const idf_seen_t *target)
     sta.mobility.pinned = c->bssid_set;
     sta.mobility.floor = c->threshold.rssi;
     sta.rrm.enabled = c->rm_enabled;
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+    sta.rrm.power_quarter_dbm = radio_phy_power;
+#endif
     sta.rrm.report = idf_neighbor_report;
     sta.btm.enabled = c->btm_enabled && !idf_ap();
     sta.ft_enabled = c->ft_enabled;

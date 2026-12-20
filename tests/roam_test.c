@@ -342,8 +342,88 @@ static void requests(void)
     puts("PASS  BTM cancels stale acceptance and releases checked frames on shutdown");
 }
 
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+static cedarmac_measurement_t result;
+
+static bool report(const uint8_t *f, size_t len)
+{
+    assert(f[0] == FC_ACTION && same(f + RA, home));
+    assert(len > HEADER + STA_FCS);
+    return !busy && measurement_result(&result, f + HEADER, len - HEADER - STA_FCS, home, 6);
+}
+
+static void request(station_t *s, cedarmac_measure_type_t kind, int64_t now)
+{
+    uint8_t body[RM_REQUEST_MAX];
+    result = (cedarmac_measurement_t){.type = kind, .token = 1};
+    measurement_request_t req = {.type = kind, .token = 1, .dialog = 1, .duration_tu = 100};
+    size_t n = measurement_request(body, &req, home, 6, 16);
+    sta_rrm_response(s, body, n, now, -52);
+    assert(rrm_busy(&s->rrm));
+    assert(!sta_rrm_request(s, now, false));
+}
+
+static void measurements(void)
+{
+    station_t s;
+    init(&s);
+    s.submit = report;
+    s.rrm.enabled = s.rrm.capable = s.rrm.supported = true;
+    request(&s, CEDARMAC_MEASURE_TABLE, 0);
+    sta_rrm_step(&s, 0, true);
+    assert(result.status == CEDARMAC_MEASURE_EMPTY);
+    sta_rrm_beacon(&s, 75000, -42, 75);
+    request(&s, CEDARMAC_MEASURE_TABLE, 100);
+    sta_rrm_step(&s, 100, true);
+    assert(result.status == CEDARMAC_MEASURE_READY && result.rcpi == 136);
+    assert(!result.duration_tu && !result.start_tsf && result.parent_tsf == 75000);
+    request(&s, CEDARMAC_MEASURE_TABLE, 405);
+    sta_rrm_step(&s, 405, true);
+    assert(result.status == CEDARMAC_MEASURE_EMPTY);
+    s.channel = 11;
+    sta_rrm_beacon(&s, 405000, -33, 405);
+    s.channel = 6;
+    request(&s, CEDARMAC_MEASURE_TABLE, 406);
+    sta_rrm_step(&s, 406, true);
+    assert(result.status == CEDARMAC_MEASURE_EMPTY);
+
+    request(&s, CEDARMAC_MEASURE_PASSIVE, 500);
+    sta_rrm_beacon(&s, 510000, -56, 510);
+    sta_rrm_step(&s, 602, true);
+    assert(result.status == CEDARMAC_MEASURE_PENDING);
+    busy = true;
+    sta_rrm_step(&s, 603, true);
+    sta_rrm_beacon(&s, 620000, -23, 620);
+    assert(rrm_busy(&s.rrm) && result.status == CEDARMAC_MEASURE_PENDING);
+    busy = false;
+    sta_rrm_step(&s, 621, true);
+    assert(!rrm_busy(&s.rrm) && result.status == CEDARMAC_MEASURE_READY);
+    assert(result.duration_tu == 100 && result.start_tsf == 500000);
+    assert(result.parent_tsf == 510000 && result.rcpi == 108);
+    request(&s, CEDARMAC_MEASURE_PASSIVE, 700);
+    sta_rrm_beacon(&s, 803000, -23, 803);
+    sta_rrm_step(&s, 803, true);
+    assert(result.status == CEDARMAC_MEASURE_EMPTY);
+    request(&s, CEDARMAC_MEASURE_PASSIVE, 810);
+    sta_rrm_beacon(&s, 40, -55, 830);
+    sta_rrm_step(&s, 915, true);
+    assert(result.status == CEDARMAC_MEASURE_READY && !result.start_tsf);
+    request(&s, CEDARMAC_MEASURE_PASSIVE, 950);
+    s.csa.target = 11;
+    sta_rrm_step(&s, 951, true);
+    assert(!rrm_busy(&s.rrm) && result.status == CEDARMAC_MEASURE_PENDING);
+    sta_rrm_reset(&s);
+    assert(s.rrm.enabled && !s.rrm.channel && !s.rrm.capable && !s.rrm.supported);
+    sta_deinit(&s);
+    puts("PASS  Serving beacon cache, passive measurement bounds, busy TX and channel change");
+}
+#endif
+
 int main(void)
 {
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+    measurements();
+#endif
     ranking();
     failure();
     single_channel();

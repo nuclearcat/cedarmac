@@ -747,6 +747,9 @@ static sta_event_t accept_offer(station_t *s, const join_offer_t *ap, int64_t no
     memcpy(s->bssid, ap->peer, sizeof(s->bssid));
     s->beacon_interval_tu = ap->interval;
     s->rrm.supported = s->rrm.enabled && ap->neighbors;
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+    s->rrm.capable = s->rrm.enabled && ap->radio_measurement;
+#endif
     s->btm.supported = s->btm.enabled && ap->btm;
     s->supported_rates = supported;
     uint16_t basic = ap->basic & supported;
@@ -873,14 +876,17 @@ static sta_event_t handle_offer(station_t *s, const uint8_t *f, size_t len, int6
             sta_roam_signal(s, rssi);
             s->csa.verify_ms = 0;
             announce(s, f, len, now);
-        }
-        if (result == STA_IDLE && s->sync_clock) {
             // Only a validated beacon of the associated BSS sets TSF.
             uint64_t timestamp = 0;
             for (unsigned i = 0; i < 8; ++i) {
                 timestamp |= (uint64_t)f[HEADER + i] << (i * 8);
             }
-            s->sync_clock(timestamp, rssi);
+            if (s->sync_clock) {
+                s->sync_clock(timestamp, rssi);
+            }
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+            sta_rrm_beacon(s, timestamp, rssi, now);
+#endif
         }
         return result;
     }
@@ -1118,7 +1124,7 @@ static sta_event_t management(station_t *s, const uint8_t *f, size_t len, int64_
         }
         if (f[0] == FC_ACTION) {
             if (ours && s->phase == STA_ASSOCIATED && f[HEADER] == RM_ACTION) {
-                sta_rrm_response(s, f + HEADER, len - HEADER, now);
+                sta_rrm_response(s, f + HEADER, len - HEADER, now, rssi);
             }
             if (ours && s->phase == STA_ASSOCIATED && f[HEADER] == WNM_ACTION) {
                 sta_btm_request(s, f + HEADER, len - HEADER, now);

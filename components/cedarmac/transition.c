@@ -25,8 +25,8 @@ static bool available(const station_t *s)
 bool sta_btm_query(station_t *s, unsigned reason, const neighbor_list_t *list, int64_t now)
 {
     sta_btm_t *b = &s->btm;
-    if (!available(s) || reason > 9 || b->phase || s->roam.phase || s->rrm.queued ||
-        s->rrm.pending || s->mobility.pinned || s->shared_channel ||
+    if (!available(s) || reason > 9 || b->phase || s->roam.phase || rrm_busy(&s->rrm) ||
+        s->mobility.pinned || s->shared_channel ||
         (list && !neighbors_set(&b->candidates, list->entries, list->count, s->bssid))) {
         return false;
     }
@@ -76,7 +76,7 @@ void sta_btm_request(station_t *s, const uint8_t *p, size_t len, int64_t now)
     }
     b->token = p[2];
     if (mode & (BTM_ESS_LEAVE | 0xe0) || s->shared_channel || s->mobility.pinned ||
-        s->rrm.pending || s->rrm.queued || !s->mobility.tune) {
+        rrm_busy(&s->rrm) || !s->mobility.tune) {
         reply(b, BTM_DECLINE, now);
         return;
     }

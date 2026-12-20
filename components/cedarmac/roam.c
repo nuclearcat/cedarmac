@@ -40,7 +40,7 @@ bool sta_roam_start(station_t *s, const uint8_t *target, uint16_t channels, int6
     roam_policy_t *p = &s->mobility;
     if (s->phase != STA_ASSOCIATED || s->roam.phase != ROAM_IDLE || !s->submit || !p->tune ||
         p->pinned || s->shared_channel || s->csa.target || s->csa.verify_ms ||
-        s->rrm.pending || s->rrm.queued || (s->btm.phase && s->btm.phase != BTM_PICK) ||
+        rrm_busy(&s->rrm) || (s->btm.phase && s->btm.phase != BTM_PICK) ||
         now < s->retry_after_ms || now >= s->deadline_ms || (!target && !p->measured) ||
         (target && ((target[0] & 1) || same(target, s->bssid) || same(target, s->mac) ||
                     same(target, (uint8_t[6]){0})))) {

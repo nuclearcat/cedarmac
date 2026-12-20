@@ -225,6 +225,7 @@ static bool offer(const station_t *s, const uint8_t *f, size_t len, uint8_t chan
         .peer = f + TA, .name = ap.name, .security = ap.security, .rates = ap.rates, .basic = ap.basic,
         .interval = interval, .privacy = caps & PRIVACY,
         .primary_known = ap.channel || ap.operation,
+        .radio_measurement = (caps & RM_CAPABLE) && ap.rm,
         .neighbors = (caps & RM_CAPABLE) && ap.rm && (ap.rm[2] & RM_NEIGHBORS),
         .btm = ap.ext && ap.ext[1] >= 3 && (ap.ext[4] & EXT_BSS_TRANSITION),
         .tim = traffic(&ap, s->aid, interval),
@@ -449,7 +450,15 @@ size_t sta_request(const station_t *s, uint8_t out[STA_MAX_TX])
     }
     uint8_t type = s->reassociating ? FC_REASSOC_REQ : FC_ASSOC_REQ;
     uint8_t *body = dot11_start(s, out, type, 0, s->bssid);
-    put16(body, ESS | (s->security ? PRIVACY : 0) | (s->rrm.supported ? RM_CAPABLE : 0));
+    bool rm = s->rrm.supported;
+    uint8_t measurements = 0;
+#ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
+    if (s->rrm.capable) {
+        rm = true;
+        measurements = RM_TABLE | RM_PASSIVE | (s->rrm.power_quarter_dbm ? RM_LINK : 0);
+    }
+#endif
+    put16(body, ESS | (s->security ? PRIVACY : 0) | (rm ? RM_CAPABLE : 0));
     put16(body + 2, s->listen_interval);
     body += 4;
     if (s->reassociating) {
@@ -457,9 +466,8 @@ size_t sta_request(const station_t *s, uint8_t out[STA_MAX_TX])
         body += 6;
     }
     uint8_t *end = station_ies(body, s->ssid, s->ssid_len, 0);
-    if (s->rrm.supported) {
-        // We originate neighbor requests. We offer no measurement services.
-        end = append(end, RM_CAPABILITIES, (uint8_t[5]){0}, 5);
+    if (rm) {
+        end = append(end, RM_CAPABILITIES, (uint8_t[5]){measurements}, 5);
     }
     if (s->btm.supported) {
         end = append(end, EXT_CAPS_IE, (uint8_t[]){0, 0, EXT_BSS_TRANSITION}, 3);

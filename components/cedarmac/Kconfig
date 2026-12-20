@@ -534,6 +534,16 @@ menu "CedarMAC Wi-Fi"
             domain. A handoff then requires the same domain. Enable
             signal-based roaming or BSS transitions to trigger moves.
 
+    config CEDARMAC_RRM_MEASUREMENTS
+        bool "802.11k link and serving-BSS beacon measurements"
+        depends on CEDARMAC_IDF_API
+        default n
+        help
+            Answer link measurement requests and report cached or passive
+            observations of the associated AP when rm_enabled is set.
+            SoftAP can request one measurement at a time per client.
+            The radio stays on the associated channel.
+
     config CEDARMAC_NEIGHBOR_REPORTS
         bool "Request 802.11k neighbor reports before automatic roaming"
         depends on CEDARMAC_ROAMING && !CEDARMAC_IDF_API
