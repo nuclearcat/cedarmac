@@ -53,7 +53,7 @@ enum { LOCAL = 4, OTHER = 5 };
 static const uint8_t domain[2] = {0x63, 0x6d};
 static bool domain_ap;
 static bool expect_sae, expect_owe;
-enum { FULL_SAE = 1, CACHED_SAE = 2, PSK_AUTH = 4, OWE_AUTH = 8 };
+enum { FULL_SAE = 1, CACHED_SAE = 2, PSK_AUTH = 4, OWE_AUTH = 8, FT_SAE_AUTH = 16 };
 static atomic_uint auth_path, ap_auth_path;
 
 #ifdef CONFIG_CEDARMAC_SCAN_CONNECT
@@ -84,7 +84,8 @@ size_t __wrap_sta_request(const station_t *sta, uint8_t *frame)
     size_t n = __real_sta_request(sta, frame);
     if (n >= HEADER + 6 && frame[0] == FC_AUTH && personal_uses_sae(sta->security)) {
         // Count the algorithms sent, without retaining any frame contents.
-        auth_path |= le16(frame + HEADER) == 3 ? FULL_SAE : CACHED_SAE;
+        unsigned algorithm = le16(frame + HEADER);
+        auth_path |= algorithm == 3 ? FULL_SAE : algorithm == 2 ? FT_SAE_AUTH : CACHED_SAE;
     }
     return n;
 }
@@ -100,7 +101,7 @@ uint16_t __wrap_ap_auth_prepare(ap_auth_t *auth, unsigned aid, const uint8_t *ma
     if (!status) {
         ap_auth_path = request->owe_dh ? OWE_AUTH :
                        !ap_auth_uses_sae(auth, aid) ? PSK_AUTH :
-                       request->sae ? FULL_SAE : CACHED_SAE;
+                       request->fast ? FT_SAE_AUTH : request->sae ? FULL_SAE : CACHED_SAE;
     }
     return status;
 }
@@ -390,16 +391,17 @@ static esp_err_t set_profiles(const char *line)
         return ESP_ERR_INVALID_ARG;
     }
     bool staged = line[0] == 'j';
+    bool ft_sae = line[0] == 'F' || line[0] == 'V';
 #ifdef CONFIG_CEDARMAC_IDF_API
     if (staged && (!pair_prepare_bss || !pair_advertise_bss)) {
         return ESP_ERR_NOT_SUPPORTED;
     }
 #else
-    if (staged || line[0] == '9') {
+    if (staged || ft_sae || line[0] == '9') {
         return ESP_ERR_NOT_SUPPORTED;
     }
 #endif
-    mode = strchr("SOK8tigd5679TmpXq", line[0]) ? WIFI_MODE_STA :
+    mode = strchr("SOK8tigd5679TmpXqV", line[0]) ? WIFI_MODE_STA :
            line[0] == 'B' ? WIFI_MODE_APSTA : WIFI_MODE_AP;
     neighbor_channel = staged ? CHANNEL : 11;
     esp_err_t err = esp_wifi_set_mode(mode);
@@ -411,17 +413,31 @@ static esp_err_t set_profiles(const char *line)
         if (pair_prepare_bss) {
             pair_prepare_bss(staged);
         }
-        domain_ap = line[0] == 'f' || staged;
-        expect_sae = strchr("123", line[0]) != NULL;
+        domain_ap = line[0] == 'f' || staged || ft_sae;
+        expect_sae = strchr("123", line[0]) != NULL || ft_sae;
+        if (ft_sae) {
+            // Both identities are local, so alternating twice returns
+            // to the original BSSID without creating a third one.
+            uint8_t mac[6];
+            err = esp_wifi_get_mac(WIFI_IF_AP, mac);
+            if (err == ESP_OK) {
+                alternate(mac);
+                err = esp_wifi_set_mac(WIFI_IF_AP, mac);
+            }
+            if (err != ESP_OK) {
+                wipe(&cfg, sizeof(cfg));
+                return err;
+            }
+        }
         expect_owe = line[0] == 'y';
         ap_auth_path = 0;
         // A roaming fixture can restart as the second AP during a single dwell.
-        if ((line[0] == '0' || domain_ap) && !use_psk(cfg.ap.ssid, cfg.ap.password)) {
+        if ((line[0] == '0' || (domain_ap && !ft_sae)) && !use_psk(cfg.ap.ssid, cfg.ap.password)) {
             wipe(&cfg, sizeof(cfg));
             return ESP_FAIL;
         }
 #endif
-        bool pure = line[0] == '1' || line[0] == '2';
+        bool pure = line[0] == '1' || line[0] == '2' || ft_sae;
         bool mixed = line[0] == '3' || line[0] == '4';
         cfg.ap.authmode = pure ? WIFI_AUTH_WPA3_PSK :
                           mixed ? WIFI_AUTH_WPA2_WPA3_PSK : WIFI_AUTH_WPA2_PSK;
@@ -465,7 +481,7 @@ static esp_err_t set_profiles(const char *line)
     }
     if (err == ESP_OK && mode != WIFI_MODE_AP) {
         // Two copies of this exact CedarMAC image can also be paired.
-        unsigned peer = line[0] == '8' || line[0] == 't' ? LOCAL : OTHER;
+        unsigned peer = line[0] == '8' || line[0] == 't' || ft_sae ? LOCAL : OTHER;
         if (line[0] == 'p') {
             // Compare both station drivers on the same physical board
             // against the same stock AP. Only a channel crosses resets.
@@ -480,7 +496,7 @@ static esp_err_t set_profiles(const char *line)
             return ESP_FAIL;
         }
 #endif
-        bool strict = line[0] == '5' || line[0] == '6';
+        bool strict = line[0] == '5' || line[0] == '6' || ft_sae;
 #ifndef CONFIG_CEDARMAC_IDF_API
         strict |= line[0] == '7';
 #endif
@@ -499,7 +515,7 @@ static esp_err_t set_profiles(const char *line)
         cfg.sta.failure_retry_cnt = ranked ? 2 : 0;
         cfg.sta.channel = line[0] == 'p' ? wake_channel : CHANNEL;
         cfg.sta.listen_interval = line[0] == 'T' ? 10 : line[0] == 'm' ? 3 : 8;
-        cfg.sta.ft_enabled = line[0] == 't' || line[0] == 'i';
+        cfg.sta.ft_enabled = line[0] == 't' || line[0] == 'i' || ft_sae;
         cfg.sta.rm_enabled = line[0] == '8' || line[0] == 'K' || line[0] == 't';
         cfg.sta.btm_enabled = cfg.sta.rm_enabled;
         if (line[0] == 'q') {
@@ -1251,7 +1267,17 @@ static esp_err_t check_ft(cedarmac_ft_status_t expected)
             return ESP_ERR_NOT_FOUND;
         }
         err = cedarmac_ap_get_ft_status(aid, &status);
+        if (expect_sae && expected == CEDARMAC_FT_HANDOFF && ap_auth_path != FT_SAE_AUTH) {
+            return ESP_ERR_INVALID_RESPONSE;
+        }
+        ap_auth_path = 0;
     } else {
+        if (expected_auth == WIFI_AUTH_WPA3_PSK &&
+            (auth_path != (expected == CEDARMAC_FT_HANDOFF ? FT_SAE_AUTH : FULL_SAE) ||
+             associated_auth != WIFI_AUTH_WPA3_PSK)) {
+            return ESP_ERR_INVALID_RESPONSE;
+        }
+        auth_path = 0;
         err = cedarmac_sta_get_ft_status(&status);
     }
     return err != ESP_OK ? err : status == expected ? ESP_OK : ESP_FAIL;
@@ -1444,7 +1470,7 @@ static esp_err_t roam_test(char op)
             if (esp_wifi_sta_get_ap_info(&info) != ESP_OK || memcmp(info.bssid, target, 6) ||
                 esp_netif_get_ip_info(station, &ip) != ESP_OK || ip.ip.addr != lease || leases != 1 ||
                 current != home || home != target_channel || info.primary != home ||
-                info.authmode != WIFI_AUTH_WPA2_PSK) {
+                info.authmode != expected_record) {
                 return ESP_FAIL;
             }
             if (op == '2') {
@@ -2137,7 +2163,7 @@ static esp_err_t command(const char *line)
         disable_b = line[1] - '0';
         return ESP_OK;
     }
-    if (strlen(line) == 57 && strchr("STHABOK80ftijGgd12345679armopXqy", line[0])) {
+    if (strlen(line) == 57 && strchr("STHABOK80ftijGgd12345679armopXqyFV", line[0])) {
         return start(line);
     }
     if (!strcmp(line, "Z")) {

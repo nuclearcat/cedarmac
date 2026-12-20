@@ -619,10 +619,10 @@ def reference_ft(ap, station, stress=False):
     ap.command("Q")
 
 
-def roam(ap, station, cross_channel, ft=False, busy=False, moves=1):
+def roam(ap, station, cross_channel, ft=False, busy=False, moves=1, sae=False):
     auth = profiles()
-    ap.command("f" if ft else "0", auth)
-    if moves > 1:
+    ap.command("F" if sae else "f" if ft else "0", auth)
+    if moves > 1 and not sae:
         # Start with a local address so alternating twice returns to
         # exactly the first BSSID, including its local bit.
         ap.command("4")
@@ -630,7 +630,7 @@ def roam(ap, station, cross_channel, ft=False, busy=False, moves=1):
     if assisted:
         ap.command("k")
         ap.command("b")
-    station.command("t" if ft else "8", auth)
+    station.command("V" if sae else "t" if ft else "8", auth)
     before = station.deferred
     station.command("C")
     if busy and station.deferred - before < 2:
@@ -658,7 +658,7 @@ def roam(ap, station, cross_channel, ft=False, busy=False, moves=1):
         station.command("7" if cross_channel else "3")
         if cross_channel:
             channel = 11 if channel == 6 else 6
-        finish_move(ap, station, start, cross_channel, ft, channel)
+        finish_move(ap, station, start, cross_channel, ft, channel, sae)
         if busy:
             if station.deferred - before < 2:
                 raise RuntimeError("reassociation did not defer both key replies")
@@ -694,7 +694,7 @@ def assisted_transition(ap, station, query):
     end_roam(ap, station)
 
 
-def finish_move(ap, station, start, cross_channel, ft, channel):
+def finish_move(ap, station, start, cross_channel, ft, channel, sae=False):
     ap.command("9" if cross_channel else "4")
     station.command("5")
     elapsed = time.monotonic() - start
@@ -712,7 +712,7 @@ def finish_move(ap, station, start, cross_channel, ft, channel):
           f"{gap / 1000:.1f} ms between replies across the move", flush=True)
     station.command("U")
     print(f"PASS  Changed BSSID on channel {channel}, "
-          f"{'FT-PSK handoff' if ft else 'WPA2'}, one lease and ten pings "
+          f"{'FT-SAE handoff' if sae else 'FT-PSK handoff' if ft else 'WPA2'}, one lease and ten pings "
           f"({elapsed:.3f} s including serial commands and AP restart)", flush=True)
 
 
@@ -1719,6 +1719,8 @@ def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=N
         if case in ("roam", "roam-busy", "ft"):
             for cross_channel in (False, True):
                 roam(reference, cedar, cross_channel, ft=case == "ft", busy=case == "roam-busy")
+        if case == "ft-sae":
+            roam(reference, cedar, False, ft=True, moves=3, sae=True)
         if case == "roam-repeat":
             for ft in (False, True):
                 roam(reference, cedar, True, ft=ft, moves=6)
@@ -1812,7 +1814,7 @@ def main():
                                            "offchannel-repeat", "disconnect", "light-sleep", "light-sleep-idf",
                                            "wake", "wake-idf", "wake-light-sleep", "csa", "csa-cedar",
                                            "roam", "roam-busy", "roam-repeat", "rrm", "rrm-idf", "btm", "btm-idf",
-                                           "ft", "ft-idf", "ft-stress", "ft-btm", "all"),
+                                           "ft", "ft-sae", "ft-idf", "ft-stress", "ft-btm", "all"),
                         default="all")
     parser.add_argument("--country-code", help="local two-letter country for --case country")
     parser.add_argument("--wifi-device", help="idle Linux NetworkManager Wi-Fi adapter for --case security-sort")
@@ -1831,7 +1833,7 @@ def main():
             return Board(stack.enter_context(serial.Serial(port, 115200, timeout=0.25,
                                                             exclusive=True)), name)
         paired = ("fragments", "uapsd", "uapsd-legacy", "ap-ampdu", "ap-ampdu-both", "ap-ht40", "ap-ht40-mixed", "ap-ht40-narrow",
-                  "csa-cedar", "roam", "roam-busy", "roam-repeat", "rrm", "btm", "ft", "ft-btm", "ibss")
+                  "csa-cedar", "roam", "roam-busy", "roam-repeat", "rrm", "btm", "ft", "ft-sae", "ft-btm", "ibss")
         peer = "cedar" if args.case in paired else "idf"
         stock_pair = ("light-sleep-idf", "timer-idf", "classic-idf", "classic-first-idf")
         first = "idf" if args.case in stock_pair else "cedar"
