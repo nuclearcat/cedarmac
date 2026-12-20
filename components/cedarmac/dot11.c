@@ -66,6 +66,18 @@ size_t sta_null_data(const station_t *s, uint8_t *out, bool power_save)
     return dot11_end(out, dot11_start(s, out, FC_NULL, flags, s->bssid));
 }
 
+#ifdef CONFIG_CEDARMAC_UAPSD
+size_t sta_trigger(const station_t *s, uint8_t *out)
+{
+    if (s->phase != STA_ASSOCIATED || !s->ht.uapsd) {
+        return 0;
+    }
+    uint8_t *qos = dot11_start(s, out, FC_QOS_NULL, TO_DS | POWER_MGMT, s->bssid);
+    put16(qos, wmm_trigger_tid(s->ht.uapsd));
+    return dot11_end(out, qos + 2);
+}
+#endif
+
 // Ethernet and EAPOL share framing. EAPOL always uses the non-QoS sequence
 // space and can be sent before a pairwise key has been installed.
 static size_t encode(const station_t *s, uint8_t *out, const uint8_t *dest, uint16_t protocol,

@@ -76,7 +76,7 @@ authenticator=("$src"/ap/{wpa_auth,wpa_auth_ie,wpa_auth_ft,pmksa_cache_auth}.c
     -DCONFIG_CEDARMAC_AP_STATS=1 -DCONFIG_CEDARMAC_AP_RELAY=1 -DCONFIG_CEDARMAC_LINK_QUALITY=1 \
     -DCONFIG_CEDARMAC_AP_MULTICAST_UNICAST=1 -DCONFIG_CEDARMAC_AP_AIRTIME=1 -DCONFIG_CEDARMAC_APSTA=1 \
     -DCONFIG_CEDARMAC_KEY_SPLIT=1 -DCONFIG_CEDARMAC_SCAN_CONNECT=1 \
-    -DCONFIG_CEDARMAC_AP_RX_AMPDU=1 -DCONFIG_CEDARMAC_AP_TX_AMPDU=1 -DCONFIG_CEDARMAC_AP_UAPSD=1 \
+    -DCONFIG_CEDARMAC_AP_RX_AMPDU=1 -DCONFIG_CEDARMAC_AP_TX_AMPDU=1 -DCONFIG_CEDARMAC_AP_UAPSD=1 -DCONFIG_CEDARMAC_UAPSD=1 \
     -I"$base" tests/softap_test.c "$hardware"/keys.c \
     "$driver"/softap.c "$driver"/wmm.c "$driver"/rx_dma.c "$driver"/link_quality.c "${station[@]}" \
     "$base/ap_auth.c" "$tmp"/{ap_owe,ieee802_11}.o "${authenticator[@]}" \
@@ -270,7 +270,7 @@ country=("$driver"/idf_country.c "$tmp/domains.o")
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/idf_vendor_test.c \
     "$driver"/{idf_vendor,idf_profile,dot11}.c -Wl,--gc-sections -o "$tmp/idf_vendor"
 "$tmp/idf_vendor"
-"$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/idf_stats_test.c "$driver"/idf_stats.c -o "$tmp/idf_stats"
+"$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_UAPSD=1 tests/idf_stats_test.c "$driver"/idf_stats.c -o "$tmp/idf_stats"
 "$tmp/idf_stats"
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_HT=1 -DCONFIG_CEDARMAC_MODEM_SLEEP=1 \
     -DCONFIG_CEDARMAC_AP_AIRTIME=1 -DCONFIG_CEDARMAC_HT40=1 -DCONFIG_CEDARMAC_IDF_API=1 -DCONFIG_CEDARMAC_AP_STATS=1 \

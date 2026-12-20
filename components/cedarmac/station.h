@@ -286,6 +286,7 @@ sta_event_t sta_receive_hw(station_t *sta, const uint8_t *frame, size_t len,
                            int64_t now_ms, size_t stripped, rx_phy_t phy);
 size_t sta_request(const station_t *sta, uint8_t out[STA_MAX_TX]);
 size_t sta_null_data(const station_t *sta, uint8_t *out, bool power_save);
+size_t sta_trigger(const station_t *sta, uint8_t *out);
 // Return zero without consuming the second packet when the pair cannot
 // share a single station MPDU.
 size_t sta_amsdu_pair(const station_t *sta, const uint8_t *first, size_t a,

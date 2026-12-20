@@ -18,6 +18,9 @@ typedef struct {
     unsigned sta_failures, sta_collisions, sta_timeouts, ap_failures, ap_discarded;
     unsigned ps_policy, ps_effective, locks, naps, buffered, missed;
     uint64_t off_us, longest_us;
+#ifdef CONFIG_CEDARMAC_UAPSD
+    unsigned uapsd, triggers, service_frames, service_ends, service_wakes;
+#endif
 } idf_stats_t;
 
 esp_err_t idf_stats_write(FILE *out, uint32_t modules, const idf_stats_t *s);

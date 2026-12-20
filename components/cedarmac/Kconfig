@@ -675,6 +675,25 @@ menu "CedarMAC Wi-Fi"
             Incoming packets may be delayed by a listen interval. Leave
             disabled for latency-sensitive tests.
 
+    config CEDARMAC_UAPSD
+        bool "Request WMM U-APSD delivery on the station"
+        depends on CEDARMAC_MODEM_SLEEP && CEDARMAC_STA_WMM
+        default n
+        help
+            On supporting HT access points, use QoS Null triggers with
+            two frames per service period. Fall back to waking the entire
+            station on lost responses or legacy networks.
+
+    config CEDARMAC_UAPSD_ACS
+        hex "U-APSD access categories"
+        depends on CEDARMAC_UAPSD
+        range 0x1 0xf
+        default 0xf
+        help
+            WMM QoS Info mask. Voice is 1, video 2, background 4 and
+            best effort 8. Use all 15 for TIM-based triggering. A subset
+            polls the delivery queues at each scheduled listen wake.
+
     config CEDARMAC_LIGHT_SLEEP
         bool "Allow automatic light sleep while associated"
         depends on CEDARMAC_MODEM_SLEEP && PM_ENABLE && FREERTOS_USE_TICKLESS_IDLE

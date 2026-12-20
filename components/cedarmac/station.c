@@ -785,6 +785,7 @@ static sta_event_t refresh_link(station_t *s, const join_offer_t *ap, int64_t no
         s->csa = (channel_switch_t){.target = s->channel, .quiet = true, .due_ms = now};
     }
     if (s->ht.mcs) {
+        s->ht.uapsd &= ht->uapsd;
         memcpy(s->ht.edca, ht->edca, sizeof(s->ht.edca));
         s->ht.ampdu_params = ht->ampdu_params;
     }
@@ -1147,6 +1148,18 @@ sta_event_t sta_receive_hw(station_t *s, const uint8_t *f, size_t len,
     if (len < HEADER || (f[SEQUENCE] & 15)) {
         return STA_IDLE;
     }
+#ifdef CONFIG_CEDARMAC_UAPSD
+    if (f[0] == FC_QOS_NULL) {
+        if (s->phase == STA_ASSOCIATED && s->ht.uapsd && s->observe && len == QOS_HEADER &&
+            (f[1] & (FROM_DS | TO_DS | PROTECTED)) == FROM_DS && !phy.aggregate &&
+            same(f + RA, s->mac) && same(f + TA, s->bssid) &&
+            (f[HEADER] & (WMM_EOSP | 0x88)) == WMM_EOSP &&
+            (s->ht.uapsd & wmm_uapsd_bit(f[HEADER] & 15))) {
+            s->observe(f, phy);
+        }
+        return STA_IDLE;
+    }
+#endif
     if (f[0] == FC_DATA || f[0] == FC_QOS_DATA) {
         return handle_data(s, f, len, now, stripped, phy);
     }

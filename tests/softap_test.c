@@ -984,6 +984,14 @@ static void trigger(softap_t *ap, station_t *s, uint8_t tid, unsigned seq, bool 
     softap_receive(ap, uplink, dot11_end(uplink, end + 2), 0, now);
 }
 
+static unsigned nulls;
+
+static void observe_null(const uint8_t *f, rx_phy_t phy)
+{
+    assert(!phy.aggregate && f[0] == FC_QOS_NULL);
+    ++nulls;
+}
+
 static void uapsd_delivery(bool all)
 {
     const uint8_t pmk[32] = {7, 1, 3};
@@ -1012,7 +1020,11 @@ static void uapsd_delivery(bool all)
         n = next(ap, now);
         assert(n && sta_receive(&s, downlink, n, now / 1000) == STA_IDLE && tim.unicast);
     }
-    trigger(ap, &s, 6, 2, false, now);
+    n = sta_trigger(&s, uplink);
+    assert(n == QOS_HEADER + STA_FCS && uplink[0] == FC_QOS_NULL);
+    assert(le16(uplink + HEADER) == 6 && uplink[1] == (TO_DS | POWER_MGMT));
+    put16(uplink + SEQUENCE, 2 << 4);
+    softap_receive(ap, uplink, n, 0, now);
     for (int i = 0; i < 2; ++i) {
         n = next(ap, now);
         assert(n && downlink[0] == FC_QOS_DATA && (downlink[1] & PROTECTED));
@@ -1042,6 +1054,15 @@ static void uapsd_delivery(bool all)
     trigger(ap, &s, 7, 4, false, now);
     assert(next(ap, now) == QOS_HEADER + STA_FCS && downlink[0] == FC_QOS_NULL);
     assert(downlink[1] == FROM_DS && le16(downlink + HEADER) == (7 | WMM_EOSP));
+    s.observe = observe_null;
+    nulls = 0;
+    n = QOS_HEADER + STA_FCS;
+    downlink[TA] ^= 2;
+    assert(sta_receive(&s, downlink, n, now / 1000) == STA_IDLE && !nulls);
+    downlink[TA] ^= 2;
+    assert(sta_receive(&s, downlink, n - 1, now / 1000) == STA_IDLE && !nulls);
+    assert(sta_receive(&s, downlink, n, now / 1000) == STA_IDLE && nulls == 1);
+    s.observe = NULL;
     assert(!next(ap, now));
     cedarmac_ap_stats_t stats;
     assert(softap_peer_stats(ap, s.aid, &stats) && stats.uapsd == mask && !stats.depth);
@@ -1076,6 +1097,7 @@ static void uapsd_negotiation(void)
             join_at(ap, &s, phone, 1000, NULL, HT_PEER, TX_CCK_1, flags);
             unsigned negotiated = enabled ? mask : 0;
             assert(s.ht.uapsd == negotiated);
+            assert(!!sta_trigger(&s, uplink) == !!negotiated);
             uint8_t info[HT_REQUEST_LEN];
             assert(ht_request(info, &s.ht) == sizeof(info));
             assert(info[sizeof(info) - 1] == (negotiated ? WMM_SP_TWO | negotiated : 0));

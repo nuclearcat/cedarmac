@@ -211,6 +211,12 @@ static void ip_status(void *arg, esp_event_base_t base, int32_t id, void *data)
 static void delivery_beacon(sta_tim_t tim)
 {
     dtim_period = tim.period;
+#ifdef CONFIG_CEDARMAC_UAPSD
+    if (ps.uapsd && ps.uapsd != sta.ht.uapsd) {
+        ps_activity(&ps, esp_timer_get_time());
+    }
+    ps.uapsd = sta.ht.uapsd;
+#endif
     ps_beacon(&ps, tim, sta.listen_interval, esp_timer_get_time());
 }
 #endif
@@ -1057,6 +1063,17 @@ static void deliver(sta_ethernet_t eth)
 
 static void observe_data(const uint8_t *payload, rx_phy_t phy)
 {
+#ifdef CONFIG_CEDARMAC_UAPSD
+    bool served = false;
+    if (!(payload[RA] & 1) && (payload[0] == FC_QOS_DATA || payload[0] == FC_QOS_NULL)) {
+        uint8_t qos = payload[data_address_end(payload)];
+        served = ps_delivery(&ps, wmm_uapsd_bit(qos & 15), qos & WMM_EOSP,
+                             payload[1] & MORE_DATA, payload[0] == FC_QOS_NULL, esp_timer_get_time());
+        if (payload[0] == FC_QOS_NULL) {
+            return;
+        }
+    }
+#endif
 #ifdef CONFIG_CEDARMAC_LINK_QUALITY
     if (!(payload[4] & 1)) {
         link_rx(&idf.quality, phy, esp_timer_get_time());
@@ -1065,7 +1082,11 @@ static void observe_data(const uint8_t *payload, rx_phy_t phy)
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
     if (payload[4] & 1) {
         ps_group(&ps, esp_timer_get_time());
+#ifdef CONFIG_CEDARMAC_UAPSD
+    } else if (!served) {
+#else
     } else {
+#endif
         ps_activity(&ps, esp_timer_get_time());
     }
 #endif
@@ -1306,8 +1327,13 @@ static bool power_management(void)
         return true;
     }
     ps_action_t action = ps_poll(&ps, now, &sleep_until);
-    if (action == PS_SEND_SLEEP || action == PS_SEND_WAKE) {
+    if (action == PS_SEND_SLEEP || action == PS_SEND_WAKE || action == PS_SEND_TRIGGER) {
+#ifdef CONFIG_CEDARMAC_UAPSD
+        size_t len = action == PS_SEND_TRIGGER ? sta_trigger(&sta, control_buf) :
+                     sta_null_data(&sta, control_buf, action == PS_SEND_SLEEP);
+#else
         size_t len = sta_null_data(&sta, control_buf, action == PS_SEND_SLEEP);
+#endif
         null_pending = submit_control(len);
         if (!null_pending) {
             ps_complete(&ps, false, now);
@@ -1660,6 +1686,9 @@ static void bind_station(void)
 #endif
     sta.deliver = deliver;
     sta.observe = observe_data;
+#ifdef CONFIG_CEDARMAC_UAPSD
+    sta.uapsd = CONFIG_CEDARMAC_UAPSD_ACS;
+#endif
 #ifdef CONFIG_CEDARMAC_SHORT_GI
     sta.allow_sgi = true;
 #endif
@@ -2059,6 +2088,13 @@ void idf_radio_stats(idf_stats_t *s)
             s->ps_effective = atomic_load(&has_ip) ? effective_policy() : CEDARMAC_PS_NONE;
             s->naps = cycles;
             s->buffered = ps.buffered;
+#ifdef CONFIG_CEDARMAC_UAPSD
+            s->uapsd = sta.ht.uapsd;
+            s->triggers = ps.triggers;
+            s->service_frames = ps.delivered;
+            s->service_ends = ps.ended;
+            s->service_wakes = ps.recoveries;
+#endif
             s->missed = ps.missed;
             s->off_us = off_us;
             s->longest_us = longest_us;
@@ -2326,6 +2362,11 @@ esp_err_t idf_radio_join(const idf_seen_t *target)
     sta.allow_ht40 = !idf_ap() && idf.width[WIFI_IF_STA] == WIFI_BW40 && idf_country_ht40(&idf.country);
     sta.scan_fallback = !idf_ap() && channel;
     sta.shared_channel = idf_ap();
+#ifdef CONFIG_CEDARMAC_UAPSD
+    if (idf_ap()) {
+        sta.uapsd = 0;
+    }
+#endif
     sta.mobility.pinned = c->bssid_set;
     sta.mobility.floor = c->threshold.rssi;
     sta.rrm.enabled = c->rm_enabled;

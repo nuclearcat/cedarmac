@@ -36,8 +36,14 @@ esp_err_t idf_stats_write(FILE *out, uint32_t modules, const idf_stats_t *s)
     }
     if ((modules & WIFI_STATIS_PS) &&
         fprintf(out, "CedarMAC sleep policy %u effective %u locks %u naps %u buffered %u missed %u "
+#ifdef CONFIG_CEDARMAC_UAPSD
+                     "uapsd %u triggers %u service_frames %u service_ends %u service_wakes %u "
+#endif
                      "off_us %" PRIu64 " longest_us %" PRIu64 "\n",
                 s->ps_policy, s->ps_effective, s->locks, s->naps, s->buffered, s->missed,
+#ifdef CONFIG_CEDARMAC_UAPSD
+                s->uapsd, s->triggers, s->service_frames, s->service_ends, s->service_wakes,
+#endif
                 s->off_us, s->longest_us) < 0) {
         return ESP_FAIL;
     }
