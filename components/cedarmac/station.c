@@ -149,6 +149,18 @@ static void stop_ba(station_t *sta)
     }
 }
 
+// A live link can retire or replace its Block ACK agreement before
+// the gap timeout. Release buffered frames through the normal ordered
+// delivery path. Disconnect and deinit still discard the entire window.
+static void finish_rx_ba(station_t *sta, int64_t now)
+{
+    rx_window_t *w = &sta->ba.window;
+    if (w->queued) {
+        rx_window_bar(w, w->head + w->size, now);
+    }
+    stop_ba(sta);
+}
+
 static void delba(station_t *sta, uint8_t tid, bool initiator, uint8_t reason)
 {
     uint8_t del[HEADER + 6 + STA_FCS] = {0};
@@ -249,7 +261,7 @@ static void poll_agreements(station_t *sta, int64_t now)
     if (ba->window.size) {
         rx_window_poll(&ba->window, now);
         if (ba->timeout_tu && now - ba->last_ms >= (ba->timeout_tu * 1024u + 999) / 1000u) {
-            stop_ba(sta);
+            finish_rx_ba(sta, now);
             delba(sta, ba->tid, false, 39);
         }
     }
@@ -812,8 +824,7 @@ static void block_ack(station_t *sta, const uint8_t *f, size_t len, int64_t now)
     if (f[25] == 2 && len >= HEADER + 6) {
         // Only the originator can end our receive agreement.
         if (ba->window.size && (f[27] & 8) && f[27] >> 4 == ba->tid) {
-            rx_window_bar(&ba->window, ba->window.head + ba->window.size, now);
-            stop_ba(sta);
+            finish_rx_ba(sta, now);
         } else if (!(f[27] & 0xf8)) { // AP as recipient, TID 0
             end_tx_ba(sta, 0);
         }
@@ -851,7 +862,7 @@ static void block_ack(station_t *sta, const uint8_t *f, size_t len, int64_t now)
         if (ba->window.size && ba->token == f[26] && ba->start == start) {
             accepted = true;
         } else {
-            stop_ba(sta);
+            finish_rx_ba(sta, now);
             if (sta->configure_ba(sta->bssid, tid, start)) {
                 *ba = (sta_ba_t){.tid = tid, .token = f[26], .start = start,
                                  .timeout_tu = timeout, .last_ms = now};

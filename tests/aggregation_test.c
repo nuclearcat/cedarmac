@@ -254,47 +254,80 @@ static void block_ack(void)
     assert(sta.ba.window.head == 1 && security.ptk.rx_pn[5] == 3);
     assert(data(&sta, 10, 3, 6) == STA_IDLE);
     assert(data(&sta, 20, 2, 5) == STA_IDLE);
-    sta_tick(&sta, 10 + RX_GAP_MS - 1);
+    int64_t now = 10 + RX_GAP_MS;
+    sta_tick(&sta, now - 1);
     assert(count == 3);
-    sta_tick(&sta, 10 + RX_GAP_MS);
+    sta_tick(&sta, now);
     assert(count == 5 && packets[3] == 5 && packets[4] == 6 && sta.ba.window.skipped == 1);
     assert(observed == 5);
-    assert(data(&sta, 50, 6, 9) == STA_IDLE);
+    assert(data(&sta, ++now, 6, 9) == STA_IDLE);
     uint8_t bar[24] = {0x84, [16] = 4, [17] = 0x40, [18] = 0x60};
     memcpy(bar + 4, mac, 6);
     memcpy(bar + 10, ap, 6);
-    sta_receive(&sta, bar, sizeof(bar), 51);
+    sta_receive(&sta, bar, sizeof(bar), ++now);
     assert(count == 5); // different TID
     bar[17] = 0x50;
-    sta_receive(&sta, bar, sizeof(bar), 52);
+    sta_receive(&sta, bar, sizeof(bar), ++now);
     assert(count == 6 && packets[5] == 9 && sta.ba.window.head == 7);
-    assert(data(&sta, 53, 10, 13) == STA_IDLE);
+    assert(data(&sta, ++now, 10, 13) == STA_IDLE);
     ++sta.tx_epoch; // do not deliver old DMA copies across a key change
-    assert(data(&sta, 54, 22, 25) == STA_IDLE);
+    assert(data(&sta, ++now, 22, 25) == STA_IDLE);
     assert(count == 6 && sta.ba.window.head == 15 && sta.ba.window.queued == 1);
     assert(sta.ba.window.skipped == 10 && security.ptk.rx_pn[5] == 9);
-    sta_tick(&sta, 565);
+    sta_tick(&sta, now + 511);
     assert(count == 7 && packets[6] == 25 && sta.ba.window.size);
-    sta_tick(&sta, 566);
+    now += 512;
+    sta_tick(&sta, now);
     assert(!sta.ba.window.size && response[25] == 2 && response[28] == 39 && stops == 2);
     action[27] = 0xd6;
     action[28] = 0;
-    sta_receive(&sta, action, sizeof(action), 567);
+    sta_receive(&sta, action, sizeof(action), ++now);
     assert(sta.ba.window.size == 3);
     action[25] = 2;
     action[27] = 0x50;
-    sta_receive(&sta, action, 34, 568);
+    sta_receive(&sta, action, 34, ++now);
     assert(sta.ba.window.size); // recipient DELBA
     action[27] |= 8;
-    sta_receive(&sta, action, 34, 569);
+    sta_receive(&sta, action, 34, ++now);
     assert(!sta.ba.window.size && stops == 3);
     action[25] = 0;
     action[27] = 0x16;
-    sta_receive(&sta, action, sizeof(action), 570);
-    assert(data(&sta, 571, 0, 30) == STA_IDLE && sta.ba.window.queued == 1);
+    sta_receive(&sta, action, sizeof(action), ++now);
+    assert(data(&sta, ++now, 0, 30) == STA_IDLE && sta.ba.window.queued == 1);
+
+    // A retry on a busy channel may arrive well after 30 ms. Do not
+    // advance the replay counter past it, even across the sequence wrap.
+    now += 50;
+    sta_tick(&sta, now);
+    assert(count == 7 && sta.ba.window.queued == 1 && security.ptk.rx_pn[5] == 25);
+    assert(data(&sta, ++now, 4094, 28) == STA_DATA);
+    assert(data(&sta, ++now, 4095, 29) == STA_DATA);
+    assert(count == 10 && packets[7] == 28 && packets[8] == 29 && packets[9] == 30);
+    assert(!sta.ba.window.skipped && !sta.ba.window.queued && security.ptk.rx_pn[5] == 30);
+    assert(data(&sta, ++now, 1, 29) == STA_IDLE && count == 10);
+
+    // A new request replaces the agreement. Its 16 TU inactivity
+    // timeout expires before the normal gap timer.
+    assert(data(&sta, ++now, 2, 32) == STA_IDLE && sta.ba.window.queued == 1);
+    ++action[26];
+    action[29] = 16;
+    action[30] = 0;
+    sta_receive(&sta, action, sizeof(action), ++now);
+    assert(count == 11 && packets[10] == 32 && stops == 4);
+    assert(data(&sta, ++now, 0, 35) == STA_IDLE && sta.ba.window.queued == 1);
+    sta_tick(&sta, now + 16);
+    assert(count == 11 && sta.ba.window.size);
+    now += 17;
+    sta_tick(&sta, now);
+    assert(count == 12 && packets[11] == 35 && !sta.ba.window.size && stops == 5);
+
+    // A driver shutdown must still discard buffered packets.
+    sta_receive(&sta, action, sizeof(action), ++now);
+    assert(data(&sta, ++now, 0, 38) == STA_IDLE && sta.ba.window.queued == 1);
     sta.security = NULL;
     sta_deinit(&sta);
-    assert(stops == 4);
+    assert(stops == 6 && count == 12);
+    puts("PASS  Delayed retries, agreement replacement, short inactivity timeout and shutdown");
     puts("PASS  Block ACK negotiation, sequence wrap, gap timeout, BAR, replay and teardown");
 }
 

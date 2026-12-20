@@ -112,7 +112,10 @@ The laptop measures application payload delivered per second.
   [The station](../components/cedarmac/station.c) negotiates an immediate agreement with
   up to eight outstanding MPDUs. Its [reorder window](../components/cedarmac/rx_window.c)
   copies only frames received ahead of a gap, handles sequence wrap and
-  advances on a Block ACK Request or a 30 ms gap timeout.
+  advances when the sender moves the window or requests a Block ACK.
+  A gap can wait up to 100 ms for a delayed retry. In-order traffic
+  goes straight through. If the agreement expires or is replaced sooner,
+  buffered frames pass through the usual ordered delivery checks first.
 * The [CCMP path](../components/cedarmac_wpa/protect.c) checks integrity
   before buffering and commits replay counters per TID on ordered release.
   A new key exchange invalidates buffered plaintext and pending retries.

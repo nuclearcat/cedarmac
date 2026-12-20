@@ -5,7 +5,10 @@
 #include <stdint.h>
 
 // Keep one best-effort agreement small enough for the ESP32's internal RAM.
-enum { RX_WINDOW = 8, RX_GAP_MS = 30 };
+// On a busy channel the AP can retry a missing MPDU more than 30 ms
+// after its successors arrived. Advancing early also commits their CCMP
+// packet numbers, so a late retry can no longer be delivered.
+enum { RX_WINDOW = 8, RX_GAP_MS = 100 };
 
 typedef struct {
     uint8_t mcs, interfaces;
