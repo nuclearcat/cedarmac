@@ -18,7 +18,7 @@ Keep the numbers stable so discussions can refer to this list. The
 ### 🟠 P1 — Applications and compatibility
 
 - [ ] **6.** Package the [Arduino library and WiFiMulti integration](https://github.com/nuclearcat/cedarmac/issues/13). Test visible and hidden networks, one-pass discovery and reconnects.
-- [ ] **7.** Wi-Fi and Bluetooth coexistence. [One BLE link with station traffic and restarts](docs/integration.md#bluetooth-le) verified. Classic Bluetooth remains open.
+- [ ] **7.** Wi-Fi and Bluetooth coexistence. [One BLE link with station traffic and restarts](docs/integration.md#bluetooth-le) verified. [Classic Bluetooth](docs/integration.md#classic-bluetooth) still loses Wi-Fi traffic.
 - [x] **8.** [Deep sleep with fast reconnection](docs/sleep.md#timer-sleep-and-reconnection) and a fallback scan after channel changes.
 - [x] **9.** [Manual light sleep with station restart](docs/sleep.md#timer-sleep-and-reconnection) on wake.
 - [ ] **10.** WPA2/WPA3-Enterprise with 802.1X/EAP.
@@ -501,7 +501,7 @@ and retry missing members individually.
 - Support multiple simultaneous Block ACK agreements per direction.
   The current driver supports one RX and one TX agreement concurrently.
 - Implement 802.11 fragmentation and reassembly.
-- Extend [simultaneous Wi-Fi and BLE testing](docs/integration.md#bluetooth-le) to Classic Bluetooth.
+- Resolve [Wi-Fi transmission failures during a Classic Bluetooth link](docs/integration.md#classic-bluetooth).
 
 See [HT negotiation and aggregation](docs/ht.md) and
 [radio behavior and measurements](docs/radio.md).

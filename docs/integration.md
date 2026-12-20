@@ -348,6 +348,67 @@ This covers one BLE connection at a modest request rate. It does
 not establish audio performance, sustained throughput, scan latency
 or support for Classic Bluetooth.
 
+## Classic Bluetooth
+
+The [Classic test](../tests/classic_link.c) opens a direct Bluedroid
+L2CAP channel between the two test boards. The client sends a 32-byte
+numbered test message about ten times per second. Both ends check
+the entire message. They use temporary addresses, stay undiscoverable
+and accept one peer. The fixture requests no L2CAP security. Use it
+only on a test bench with dummy data. Neither image initializes NVS.
+Bluedroid can report that it could not load a saved configuration.
+
+Follow the [paired Wi-Fi build](api.md#two-board-wi-fi-test) with fresh
+build directories and sdkconfig files. Set `-D CEDARMAC_PAIR_CLASSIC=ON`
+in both projects. Use absolute paths in `SDKCONFIG_DEFAULTS`.
+
+- Append `sdkconfig.dfs.defaults` and `tests/sdkconfig.classic.defaults`
+  to the station defaults.
+- For the reference board use `tests/espnow_peer/sdkconfig.defaults`,
+  `tests/sdkconfig.classic.defaults`,
+  `tests/espnow_peer/sdkconfig.classic.defaults` and
+  `tests/espnow_peer/sdkconfig.burst.defaults`, in that order.
+  The reference build omits unused Wi-Fi protocols to fit Bluedroid
+  and the WPA2 tests in the 1 MiB app partition.
+
+First flash the reference image on **both** boards for a control.
+Then flash the CedarMAC station on the first port. Each case resets
+both boards and generates a fresh test network.
+
+```sh
+# Two stock ESP-IDF images
+python tests/wifi_pair.py --cedar /dev/ttyUSB0 --reference /dev/ttyUSB1 --case classic-idf
+python tests/wifi_pair.py --cedar /dev/ttyUSB0 --reference /dev/ttyUSB1 --case classic-first-idf
+
+# CedarMAC station and stock AP
+for test in classic classic-first classic-burst
+do
+    python tests/wifi_pair.py --cedar /dev/ttyUSB0 --reference /dev/ttyUSB1 --case "$test"
+done
+```
+
+The first two tests use the same Wi-Fi cycles, ping counts and
+post-shutdown checks as BLE. The station starts the L2CAP connection.
+The burst test reverses the Bluetooth roles and checks 480 Wi-Fi echo
+requests while the station changes sleep policy.
+
+On two M5StickC Plus2 boards with ESP-IDF v6.1.1 and the harness in
+`b1d8a09`, two stock images completed both Wi-Fi cycles and 326 L2CAP
+echoes starting Bluetooth first. Starting Wi-Fi first, the second
+join failed once with reason 4. The repeat completed both cycles and
+241 echoes. Each complete run returned all 30 pings.
+
+**Open issue.** With the CedarMAC station and AP relay compiled in,
+starting Classic first led to failed Wi-Fi authentication or association
+(reason 205). With Wi-Fi first, replies dropped as soon as the Classic
+link became active. With DFS disabled the station received 3 of 5 ping replies.
+Reversing the Bluetooth roles returned 26, 19, 20 and 19 out of 120
+Wi-Fi echoes per burst, with 28–29 successful L2CAP echoes in each
+trial. In the first trial the station delivered 119 frames to the
+network interface without a queue or interface drop. The Wi-Fi
+transmitter reported missed acknowledgements. These results rule out
+relying on the BLE result for Classic Bluetooth.
+
 ## Use a prebuilt library
 
 Extract `cedarmac-package.zip` and set `CEDAR` to the extracted directory.
