@@ -59,5 +59,6 @@ bool ap_auth_failed(ap_auth_t *auth, unsigned aid);
 void ap_auth_drop(ap_auth_t *auth, unsigned aid);
 size_t ap_auth_encrypt(ap_auth_t *auth, unsigned aid, uint8_t *f, size_t len,
                        size_t capacity, uint8_t *slot);
+// Check integrity before reordering. Commit the replay counter at delivery only.
 const uint8_t *ap_auth_decrypt(ap_auth_t *auth, unsigned aid, const uint8_t *f,
-                                size_t hdr, size_t *length, size_t stripped);
+                                size_t hdr, size_t *length, size_t stripped, bool commit);

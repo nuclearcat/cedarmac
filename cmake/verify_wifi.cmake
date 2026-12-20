@@ -11,7 +11,7 @@ foreach(input IN LISTS inputs)
 endforeach()
 if(STA_ONLY)
     # Check linked code, including a consumer that uses a prebuilt archive.
-    set(unused softap_create softap_receive ap_auth_create wpa_init wpa_receive
+    set(unused softap_create softap_receive_phy ap_auth_create wpa_init wpa_receive
                esp_now_init now_receive now_take now_radio_service rx_services_read
                csi_receive promiscuous_receive idf_tx_submit idf_visit_tick ibss_receive)
     if(NO_FT)
@@ -69,7 +69,7 @@ if(CSI)
     list(APPEND required csi_receive csi_sync wmac_csi phy_chan_dump_cfg phy_chan_filt_set)
 endif()
 if(SOFTAP OR APSTA OR (IDF_API AND NOT STA_ONLY))
-    list(APPEND required softap_create softap_receive softap_next_tx
+    list(APPEND required softap_create softap_receive_phy softap_next_tx
                          ap_auth_create wpa_init wpa_receive tx_dma_ap wmac_set_ap_key)
 endif()
 if(APSTA OR (IDF_API AND NOT STA_ONLY))

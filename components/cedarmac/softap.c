@@ -107,6 +107,11 @@ struct softap {
     neighbor_list_t neighbors;
     bool btm;
     uint8_t btm_token;
+#ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
+    rx_ba_config_t configure_ba;
+    rx_ba_t ba[WMAC_AP_BA_SLOTS];
+#endif
+    void (*observe)(unsigned aid, const rx_mpdu_t *frame);
     sta_deliver_t deliver;
     void (*event)(softap_event_t, unsigned);
     void (*on_probe)(const uint8_t mac[6]);
@@ -172,6 +177,10 @@ softap_t *softap_create(const softap_config_t *cfg)
         ap->ht20 = cfg->ht20 && cfg->wmm;
         ap->disable_11b = cfg->disable_11b;
         ap->ft = cfg->mobility_domain != NULL;
+#ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
+        ap->configure_ba = cfg->configure_ba;
+#endif
+        ap->observe = cfg->observe;
         ap->deliver = cfg->deliver;
         ap->event = cfg->event;
         ap->on_probe = cfg->on_probe;
@@ -304,6 +313,13 @@ static void clear_exchange(client_t *c)
 static void retire_client(softap_t *ap, client_t *c, uint16_t reason)
 {
     ++ap->epoch;
+#ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
+    for (unsigned i = 0; i < WMAC_AP_BA_SLOTS; ++i) {
+        if (ap->ba[i].aid == c->aid) {
+            rx_ba_clear(&ap->ba[i], ap->configure_ba);
+        }
+    }
+#endif
     // Group frames queued under an old membership must not reach new peers.
     for (packet_t **at = &ap->queue; *at;) {
         packet_t *p = *at;
@@ -339,6 +355,11 @@ static void forget(softap_t *ap, client_t *c, uint16_t reason)
 void softap_destroy(softap_t *ap)
 {
     if (ap) {
+#ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
+        for (unsigned i = 0; i < WMAC_AP_BA_SLOTS; ++i) {
+            rx_ba_clear(&ap->ba[i], ap->configure_ba);
+        }
+#endif
         if (ap->auth) {
             ap_auth_destroy(ap->auth);
         }
@@ -530,6 +551,16 @@ static void open_port(softap_t *ap, client_t *c)
     }
 }
 
+static uint8_t *header(const softap_t *ap, uint8_t *f, uint8_t type, const uint8_t *dest)
+{
+    memset(f, 0, HEADER);
+    f[0] = type;
+    memcpy(f + RA, dest, 6);
+    memcpy(f + TA, ap->mac, 6);
+    memcpy(f + ADDR3, ap->mac, 6);
+    return f + HEADER;
+}
+
 void softap_tick(softap_t *ap, int64_t now)
 {
     if (ap->auth) {
@@ -561,16 +592,22 @@ void softap_tick(softap_t *ap, int64_t now)
             open_port(ap, c);
         }
     }
-}
-
-static uint8_t *header(const softap_t *ap, uint8_t *f, uint8_t type, const uint8_t *dest)
-{
-    memset(f, 0, HEADER);
-    f[0] = type;
-    memcpy(f + RA, dest, 6);
-    memcpy(f + TA, ap->mac, 6);
-    memcpy(f + ADDR3, ap->mac, 6);
-    return f + HEADER;
+#ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
+    for (unsigned i = 0; i < WMAC_AP_BA_SLOTS; ++i) {
+        rx_ba_t *ba = &ap->ba[i];
+        if (rx_ba_poll(ba, now / 1000)) {
+            client_t *c = &ap->clients[ba->aid - 1];
+            rx_ba_finish(ba, ap->configure_ba, now / 1000);
+            uint8_t del[HEADER + 6];
+            uint8_t *body = header(ap, del, FC_ACTION, c->mac);
+            body[0] = 3;
+            body[1] = 2;
+            put16(body + 2, ba->tid << 12);
+            put16(body + 4, 39); // Timeout
+            enqueue(ap, c->aid, AP_CONTROL, del, sizeof(del));
+        }
+    }
+#endif
 }
 
 static void query_action(softap_t *ap, client_t *c, int64_t now, const uint8_t *body, size_t len)
@@ -1344,9 +1381,18 @@ static bool client_msdu(void *ctx, const dot11_msdu_t *m, bool commit)
     return true;
 }
 
-static unsigned receive_data(softap_t *ap, client_t *c, const uint8_t *f, size_t len,
-                             size_t stripped, int64_t now)
+static void received(client_t *c, const uint8_t *f, int64_t now)
 {
+    c->asleep = f[1] & POWER_MGMT;
+    c->polled = false;
+    c->last_rx = now;
+}
+
+static unsigned receive_data(softap_t *ap, client_t *c, const rx_mpdu_t *frame, int64_t now,
+                             bool reordered)
+{
+    const uint8_t *f = frame->bytes;
+    size_t len = frame->len;
     ingress_t in = {ap, c};
     bool qos = f[0] == FC_QOS_DATA || f[0] == QOS_NULL;
     bool null = f[0] == FC_NULL || f[0] == QOS_NULL;
@@ -1366,7 +1412,8 @@ static unsigned receive_data(softap_t *ap, client_t *c, const uint8_t *f, size_t
     bool encrypted = f[1] & PROTECTED;
     if (encrypted) {
         n = len;
-        if (!ap->auth || !(body = ap_auth_decrypt(ap->auth, c->aid, f, hdr, &n, stripped))) {
+        if (!ap->auth ||
+            !(body = ap_auth_decrypt(ap->auth, c->aid, f, hdr, &n, frame->stripped, true))) {
             return 0;
         }
         // Protected traffic under the new PTK confirms the response
@@ -1388,9 +1435,9 @@ static unsigned receive_data(softap_t *ap, client_t *c, const uint8_t *f, size_t
     if (!c->online || (!null && encrypted != !!ap->auth)) {
         return 0;
     }
-    c->asleep = f[1] & POWER_MGMT;
-    c->polled = false;
-    c->last_rx = now;
+    if (!reordered) {
+        received(c, f, now);
+    }
     if (null || !ap->deliver) {
         return 0;
     }
@@ -1406,18 +1453,77 @@ static unsigned receive_data(softap_t *ap, client_t *c, const uint8_t *f, size_t
         return 0;
     }
     c->rx_seq[stream] = seq;
+    if (ap->observe) {
+        ap->observe(c->aid, frame);
+    }
     return c->aid;
 }
 
-static void decline_addba(softap_t *ap, client_t *c, const uint8_t *f, size_t len)
+#ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
+static rx_ba_t *agreement(softap_t *ap, client_t *c, uint8_t tid)
 {
-    // The AP uses normal ACKs. Explicitly decline a Block ACK agreement
-    // so clients can proceed immediately with individual HT MPDUs.
-    if (!c || !c->online || !c->ht.mcs || len < HEADER + 9 || f[24] != 3 || f[25]) {
+    return rx_ba_find(ap->ba, WMAC_AP_BA_SLOTS, c->aid, tid);
+}
+
+static bool release_mpdu(void *ctx, const rx_mpdu_t *frame, int64_t now)
+{
+    softap_t *ap = ctx;
+    return receive_data(ap, find(ap, frame->bytes + TA), frame, now * 1000, true) != 0;
+}
+
+static unsigned reorder(softap_t *ap, client_t *c, rx_ba_t *ba, const rx_mpdu_t *frame, int64_t now)
+{
+    const uint8_t *f = frame->bytes;
+    size_t n = frame->len;
+    if ((f[1] & (TO_DS | FROM_DS)) != TO_DS || n < QOS_HEADER + 8 ||
+        n > QOS_HEADER + CEDARMAC_MAX_AMSDU + 16 ||
+        (frame->phy.aggregate && (f[HEADER] & 0x80))) {
+        return 0;
+    }
+    // Check integrity before buffering. The ordered release does the
+    // final replay check and advances the per-TID packet number.
+    if (ap->auth ? !ap_auth_decrypt(ap->auth, c->aid, f, QOS_HEADER, &n, frame->stripped, false)
+                 : (f[1] & PROTECTED)) {
+        return 0;
+    }
+    // Update power state on arrival. Releasing a delayed frame must
+    // never undo a more recent sleep indication or PS-Poll.
+    received(c, f, now);
+    ba->last_ms = now / 1000;
+    return rx_window_push(&ba->window, le16(f + SEQUENCE) >> 4, frame, now / 1000) ? c->aid : 0;
+}
+#endif
+
+static void block_ack(softap_t *ap, client_t *c, const uint8_t *f, size_t len, int64_t now)
+{
+    if (!c || !c->online || !c->ht.mcs || len < HEADER + 2 || f[24] != 3) {
+        return;
+    }
+#ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
+    if (f[25] == 2 && len >= HEADER + 6 && (f[27] & 8)) {
+        rx_ba_t *ba = agreement(ap, c, f[27] >> 4);
+        if (ba) {
+            rx_ba_finish(ba, ap->configure_ba, now / 1000);
+        }
+        return;
+    }
+#endif
+    if (f[25] != 0 || len < HEADER + 9) {
         return;
     }
     uint8_t reply[HEADER + 9];
     uint8_t *body = header(ap, reply, FC_ACTION, c->mac);
+#ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
+    rx_ba_policy_t policy = {
+        .slots = ap->ba, .count = WMAC_AP_BA_SLOTS, .configure = ap->configure_ba,
+        .release = release_mpdu, .ctx = ap,
+    };
+    rx_ba_t *created = rx_ba_answer(&policy, c->aid, f, body, now / 1000);
+    if (!enqueue(ap, c->aid, AP_CONTROL, reply, sizeof(reply)) && created) {
+        rx_ba_clear(created, ap->configure_ba);
+    }
+#else
+    (void)now;
     body[0] = 3;
     body[1] = 1;
     body[2] = f[26];
@@ -1425,6 +1531,7 @@ static void decline_addba(softap_t *ap, client_t *c, const uint8_t *f, size_t le
     put16(body + 5, le16(f + 27) & 0x3e);
     put16(body + 7, 0);
     enqueue(ap, c->aid, AP_CONTROL, reply, sizeof(reply));
+#endif
 }
 
 static void neighbor_request(softap_t *ap, client_t *c, const uint8_t *body, size_t len)
@@ -1536,9 +1643,11 @@ static void transition(softap_t *ap, client_t *c, const uint8_t *p, size_t len, 
     }
 }
 
-unsigned softap_receive(softap_t *ap, const uint8_t *f, size_t len, size_t stripped, int64_t now)
+unsigned softap_receive_phy(softap_t *ap, const uint8_t *f, size_t len, size_t stripped,
+                            rx_phy_t phy, int64_t now)
 {
-    if (!f || len < 16 + STA_FCS || (f[1] & (MORE_FRAG | ORDER)) ||
+    if (!f || len < 16 + STA_FCS || len > UINT16_MAX || (f[1] & (MORE_FRAG | ORDER)) ||
+        (phy.aggregate && (!phy.ht || f[0] != FC_QOS_DATA)) ||
         (stripped && (stripped != 8 || !(f[1] & PROTECTED))) ||
         ((f[1] & PROTECTED) && f[0] != FC_DATA && f[0] != FC_QOS_DATA &&
          f[0] != FC_ACTION && f[0] != FC_DISASSOC && f[0] != FC_DEAUTH) ||
@@ -1547,6 +1656,15 @@ unsigned softap_receive(softap_t *ap, const uint8_t *f, size_t len, size_t strip
     }
     len -= STA_FCS;
     client_t *c = find(ap, f + TA);
+#ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
+    if (f[0] == FC_BAR) {
+        if (len == 20 && c && c->online && !(f[1] & (TO_DS | FROM_DS)) && same(f + RA, ap->mac)) {
+            uint16_t control = le16(f + 16);
+            rx_ba_bar(agreement(ap, c, control >> 12), control, le16(f + 18), now / 1000);
+        }
+        return 0;
+    }
+#endif
     if (f[0] == PS_POLL) {
         if (len == 16 && c && c->online && c->asleep && same(f + RA, ap->mac) &&
             le16(f + 2) == (0xc000 | c->aid)) {
@@ -1565,7 +1683,16 @@ unsigned softap_receive(softap_t *ap, const uint8_t *f, size_t len, size_t strip
         probe(ap, f, len, now);
     } else if (same(f + RA, ap->mac)) {
         if (f[0] == FC_DATA || f[0] == FC_QOS_DATA || f[0] == FC_NULL || f[0] == QOS_NULL) {
-            return receive_data(ap, c, f, len, stripped, now);
+            rx_mpdu_t frame = {.bytes = f, .len = len, .stripped = stripped, .phy = phy};
+#ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
+            if (f[0] == FC_QOS_DATA && c && c->online && len >= QOS_HEADER) {
+                rx_ba_t *ba = agreement(ap, c, f[HEADER] & 15);
+                if (ba) {
+                    return reorder(ap, c, ba, &frame, now);
+                }
+            }
+#endif
+            return phy.aggregate ? 0 : receive_data(ap, c, &frame, now, false);
         } else if (same(f + ADDR3, ap->mac) && !(f[1] & (TO_DS | FROM_DS))) {
             if (f[0] == FC_ACTION || f[0] == FC_DISASSOC || f[0] == FC_DEAUTH) {
                 if (c && ap_auth_uses_pmf(ap->auth, c->aid)) {
@@ -1591,7 +1718,7 @@ unsigned softap_receive(softap_t *ap, const uint8_t *f, size_t len, size_t strip
                 } else if (c && c->online && len > HEADER && f[HEADER] == WNM_ACTION) {
                     transition(ap, c, f + HEADER, len - HEADER, now);
                 } else {
-                    decline_addba(ap, c, f, len);
+                    block_ack(ap, c, f, len, now);
                 }
             } else if (c && (f[0] == FC_DISASSOC || f[0] == FC_DEAUTH) && len >= HEADER + 2) {
                 forget(ap, c, le16(f + HEADER));

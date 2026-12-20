@@ -69,6 +69,9 @@ static softap_tx_t meta;
 static unsigned retries, completions, beacons, probes, received, failures, dropped;
 static struct reports {
     bool qos, ht_tx, ht_rx;
+#ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
+    uint8_t aggregated;
+#endif
 } reported[SOFTAP_MAX_CLIENTS + 1];
 
 static void alarm_fired(void *arg)
@@ -120,33 +123,63 @@ static void deliver(sta_ethernet_t eth)
     }
 }
 
+#ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
+static bool configure_ba(unsigned slot, const uint8_t *peer, uint8_t tid, uint16_t start)
+{
+    // The standalone AP is the sole user of receiver bank zero.
+#ifdef CONFIG_CEDARMAC_SOFTAP
+    const unsigned iface = 0;
+#else
+    const unsigned iface = 1;
+#endif
+    return wmac_ap_block_ack(ESP32_WMAC, iface, slot, peer, tid, start);
+}
+#endif
+
+static void observe(unsigned aid, const rx_mpdu_t *mpdu)
+{
+    rx_phy_t phy = mpdu->phy;
+#ifdef CONFIG_CEDARMAC_IDF_API
+    client_rssi[aid] = (3 * client_rssi[aid] + phy.rssi) / 4;
+#ifdef CONFIG_CEDARMAC_LINK_QUALITY
+    link_rx(softap_quality(ap, aid), phy, esp_timer_get_time());
+#endif
+#endif
+    if (phy.ht && !reported[aid].ht_rx) {
+        reported[aid].ht_rx = true;
+        ESP_LOGI(TAG, "Client %u HT20 RX delivered MCS%u", aid, phy.mcs);
+    }
+#ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
+    if (phy.aggregate) {
+        unsigned tid = mpdu->bytes[HEADER] & 15;
+        if (!(reported[aid].aggregated & (1u << tid))) {
+            reported[aid].aggregated |= 1u << tid;
+            ESP_LOGI(TAG, "Client %u RX A-MPDU TID %u delivered MCS%u", aid, tid, phy.mcs);
+        }
+    }
+#endif
+}
+
 void softap_radio_receive(rx_phy_t phy, const uint8_t *f, size_t len, size_t stripped)
 {
     if (!ap) {
         return;
     }
     ++received;
-    if (phy.aggregate || (phy.ht && (phy.wide || phy.mcs > 7))) {
+#ifndef CONFIG_CEDARMAC_AP_RX_AMPDU
+    if (phy.aggregate) {
+        ++dropped;
+        return;
+    }
+#endif
+    if (phy.ht && (phy.wide || phy.mcs > 7)) {
         ++dropped;
         return;
     }
 #ifdef CONFIG_CEDARMAC_IDF_API
     rx_rssi = phy.rssi;
 #endif
-    int64_t now = esp_timer_get_time();
-    unsigned aid = softap_receive(ap, f, len, stripped, now);
-#ifdef CONFIG_CEDARMAC_IDF_API
-    if (aid) {
-        client_rssi[aid] = (3 * client_rssi[aid] + phy.rssi) / 4;
-#ifdef CONFIG_CEDARMAC_LINK_QUALITY
-        link_rx(softap_quality(ap, aid), phy, now);
-#endif
-    }
-#endif
-    if (aid && phy.ht && !reported[aid].ht_rx) {
-        reported[aid].ht_rx = true;
-        ESP_LOGI(TAG, "Client %u HT20 RX delivered MCS%u", aid, phy.mcs);
-    }
+    softap_receive_phy(ap, f, len, stripped, phy, esp_timer_get_time());
 }
 
 #ifdef CONFIG_CEDARMAC_SOFTAP
@@ -574,6 +607,10 @@ esp_err_t softap_radio_start(uint8_t channel)
     }
     port.worker = xTaskGetCurrentTaskHandle();
     profile.channel = channel;
+    profile.observe = observe;
+#ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
+    profile.configure_ba = configure_ba;
+#endif
     wmac_clear_ap_keys(ESP32_WMAC);
     ap = softap_create(&profile);
     if (!ap) {

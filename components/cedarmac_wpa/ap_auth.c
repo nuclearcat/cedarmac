@@ -710,7 +710,7 @@ size_t ap_auth_encrypt(ap_auth_t *a, unsigned aid, uint8_t *f, size_t len,
 }
 
 const uint8_t *ap_auth_decrypt(ap_auth_t *a, unsigned aid, const uint8_t *f,
-                                size_t hdr, size_t *length, size_t stripped)
+                                size_t hdr, size_t *length, size_t stripped, bool commit)
 {
     peer_t *p = peer(a, aid);
     if (!p || !ap_auth_ready(a, aid) || *length < 24 || (f[1] & 3) != 1 ||
@@ -718,5 +718,5 @@ const uint8_t *ap_auth_decrypt(ap_auth_t *a, unsigned aid, const uint8_t *f,
         memcmp(f + 10, p->mac, 6)) {
         return NULL;
     }
-    return ccmp_decrypt(&a->work, &p->ptk, f, hdr, length, stripped, true);
+    return ccmp_decrypt(&a->work, &p->ptk, f, hdr, length, stripped, commit);
 }

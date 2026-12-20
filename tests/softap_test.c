@@ -21,6 +21,11 @@ static sta_ethernet_t delivered;
 static unsigned online, left;
 static sta_tim_t tim;
 
+static unsigned softap_receive(softap_t *ap, const uint8_t *f, size_t len, size_t stripped, int64_t now)
+{
+    return softap_receive_phy(ap, f, len, stripped, (rx_phy_t){0}, now);
+}
+
 static void delivery(sta_ethernet_t packet)
 {
     assert(!delivered.bytes);
@@ -1382,6 +1387,157 @@ static void leave(softap_t *ap, station_t *s, int64_t us)
     }
     softap_receive(ap, uplink, dot11_end(uplink, uplink + n), 0, us);
 }
+
+#ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
+static struct {
+    uint8_t peer[6], tid;
+    bool active;
+} ba_slots[WMAC_AP_BA_SLOTS];
+static unsigned ba_set, ba_clear, ba_delivered, ba_observed;
+
+static bool ba_configure(unsigned slot, const uint8_t *peer, uint8_t tid, uint16_t start)
+{
+    assert(slot < WMAC_AP_BA_SLOTS && tid < 8 && start <= 4095);
+    if (peer) {
+        assert(!ba_slots[slot].active);
+        memcpy(ba_slots[slot].peer, peer, 6);
+        ba_slots[slot].tid = tid;
+        ++ba_set;
+    } else {
+        assert(ba_slots[slot].active && ba_slots[slot].tid == tid);
+        ++ba_clear;
+    }
+    ba_slots[slot].active = peer != NULL;
+    return true;
+}
+
+static uint16_t ba_request(softap_t *ap, station_t *s, unsigned tid, uint16_t timeout, int64_t now)
+{
+    uint8_t *p = dot11_start(s, uplink, FC_ACTION, 0, s->bssid);
+    p[0] = 3;
+    p[1] = 0;
+    p[2] = 7;
+    put16(p + 3, (64 << 6) | (tid << 2) | 2);
+    put16(p + 5, timeout);
+    put16(p + 7, 123 << 4);
+    softap_receive(ap, uplink, dot11_end(uplink, p + 9), 0, now);
+    assert(next(ap, now) && downlink[0] == FC_ACTION && same(downlink + RA, s->mac));
+    assert(downlink[24] == 3 && downlink[25] == 1 && downlink[26] == 7);
+    if (!le16(downlink + 27)) {
+        assert(le16(downlink + 29) == ((RX_WINDOW << 6) | (tid << 2) | 2));
+        assert(le16(downlink + 31) == timeout);
+    }
+    return le16(downlink + 27);
+}
+
+static void ba_clients(void)
+{
+    softap_config_t cfg = lab;
+    cfg.wmm = cfg.ht20 = true;
+    cfg.configure_ba = ba_configure;
+    softap_t *ap = softap_create(&cfg);
+    station_t a, b;
+    join_as(ap, &a, phone, 1000, NULL, HT_PEER);
+    join_as(ap, &b, (uint8_t[]){2, 7, 3, 8, 1, 8}, 2000, NULL, HT_PEER);
+    assert(!ba_request(ap, &a, 0, 0, 4000));
+    assert(!ba_request(ap, &b, 0, 0, 5000));
+    assert(!ba_request(ap, &a, 5, 10, 6000));
+    assert(ba_set == 3 && !ba_clear && same(ba_slots[0].peer, a.mac));
+    assert(same(ba_slots[1].peer, b.mac) && same(ba_slots[2].peer, a.mac));
+    assert(ba_request(ap, &b, 5, 0, 7000) == 37);
+    softap_tick(ap, 16000);
+    assert(!ba_clear);
+    softap_tick(ap, 17000);
+    assert(ba_clear == 1 && !ba_slots[2].active);
+    assert(next(ap, 18000) && downlink[0] == FC_ACTION && same(downlink + RA, a.mac));
+    assert(downlink[25] == 2 && le16(downlink + 26) == 5 << 12 && le16(downlink + 28) == 39);
+    assert(!ba_request(ap, &b, 5, 0, 19000));
+    leave(ap, &a, 20000);
+    assert(ba_clear == 2 && !ba_slots[0].active && ba_slots[1].active && ba_slots[2].active);
+    assert(!ba_request(ap, &b, 5, 0, 21000) && ba_set == 4);
+    softap_destroy(ap);
+    assert(ba_set == ba_clear);
+    sta_deinit(&a);
+    sta_deinit(&b);
+    puts("PASS  Three AP RX agreements track clients and TIDs across retry, expiry and departure");
+}
+
+static void ba_delivery(sta_ethernet_t packet)
+{
+    assert(packet.len == 64 && packet.bytes[14] == ba_delivered);
+    ++ba_delivered;
+    free(packet.bytes);
+}
+
+static void ba_observe(unsigned aid, const rx_mpdu_t *frame)
+{
+    assert(aid == 1 && ba_delivered == ba_observed + 1 && frame->phy.aggregate);
+    assert(frame->phy.mcs == ba_observed && same(frame->bytes + TA, phone));
+    ++ba_observed;
+}
+
+static void ba_order(void)
+{
+    softap_config_t cfg = lab;
+    cfg.wmm = cfg.ht20 = true;
+    cfg.configure_ba = ba_configure;
+    cfg.deliver = ba_delivery;
+    cfg.observe = ba_observe;
+    cfg.pmk = (uint8_t[32]){3, 7, 1};
+    cfg.pmf = CEDAR_PMF_REQUIRED;
+    softap_t *ap = softap_create(&cfg);
+    station_t a;
+    join_as(ap, &a, phone, 1000, cfg.pmk, HT_PEER);
+    handshake(ap, &a, true);
+    assert(personal_uses_pmf(a.security));
+    assert(sta_start_tx_ba(&a, 0, 4095, 9) && (uplink[1] & PROTECTED));
+    softap_receive(ap, uplink, up, 0, 9000);
+    up = 0;
+    size_t n = next(ap, 9100);
+    assert(n && downlink[0] == FC_ACTION && (downlink[1] & PROTECTED));
+    assert(sta_receive(&a, downlink, n, 10) == STA_IDLE && a.tx_ba[0].state == BA_ACTIVE);
+    uint8_t eth[64] = {[12] = 8}, frame[5][STA_MAX_TX];
+    memcpy(eth, a.bssid, 6);
+    memcpy(eth + 6, a.mac, 6);
+    rx_phy_t phy[5];
+    for (unsigned i = 0; i < 5; ++i) {
+        eth[14] = i;
+        n = sta_encapsulate(&a, eth, sizeof(eth), frame[i]);
+        assert(n && frame[i][0] == FC_QOS_DATA && (frame[i][1] & PROTECTED));
+        put16(frame[i] + SEQUENCE, ((unsigned[]){4095, 0, 2, 4, 6})[i] << 4);
+        phy[i] = (rx_phy_t){.ht = true, .aggregate = true, .mcs = i};
+    }
+    // Receiving the next packet first leaves room for its predecessor,
+    // including the predecessor's lower packet number.
+    assert(!softap_receive_phy(ap, frame[1], n, 0, phy[1], 11000));
+    assert(!ba_delivered);
+    assert(softap_receive_phy(ap, frame[0], n, 0, phy[0], 12000) == a.aid);
+    assert(ba_delivered == 2 && ba_observed == 2);
+    assert(!softap_receive_phy(ap, frame[1], n, 0, phy[1], 13000));
+    assert(!softap_receive_phy(ap, frame[2], n, 0, phy[2], 14000));
+    softap_receive(ap, uplink, sta_null_data(&a, uplink, true), 0, 15000);
+    uint8_t bar[20 + STA_FCS] = {FC_BAR};
+    memcpy(bar + RA, a.bssid, 6);
+    memcpy(bar + TA, a.mac, 6);
+    put16(bar + 16, 4);
+    put16(bar + 18, 2 << 4);
+    softap_receive(ap, bar, sizeof(bar), 0, 16000);
+    assert(ba_delivered == 3 && ba_observed == 3);
+    cedarmac_ap_stats_t stats;
+    assert(softap_peer_stats(ap, a.aid, &stats) && stats.asleep);
+    assert(!softap_receive_phy(ap, frame[3], n, 0, phy[3], 18000));
+    sta_stop_tx_ba(&a, 0);
+    assert(up && (uplink[1] & PROTECTED));
+    softap_receive(ap, uplink, up, 0, 19000);
+    up = 0;
+    assert(ba_delivered == 4 && ba_observed == 4 && ba_set == ba_clear);
+    assert(!softap_receive_phy(ap, frame[4], n, 0, phy[4], 20000));
+    sta_deinit(&a);
+    softap_destroy(ap);
+    personal_poll();
+    puts("PASS  Protected AP aggregation, sequence wrap, BAR, sleep, ordered delivery and PMF DELBA");
+}
+#endif
 
 static void check_renewal(softap_t *ap, station_t *stay, station_t *depart, int64_t us)
 {
@@ -2826,6 +2982,10 @@ int main(void)
 #endif
     multimedia();
     ht_clients();
+#ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
+    ba_clients();
+    ba_order();
+#endif
     ht_aggregate();
 #ifdef CONFIG_CEDARMAC_AP_MULTICAST_UNICAST
     multicast_clients(false);

@@ -364,7 +364,7 @@ menu "CedarMAC Wi-Fi"
         help
             Allow a single 20 MHz stream at MCS 0–7 with short guard
             intervals when supported. Keep legacy clients on 802.11b/g.
-            Use individual acknowledgements for AP traffic.
+            Use individual acknowledgements by default.
 
     config CEDARMAC_AP_PAGE
         bool "Serve a local connectivity test page on port 80"
@@ -373,6 +373,34 @@ menu "CedarMAC Wi-Fi"
             Show a fixed status page at http://192.168.4.1/ for testing
             local access. No administration interface or internet access.
     endif
+
+    config CEDARMAC_AP_RX_AMPDU
+        bool "Receive A-MPDUs from SoftAP clients"
+        depends on CEDARMAC_AP_HT20 || (CEDARMAC_IDF_API && !CEDARMAC_STA_ONLY && CEDARMAC_HT)
+        default n
+        help
+            Allow up to three immediate Block ACK agreements shared by
+            all clients and priorities. Each reserves a reorder window
+            when the AP starts. Frames behind gaps need heap copies.
+            The station has separate agreements in APSTA mode.
+
+    choice CEDARMAC_RX_BA_LIMIT
+        prompt "Maximum receive Block ACK window"
+        depends on CEDARMAC_RX_AMPDU || CEDARMAC_AP_RX_AMPDU
+        default CEDARMAC_RX_BA_8
+        help
+            Negotiate at most this many outstanding frames. Each extra
+            slot adds metadata in DRAM. Frames arriving after a gap need
+            heap copies until the gap closes or times out. Leave at eight
+            on memory-constrained systems. TX queue size is independent.
+
+        config CEDARMAC_RX_BA_8
+            bool "8 frames"
+        config CEDARMAC_RX_BA_16
+            bool "16 frames"
+        config CEDARMAC_RX_BA_32
+            bool "32 frames"
+    endchoice
 
     if !CEDARMAC_SOFTAP
     if !CEDARMAC_IDF_API
@@ -604,24 +632,6 @@ menu "CedarMAC Wi-Fi"
             this doubles the window metadata and potential heap use for
             out-of-order frames. Decline further requests until a slot
             becomes available.
-
-    choice CEDARMAC_RX_BA_LIMIT
-        prompt "Maximum station receive Block ACK window"
-        depends on CEDARMAC_RX_AMPDU
-        default CEDARMAC_RX_BA_8
-        help
-            Negotiate at most this many outstanding frames. Each extra
-            slot adds metadata in DRAM. Frames arriving after a gap need
-            heap copies until the gap closes or times out. Leave at eight
-            on memory-constrained systems. TX queue size is independent.
-
-        config CEDARMAC_RX_BA_8
-            bool "8 frames"
-        config CEDARMAC_RX_BA_16
-            bool "16 frames"
-        config CEDARMAC_RX_BA_32
-            bool "32 frames"
-    endchoice
 
     config CEDARMAC_MODEM_SLEEP
         bool "Enable Wi-Fi modem sleep"
