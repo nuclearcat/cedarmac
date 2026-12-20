@@ -20,6 +20,7 @@
 #define PAIR_BTM
 #endif
 #include "wifi_rate_check.h"
+#include "../main/station_sleep.h"
 #include "transition_peer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
@@ -53,11 +54,13 @@ static atomic_uint auth_path, ap_auth_path;
 #ifdef CONFIG_CEDARMAC_SCAN_CONNECT
 // The normal station join calls sta_probe on every scan dwell, even a
 // passive one. A join from a selected scan result must not visit it.
-static atomic_uint join_dwells;
+static atomic_uint join_dwells, first_dwell;
 extern bool __real_sta_probe(station_t *, int64_t);
 bool __wrap_sta_probe(station_t *sta, int64_t now)
 {
-    ++join_dwells;
+    if (!join_dwells++) {
+        first_dwell = sta->channel;
+    }
     return __real_sta_probe(sta, now);
 }
 #endif
@@ -101,6 +104,7 @@ static EventGroupHandle_t events;
 static atomic_uint reason, joined, left, probes, replies, client_ip;
 static atomic_uint switches, old_channel, new_channel;
 static atomic_uint associations, leases;
+static uint8_t wake_channel;
 static atomic_uint associated_auth;
 static wifi_auth_mode_t expected_auth, expected_record;
 static atomic_uint neighbor_channel;
@@ -354,7 +358,7 @@ static esp_err_t set_profiles(const char *line)
         return ESP_ERR_NOT_SUPPORTED;
     }
 #endif
-    mode = strchr("SOK8tigd5679Tm", line[0]) ? WIFI_MODE_STA :
+    mode = strchr("SOK8tigd5679Tmp", line[0]) ? WIFI_MODE_STA :
            line[0] == 'B' ? WIFI_MODE_APSTA : WIFI_MODE_AP;
     neighbor_channel = staged ? CHANNEL : 11;
     esp_err_t err = esp_wifi_set_mode(mode);
@@ -383,7 +387,7 @@ static esp_err_t set_profiles(const char *line)
         cfg.ap.sae_pwe_h2e = line[0] == '1' ? WPA3_SAE_PWE_HUNT_AND_PECK :
                              line[0] == '2' ? WPA3_SAE_PWE_HASH_TO_ELEMENT : WPA3_SAE_PWE_BOTH;
         cfg.ap.pairwise_cipher = WIFI_CIPHER_TYPE_CCMP;
-        cfg.ap.channel = CHANNEL;
+        cfg.ap.channel = line[0] == 'o' ? 1 : CHANNEL;
         cfg.ap.csa_count = 5;
         cfg.ap.ssid_hidden = line[0] == 'H';
         bool multiple = line[0] == 'a' || line[0] == 'r';
@@ -414,6 +418,12 @@ static esp_err_t set_profiles(const char *line)
     if (err == ESP_OK && mode != WIFI_MODE_AP) {
         // Two copies of this exact CedarMAC image can also be paired.
         unsigned peer = line[0] == '8' || line[0] == 't' ? LOCAL : OTHER;
+        if (line[0] == 'p') {
+            // Compare both station drivers on the same physical board
+            // against the same stock AP. Only a channel crosses resets.
+            peer = 5;
+            wake_channel = station_wake_channel();
+        }
         snprintf((char *)cfg.sta.ssid, sizeof(cfg.sta.ssid), "link-%u-%.8s", peer, line + 1);
         memcpy(cfg.sta.password, line + (peer == 4 ? 9 : 33), 24);
 #ifdef CONFIG_CEDARMAC_IDF_API
@@ -437,7 +447,7 @@ static esp_err_t set_profiles(const char *line)
                               WPA3_SAE_PWE_BOTH;
         cfg.sta.scan_method = line[0] == 'O' ? WIFI_ALL_CHANNEL_SCAN : WIFI_FAST_SCAN;
         cfg.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
-        cfg.sta.channel = CHANNEL;
+        cfg.sta.channel = line[0] == 'p' ? wake_channel : CHANNEL;
         cfg.sta.listen_interval = line[0] == 'T' ? 10 : line[0] == 'm' ? 3 : 8;
         cfg.sta.ft_enabled = line[0] == 't' || line[0] == 'i';
         cfg.sta.rm_enabled = line[0] == '8' || line[0] == 'K' || line[0] == 't';
@@ -573,9 +583,14 @@ static esp_err_t start(const char *line)
             err = esp_wifi_set_bandwidths(WIFI_IF_STA, &widths);
         }
     }
-#elif defined(PAIR_LIGHT_SLEEP)
+#else
     // A pair of stock ESP32s can otherwise negotiate HT40.
-    if (err == ESP_OK && mode == WIFI_MODE_STA) {
+#ifdef PAIR_LIGHT_SLEEP
+    bool narrow = mode == WIFI_MODE_STA;
+#else
+    bool narrow = line[0] == 'p';
+#endif
+    if (err == ESP_OK && narrow) {
         err = esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW20);
     }
 #endif
@@ -665,7 +680,7 @@ static esp_err_t scan(const char *country, bool multiple, uint8_t *selected)
     return err;
 }
 
-static esp_err_t connect_station(const uint8_t *selected)
+static esp_err_t connect_on(const uint8_t *selected, uint8_t channel)
 {
 #ifdef CONFIG_CEDARMAC_IDF_API
     auth_path = 0;
@@ -694,7 +709,7 @@ static esp_err_t connect_station(const uint8_t *selected)
     wifi_protocols_t protocols = {0};
     wifi_bandwidths_t widths = {0};
     wifi_phy_mode_t phy;
-    if (esp_wifi_sta_get_ap_info(&r) != ESP_OK || r.primary != CHANNEL) {
+    if (esp_wifi_sta_get_ap_info(&r) != ESP_OK || r.primary != channel) {
         return ESP_FAIL;
     }
 #ifdef CONFIG_CEDARMAC_SCAN_CONNECT
@@ -717,6 +732,35 @@ static esp_err_t connect_station(const uint8_t *selected)
     }
     joined_aid = aid;
     switches = 0;
+    return ESP_OK;
+}
+
+static esp_err_t connect_station(const uint8_t *selected)
+{
+    return connect_on(selected, CHANNEL);
+}
+
+static esp_err_t timed_join(uint8_t channel)
+{
+    unsigned before = associations, initial = leases;
+#ifdef CONFIG_CEDARMAC_SCAN_CONNECT
+    join_dwells = first_dwell = 0;
+#endif
+    int64_t start = esp_timer_get_time();
+    esp_err_t err = connect_on(NULL, channel);
+    int64_t elapsed = esp_timer_get_time() - start;
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (associations != before + 1 || leases != initial + 1 || reason) {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    unsigned first = 0, visits = 0;
+#ifdef CONFIG_CEDARMAC_SCAN_CONNECT
+    first = first_dwell;
+    visits = join_dwells;
+#endif
+    printf("WIRE JOIN %u %u %u %u %u\n", wake_channel, first, visits, channel, (unsigned)(elapsed / 1000));
     return ESP_OK;
 }
 
@@ -1549,6 +1593,28 @@ done:
 
 static esp_err_t command(const char *line)
 {
+    if (running && mode == WIFI_MODE_STA) {
+        if (!strcmp(line, "SL")) {
+            xEventGroupClearBits(events, STOPPED);
+            int64_t start = esp_timer_get_time();
+            esp_err_t err = station_light_sleep(1500000);
+            if (err != ESP_OK) {
+                return err;
+            }
+            if (!wait_for(STOPPED, 3000) || esp_timer_get_time() - start < 1400000) {
+                return ESP_ERR_INVALID_RESPONSE;
+            }
+            return ESP_OK;
+        }
+        if (!strcmp(line, "SD")) {
+            puts("WIRE SLEEP");
+            fflush(stdout);
+            return station_deep_sleep(2000000);
+        }
+        if (!strcmp(line, "SJ1") || !strcmp(line, "SJ6")) {
+            return timed_join(line[2] - '0');
+        }
+    }
 #ifdef CONFIG_CEDARMAC_IBSS
     if (!running && line[0] == 'I' && (line[1] == '+' || line[1] == '-')) {
         return ibss_start(line[1] == '+', line + 2);
@@ -1644,7 +1710,7 @@ static esp_err_t command(const char *line)
         disable_b = line[1] - '0';
         return ESP_OK;
     }
-    if (strlen(line) == 57 && strchr("STHABOK80ftijGgd12345679arm", line[0])) {
+    if (strlen(line) == 57 && strchr("STHABOK80ftijGgd12345679armop", line[0])) {
         return start(line);
     }
     if (!strcmp(line, "Z")) {

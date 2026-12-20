@@ -1,7 +1,7 @@
 if(CEDARMAC_PEER_RADIO_TEST)
     set(peer "../../radio_api.c")
 elseif(CEDARMAC_PEER_WIFI_TEST)
-    set(peer "../../wifi_pair.c" "ht_burst.c")
+    set(peer "../../wifi_pair.c" "ht_burst.c" "../../../main/station_sleep.c")
     idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=set_rx_sense" APPEND)
 else()
     set(peer "peer.c" "endpoint.c")

@@ -19,8 +19,8 @@ Keep the numbers stable so discussions can refer to this list. The
 
 - [ ] **6.** Package the [Arduino library and WiFiMulti integration](https://github.com/nuclearcat/cedarmac/issues/13). Test visible and hidden networks, one-pass discovery and reconnects.
 - [ ] **7.** Wi-Fi and Bluetooth/BLE coexistence.
-- [ ] **8.** Deep sleep with fast reconnection and a fallback scan after channel changes.
-- [ ] **9.** Manual light sleep with station restart on wake.
+- [x] **8.** [Deep sleep with fast reconnection](docs/sleep.md#timer-sleep-and-reconnection) and a fallback scan after channel changes.
+- [x] **9.** [Manual light sleep with station restart](docs/sleep.md#timer-sleep-and-reconnection) on wake.
 - [ ] **10.** WPA2/WPA3-Enterprise with 802.1X/EAP.
 - [ ] **11.** Enhanced Open with Opportunistic Wireless Encryption (OWE).
 - [x] **12.** [Configurable SoftAP beacon interval, DTIM period and group rekey interval](docs/softap.md#ap-timing).
@@ -147,7 +147,9 @@ and [both roles on one channel](docs/softap.md#simultaneous-station-and-ap).
 The station supports continuous reception, minimum and maximum modem
 sleep, sleep between scans, dynamic frequency scaling (DFS),
 automatic light sleep while connected and scheduled ESP-NOW reception.
-**The next power feature is manual light sleep with station restart.**
+The [timer sleep example](docs/sleep.md#timer-sleep-and-reconnection)
+restarts a station after manual light sleep and uses a channel hint
+after deep sleep.
 
 This roadmap covers the original ESP32, including the ESP32-PICO-D4.
 The reference driver is Espressif's Wi-Fi stack in ESP-IDF v6.1.1.
@@ -163,8 +165,8 @@ driver on the same board before tuning it.
 | 3 | [Dynamic frequency scaling (DFS)](docs/sleep.md#dynamic-frequency-scaling) (done) | Medium | Checked CPU clocks, radio lock activity and buffered traffic on the board. Tested key renewal with an in-memory peer. |
 | 4 | [Automatic light sleep while associated](docs/sleep.md#automatic-light-sleep) (done) | High | Verified CPU sleep entries, wake locks and buffered traffic with both modem sleep policies on one association. |
 | 5 | [Clean driver shutdown and restart](docs/api.md#hardware-results) (done) | Medium | Repeated connect, stop and restart on hardware. A separate 12-cycle test checked scan cancellation, ADC2 ownership, task counts and heap integrity. |
-| 6 | Manual light sleep with station restart | Medium | Stop Wi-Fi, wake by timer, restart and confirm a fresh association, DHCP and traffic. |
-| 7 | Deep sleep and fast reconnection | Medium | Wake by timer, rejoin securely and obtain an IP address. Repeat after the AP changes channel. |
+| 6 | Manual light sleep with station restart (done) | Medium | Both station drivers stopped and restarted twice on timer wake, rejoined and verified DHCP and pings. |
+| 7 | Deep sleep and fast reconnection (done) | Medium | Both drivers rejoined on four timer resets, including two changes of AP channel. |
 | 8 | AP selection (done) | Medium | [Directed discovery and RSSI selection](docs/scan.md) tested with a hidden AP. Host tests compare several APs sharing an SSID. |
 | 9 | [Protected management frames](docs/api.md#protected-management-frames) (done) | High | Both boards joined with PMF required, exchanged 40 pings and disconnected. Host tests cover integrity, replay handling, SA Query and fast transitions. |
 | 10 | [WPA3-Personal with SAE](docs/api.md#wpa3-personal) (done) | High | Both roles joined WPA3-only and mixed networks with PMF and DHCP. A separate mixed AP returned 20 gateway pings over two WPA3 connections. Host tests reject invalid credentials. |
@@ -324,8 +326,8 @@ and PHY transitions in both builds.
 | Modem sleep with DFS | Implemented with ESP-IDF power management | Kept |
 | Automatic light sleep | Opt-in with either modem sleep policy after DHCP | Kept |
 | [ESP-NOW receive windows](docs/espnow.md#scheduled-receive-windows) | Standalone or station, with interval events | Optional |
-| Manual light sleep with driver stop and restart | Missing | Reconnect on wake |
-| Deep sleep with fast reconnection | Missing | Reconnect after boot |
+| Manual light sleep with driver stop and restart | Timer example | Reconnect on wake |
+| Deep sleep with fast reconnection | Timer example with scan fallback | Reconnect after boot |
 | WMM unscheduled automatic power save delivery (U-APSD) | Missing | Kept by design |
 
 The [sleep policy](components/cedarmac/power_save.c) waits for at least 50 ms of
@@ -367,8 +369,8 @@ recovery. See [sleep timing, counters and hardware tests](docs/sleep.md).
   modem sleep, ESP-IDF power management and FreeRTOS tickless idle.
   The [hardware checks](docs/sleep.md#automatic-light-sleep) use ESP-IDF's
   successful CPU sleep count separately from PHY-off time.
-- **Manual light sleep.** Stop the station, select a wake source,
-  resume the application and restart the station cleanly.
+- **[Manual light sleep](docs/sleep.md#timer-sleep-and-reconnection).** The example
+  stops the station, sleeps until a timer fires and restarts Wi-Fi.
 - **Deep sleep.** Shut down the radio before sleep. On wake, try
   the last working channel, fall back to the configured scan policy,
   negotiate fresh session keys and restore network connectivity.

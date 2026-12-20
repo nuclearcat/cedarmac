@@ -976,6 +976,59 @@ def group_delivery(ap, station):
     return int(n[1])
 
 
+def timer_reconnect(ap, station):
+    """Same timer, station board and AP for CedarMAC and the stock driver."""
+    auth = profiles()
+    ap.command("A", auth)
+    station.command("p", auth)
+
+    def join(label, channel, hint):
+        station.port.write(f"SJ{channel}\n".encode())
+        result = station.wait()
+        row = re.fullmatch(rb"JOIN (\d+) (\d+) (\d+) (\d+) (\d+)", result)
+        if not row:
+            raise RuntimeError(f"Timer join failed on {label}: {result!r}")
+        saved, first, count, actual, ms = map(int, row.groups())
+        station.result("SJ")
+        if saved != hint or actual != channel:
+            raise RuntimeError(f"Invalid channel after {label}")
+        if station.name == "cedar" and (first != (hint or 1) or
+                                        (hint == channel and count != 1) or
+                                        (hint and hint != channel and count < 2)):
+            raise RuntimeError(f"Unexpected scan order after {label}, first {first}, visits {count}")
+        ap.command("L")
+        station.command("U")
+        scan = f", first {first}, visits {count}" if count else ""
+        print(f"PASS  {station.name} {label}, hint {hint}, channel {actual}{scan}, "
+              f"connect through DHCP {ms} ms, five pings", flush=True)
+
+    join("cold", 6, 0)
+    for i in range(2):
+        station.command("SL")
+        ap.command("E")
+        join(f"manual light sleep {i + 1}", 6, 0)
+    previous = 6
+    for channel in (6, 1, 1, 6):
+        station.port.write(b"SD\n")
+        if station.wait() != b"SLEEP":
+            raise RuntimeError("Missing deep sleep entry")
+        start = time.monotonic()
+        ap.command("E")
+        if channel != previous:
+            ap.command("Q")
+            ap.command("o" if channel == 1 else "A", auth)
+        # Observe the timer reset directly. Board.boot() would reset RTC state.
+        if station.wait() != b"READY " + station.name.encode() or time.monotonic() - start < 1.8:
+            raise RuntimeError("Unexpected deep sleep wake")
+        station.command("p", auth)
+        join("deep sleep" if channel == previous else "deep sleep after AP move", channel, previous)
+        previous = channel
+    station.command("D")
+    ap.command("E")
+    station.command("Q")
+    ap.command("Q")
+
+
 def ap_timing(ap, station):
     def beacons():
         stats = {}
@@ -1180,6 +1233,8 @@ def run(cedar, reference, case, country_code=None):
         if case == "vendor":
             vendor(cedar, reference)
             vendor(reference, cedar)
+        if case in ("timer", "timer-idf"):
+            timer_reconnect(reference, cedar)
         if case == "ap-timing":
             ap_timing(cedar, reference)
         if case == "ht-burst":
@@ -1219,7 +1274,7 @@ def main():
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor",
                                            "stats", "quality", "peer-stats", "ht-burst", "ap-timing", "key-split", "ibss",
                                            "multi-scan", "scan-connect", "ofdm", "strongest",
-                                           "country", "power", "carrier", "pmf",
+                                           "timer", "timer-idf", "country", "power", "carrier", "pmf",
                                            "wpa3", "wpa3-station", "wpa3-ap", "wpa3-cache", "wpa3-stress", "offchannel",
                                            "offchannel-repeat", "disconnect", "light-sleep", "light-sleep-idf",
                                            "wake", "wake-idf", "wake-light-sleep", "csa", "csa-cedar",
@@ -1238,7 +1293,7 @@ def main():
                                                             exclusive=True)), name)
         paired = ("csa-cedar", "roam", "roam-busy", "roam-repeat", "rrm", "btm", "ft", "ft-btm", "ibss")
         peer = "cedar" if args.case in paired else "idf"
-        first = "idf" if args.case == "light-sleep-idf" else "cedar"
+        first = "idf" if args.case in ("light-sleep-idf", "timer-idf") else "cedar"
         run(board(args.cedar, first), board(args.reference, peer), args.case, args.country_code)
 
 

@@ -427,6 +427,62 @@ the check. The remaining counters come from the final station report.
 | Minimum | 86 | 195.9 ms | 44 | 13 | 8 | 2 / 3 |
 | Maximum | 34 | 1,014.4 ms | 23 | 2 | 9 | 3 / 3 |
 
+## Timer sleep and reconnection
+
+For an application that can drop its connection, compile
+[station_sleep.c](../main/station_sleep.c) into the application and
+include [station_sleep.h](../main/station_sleep.h). The example uses a
+connected station in `WIFI_MODE_STA`. Call it from an application task
+that owns the timer wake source and controls reconnection. Suspend any
+automatic reconnect handler during the stop.
+
+- `station_light_sleep(1500000)` stops Wi-Fi, sleeps for 1.5 seconds,
+  disarms the timer and starts Wi-Fi again. The application resumes
+  in place. Wait for station start and call `esp_wifi_connect()` again.
+  Even a rejected sleep or early wake attempts a restart. Check the
+  return value before continuing.
+- `station_deep_sleep(2000000)` stops Wi-Fi and enters deep sleep for
+  two seconds. On success the application starts again at boot. The
+  example retains only a tagged channel number in RTC memory.
+- On boot, initialize Wi-Fi and restore the station profile and country
+  policy. For that same profile call `station_wake_channel()` once before
+  setting the station configuration. A nonzero result can replace
+  `cfg.sta.channel` for this join. Use `WIFI_FAST_SCAN` with channel
+  fallback. A cold boot, a different wake source or an out-of-country
+  channel gives zero. Keep the original authentication settings. The
+  channel hint skips unnecessary dwell time when the AP is still there.
+
+### Reproduce the timer test
+
+Use the [two-board setup](api.md#two-board-wi-fi-test) and the same
+stock AP for both runs. Run `python tests/wifi_pair.py --case timer`
+with the CedarMAC station. Then flash the reference image on the
+station board too and run `python tests/wifi_pair.py --case timer-idf`.
+The test transfers the same temporary WPA2 profile over serial after
+each reset. It checks the timer wake, AP departure, a new HT20
+association, DHCP and five gateway pings after every join. The AP
+moves only while the station is asleep.
+
+Two M5StickC Plus2 boards ran ESP-IDF v6.1.1 with the example from
+`4a4e5d5`, the paired CedarMAC build with DFS, and the stock peer with
+[extra TX buffers](../tests/espnow_peer/sdkconfig.burst.defaults).
+Both drivers received all 35 replies on the same station board.
+These are single-run times from connect through DHCP in milliseconds.
+They exclude sleep, boot and provisioning. No current was measured.
+
+| Join | CedarMAC (ms) | ESP-IDF (ms) | CedarMAC channels visited |
+| --- | ---: | ---: | ---: |
+| Cold, channel 6 | 1657 | 1952 | 6 |
+| Manual light sleep, twice | 1657, 1676 | 1102, 1102 | 6, 6 |
+| Deep sleep, still on 6 | 1108 | 1352 | 1 |
+| Deep sleep, AP moved from 6 to 1 | 1806 | 1442 | 7 |
+| Deep sleep, still on 1 | 1069 | 1322 | 1 |
+| Deep sleep, AP moved from 1 to 6 | 1666 | 1952 | 6 |
+
+The paired CedarMAC build counts scan dwells at the station probe
+function. Each timer reset visited the saved channel first. The stock
+driver's internal scan order was unavailable.
+
 ## Packet delivery
 
 1. The [station](../components/cedarmac/join.c) takes its association ID from the
