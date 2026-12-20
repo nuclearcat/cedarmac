@@ -29,7 +29,11 @@ bool join_announcement(const station_t *s, const uint8_t *f, size_t len, join_of
 // An alternative AP must reveal the full SSID, including on a hidden network.
 bool join_alternative(const station_t *s, const uint8_t *f, size_t len,
                       uint8_t channel, join_offer_t *out);
-bool join_compatible(const station_t *s, const join_offer_t *ap);
+unsigned join_rank(const station_t *s, const join_offer_t *ap);
+static inline bool join_compatible(const station_t *s, const join_offer_t *ap)
+{
+    return join_rank(s, ap) != 0;
+}
 bool join_probe(const station_t *s, uint8_t channel);
 bool join_probe_name(const station_t *s, uint8_t channel, const uint8_t *name, size_t len);
 bool join_reply(const station_t *s, const uint8_t *f, size_t len, join_reply_t *out);

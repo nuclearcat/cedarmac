@@ -8,14 +8,20 @@ static void remove_at(sta_candidates_t *set, unsigned i)
     memmove(set->list + i, set->list + i + 1, (set->count - i) * sizeof(set->list[0]));
 }
 
-void sta_rank(sta_candidates_t *set, const uint8_t bssid[6], uint8_t channel, int8_t rssi)
+static bool precedes(const sta_candidate_t *ap, int8_t rssi, uint8_t rank)
+{
+    return ap->rank != rank ? ap->rank > rank : ap->rssi >= rssi;
+}
+
+void sta_rank_offer(sta_candidates_t *set, const uint8_t bssid[6], uint8_t channel,
+                    int8_t rssi, uint8_t rank)
 {
     if (set->confirming) {
         return;
     }
     for (unsigned i = 0; i < set->count; ++i) {
         if (!memcmp(set->list[i].bssid, bssid, 6)) {
-            if (set->list[i].rssi >= rssi) {
+            if (precedes(&set->list[i], rssi, rank)) {
                 return;
             }
             remove_at(set, i);
@@ -24,7 +30,7 @@ void sta_rank(sta_candidates_t *set, const uint8_t bssid[6], uint8_t channel, in
     }
     // Preserve discovery order for ties, including the preferred channel.
     unsigned pos = 0;
-    while (pos < set->count && set->list[pos].rssi >= rssi) {
+    while (pos < set->count && precedes(&set->list[pos], rssi, rank)) {
         ++pos;
     }
     if (pos == STA_MAX_CANDIDATES) {
@@ -34,7 +40,7 @@ void sta_rank(sta_candidates_t *set, const uint8_t bssid[6], uint8_t channel, in
         ++set->count;
     }
     memmove(set->list + pos + 1, set->list + pos, (set->count - pos - 1) * sizeof(set->list[0]));
-    set->list[pos] = (sta_candidate_t){.channel = channel, .rssi = rssi};
+    set->list[pos] = (sta_candidate_t){.channel = channel, .rssi = rssi, .rank = rank};
     memcpy(set->list[pos].bssid, bssid, 6);
 }
 

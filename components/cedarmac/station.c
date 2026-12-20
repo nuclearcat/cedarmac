@@ -299,7 +299,7 @@ static void scan_wait(station_t *s, int64_t now)
     }
 }
 
-static void retire_peer(station_t *s)
+static void retire_peer(station_t *s, bool keep_candidates)
 {
     // RX can still contain frames from the old link. Only STA_TUNE
     // opens a new scan dwell, even if it reuses the same primary.
@@ -309,7 +309,11 @@ static void retire_peer(station_t *s)
     sta_rrm_reset(s);
     s->sa_query = (sa_query_t){0};
     sta_btm_reset(s);
-    sta_roam_reset(s);
+    // An initial join and a roaming survey share the shortlist. Only
+    // the initial join can continue using it across a failed attempt.
+    if (!keep_candidates) {
+        sta_roam_reset(s);
+    }
     s->mobility.measured = false;
     s->mobility.weak = 0;
     s->csa = (channel_switch_t){0};
@@ -336,6 +340,9 @@ static void retire_peer(station_t *s)
 static sta_event_t leave(station_t *s, sta_event_t cause, uint16_t reason, int64_t now)
 {
     bool lost_link = s->phase == STA_ASSOCIATED && cause == STA_DISCONNECTED;
+    bool retry_join = s->try_candidates && s->candidates.confirming &&
+                      s->phase >= STA_AUTHENTICATING && s->phase <= STA_SECURING &&
+                      !s->reassociating && s->roam.phase == ROAM_IDLE;
     int64_t retry = now;
     if (cause == STA_KEY_FAILED) {
         retry += KEY_RETRY_MS;
@@ -356,11 +363,25 @@ static sta_event_t leave(station_t *s, sta_event_t cause, uint16_t reason, int64
     if (s->scan_fallback && s->channel) {
         s->next_channel = s->channel;
     }
-    retire_peer(s);
+    retire_peer(s, retry_join);
     personal_reset(s->security);
     s->reason = reason;
     s->retry_after_ms = retry;
     s->deadline_ms = now;
+    if (retry_join) {
+        if (s->retries_left) {
+            --s->retries_left;
+        } else if (sta_next_candidate(&s->candidates)) {
+            s->retries_left = s->failure_retry_cnt;
+        }
+        if (s->candidates.confirming) {
+            // Release the previous peer first. No reception is accepted
+            // until the retry delay expires and a new dwell opens.
+            s->confirm_pending = true;
+            s->deadline_ms = retry;
+            return STA_RETRY_JOIN;
+        }
+    }
     // Give an established link one immediate recovery pass. A failed
     // join counts even when a visible AP keeps answering our probes.
     if (!lost_link) {
@@ -384,6 +405,8 @@ sta_event_t sta_link_lost(station_t *s, int64_t now)
 
 static sta_event_t connected(station_t *s, int64_t now)
 {
+    s->candidates = (sta_candidates_t){0};
+    s->retries_left = 0;
     personal_save_sae(s->security, s->mac, s->ssid, s->ssid_len);
     memset(s->last_seq, 0xff, sizeof(s->last_seq));
     s->phase = STA_ASSOCIATED;
@@ -596,6 +619,18 @@ static bool restart_sae(station_t *s, int64_t now)
     return true;
 }
 
+static sta_event_t confirm_candidate(station_t *s, int64_t now)
+{
+    // Keep next_channel at the wrap point until confirmation succeeds
+    // or every candidate has had a fresh dwell.
+    s->phase = STA_SCANNING;
+    s->channel = s->candidates.list[0].channel;
+    s->next_channel = s->scan_first_channel;
+    s->probe_sent = s->confirm_pending = false;
+    s->deadline_ms = now + STA_PASSIVE_DWELL_MS;
+    return STA_TUNE;
+}
+
 sta_event_t sta_tick(station_t *s, int64_t now)
 {
     if (s->sa_query.until_ms) {
@@ -643,19 +678,16 @@ sta_event_t sta_tick(station_t *s, int64_t now)
     switch (s->phase) {
     case STA_SCAN_WAIT:
     case STA_SCANNING:
+        if (s->confirm_pending) {
+            return confirm_candidate(s, now);
+        }
         // A pass ends after the final dwell, wherever the pass started.
         // This also covers a fixed channel and fallback from 12 or 13.
         if (s->channel && s->next_channel == s->scan_first_channel) {
             for (;;) {
-                uint8_t check = sta_next_candidate(&s->candidates);
-                if (check) {
-                    // Keep next_channel at the wrap point until confirmation
-                    // succeeds or every candidate has had a fresh dwell.
-                    s->channel = check;
-                    s->next_channel = s->scan_first_channel;
-                    s->probe_sent = false;
-                    s->deadline_ms = now + STA_PASSIVE_DWELL_MS;
-                    return STA_TUNE;
+                if (sta_next_candidate(&s->candidates)) {
+                    s->retries_left = s->failure_retry_cnt;
+                    return confirm_candidate(s, now);
                 }
                 if (!next_network(s)) {
                     if (s->scan_sleep) {
@@ -753,7 +785,7 @@ sta_event_t sta_reassociate(station_t *s, const uint8_t *f, size_t len, uint8_t 
     memcpy(old, s->bssid, 6);
     // The old TX epoch and agreements end here. A fast transition keeps
     // the supplicant's domain state until the new keys are confirmed.
-    retire_peer(s);
+    retire_peer(s, false);
     s->fast_transition = personal_uses_ft(s->security);
     s->retry_after_ms = now;
     s->channel = s->next_channel = channel;
@@ -795,7 +827,9 @@ static sta_event_t select_offer(station_t *s, const join_offer_t *ap, bool probe
     sta_event_t event = accept_offer(s, ap, now);
     if (event == STA_FOUND) {
         sta_roam_signal(s, rssi);
-        s->candidates = (sta_candidates_t){0};
+        if (!s->try_candidates) {
+            s->candidates = (sta_candidates_t){0};
+        }
         s->joined_by_probe = probe;
         s->probe_sent = false;
     }
@@ -861,11 +895,15 @@ static sta_event_t handle_offer(station_t *s, const uint8_t *f, size_t len, int6
         if (!ap.interval || !ap.rates || (s->disable_11b && !(ap.rates & TX_OFDM_MASK))) {
             return STA_IDLE;
         }
+        unsigned rank = join_rank(s, &ap);
         if (!s->candidates.confirming) {
-            if (join_compatible(s, &ap)) {
-                sta_rank(&s->candidates, ap.peer, s->channel, rssi);
+            if (rank) {
+                sta_rank_offer(&s->candidates, ap.peer, s->channel, rssi, s->sort_security ? rank : 0);
             }
             return STA_IDLE;
+        }
+        if (s->sort_security && rank < s->candidates.list[0].rank) {
+            return STA_INCOMPATIBLE;
         }
     }
     return select_offer(s, &ap, probe, rssi, now);

@@ -353,9 +353,11 @@ frames. PMF does not authenticate ordinary discovery beacons.
   `WIFI_FAST_SCAN` joins the first compatible AP. For
   [signal selection](scan.md#signal-selection), set `scan_method` to
   `WIFI_ALL_CHANNEL_SCAN` and `sort_method` to `WIFI_CONNECT_AP_BY_SIGNAL`.
-  An optional BSSID and RSSI threshold apply during discovery and
-  confirmation. Security sorting with all-channel scans and a nonzero
-  `failure_retry_cnt` are unsupported.
+  With `WIFI_CONNECT_AP_BY_SECURITY`, a compatible SAE offer ranks
+  ahead of WPA2-PSK, then RSSI breaks ties. A BSSID pin and RSSI
+  threshold apply during discovery and confirmation. With all-channel
+  scans, `failure_retry_cnt` allows 0–255 extra attempts per candidate.
+  Fast scans reject nonzero retries. See [candidate retries](scan.md#candidate-retries).
 - `esp_wifi_set_scan_parameters()` sets the defaults for explicit
   scans and connection attempts. The active maximum defaults to 120 ms,
   the passive dwell to 360 ms. A nonzero active minimum lets a quiet

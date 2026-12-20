@@ -211,6 +211,90 @@ static void ranked(void)
     puts("PASS  Ranked hidden AP needs two directed responses and honors scan backoff on timeout");
 }
 
+static void retry_candidates(void)
+{
+    station_t s;
+    for (unsigned limit = 0; limit <= 2; ++limit) {
+        assert(sta_init(&s, local, "lab", 6));
+        s.strongest = s.try_candidates = true;
+        s.failure_retry_cnt = limit;
+        assert(sta_tick(&s, 0) == STA_TUNE);
+        assert(sample(&s, 2, -35, false) == STA_IDLE);
+        assert(sample(&s, 1, -25, false) == STA_IDLE);
+        for (unsigned peer = 1; peer <= 2; ++peer) {
+            for (unsigned attempt = 0; attempt <= limit; ++attempt) {
+                assert(!sta_pass_complete(&s, s.deadline_ms));
+                assert(sta_tick(&s, s.deadline_ms) == STA_TUNE);
+                assert(s.channel == 6 && s.candidates.list[0].bssid[5] == peer);
+                assert(s.retries_left == limit - attempt);
+                assert(sample(&s, 3 - peer, -10, false) == STA_IDLE);
+                assert(sample(&s, peer, -40, false) == STA_FOUND);
+                unsigned epoch = s.tx_epoch;
+                assert(sta_tick(&s, s.deadline_ms) == STA_SEND_REQUEST);
+                bool last = peer == 2 && attempt == limit;
+                if (peer == 1) {
+                    uint8_t reply[36] = {0};
+                    header(reply, 0xb0, local);
+                    reply[15] = reply[21] = peer;
+                    reply[26] = 2;
+                    reply[28] = 17;
+                    int64_t now = s.deadline_ms - 1;
+                    assert(sta_receive(&s, reply, 30 + STA_FCS, now) == STA_RETRY_JOIN);
+                    assert(s.deadline_ms > now && sta_tick(&s, s.deadline_ms - 1) == STA_IDLE);
+                } else {
+                    sta_event_t result;
+                    do {
+                        result = sta_tick(&s, s.deadline_ms);
+                    } while (result == STA_SEND_REQUEST);
+                    assert(result == (last ? STA_NO_RESPONSE : STA_RETRY_JOIN));
+                }
+                assert(!s.channel && s.tx_epoch == epoch + 1 && s.confirm_pending == !last);
+            }
+        }
+        assert(!s.candidates.count);
+        sta_deinit(&s);
+    }
+    puts("PASS  Per-BSSID retries respect rejection delays, refresh offers and exhaust each AP once");
+}
+
+static void security_order(void)
+{
+    for (unsigned prefer = 0; prefer < 2; ++prefer) {
+        station_t s;
+        assert(sta_init(&s, local, "lab", 6));
+        assert(sta_secure(&s, PERSONAL_WPA2, (uint8_t[32]){1}, capture_probe));
+        assert(personal_set_sae(s.security, CEDAR_SAE_BOTH, (const uint8_t *)"test phrase", 11, NULL));
+        s.strongest = s.try_candidates = true;
+        s.sort_security = prefer;
+        assert(sta_tick(&s, 0) == STA_TUNE);
+        uint8_t f[69 + STA_FCS] = {0};
+        beacon(f);
+        f[34] |= 16;
+        const uint8_t tags[] = {1,1,12, 48,20,1,0,0,15,172,4,1,0,0,15,172,4,1,0,0,15,172,2,128,0};
+        memcpy(f + 44, tags, sizeof(tags));
+        for (unsigned peer = 1; peer <= 3; ++peer) {
+            f[15] = f[21] = peer;
+            f[66] = peer == 1 ? 2 : 8;
+            int rssi = peer == 1 ? -20 : peer == 2 ? -60 : -40;
+            assert(sta_receive_hw(&s, f, sizeof(f), 1, 0, (rx_phy_t){.rssi = rssi}) == STA_IDLE);
+        }
+        assert(s.candidates.count == 3 && s.candidates.list[2].bssid[5] == (prefer ? 1 : 2));
+        assert(sta_tick(&s, s.deadline_ms) == STA_TUNE);
+        assert(s.candidates.list[0].bssid[5] == (prefer ? 3 : 1));
+        f[66] = 2;
+        if (prefer) {
+            assert(sta_receive(&s, f, sizeof(f), 351) == STA_INCOMPATIBLE);
+            f[66] = 8;
+        } else {
+            f[15] = f[21] = 1;
+        }
+        assert(sta_receive(&s, f, sizeof(f), 352) == STA_FOUND);
+        assert(personal_uses_sae(s.security) == (prefer != 0));
+        sta_deinit(&s);
+    }
+    puts("PASS  Signal and security sorts choose different APs, resolve ties and recheck the selected suite");
+}
+
 static void ranked_wpa2(void)
 {
     station_t s;
@@ -884,6 +968,8 @@ int main(void)
     scan();
     ranked();
     ranked_wpa2();
+    retry_candidates();
+    security_order();
     for (int h2e = 0; h2e <= 1; ++h2e) {
         sae_join(h2e, false);
         sae_join(h2e, true);

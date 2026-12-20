@@ -872,6 +872,9 @@ static void handle_event(sta_event_t event)
         ESP_LOGI(CLIENT_TAG, "%s handshake, pairwise %s, group %s", NETWORK_MODE,
                  personal_cipher(sta.security, false), personal_cipher(sta.security, true));
         break;
+    case STA_RETRY_JOIN:
+        resume_scan();
+        break;
     case STA_KEY_FAILED:
         ESP_LOGW(CLIENT_TAG, "Key negotiation failed or timed out. RX %u, TX %u, failed %u",
                  rx_frames, tx_frames, tx_failed);
@@ -2148,6 +2151,9 @@ esp_err_t idf_radio_join(const idf_seen_t *target)
     sta.btm.enabled = c->btm_enabled && !idf_ap();
     sta.ft_enabled = c->ft_enabled;
     sta.strongest = c->scan_method == WIFI_ALL_CHANNEL_SCAN;
+    sta.try_candidates = sta.strongest && !target;
+    sta.sort_security = sta.try_candidates && c->sort_method == WIFI_CONNECT_AP_BY_SECURITY;
+    sta.failure_retry_cnt = c->failure_retry_cnt;
 #ifdef CONFIG_CEDARMAC_DIRECTED_SCAN
     sta.scan_mode = STA_SCAN_DIRECTED;
 #else

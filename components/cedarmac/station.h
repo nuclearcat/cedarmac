@@ -64,6 +64,7 @@ typedef enum {
     STA_KEY_FAILED,
     STA_REJECTED,
     STA_NO_RESPONSE,
+    STA_RETRY_JOIN,
     STA_CONNECTED,
     STA_DISCONNECTED,
     STA_DATA,
@@ -150,7 +151,8 @@ typedef struct {
     uint16_t supported_rates; // One bit per ESP32 legacy PHY code
     sta_scan_mode_t scan_mode;
     uint8_t scan_first_channel;
-    bool strongest;
+    bool strongest, sort_security, try_candidates, confirm_pending;
+    uint8_t failure_retry_cnt, retries_left;
     sta_candidates_t candidates;
     sta_networks_t networks;
     bool shared_channel;

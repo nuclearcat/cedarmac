@@ -163,10 +163,16 @@ static void profiles(void)
     cfg.sta.bssid[0] = 2;
     cfg.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
     cfg.sta.sort_method = WIFI_CONNECT_AP_BY_SECURITY;
+    cfg.sta.failure_retry_cnt = 255;
+    assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
+    assert(profile.config.sta.sort_method == WIFI_CONNECT_AP_BY_SECURITY &&
+           profile.config.sta.failure_retry_cnt == 255 && profile.config.sta.pmf_cfg.capable);
+    cfg.sta.sort_method = 99;
     reject(WIFI_IF_STA, &cfg, ESP_ERR_NOT_SUPPORTED);
     cfg.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
-    cfg.sta.failure_retry_cnt = 1;
+    cfg.sta.scan_method = WIFI_FAST_SCAN;
     reject(WIFI_IF_STA, &cfg, ESP_ERR_NOT_SUPPORTED);
+    cfg.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
     cfg.sta.failure_retry_cnt = 0;
     assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
     assert(profile.config.sta.scan_method == WIFI_ALL_CHANNEL_SCAN);

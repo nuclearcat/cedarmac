@@ -40,6 +40,9 @@ const uint8_t *personal_open_mgmt(personal_t *p, const uint8_t *frame, size_t *l
 void personal_select(personal_t *p, personal_mode_t mode, const uint8_t pmk[32]);
 void personal_destroy(personal_t *p);
 // Inspect a scan result without resetting the live supplicant or installing keys.
+// Zero is incompatible. Otherwise rank the suite this profile can
+// negotiate, ignoring stronger suites merely advertised by the AP.
+unsigned personal_rank(const personal_t *p, const personal_ies_t *ies);
 bool personal_compatible(const personal_t *p, const personal_ies_t *ies);
 // Check an unassociated saved WPA/WPA2 profile without changing credentials.
 bool personal_saved_compatible(const personal_t *p, personal_mode_t mode, const personal_ies_t *ies);

@@ -315,15 +315,26 @@ bool personal_saved_compatible(const personal_t *p, personal_mode_t mode, const 
            check_suites(p, mode, policy, ies, &parsed);
 }
 
-bool personal_compatible(const personal_t *p, const personal_ies_t *ies)
+unsigned personal_rank(const personal_t *p, const personal_ies_t *ies)
 {
     struct wpa_ie_data parsed;
-    return p && ies && parse_suites(p, ies, &parsed) &&
-           (!p->pmf || can_protect(p->pmf_policy, &parsed)) &&
-           (!p->ft || p->pmf == can_protect(p->pmf_policy, &parsed)) &&
-           (!p->ft || (ft_suites(p, ies, &parsed) && wpa_sm_has_ft_keys(p->sm, ies->mdie + 2))) &&
-           (p->pairwise != WPA_CIPHER_CCMP || (parsed.pairwise_cipher & WPA_CIPHER_CCMP)) &&
-           (p->group != WPA_CIPHER_CCMP || parsed.group_cipher == WPA_CIPHER_CCMP);
+    if (!p || !ies || !parse_suites(p, ies, &parsed) ||
+        (p->pmf && !can_protect(p->pmf_policy, &parsed)) ||
+        (p->ft && (p->pmf != can_protect(p->pmf_policy, &parsed) || !ft_suites(p, ies, &parsed) ||
+                   !wpa_sm_has_ft_keys(p->sm, ies->mdie + 2))) ||
+        (p->pairwise == WPA_CIPHER_CCMP && !(parsed.pairwise_cipher & WPA_CIPHER_CCMP)) ||
+        (p->group == WPA_CIPHER_CCMP && parsed.group_cipher != WPA_CIPHER_CCMP)) {
+        return 0;
+    }
+    if (p->pwe && (parsed.key_mgmt & WPA_KEY_MGMT_SAE)) {
+        return 4;
+    }
+    return p->mode == PERSONAL_WPA ? 2 : 3;
+}
+
+bool personal_compatible(const personal_t *p, const personal_ies_t *ies)
+{
+    return personal_rank(p, ies) != 0;
 }
 
 static int ft_elements(void *ctx, const uint8_t *domain, const uint8_t *ies, size_t len)

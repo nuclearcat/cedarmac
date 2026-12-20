@@ -102,9 +102,25 @@ channel order. On a fixed channel only APs on that channel compete.
    discovery order. Revisit the winner's channel and require a fresh
    matching offer before authentication. This checks the AP's current
    settings without keeping old frame buffers.
-3. If that visit expires, confirm the next candidate. A pass fails only
-   when all candidates have expired. A rejected authentication or a key
-   failure still follows the usual retry policy.
+3. If that visit expires, confirm the next candidate. The standalone
+   station uses its existing retry policy after a failed connection.
+
+### Candidate retries
+
+With the API's all-channel scan, `WIFI_CONNECT_AP_BY_SECURITY` ranks
+compatible offers by the authentication suite the station would use.
+A passphrase can prefer SAE over WPA2-PSK even if the WPA2 AP is louder.
+A precomputed key cannot select SAE. An explicit legacy WPA profile
+stays on WPA and an open profile stays on open networks. The best signal
+breaks ties within one rank. An offer that lost its preferred suite at
+confirmation is skipped.
+
+`failure_retry_cnt` counts extra connection attempts on each BSSID. Zero
+still tries the remaining BSSIDs after a failure. Each retry waits out
+the previous rejection or handshake delay and needs fresh confirmation.
+A missing AP costs a confirmation dwell. Once connected, the station
+releases the shortlist. Explicit joins from a saved scan result remain
+pinned to the caller's choice.
 
 The host [join tests](../tests/join_test.c) simulate competing APs,
 security changes, a missing winner, late replies and ties. With two

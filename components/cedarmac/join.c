@@ -235,7 +235,7 @@ bool join_announcement(const station_t *s, const uint8_t *f, size_t len, join_of
     return offer(s, f, len, s->channel, out, false);
 }
 
-bool join_compatible(const station_t *s, const join_offer_t *ap)
+unsigned join_rank(const station_t *s, const join_offer_t *ap)
 {
 #ifdef CONFIG_CEDARMAC_WDS
     if (s->wds && wds_contains(s->wds, ap->peer)) {
@@ -245,8 +245,10 @@ bool join_compatible(const station_t *s, const join_offer_t *ap)
     if (!ap->interval || !ap->rates || (s->disable_11b && !(ap->rates & TX_OFDM_MASK))) {
         return false;
     }
-    return s->security ? ap->privacy && personal_compatible(s->security, &ap->security)
-                       : !ap->privacy && !ap->security.rsn && !ap->security.wpa;
+    if (s->security) {
+        return ap->privacy ? personal_rank(s->security, &ap->security) : 0;
+    }
+    return !ap->privacy && !ap->security.rsn && !ap->security.wpa;
 }
 
 bool join_alternative(const station_t *s, const uint8_t *f, size_t len,
