@@ -163,6 +163,12 @@ It uses [NVS purge mode](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/e
 to clear overwritten and deleted values. This adds flash writes on changes.
 Use RAM storage for frequent or temporary updates.
 
+Format 2 adds the station retry count and AP beacon, DTIM and group
+renewal intervals to the 227-byte version 1 record. The new record is
+233 bytes. Version 1 loads with zero extra retries, 100 TU, DTIM 1 and
+hourly renewal on protected APs. The first change to a saved setting
+writes version 2. Older firmware cannot read this newer format.
+
 Only the configured channel in a profile persists. Temporary channel changes,
 learned country restrictions, session keys, PMKSA caches, power-save settings
 and runtime overrides such as `esp_wifi_disable_pmf_config()` stay in RAM.
@@ -201,7 +207,9 @@ with the station width set to HT40.
 Two USB-powered M5StickC Plus2 boards (ESP32-PICO-V3-02 revision 3.1,
 8 MB flash) passed the same five-boot test using ESP-IDF v6.1.1. One
 ran the full API and the other used `CONFIG_CEDARMAC_STA_ONLY=y`.
-Each printed all four `NVS boot … complete` lines in order, followed by
+The repeated run included all-channel security sorting, two extra
+attempts, and, for the full build, 300 TU, DTIM 3 and a 7,200-second
+renewal interval. Each printed all four `NVS boot … complete` lines in order, followed by
 `NVS PASS on boot 5`. These were software restarts. The test never
 started Wi-Fi or required a real network.
 

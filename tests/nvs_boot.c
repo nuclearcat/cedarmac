@@ -34,6 +34,8 @@ static void verify(bool present)
     check(protocol == (WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G));
     check(!strcmp((char *)profile.sta.ssid, "fixture-sta"));
     check(!strcmp((char *)profile.sta.password, "example-only"));
+    check(profile.sta.scan_method == WIFI_ALL_CHANNEL_SCAN &&
+          profile.sta.sort_method == WIFI_CONNECT_AP_BY_SECURITY && profile.sta.failure_retry_cnt == 2);
     check(profile.sta.channel == 6 && profile.sta.listen_interval == 1025);
 #ifdef CONFIG_CEDARMAC_STA_ONLY
     check(mode == WIFI_MODE_STA);
@@ -41,6 +43,8 @@ static void verify(bool present)
     check(mode == WIFI_MODE_APSTA);
     ESP_ERROR_CHECK(esp_wifi_get_config(WIFI_IF_AP, &profile));
     check(!strcmp((char *)profile.ap.ssid, "fixture-ap") && profile.ap.ssid_hidden);
+    check(profile.ap.beacon_interval == 300 && profile.ap.dtim_period == 3 &&
+          profile.ap.gtk_rekey_interval == 7200);
     check(profile.ap.authmode == WIFI_AUTH_WPA3_PSK && profile.ap.pmf_cfg.required);
     check(!strcmp((char *)profile.ap.password, "ap-example"));
 #endif
@@ -70,11 +74,14 @@ void app_main(void)
         wifi_config_t sta = {.sta = {
             .ssid = "fixture-sta", .password = "example-only", .channel = 6,
             .threshold.authmode = WIFI_AUTH_WPA2_PSK, .listen_interval = 1025,
+            .scan_method = WIFI_ALL_CHANNEL_SCAN, .sort_method = WIFI_CONNECT_AP_BY_SECURITY,
+            .failure_retry_cnt = 2,
         }};
 #ifndef CONFIG_CEDARMAC_STA_ONLY
         wifi_config_t ap = {.ap = {
             .ssid = "fixture-ap", .password = "ap-example", .ssid_hidden = 1,
             .authmode = WIFI_AUTH_WPA3_PSK, .channel = 6,
+            .beacon_interval = 300, .dtim_period = 3, .gtk_rekey_interval = 7200,
         }};
         ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
         ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap));
@@ -107,7 +114,7 @@ void app_main(void)
         ESP_ERROR_CHECK(nvs_set_u8(test, "step", boot + 1));
         ESP_ERROR_CHECK(nvs_commit(test));
         nvs_close(test);
-        printf("NVS virtual boot %u complete\n", boot + 1);
+        printf("NVS boot %u complete\n", boot + 1);
         esp_restart();
     }
     nvs_close(test);

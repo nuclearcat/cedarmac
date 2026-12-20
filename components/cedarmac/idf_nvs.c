@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 #include "idf_nvs.h"
 #include "nvs.h"
+#include <stddef.h>
 #include <string.h>
 
 // Use a private namespace and a single versioned NVS blob. Store explicit
 // octets, never SDK struct padding, session state or derived credentials.
 static const char ns[] = "cedarmac", key[] = "wifi";
-enum { FORMAT = 1 };
+enum { FORMAT = 2, V1_SIZE = 227 };
 
 typedef struct {
     uint8_t ssid[32], password[64], bssid[6];
@@ -29,9 +30,11 @@ typedef struct {
     uint8_t first, count, policy;
     saved_sta_t sta;
     saved_ap_t ap;
+    uint8_t retry, beacon_lo, beacon_hi, dtim, rekey_lo, rekey_hi;
 } settings_t;
 
-_Static_assert(sizeof(settings_t) == 227, "Changing the NVS format requires a new version");
+_Static_assert(offsetof(settings_t, retry) == V1_SIZE, "Keep the original NVS prefix");
+_Static_assert(sizeof(settings_t) == V1_SIZE + 6, "Changing the NVS format requires a new version");
 
 static void wipe(void *data, size_t len)
 {
@@ -120,8 +123,23 @@ static esp_err_t read_settings(nvs_handle_t handle, settings_t *s)
         *s = (settings_t){.version = FORMAT, .mode = WIFI_MODE_STA};
         return ESP_OK;
     }
-    return err == ESP_OK && len == sizeof(*s) && s->version == FORMAT &&
-           s->mode <= WIFI_MODE_APSTA ? ESP_OK : ESP_ERR_WIFI_NVS;
+    if (err != ESP_OK || (len != V1_SIZE && len != sizeof(*s)) || s->mode > WIFI_MODE_APSTA) {
+        return ESP_ERR_WIFI_NVS;
+    }
+    if (len == V1_SIZE && s->version == 1) {
+        // Preserve v1's implicit hourly GTK rotation on protected APs.
+        // Upgrade in RAM only, until a setter changes a saved value.
+        s->version = FORMAT;
+        s->retry = 0;
+        s->beacon_lo = s->ap.ssid[0] ? 100 : 0;
+        s->beacon_hi = 0;
+        s->dtim = s->ap.ssid[0] ? 1 : 0;
+        uint16_t rekey = s->ap.auth == WIFI_AUTH_OPEN ? 0 : 3600;
+        s->rekey_lo = rekey;
+        s->rekey_hi = rekey >> 8;
+        return ESP_OK;
+    }
+    return len == sizeof(*s) && s->version == FORMAT ? ESP_OK : ESP_ERR_WIFI_NVS;
 }
 
 // Called only during init, before the radio starts. Rebuild the credentials
@@ -161,12 +179,16 @@ static esp_err_t load_settings(const settings_t *s)
     esp_err_t err = ESP_OK;
     if (s->sta.ssid[0]) {
         load_sta(&cfg.sta, &s->sta);
+        cfg.sta.failure_retry_cnt = s->retry;
         err = idf_profile_prepare(WIFI_IF_STA, &cfg, &idf.profiles[WIFI_IF_STA]);
         wipe(&cfg, sizeof(cfg));
     }
 #ifndef CONFIG_CEDARMAC_STA_ONLY
     if (err == ESP_OK && s->ap.ssid[0]) {
         load_ap(&cfg.ap, &s->ap);
+        cfg.ap.beacon_interval = s->beacon_lo | (s->beacon_hi << 8);
+        cfg.ap.dtim_period = s->dtim;
+        cfg.ap.gtk_rekey_interval = s->rekey_lo | (s->rekey_hi << 8);
         err = idf_profile_prepare(WIFI_IF_AP, &cfg, &idf.profiles[WIFI_IF_AP]);
         wipe(&cfg, sizeof(cfg));
     }
@@ -215,10 +237,16 @@ static void update(settings_t *s, const idf_command_t *cmd)
         const idf_profile_t *p = cmd->input;
         if (cmd->role == WIFI_IF_STA) {
             save_sta(&s->sta, &p->config.sta);
+            s->retry = p->config.sta.failure_retry_cnt;
         }
 #ifndef CONFIG_CEDARMAC_STA_ONLY
         else {
             save_ap(&s->ap, p);
+            s->beacon_lo = p->config.ap.beacon_interval;
+            s->beacon_hi = p->config.ap.beacon_interval >> 8;
+            s->dtim = p->config.ap.dtim_period;
+            s->rekey_lo = p->config.ap.gtk_rekey_interval;
+            s->rekey_hi = p->config.ap.gtk_rekey_interval >> 8;
         }
 #endif
         break;

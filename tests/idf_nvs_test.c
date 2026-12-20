@@ -109,10 +109,12 @@ void idf_nvs_test(void)
     wifi_config_t sta = {.sta = {
         .ssid = "station", .password = "test-only", .listen_interval = 65535, .channel = 6,
         .threshold = {.rssi = -73, .authmode = WIFI_AUTH_WPA2_PSK}, .pmf_cfg.required = true,
+        .sort_method = WIFI_CONNECT_AP_BY_SECURITY, .failure_retry_cnt = 255,
         .scan_method = WIFI_ALL_CHANNEL_SCAN, .rm_enabled = true, .btm_enabled = true, .ft_enabled = true,
     }};
     wifi_config_t ap = {.ap = {
         .ssid = "access-point", .password = "test-only", .authmode = WIFI_AUTH_WPA3_PSK,
+        .beacon_interval = 1100, .dtim_period = 3, .gtk_rekey_interval = 7200,
         .channel = 11, .ssid_hidden = 1, .csa_count = 6, .sae_pwe_h2e = WPA3_SAE_PWE_HASH_TO_ELEMENT,
     }};
     wifi_config_t temp = {.sta.ssid = "temporary"};
@@ -143,12 +145,14 @@ void idf_nvs_test(void)
     assert(idf.width[0] == WIFI_BW20 && !(idf.protocol[1] & WIFI_PROTOCOL_11N));
     wifi_sta_config_t *s = &idf.profiles[0].config.sta;
     wifi_ap_config_t *a = &idf.profiles[1].config.ap;
+    assert(s->failure_retry_cnt == 255 && s->sort_method == WIFI_CONNECT_AP_BY_SECURITY);
     assert(s->listen_interval == 65535 && s->threshold.rssi == -73 && s->pmf_cfg.required);
     assert(s->rm_enabled && s->btm_enabled && s->ft_enabled && s->scan_method == WIFI_ALL_CHANNEL_SCAN);
     idf_profile_t expected;
     assert(idf_profile_prepare(WIFI_IF_STA, &sta, &expected) == ESP_OK);
     assert(!memcmp(expected.pmk, idf.profiles[0].pmk, sizeof(expected.pmk)));
     idf_profile_clear(&expected);
+    assert(a->beacon_interval == 1100 && a->dtim_period == 3 && a->gtk_rekey_interval == 7200);
     assert(a->max_connection == 4 && a->ssid_hidden && a->csa_count == 6 && a->pmf_cfg.required);
     assert(a->sae_pwe_h2e == WPA3_SAE_PWE_HASH_TO_ELEMENT && idf.profiles[1].auth == WIFI_AUTH_WPA3_PSK);
     assert(commits == count && !active);
@@ -177,6 +181,16 @@ void idf_nvs_test(void)
     assert(call(IDF_DEINIT) == ESP_OK);
     fail = OK;
     blob_t good = saved;
+    assert(good.len == 233 && good.data[0] == 2);
+    saved.len = 227;
+    saved.data[0] = 1;
+    assert(call(IDF_INIT, .input = &init) == ESP_OK);
+    assert(a->beacon_interval == 100 && a->dtim_period == 1 && a->gtk_rekey_interval == 3600);
+    assert(saved.len == 227 && !s->failure_retry_cnt);
+    assert(configure(WIFI_IF_AP, &ap) == ESP_OK && saved.len == 233 && saved.data[0] == 2);
+    assert(call(IDF_DEINIT) == ESP_OK);
+    saved = good;
+    puts("PASS  NVS v1 settings preserve hourly rotation until a v2 profile change");
     saved.data[0]++;
     assert(call(IDF_INIT, .input = &init) == ESP_ERR_WIFI_NVS && !active);
     saved = good;
