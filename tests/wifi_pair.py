@@ -19,6 +19,10 @@ class Board:
 
     def read_line(self):
         line = self.port.readline()
+        trace = re.search(rb"Pair AP start [0-9]+ changes [0-9]+ before [0-9]+ starts [0-9]+ "
+                          rb"moves [0-9,-]+ [0-9,-]+ home [0-9,]+", line)
+        if trace:
+            raise RuntimeError(f"{self.name} unexpected startup events. {trace[0].decode()}")
         if b"Submitted deferred initial key reply" in line:
             self.deferred += 1
         if any(fault in line for fault in (b"Guru Meditation", b"ESP_ERROR_CHECK failed",
@@ -188,6 +192,14 @@ def single(ap, station, hidden=False, strongest=False):
               f"{'reconnect' if attempt else 'first join'}, DHCP, client AID and ping", flush=True)
     station.command("Q")
     ap.command("Q")
+
+
+def ap_start_events(board):
+    auth = profiles()
+    board.command("S", auth)
+    board.command("Q")
+    board.command("20A", auth)
+    print(f"PASS  {board.name} 20 MHz AP start and restart, channel events and final width", flush=True)
 
 
 def live_roles(cedar, reference):
@@ -1761,6 +1773,9 @@ def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=N
             single(reference, cedar, True)
         if case == "live-roles":
             live_roles(cedar, reference)
+        if case == "ap-start-events":
+            for board in (reference, cedar):
+                ap_start_events(board)
         if case == "security-sort":
             security_selection(reference, cedar, wifi_device)
         if case == "strongest":
@@ -1861,7 +1876,7 @@ def main():
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor", "live-roles",
-                                           "stats", "quality", "peer-stats", "ht-burst", "wmm", "amsdu",
+                                           "ap-start-events", "stats", "quality", "peer-stats", "ht-burst", "wmm", "amsdu",
                                            "uapsd", "uapsd-legacy", "fragments", "fragments-idf",
                                            "multi-ba", "multi-ba-both", "ap-ampdu", "ap-ampdu-idf",
                                            "ap-ampdu-both", "ap-ampdu-both-idf",

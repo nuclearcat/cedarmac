@@ -1232,6 +1232,7 @@ cedarmac_reference_build build
 cedarmac_pair_build -p /dev/ttyUSB0 -b 115200 flash
 cedarmac_reference_build -p /dev/ttyUSB1 -b 115200 flash
 python tests/wifi_pair.py --cedar /dev/ttyUSB0 --reference /dev/ttyUSB1
+python tests/wifi_pair.py --case ap-start-events
 python tests/wifi_pair.py --case hidden-ap
 python tests/wifi_pair.py --case vendor
 python tests/wifi_pair.py --case stats

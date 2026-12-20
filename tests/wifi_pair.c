@@ -1306,6 +1306,79 @@ static esp_err_t stop(void)
     return ESP_OK;
 }
 
+enum { AP_STARTED = 8192 };
+typedef struct {
+    wifi_event_home_channel_change_t home[2];
+    unsigned changes, before_start, starts;
+} startup_trace_t;
+
+static void record_startup(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    startup_trace_t *trace = arg;
+    if (id == WIFI_EVENT_HOME_CHANNEL_CHANGE) {
+        if (trace->changes < 2) {
+            trace->home[trace->changes] = *(const wifi_event_home_channel_change_t *)data;
+        }
+        ++trace->changes;
+    } else if (id == WIFI_EVENT_AP_START) {
+        trace->before_start = trace->changes;
+        ++trace->starts;
+        xEventGroupSetBits(events, AP_STARTED);
+    }
+}
+
+// The host first starts and stops an idle station on channel 1. Check
+// the transition to channel 6 and a restart without changing the profile.
+static esp_err_t ap_start_events(const char *profile)
+{
+    esp_err_t err = set_profiles(profile);
+    if (err == ESP_OK) {
+        err = esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW20);
+    }
+    if (err != ESP_OK) {
+        return err;
+    }
+    static startup_trace_t trace;
+    esp_event_handler_instance_t handler;
+    err = esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, record_startup, &trace, &handler);
+    if (err != ESP_OK) {
+        return err;
+    }
+    for (unsigned round = 0; round < 2 && err == ESP_OK; ++round) {
+        trace = (startup_trace_t){0};
+        xEventGroupClearBits(events, AP_STARTED | STOPPED);
+        err = esp_wifi_start();
+        if (err != ESP_OK) {
+            break;
+        }
+        running = true;
+        uint8_t primary = 0;
+        wifi_second_chan_t secondary = WIFI_SECOND_CHAN_NONE;
+        err = wait_for(AP_STARTED, 3000) ? esp_wifi_get_home_channel(&primary, &secondary) : ESP_ERR_TIMEOUT;
+        // AP_STOP follows all startup callbacks on the same event loop.
+        esp_err_t stopped = stop();
+        if (err != ESP_OK || stopped != ESP_OK) {
+            err = err == ESP_OK ? stopped : err;
+            break;
+        }
+        const wifi_event_home_channel_change_t *first = &trace.home[0], *last = &trace.home[1];
+        if (trace.changes != 2 || trace.before_start != 2 || trace.starts != 1 ||
+            first->old_chan != (round ? CHANNEL : 1) || first->old_snd != WIFI_SECOND_CHAN_NONE ||
+            first->new_chan != CHANNEL || first->new_snd != WIFI_SECOND_CHAN_ABOVE ||
+            last->old_chan != CHANNEL || last->old_snd != WIFI_SECOND_CHAN_ABOVE ||
+            last->new_chan != CHANNEL || last->new_snd != WIFI_SECOND_CHAN_NONE ||
+            primary != CHANNEL || secondary != WIFI_SECOND_CHAN_NONE) {
+            printf("Pair AP start %u changes %u before %u starts %u moves %u,%u-%u,%u %u,%u-%u,%u home %u,%u\n",
+                   round + 1, trace.changes, trace.before_start, trace.starts,
+                   first->old_chan, first->old_snd, first->new_chan, first->new_snd,
+                   last->old_chan, last->old_snd, last->new_chan, last->new_snd, primary, secondary);
+            err = ESP_ERR_INVALID_RESPONSE;
+        }
+    }
+    esp_err_t removed = esp_event_handler_instance_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, handler);
+    return err == ESP_OK ? removed : err;
+}
+
 #ifdef PAIR_RRM
 static esp_err_t report_test(bool enabled)
 {
@@ -2107,6 +2180,9 @@ static esp_err_t change_roles(char op)
 
 static esp_err_t command(const char *line)
 {
+    if (!running && !strncmp(line, "20A", 3)) {
+        return ap_start_events(line + 2);
+    }
 #ifdef CEDARMAC_PAIR_BLE
     if (line[0] == '@') {
         return ble_link_command(line + 1);

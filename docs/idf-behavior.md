@@ -13,16 +13,19 @@ resources. Use the station IP event to begin IPv4 traffic.
 
 ## Priorities
 
-The remaining differences in [roadmap item 4](../TODO.md#progress-checklist)
-are ranked by their impact on application code.
+Three checks remain in [roadmap item 4](../TODO.md#progress-checklist),
+ranked by their impact on application code.
 
-| Rank | Difference | Next step |
+| Rank | Check | Current result |
 | ---: | --- | --- |
-| 1 | **20 MHz SoftAP events.** The [optional notifications](#softap-startup-notifications) match stock on start and restart in the emulator. | Verify the event sequence on hardware. Use `WIFI_EVENT_AP_START` to detect startup. |
-| 2 | **Full rate setter while running.** Stock returns success with no observable rate change. CedarMAC returns `ESP_ERR_WIFI_NOT_STOPPED`. | Compare the received rate on hardware. Use the rate-only setter for live changes. |
-| 3 | **Initial mode.** With SoftAP support, stock reports AP and CedarMAC defaults to STA. Station-only builds agree. | Select the mode explicitly or enable the [optional AP default](#initial-mode). Supply an AP profile before start. |
-| 4 | **Default bandwidth.** Stock reports 40 MHz and CedarMAC 20 MHz. This accounts for ten readings and five event stages. | Choose a width explicitly or enable the [40 MHz preference](#bandwidth-preference). APSTA stays at 20 MHz. |
-| 5 | **Full rate setter while stopped.** Stock returns `ESP_FAIL` in three cases that CedarMAC accepts. | Keep pre-start support. Use the rate-only setter for portable code and recheck on the next SDK update. |
+| 1 | [Verify 20 MHz SoftAP startup and restart on hardware](#board-check). | The [optional notifications](#softap-startup-notifications) match stock in the emulator. Use `WIFI_EVENT_AP_START` to detect startup. |
+| 2 | Measure the received rate after `esp_wifi_config_80211_tx()` on a running station. | Stock returns success with no change in the reported completion rate. CedarMAC returns `ESP_ERR_WIFI_NOT_STOPPED`. Both support live rate-only changes. |
+| 3 | Recheck the same setter before start on the next SDK update. | Stock returns `ESP_FAIL` in three cases that CedarMAC accepts. Use the rate-only setter for portable code. |
+
+**Configurable differences.** CedarMAC defaults to STA and 20 MHz.
+Applications that rely on stock defaults can select the
+[initial AP mode](#initial-mode) and [40 MHz preference](#bandwidth-preference)
+independently. APSTA stays at 20 MHz.
 
 **Fixed and tested** — both bandwidth setters now return `ESP_ERR_INVALID_ARG`
 for an inactive interface. Home-channel events retain the last reported
@@ -47,7 +50,7 @@ and the [40 MHz preference](../tests/idf_behavior/ht40.defaults).
 | Same event order, different fields | 5 | 5 | 4 | 4 |
 | Different event counts or order | 2 | 0 | 2 | 0 |
 
-The original 319 paired calls and 22 event stages are unchanged. Starting
+The probe retains the original 319 paired calls and 22 event stages. Starting
 at `save20`, 45 more calls and nine event stages check saved settings,
 restarts and rate setters. Both event-count differences occur in these
 additional cases.
@@ -129,6 +132,25 @@ This option changes event delivery only. In a separate emulator check,
 both `esp_wifi_get_channel()` and `esp_wifi_get_home_channel()` already
 returned the final 20 MHz channel inside the first stock callback. The
 callbacks do not establish whether the radio briefly used 40 MHz.
+
+#### Board check
+
+Build both [Wi-Fi test images](api.md#two-board-wi-fi-test) with the
+current defaults. The CedarMAC pair configuration enables
+`CONFIG_CEDARMAC_IDF_AP_START_EVENTS`. If reusing an existing test
+configuration, check that it is on. Run
+
+```sh
+python tests/wifi_pair.py --case ap-start-events
+```
+
+Each driver starts and stops an idle station on channel 1, then starts
+a temporary WPA2 AP on channel 6 twice. The test checks both transitions
+before each `AP_START`, including the previous channel, and reads the
+final 20 MHz home channel. No client needs to join. Both images passed
+on five fresh emulator boots each. With the option disabled the test
+caught a single change before the first start. Physical-board verification
+is pending.
 
 ## Return codes and settings
 

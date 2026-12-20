@@ -30,11 +30,11 @@ Keep the numbers stable so discussions can refer to this list. The
   The functional tests for item 22 leave the security checks open.
 - [ ] **4.** Resolve or document the [ESP-IDF v6.1.1 differences in priority order](docs/idf-behavior.md#priorities).
   Recheck the [saved comparison](tests/idf_behavior/esp32.txt) after each change.
-  - [ ] Verify the [optional SoftAP startup events](docs/idf-behavior.md#softap-startup-notifications) on hardware.
+  - [ ] Verify the [SoftAP startup events on hardware](docs/idf-behavior.md#board-check) with `--case ap-start-events`.
   - [ ] Check the full rate setter on hardware. Stock reports success while running but its completion rate stayed unchanged in the emulator.
+  - [ ] Recheck the full pre-start rate setter on the next SDK update.
   - [x] Offer an [AP default](docs/idf-behavior.md#initial-mode) for apps that omit mode selection. Still require an AP profile.
   - [x] Check [bandwidth defaults and fallback](docs/idf-behavior.md#bandwidth-preference) across mode, protocol and country changes in the emulator.
-  - [ ] Recheck the full pre-start rate setter on the next SDK update.
   - [x] Match both bandwidth setters' errors on inactive interfaces.
   - [x] Keep home-channel event history across deinit and restore within one boot.
   - [x] Apply live rate-only changes to subsequent submissions and preserve pending completions.
