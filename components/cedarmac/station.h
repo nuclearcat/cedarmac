@@ -13,6 +13,7 @@
 #include "transition.h"
 #include "ht.h"
 #include "rx_ba.h"
+#include "tx_ba.h"
 #ifdef CONFIG_CEDARMAC_WDS
 #include "cedarmac_wds.h"
 #endif
@@ -100,12 +101,6 @@ enum { STA_TX_TIDS = 8 };
 #else
 enum { STA_TX_TIDS = 1 };
 #endif
-enum { BA_IDLE, BA_WAIT, BA_BACKOFF, BA_ACTIVE, BA_STOPPED };
-typedef struct {
-    uint8_t state, token, window, attempts, misses;
-    uint16_t timeout_tu;
-    int64_t last_ms;
-} sta_tx_ba_t;
 
 // Immutable entries and their strings and PMKs must outlive the station.
 typedef struct {
@@ -189,7 +184,7 @@ typedef struct {
     void (*sync_clock)(uint64_t timestamp, int8_t rssi);
     rx_ba_config_t configure_ba;
     rx_ba_t ba[STA_RX_AGREEMENTS];
-    sta_tx_ba_t tx_ba[STA_TX_TIDS];
+    tx_ba_t tx_ba[STA_TX_TIDS];
     sta_phase_t phase;
 } station_t;
 

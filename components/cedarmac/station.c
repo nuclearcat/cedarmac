@@ -13,7 +13,6 @@ enum {
     KEY_MS = 12000, REJECT_MS = 2000, KEY_RETRY_MS = 5000,
     SCAN_MIN_MS = 1000, SCAN_MAX_MS = 8000,
     HT_COOLDOWN_MS = 60000,
-    ADDBA_WAIT_MS = 200, ADDBA_RETRY_MS = 1000, ADDBA_ATTEMPTS = 3,
 };
 
 static bool release_mpdu(void *ctx, const rx_mpdu_t *frame, int64_t now);
@@ -177,45 +176,25 @@ bool sta_start_tx_ba(station_t *sta, uint8_t tid, uint16_t seq, int64_t now)
         sta->phase != STA_ASSOCIATED || !sta->ht.mcs || sta_tx_ba_waiting(sta)) {
         return false;
     }
-    sta_tx_ba_t *tx = &sta->tx_ba[tid];
+    tx_ba_t *tx = &sta->tx_ba[tid];
     if (tx->state != BA_IDLE) {
         return false;
     }
     uint8_t req[HEADER + 9 + STA_FCS] = {0};
     dot11_start(sta, req, FC_ACTION, 0, sta->bssid);
-    req[24] = 3;
-    req[25] = 0; // ADDBA request. Immediate block ACK, no A-MSDU.
-    req[26] = tx->token == 255 ? 1 : tx->token + 1;
-    uint16_t params = (TX_BA_LIMIT << 6) | (tid << 2) | 2;
-    req[27] = params;
-    req[28] = params >> 8;
-    req[31] = seq << 4;
-    req[32] = seq >> 4;
+    tx_ba_t pending = tx_ba_request(tx, tid, seq, req + HEADER, now);
     if (!dot11_submit_action(sta, req, sizeof(req))) {
         return false;
     }
-    *tx = (sta_tx_ba_t){.state = BA_WAIT, .token = req[26],
-                        .attempts = tx->attempts + 1, .last_ms = now};
+    *tx = pending;
     return true;
-}
-
-static void end_tx_ba(station_t *sta, uint8_t tid, uint8_t reason)
-{
-    if (tid >= STA_TX_TIDS) {
-        return;
-    }
-    sta_tx_ba_t *tx = &sta->tx_ba[tid];
-    if (tx->state == BA_WAIT || tx->state == BA_ACTIVE) {
-        *tx = (sta_tx_ba_t){.state = BA_STOPPED, .token = tx->token};
-        if (reason) {
-            delba(sta, tid, true, reason);
-        }
-    }
 }
 
 void sta_stop_tx_ba(station_t *sta, uint8_t tid)
 {
-    end_tx_ba(sta, tid, 37); // STA leaving the agreement
+    if (tid < STA_TX_TIDS && tx_ba_stop(&sta->tx_ba[tid])) {
+        delba(sta, tid, true, 37); // STA leaving the agreement
+    }
 }
 
 void sta_set_inactive(station_t *sta, uint16_t seconds)
@@ -244,31 +223,12 @@ void sta_deinit(station_t *sta)
     *sta = (station_t){0};
 }
 
-static void poll_tx_ba(station_t *sta, uint8_t tid, int64_t now)
-{
-    sta_tx_ba_t *tx = &sta->tx_ba[tid];
-    if (tx->state == BA_WAIT && now - tx->last_ms >= ADDBA_WAIT_MS) {
-        // A request or response may have been lost. Ordinary traffic can
-        // resume immediately. Retry only on silence, never on refusal.
-        uint8_t attempts = tx->attempts;
-        end_tx_ba(sta, tid, 39);
-        if (attempts < ADDBA_ATTEMPTS) {
-            tx->state = BA_BACKOFF;
-            tx->attempts = attempts;
-            tx->last_ms = now;
-        }
-    } else if (tx->state == BA_BACKOFF && now - tx->last_ms >= ADDBA_RETRY_MS) {
-        tx->state = BA_IDLE;
-    } else if (tx->state == BA_ACTIVE && tx->timeout_tu &&
-               now - tx->last_ms >= (tx->timeout_tu * 1024u + 999) / 1000u) {
-        end_tx_ba(sta, tid, 39);
-    }
-}
-
 static void poll_agreements(station_t *sta, int64_t now)
 {
     for (unsigned tid = 0; tid < STA_TX_TIDS; ++tid) {
-        poll_tx_ba(sta, tid, now);
+        if (tx_ba_poll(&sta->tx_ba[tid], now)) {
+            delba(sta, tid, true, 39);
+        }
     }
     for (unsigned i = 0; i < STA_RX_AGREEMENTS; ++i) {
         rx_ba_t *ba = &sta->ba[i];
@@ -326,7 +286,7 @@ static void retire_peer(station_t *s, bool keep_candidates)
     s->csa = (channel_switch_t){0};
     stop_ba(s);
     for (unsigned tid = 0; tid < STA_TX_TIDS; ++tid) {
-        s->tx_ba[tid] = (sta_tx_ba_t){.token = s->tx_ba[tid].token};
+        s->tx_ba[tid] = (tx_ba_t){.token = s->tx_ba[tid].token};
     }
     s->ht = (ht_link_t){0};
     s->aid = 0;
@@ -1014,31 +974,15 @@ static void block_ack(station_t *sta, const uint8_t *f, size_t len, int64_t now)
             if (ba) {
                 rx_ba_finish(ba, sta->configure_ba, now);
             }
-        } else {
-            end_tx_ba(sta, tid, 0);
+        } else if (tid < STA_TX_TIDS) {
+            tx_ba_stop(&sta->tx_ba[tid]);
         }
         return;
     }
     if (f[25] == 1 && len >= HEADER + 9) {
-        uint16_t params = le16(f + 29);
-        unsigned window = params >> 6;
-        uint8_t tid = (params >> 2) & 15;
-        if (tid >= STA_TX_TIDS) {
-            return;
-        }
-        sta_tx_ba_t *tx = &sta->tx_ba[tid];
-        if (tx->state != BA_WAIT || f[26] != tx->token) {
-            return;
-        }
-        if (le16(f + 27)) {
-            end_tx_ba(sta, tid, 0); // Declined
-        } else if (!(params & 2) || window < 2 || now - tx->last_ms >= ADDBA_WAIT_MS) {
-            sta_stop_tx_ba(sta, tid);
-        } else {
-            tx->state = BA_ACTIVE;
-            tx->window = window < TX_BA_LIMIT ? window : TX_BA_LIMIT;
-            tx->timeout_tu = le16(f + 31);
-            tx->last_ms = now;
+        uint8_t tid = (le16(f + 29) >> 2) & 15;
+        if (tid < STA_TX_TIDS && tx_ba_response(&sta->tx_ba[tid], f + HEADER, now)) {
+            delba(sta, tid, true, 37);
         }
         return;
     }

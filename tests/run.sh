@@ -19,7 +19,7 @@ flags=(-std=gnu17 -g -ffunction-sections -fdata-sections -fno-strict-aliasing
        -I"$base/include" -I"$hardware/include" -I"$PWD/main" -I"$driver" -I"$driver/include")
 upstream=(-include "$base/config.h" -I"$src" -I"$src/utils")
 station=("$driver"/station.c "$driver"/candidates.c "$driver"/channel_switch.c "$driver"/roam.c "$driver"/dot11.c "$driver"/join.c
-         "$driver"/rrm.c "$driver"/reports.c "$driver"/transition.c "$driver"/ht.c "$driver"/tx_control.c "$driver"/rx_window.c "$driver"/rx_ba.c
+         "$driver"/rrm.c "$driver"/reports.c "$driver"/transition.c "$driver"/ht.c "$driver"/tx_control.c "$driver"/rx_window.c "$driver"/rx_ba.c "$driver"/tx_ba.c
          "$driver"/wds.c)
 mapfile -t sources < "$base/sources.txt"
 (

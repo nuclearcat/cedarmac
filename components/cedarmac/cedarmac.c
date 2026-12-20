@@ -567,7 +567,7 @@ static bool recover_aggregate(void)
 {
     // Drain holes in sequence order before allocating any new CCMP PN.
     // Retry the original MPDU and discard stale copies after a key change.
-    sta_tx_ba_t *ba = &sta.tx_ba[aggregate.tid];
+    tx_ba_t *ba = &sta.tx_ba[aggregate.tid];
     if (aggregate.retry_mask && ba->state == BA_ACTIVE) {
         uint8_t rate = tx_ampdu_repeat_rate(&aggregate, data_rates, ba->window,
                                             data_epoch, sta.tx_epoch);
@@ -607,7 +607,7 @@ static void queue_data(void)
     if (recover_aggregate() || sta_tx_ba_waiting(&sta)) {
         return;
     }
-    sta_tx_ba_t *last = &sta.tx_ba[aggregate.tid];
+    tx_ba_t *last = &sta.tx_ba[aggregate.tid];
     if (last->misses >= TX_AMPDU_STOP && last->state == BA_ACTIVE) {
         ESP_LOGW(CLIENT_TAG, "TX Block ACK missing on TID %u, reverting to individual frames", aggregate.tid);
         sta_stop_tx_ba(&sta, aggregate.tid);
