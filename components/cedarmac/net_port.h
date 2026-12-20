@@ -12,7 +12,10 @@
 
 // Hold two default receive windows of replies. A larger RX agreement
 // must not increase the memory available to an unrelated TX backlog.
-enum { NET_PORT_STA_DEPTH = 16 };
+// A sleeping peer can receive a whole train of requests at wake.
+// Make room for replies while the radio is retrying the previous
+// transmission. Only the submitting task can wait for the radio.
+enum { NET_PORT_STA_DEPTH = 16, NET_PORT_STA_WAIT_MS = 150 };
 
 // Each role owns one zero-initialized port. Publish its task handle before
 // starting the netif.

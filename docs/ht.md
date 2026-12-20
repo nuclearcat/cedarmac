@@ -328,10 +328,12 @@ All ten arrived intact, with the latest about 1.21 s after the last send.
 These tests exposed a queue limit. With an immediate return on a full
 eight-entry queue, three runs lost 15, 33 and 21 replies respectively.
 The lwIP handoff drop counter matched each loss count. A 20 ms wait
-helped, but one measured radio completion took 20.6 ms. The current
-driver waits up to 50 ms for room only when the queue is already full.
-It never waits for itself on the radio task. This bounds the extra
-latency at the cost of occasionally pausing the lwIP sender.
+helped, but one measured radio completion took 20.6 ms. A subsequent
+50 ms budget also expired while draining requests buffered during sleep.
+Both station builds now wait up to 150 ms (in scheduler ticks) only on
+a full queue. The radio task and AP submissions never wait for a slot.
+This bounds the extra latency at the cost of occasionally pausing the
+lwIP sender. See the [Linux AP comparison](sleep.md#linux-ap-burst-test).
 
 The serial `handoff drops` value includes allocation and enqueue failures.
 `waits` counts cases where an immediate enqueue failed. `unconfirmed`
@@ -366,7 +368,7 @@ retry. All five completed without a handshake timeout.
 
 ### Timing the transmit queue
 
-On a loaded link the driver can spend much of its 50 ms queue wait
+On a loaded link the driver could spend much of the former 50 ms wait
 on an earlier frame. At 115200 baud, printing one periodic report
 occupied the radio task for 33–37 ms. One queue timeout coincided with
 printing and another happened between reports. Since `208fc52` the

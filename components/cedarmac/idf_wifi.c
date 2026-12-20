@@ -229,7 +229,7 @@ static esp_err_t open_port(net_role_t role, const uint8_t mac[6])
         return esp_netif_set_mac(port->iface, (uint8_t *)mac);
     }
     return net_port_open(port, role, mac, role == NET_PORT_STA ? NET_PORT_STA_DEPTH : 12,
-                         role == NET_PORT_STA ? pdMS_TO_TICKS(50) : 0);
+                         role == NET_PORT_STA ? pdMS_TO_TICKS(NET_PORT_STA_WAIT_MS) : 0);
 }
 
 static esp_netif_t *create_default(net_role_t role)

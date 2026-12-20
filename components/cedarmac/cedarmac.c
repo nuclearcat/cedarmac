@@ -1692,7 +1692,7 @@ esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
         return ESP_ERR_NO_MEM;
     }
 #endif
-    esp_err_t err = net_port_open(&port, NET_PORT_STA, sta.mac, NET_PORT_STA_DEPTH, pdMS_TO_TICKS(TX_WAIT_MS));
+    esp_err_t err = net_port_open(&port, NET_PORT_STA, sta.mac, NET_PORT_STA_DEPTH, pdMS_TO_TICKS(NET_PORT_STA_WAIT_MS));
     if (err != ESP_OK) {
         sta_deinit(&sta);
         return err;

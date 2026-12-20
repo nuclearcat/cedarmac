@@ -655,6 +655,40 @@ those waits and retries only refused submissions within their original
 and traffic source differ from the laptop runs above. Their original
 loss remains unexplained.
 
+### Linux AP burst test
+
+Use the same station image as for the paired test, including DFS.
+On Linux use Python with pyserial and dbus-python, NetworkManager
+permission to start an AP on a disconnected adapter and permission
+to use datagram ICMP sockets. Leave 192.168.5.0/24 free. For example,
+
+```sh
+python3 tests/linux_burst.py --cedar /dev/ttyACM0 --wifi-device wlan0 --count 1200
+```
+
+The temporary WPA2 AP and station use static addresses .1 and .2,
+without DHCP or a new default route. The test sends six laptop echo
+requests every 100 ms on channel 6. It keeps one association across
+four trials and requires every reply, aggregated traffic in both
+directions, no queue or interface drops and the requested sleep
+behavior. The peak wait covers the whole start. Other numbers are
+changes during one trial. The test takes a final snapshot even after
+missing replies. It never retransmits requests.
+
+On an M5StickC Plus2 with ESP-IDF v6.1.1 and a diagnostic build based
+on `e8cc821`, sleep off returned 2,400/2,400 replies and maximum sleep
+returned 2,390/2,400. All requests reached the station. Seven submissions
+to the full 16-entry TX queue expired after 40.8–47.3 ms (five scheduler
+ticks). None overlapped a periodic power report. The remaining losses
+occurred alongside unconfirmed transmissions. Missing confirmations
+alone cannot prove that the AP missed the frame.
+
+With a 200 ms test budget, the longest enqueue took 74.3 ms and no
+submission expired, though one reply still went missing. The driver
+uses 150 ms to accommodate these waits without increasing the queue
+depth. This isolates one cause of lost replies. The earlier network
+interface drops on the external AP remain unexplained.
+
 ### Earlier automatic light sleep comparison
 
 For a separate check of [automatic light sleep](#automatic-light-sleep),
