@@ -49,6 +49,8 @@ typedef struct {
     rx_release_t release;
     void *ctx;
     unsigned delayed, duplicate, skipped, no_memory;
+    // The remainder of skipped comes from the far edge of a full window.
+    unsigned skipped_bar, skipped_timeout;
 } rx_window_t;
 
 // Start only on a zeroed or cleared window. A zero size denotes no session.

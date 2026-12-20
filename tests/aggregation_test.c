@@ -374,13 +374,17 @@ static void receive_limit(void)
     // holes expire only after the full gap timer has elapsed.
     assert(data(&sta, 50, w->head + RX_WINDOW, RX_WINDOW + 1) == STA_IDLE);
     assert(w->skipped == 1 && w->queued == 1);
+    assert(!w->skipped_timeout && !w->skipped_bar);
     sta_tick(&sta, 50 + RX_GAP_MS - 1);
     assert(count == RX_WINDOW);
     sta_tick(&sta, 50 + RX_GAP_MS);
     assert(w->skipped == RX_WINDOW && !w->queued && count == RX_WINDOW + 1);
+    assert(w->skipped_timeout == RX_WINDOW - 1 && !w->skipped_bar);
     assert(packets[RX_WINDOW] == RX_WINDOW + 1);
     assert(data(&sta, 160, w->head + RX_WINDOW - 1, RX_WINDOW + 2) == STA_IDLE);
     rx_window_bar(w, w->head + RX_WINDOW - 1, 161);
+    assert(w->skipped == 2 * RX_WINDOW - 1);
+    assert(w->skipped_bar == RX_WINDOW - 1 && w->skipped_timeout == RX_WINDOW - 1);
     assert(!w->queued && count == RX_WINDOW + 2 && packets[RX_WINDOW + 1] == RX_WINDOW + 2);
     assert(data(&sta, 162, w->head + RX_WINDOW - 1, RX_WINDOW + 3) == STA_IDLE);
     assert(w->queued == 1);

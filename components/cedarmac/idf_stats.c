@@ -7,9 +7,11 @@ esp_err_t idf_stats_write(FILE *out, uint32_t modules, const idf_stats_t *s)
     if ((modules & WIFI_STATIS_BUFFER) &&
         fprintf(out, "CedarMAC buffers rx_pool %u sta_queued %u ap_queued %u sta_drops %u ap_drops %u "
                      "sta_waits %u netif_drops %u rx_skipped %u rx_nomem %u "
+                     "rx_skip_bar %u rx_skip_timeout %u "
                      "sta_wait_peak_us %u sta_wait_timeouts %u sta_nomem %u netif_nomem %u\n",
                 s->rx_pool, s->sta_queue, s->ap_queue, s->sta_drops, s->ap_drops,
                 s->sta_waits, s->netif_drops, s->rx_skipped, s->rx_nomem,
+                s->rx_skip_bar, s->rx_skip_timeout,
                 s->sta_wait_peak_us, s->sta_wait_timeouts, s->sta_nomem, s->netif_nomem) < 0) {
         return ESP_FAIL;
     }

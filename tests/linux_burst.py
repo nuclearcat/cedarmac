@@ -26,6 +26,8 @@ def trial(station, sock, policy, count):
     keys = ("delivered", "rx_ampdu", "netif_drops", "rx_skipped", "rx_nomem", "sta_tx",
             "ht_acked", "tx_ba_acked", "sta_failed", "sta_waits", "sta_drops", "buffered", "naps",
             "sta_wait_timeouts", "sta_nomem", "netif_nomem", "sta_retries", "collisions", "timeouts")
+    # Keep the same traffic source usable with the original test image.
+    keys += tuple(k for k in ("rx_skip_bar", "rx_skip_timeout") if k in before and k in after)
     delta = {key: after[key] - before[key] for key in keys}
     print(f"HT20 {'max' if policy else 'off'} {count - lost}/{count}, RX window {after['rx_ba_window']}, "
           + ", ".join(f"{k} {v}" for k, v in delta.items()) +

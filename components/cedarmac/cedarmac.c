@@ -1929,6 +1929,8 @@ void idf_radio_stats(idf_stats_t *s)
         s->netif_nomem = atomic_load(&port.input_no_memory);
         s->netif_drops = rx_netif_drops;
         s->rx_skipped = sta.ba.window.skipped;
+        s->rx_skip_bar = sta.ba.window.skipped_bar;
+        s->rx_skip_timeout = sta.ba.window.skipped_timeout;
         s->rx_nomem = sta.ba.window.no_memory;
         s->rx_ampdu = rx_ampdu;
         s->rx_ba_window = sta.ba.window.size;

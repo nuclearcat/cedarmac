@@ -832,6 +832,12 @@ or expired. `sta_nomem` counts failed Ethernet TX copies. `netif_nomem`
 counts station RX submissions where ESP-NETIF returned
 `ESP_ERR_NO_MEM`. These counters reset when opening the station port.
 
+The receive window counts holes in sequence space, including traffic
+other than the test frames. Of `rx_skipped` positions, `rx_skip_bar`
+counts those passed at the AP's Block ACK request and `rx_skip_timeout`
+those passed at the reorder deadline. The remainder comes from
+subsequent frames beyond the far edge of the window.
+
 Compare snapshots within one association. The station's HT, aggregation,
 ESP-NETIF drop and sleep counters restart on joining. The reorder counters
 belong to the current Block ACK window. General RX and TX totals cover

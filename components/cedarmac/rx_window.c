@@ -89,7 +89,9 @@ void rx_window_bar(rx_window_t *w, uint16_t start, int64_t now)
 {
     unsigned ahead = (start - w->head) & MASK;
     if (w->size && ahead < HALF) {
+        unsigned before = w->skipped;
         advance(w, ahead, now);
+        w->skipped_bar += w->skipped - before;
     }
 }
 
@@ -103,7 +105,9 @@ void rx_window_poll(rx_window_t *w, int64_t now)
     for (unsigned offset = w->size - 1; offset; --offset) {
         unsigned i = (w->head + offset) % RX_WINDOW;
         if (w->slots[i].frame.bytes && now - w->slots[i].time >= RX_GAP_MS) {
+            unsigned before = w->skipped;
             advance(w, offset, now);
+            w->skipped_timeout += w->skipped - before;
             break;
         }
     }
