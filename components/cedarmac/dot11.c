@@ -314,6 +314,21 @@ bool dot11_amsdu(const uint8_t *source, const uint8_t *body, size_t len,
     return sent;
 }
 
+#ifdef CONFIG_CEDARMAC_FRAGMENT
+bool dot11_fragment(fragment_rx_t **slot, const uint8_t *f, const dot11_msdu_t *part,
+                    uint32_t epoch, int64_t now, dot11_msdu_sink_t sink, void *ctx)
+{
+    fragment_rx_t *r = fragment_receive(slot, f, part->llc, part->len, epoch, now);
+    if (!r) {
+        return false;
+    }
+    dot11_msdu_t m = {part->dest, part->src, r->body, r->length};
+    bool sent = valid_msdu(&m) && sink(ctx, &m, false) && sink(ctx, &m, true);
+    fragment_clear(&r);
+    return sent;
+}
+#endif
+
 static sta_event_t key_message(station_t *s, const dot11_msdu_t *m, bool encrypted, int64_t now)
 {
     if (!s->security || !same(m->dest, s->mac) || !same(m->src, s->bssid)) {
@@ -336,7 +351,7 @@ sta_event_t dot11_data(station_t *s, const uint8_t *f, size_t len, int64_t now, 
     bool qos = f[0] == FC_QOS_DATA;
     size_t header = data_header_size(f);
     station_rx_t rx = {s, data_address_end(f) == 30};
-    if (len < header + LLC_HEADER || !(f[1] & FROM_DS) ||
+    if (len < header + data_min_body(f) || !(f[1] & FROM_DS) ||
         !same(f + TA, s->bssid) || (!(f[RA] & 1) && !same(f + RA, s->mac))) {
         return STA_IDLE;
     }
@@ -365,6 +380,19 @@ sta_event_t dot11_data(station_t *s, const uint8_t *f, size_t len, int64_t now, 
         }
     }
 
+#ifdef CONFIG_CEDARMAC_FRAGMENT
+    if (fragmented(f)) {
+        unsigned stream = qos ? f[header - 2] & 7 : 16;
+        uint16_t seq = le16(f + SEQUENCE);
+        if (((f[1] & RETRY) && (s->last_seq[stream] >> 4) == (seq >> 4)) ||
+            !dot11_fragment(&s->fragment, f, &m, s->tx_epoch, now, station_msdu, &rx)) {
+            return STA_IDLE;
+        }
+        ++s->reassembled;
+        s->last_seq[stream] = seq;
+        return STA_DATA;
+    }
+#endif
     bool bundled = qos && (f[header - 2] & 0x80);
     if (!bundled) {
         if (!valid_msdu(&m) || !station_msdu(&rx, &m, false)) {

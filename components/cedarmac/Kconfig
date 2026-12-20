@@ -374,6 +374,16 @@ menu "CedarMAC Wi-Fi"
             local access. No administration interface or internet access.
     endif
 
+    config CEDARMAC_FRAGMENT
+        bool "Reassemble fragmented unicast data"
+        depends on !CEDARMAC_MONITOR && !CEDARMAC_NOW_ONLY
+        default n
+        help
+            Support unicast data fragments on open and CCMP infrastructure
+            links. Each peer with an incomplete MSDU uses about 1.6 KiB of
+            heap for up to 512 ms. Group traffic, four-address uplinks and
+            TIDs with active Block ACK agreements remain unfragmented.
+
     config CEDARMAC_AP_UAPSD
         bool "Offer WMM U-APSD to sleeping SoftAP clients"
         depends on CEDARMAC_AP_WMM || (CEDARMAC_IDF_API && !CEDARMAC_STA_ONLY)

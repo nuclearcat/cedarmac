@@ -21,6 +21,20 @@ static inline size_t data_address_end(const uint8_t *f)
     return 24;
 }
 
+// A continuation has no second LLC/SNAP header. Its final piece can
+// consist of a single byte. Only unicast data can use this exception.
+static inline size_t data_min_body(const uint8_t *f)
+{
+#ifdef CONFIG_CEDARMAC_FRAGMENT
+    if ((f[0] == 8 || f[0] == 0x88) && !(f[4] & 1) && (f[22] & 15)) {
+        return 1;
+    }
+#else
+    (void)f;
+#endif
+    return 8;
+}
+
 static inline size_t data_header_size(const uint8_t *f)
 {
     return data_address_end(f) + (f[0] == 0x88 ? 2 : 0);

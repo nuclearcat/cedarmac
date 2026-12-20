@@ -64,6 +64,9 @@ typedef struct {
     uint8_t max_sp, service_left, trigger_tid, delivery_queued;
     uint16_t trigger_seq;
 #endif
+#ifdef CONFIG_CEDARMAC_FRAGMENT
+    fragment_rx_t *fragment;
+#endif
     uint16_t assoc_seq, rx_seq[17];
     uint16_t supported, leave_reason;
     ht_link_t ht;
@@ -406,6 +409,9 @@ static void retire_client(softap_t *ap, client_t *c, uint16_t reason)
     }
     c->leave_reason = reason;
     notify(ap, c, AP_LEFT);
+#ifdef CONFIG_CEDARMAC_FRAGMENT
+    fragment_clear(&c->fragment);
+#endif
     clear_exchange(c);
     *c = (client_t){0};
 }
@@ -430,6 +436,9 @@ void softap_destroy(softap_t *ap)
             ap_auth_destroy(ap->auth);
         }
         for (unsigned i = 0; i < ap->limit; ++i) {
+#ifdef CONFIG_CEDARMAC_FRAGMENT
+            fragment_clear(&ap->clients[i].fragment);
+#endif
             clear_exchange(&ap->clients[i]);
             clear_sae(&ap->pending_sae[i]);
         }
@@ -665,6 +674,9 @@ void softap_tick(softap_t *ap, int64_t now)
     }
     for (unsigned i = 0; i < ap->limit; ++i) {
         client_t *c = &ap->clients[i];
+#ifdef CONFIG_CEDARMAC_FRAGMENT
+        fragment_expire(&c->fragment, now / 1000);
+#endif
         if (ap->pending_sae[i].exchange && now >= ap->pending_sae[i].until) {
             clear_sae(&ap->pending_sae[i]);
         }
@@ -1591,11 +1603,34 @@ static unsigned receive_data(softap_t *ap, client_t *c, const rx_mpdu_t *frame, 
             clear_exchange(c);
         }
     }
+#ifdef CONFIG_CEDARMAC_FRAGMENT
+    if (fragmented(f)) {
+        unsigned stream = qos ? f[HEADER] & 7 : 16;
+        uint16_t seq = le16(f + SEQUENCE);
+        dot11_msdu_t part = {f + ADDR3, c->mac, body, n};
+        if (((f[1] & RETRY) && (c->rx_seq[stream] >> 4) == (seq >> 4)) ||
+            !dot11_fragment(&c->fragment, f, &part, ap->epoch, now / 1000, client_msdu, &in)) {
+            return 0;
+        }
+        received(c, f, now);
+        c->rx_seq[stream] = seq;
+#ifdef CONFIG_CEDARMAC_AP_STATS
+        ++c->stats.reassembled;
+#endif
+        if (ap->observe) {
+            ap->observe(c->aid, frame);
+        }
+        return c->aid;
+    }
+#endif
     if (!null && !aggregate && (n < 8 || n > 1508 || memcmp(body, snap, sizeof(snap)))) {
         return 0;
     }
     if (!null && !aggregate && body[6] == 0x88 && body[7] == 0x8e) {
         if (ap->auth && same(f + ADDR3, ap->mac) && encrypted == c->online) {
+#ifdef CONFIG_CEDARMAC_FRAGMENT
+            fragment_clear(&c->fragment);
+#endif
             ap_auth_input(ap->auth, c->aid, body + 8, n - 8);
             open_port(ap, c);
         }
@@ -1837,7 +1872,8 @@ static void transition(softap_t *ap, client_t *c, const uint8_t *p, size_t len, 
 unsigned softap_receive_phy(softap_t *ap, const uint8_t *f, size_t len, size_t stripped,
                             rx_phy_t phy, int64_t now)
 {
-    if (!f || len < 16 + STA_FCS || len > UINT16_MAX || (f[1] & (MORE_FRAG | ORDER)) ||
+    if (!f || len < 16 + STA_FCS || len > UINT16_MAX || (f[1] & ORDER) ||
+        ((f[1] & MORE_FRAG) && f[0] != FC_DATA && f[0] != FC_QOS_DATA) ||
         (phy.aggregate && (!phy.ht || f[0] != FC_QOS_DATA)) ||
         (stripped && (stripped != 8 || !(f[1] & PROTECTED))) ||
         ((f[1] & PROTECTED) && f[0] != FC_DATA && f[0] != FC_QOS_DATA &&
@@ -1872,8 +1908,23 @@ unsigned softap_receive_phy(softap_t *ap, const uint8_t *f, size_t len, size_t s
         }
         return 0;
     }
-    if (len < HEADER || (f[SEQUENCE] & 15)) {
+    if (len < HEADER) {
         return 0;
+    }
+    if ((f[1] & MORE_FRAG) || (f[SEQUENCE] & 15)) {
+#ifdef CONFIG_CEDARMAC_FRAGMENT
+        if (!c || !c->online || !ap->deliver || !fragment_eligible(f, len, phy.aggregate) ||
+            !!(f[1] & PROTECTED) != !!ap->auth) {
+            return 0;
+        }
+#ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
+        if (f[0] == FC_QOS_DATA && agreement(ap, c, f[HEADER] & 7)) {
+            return 0;
+        }
+#endif
+#else
+        return 0;
+#endif
     }
     if (f[0] == FC_PROBE_REQ && !(f[1] & (TO_DS | FROM_DS))) {
         probe(ap, f, len, now);

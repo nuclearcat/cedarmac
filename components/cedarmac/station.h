@@ -14,6 +14,9 @@
 #include "ht.h"
 #include "rx_ba.h"
 #include "tx_ba.h"
+#ifdef CONFIG_CEDARMAC_FRAGMENT
+#include "fragment.h"
+#endif
 #ifdef CONFIG_CEDARMAC_WDS
 #include "cedarmac_wds.h"
 #endif
@@ -170,6 +173,10 @@ typedef struct {
     uint32_t inactive_ms;
     uint16_t beacon_interval_tu, aid;
     uint32_t tx_epoch; // Invalidate pending retries across EAPOL and link loss
+#ifdef CONFIG_CEDARMAC_FRAGMENT
+    fragment_rx_t *fragment;
+    unsigned reassembled;
+#endif
     uint16_t last_seq[17]; // sixteen QoS TIDs and one non-QoS stream
     int64_t deadline_ms, retry_after_ms;
     personal_t *security;
@@ -248,6 +255,11 @@ void sta_stop_tx_ba(station_t *sta, uint8_t tid);
 
 static inline bool sta_rx_pending(const station_t *sta)
 {
+#ifdef CONFIG_CEDARMAC_FRAGMENT
+    if (sta->fragment) {
+        return true;
+    }
+#endif
     for (unsigned i = 0; i < STA_RX_AGREEMENTS; ++i) {
         if (sta->ba[i].window.queued) {
             return true;

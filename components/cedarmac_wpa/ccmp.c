@@ -112,11 +112,12 @@ const uint8_t *ccmp_decrypt(struct cipher_buffer *work, struct temporal_key *key
                             size_t stripped, bool commit)
 {
     if (key->alg != WPA_ALG_CCMP || *length < 24 || hdr != data_header_size(f) ||
-        (stripped && stripped != 8) || *length < hdr + 18 - stripped || !(f[1] & 0x40)) {
+        (stripped && stripped != 8) || *length < hdr + 17 - stripped || !(f[1] & 0x40)) {
         return NULL;
     }
     bool mgmt = (f[0] & 0x0c) == 0;
-    if (mgmt ? hdr != 24 || (f[4] & 1) || !robust_header(f) : *length < hdr + 24 - stripped) {
+    if (mgmt ? hdr != 24 || (f[4] & 1) || !robust_header(f) || *length < hdr + 18 - stripped
+             : *length < hdr + 16 + data_min_body(f) - stripped) {
         return NULL;
     }
     const uint8_t *iv = f + hdr, *data = iv + 8;

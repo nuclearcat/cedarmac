@@ -57,6 +57,11 @@ typedef bool (*dot11_msdu_sink_t)(void *ctx, const dot11_msdu_t *m, bool commit)
 bool dot11_amsdu(const uint8_t *source, const uint8_t *body, size_t len,
                  dot11_msdu_sink_t sink, void *ctx);
 
+#ifdef CONFIG_CEDARMAC_FRAGMENT
+bool dot11_fragment(fragment_rx_t **slot, const uint8_t *f, const dot11_msdu_t *part,
+                    uint32_t epoch, int64_t now, dot11_msdu_sink_t sink, void *ctx);
+#endif
+
 // Length excludes FCS. A STA_CONNECTED result means the caller can open
 // the controlled port. The station task owns that state transition.
 sta_event_t dot11_data(station_t *sta, const uint8_t *frame, size_t len, int64_t now,

@@ -413,6 +413,67 @@ static void ps_poll(rx_phy_t phy, const uint8_t *f, size_t len, size_t stripped)
     softap_receive(sleep_ap, f, len, stripped, SOFTAP_BEACON_US + 1);
 }
 
+#ifdef CONFIG_CEDARMAC_FRAGMENT
+static void receive_fragments(bool qos)
+{
+    softap_config_t cfg = lab;
+    cfg.ht20 = cfg.wmm = qos;
+    softap_t *ap = softap_create(&cfg);
+    station_t s;
+    join_as(ap, &s, phone, 1000, NULL, qos ? HT_PEER : LEGACY_PEER);
+    uint8_t eth[STA_MAX_ETHERNET] = {[12] = 8};
+    for (unsigned i = 14; i < sizeof(eth); ++i) {
+        eth[i] = i;
+    }
+    uint8_t piece[STA_MAX_TX];
+    unsigned header = qos ? QOS_HEADER : HEADER;
+    for (unsigned down = 0; down < 2; ++down) {
+        memcpy(eth, down ? s.mac : lab.mac, 6);
+        memcpy(eth + 6, down ? lab.mac : s.mac, 6);
+        if (down) {
+            assert(softap_ethernet(ap, eth, sizeof(eth)) == SOFTAP_TX_QUEUED);
+            assert(next(ap, 4000) == header + 1508 + STA_FCS);
+        } else {
+            assert(sta_encapsulate(&s, eth, sizeof(eth), uplink) == header + 1508 + STA_FCS);
+        }
+        const uint8_t *source = down ? downlink : uplink;
+        // Three MPDUs with a one-byte tail. Receive a retry before
+        // moving on to the next piece, then deliver exactly one packet.
+        unsigned offset = 0;
+        for (int i = 0; i < 3; ++i) {
+            unsigned amount = ((unsigned[]){754, 753, 1})[i];
+            memcpy(piece, source, header);
+            memcpy(piece + header, source + header + offset, amount);
+            offset += amount;
+            put16(piece + SEQUENCE, 0x1230 | i);
+            if (i != 2) {
+                piece[1] |= MORE_FRAG;
+            }
+            size_t n = dot11_end(piece, piece + header + amount);
+            for (int copy = 0; copy < 2; ++copy) {
+                bool complete = !copy && i == 2;
+                if (down) {
+                    assert(sta_receive(&s, piece, n, 6 + i) == (complete ? STA_DATA : STA_IDLE));
+                    assert(sta_rx_pending(&s) == (i != 2));
+                } else {
+                    assert(softap_receive(ap, piece, n, 0, 2000 + i) == (complete ? s.aid : 0));
+                }
+                if (complete) {
+                    check_packet(eth, sizeof(eth));
+                } else {
+                    assert(!delivered.bytes);
+                }
+                piece[1] |= RETRY;
+            }
+        }
+    }
+    cedarmac_ap_stats_t stats;
+    assert(s.reassembled == 1 && softap_peer_stats(ap, s.aid, &stats) && stats.reassembled == 1);
+    sta_deinit(&s);
+    softap_destroy(ap);
+}
+#endif
+
 static void power_save(softap_t *ap, station_t *s)
 {
     sleep_ap = ap;
@@ -3303,6 +3364,11 @@ int main(void)
 #endif
 #ifdef CONFIG_CEDARMAC_AP_STATS
     peer_stats();
+#endif
+#ifdef CONFIG_CEDARMAC_FRAGMENT
+    receive_fragments(false);
+    receive_fragments(true);
+    puts("PASS  Station and SoftAP reassemble full Ethernet frames in legacy and QoS mode");
 #endif
     multimedia();
 #ifdef CONFIG_CEDARMAC_AP_UAPSD

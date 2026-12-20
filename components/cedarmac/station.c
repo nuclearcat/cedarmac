@@ -214,6 +214,9 @@ static void discard_key_reply(station_t *s)
 
 void sta_deinit(station_t *sta)
 {
+#ifdef CONFIG_CEDARMAC_FRAGMENT
+    fragment_clear(&sta->fragment);
+#endif
     discard_key_reply(sta);
     sta_rrm_reset(sta);
     sta_btm_reset(sta);
@@ -272,6 +275,9 @@ static void retire_peer(station_t *s, bool keep_candidates)
     // opens a new scan dwell, even if it reuses the same primary.
     s->channel = 0;
     ++s->tx_epoch;
+#ifdef CONFIG_CEDARMAC_FRAGMENT
+    fragment_clear(&s->fragment);
+#endif
     discard_key_reply(s);
     sta_rrm_reset(s);
     s->sa_query = (sa_query_t){0};
@@ -602,6 +608,9 @@ static sta_event_t confirm_candidate(station_t *s, int64_t now)
 
 sta_event_t sta_tick(station_t *s, int64_t now)
 {
+#ifdef CONFIG_CEDARMAC_FRAGMENT
+    fragment_expire(&s->fragment, now);
+#endif
     if (s->sa_query.until_ms) {
         if (now >= s->sa_query.until_ms) {
             return leave(s, STA_DISCONNECTED, 2, now);
@@ -1130,7 +1139,7 @@ static sta_event_t management(station_t *s, const uint8_t *f, size_t len, int64_
 sta_event_t sta_receive_hw(station_t *s, const uint8_t *f, size_t len,
                            int64_t now, size_t stripped, rx_phy_t phy)
 {
-    if (s->phase == STA_SCAN_WAIT || !f || len < 2 + STA_FCS || (f[1] & (MORE_FRAG | ORDER)) ||
+    if (s->phase == STA_SCAN_WAIT || !f || len < 2 + STA_FCS || (f[1] & ORDER) ||
         (stripped && (!(f[1] & PROTECTED) || (stripped != 4 && stripped != 8)))) {
         return STA_IDLE;
     }
@@ -1141,12 +1150,23 @@ sta_event_t sta_receive_hw(station_t *s, const uint8_t *f, size_t len,
             return STA_IDLE;
         }
     }
-    if (f[0] == FC_BAR) {
+    if (f[0] == FC_BAR && !(f[1] & MORE_FRAG)) {
         handle_bar(s, f, len, now);
         return STA_IDLE;
     }
-    if (len < HEADER || (f[SEQUENCE] & 15)) {
+    if (len < HEADER) {
         return STA_IDLE;
+    }
+    if ((f[1] & MORE_FRAG) || (f[SEQUENCE] & 15)) {
+#ifdef CONFIG_CEDARMAC_FRAGMENT
+        if (s->phase != STA_ASSOCIATED || !s->deliver || !fragment_eligible(f, len, phy.aggregate) ||
+            !!(f[1] & PROTECTED) != !!s->security || (s->security && !personal_allows_ht(s->security)) ||
+            (f[0] == FC_QOS_DATA && rx_ba(s, f[HEADER] & 7))) {
+            return STA_IDLE;
+        }
+#else
+        return STA_IDLE;
+#endif
     }
 #ifdef CONFIG_CEDARMAC_UAPSD
     if (f[0] == FC_QOS_NULL) {
