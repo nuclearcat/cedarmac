@@ -143,6 +143,8 @@ python3 tests/benchmark_test.py "$tmp/benchmark_host"
 "$tmp/fragment_test"
 "$cc" "${flags[@]}" -Wall -Wextra tests/measurement_test.c "$driver"/measurement.c -o "$tmp/measurement_test"
 "$tmp/measurement_test"
+"$cc" "${flags[@]}" -Wall -Wextra tests/mbo_test.c "$driver"/mbo.c -o "$tmp/mbo_test"
+"$tmp/mbo_test"
 
 "$cc" "${flags[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_UAPSD=1 tests/power_save_test.c "$driver"/power_save.c -o "$tmp/power_save_test"
 "$tmp/power_save_test"
