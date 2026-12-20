@@ -188,13 +188,32 @@ idf.py -B build-nvs -D SDKCONFIG="$PWD/sdkconfig.nvs" \
 Look for `NVS PASS on boot 5` and exit with **Ctrl+A**, then **X**. Both the
 full and station-only builds passed with ESP-IDF v6.1.1. The test checks
 saved and temporary profiles, disabled NVS, reset and a separate application
-key. Hardware testing is pending.
+key.
 
 We also compared five virtual boots with Espressif's driver. Both drivers
 kept the temporary profile active when switching back to flash and removed
 the stored profile on restore from RAM mode. With empty storage, CedarMAC
 defaults to station mode and HT20. The reference build started in AP mode
 with the station width set to HT40.
+
+#### Test with a disposable partition
+
+Two USB-powered M5StickC Plus2 boards (ESP32-PICO-V3-02 revision 3.1,
+8 MB flash) passed the same five-boot test using ESP-IDF v6.1.1. One
+ran the full API and the other used `CONFIG_CEDARMAC_STA_ONLY=y`.
+Each printed all four `NVS boot … complete` lines in order, followed by
+`NVS PASS on boot 5`. These were software restarts. The test never
+started Wi-Fi or required a real network.
+
+The boards had a single 1 MiB factory application at `0x10000`. We
+checked that 24 KiB at `0x3f0000` was unused and erased on each board.
+We used a temporary partition table with the same factory and PHY
+partitions and moved the test image's `nvs` partition to that empty
+region. After the run we restored the original partition tables and
+erased just the temporary region. The original NVS at `0x9000` stayed
+untouched. Verify your own layout first. Flashing the test replaces
+the application and the partition table. A previously used test
+partition may skip steps, so require the complete sequence.
 
 ### Ad-hoc networking
 

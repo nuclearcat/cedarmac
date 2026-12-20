@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// QEMU only. Use a fresh disposable flash image. No radio or network needed.
+// Use only a fresh disposable NVS partition or QEMU flash image. No radio needed.
 #include "esp_system.h"
 #include "esp_wifi.h"
 #include "nvs_flash.h"
@@ -7,7 +7,7 @@
 #include <string.h>
 
 #ifndef CONFIG_CEDARMAC_NVS
-#error Enable CONFIG_CEDARMAC_NVS for the virtual flash test
+#error Enable CONFIG_CEDARMAC_NVS for the flash test
 #endif
 
 static void check(bool ok)

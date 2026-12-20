@@ -9,7 +9,7 @@ Keep the numbers stable so discussions can refer to this list. The
 
 ### 🔴 P0 — Production readiness
 
-- [x] **1.** [Flash-backed Wi-Fi configuration](docs/api.md#flash-storage) with opt-in NVS persistence, RAM selection and reset. Verified on the host and in QEMU.
+- [x] **1.** [Flash-backed Wi-Fi configuration](docs/api.md#flash-storage) with opt-in NVS persistence, RAM selection and reset. Verified on the host, in QEMU and on two ESP32s.
 - [ ] **2.** Resolve [unicast loss during HT20 bursts with maximum modem sleep](docs/sleep.md#packet-loss-after-joining).
 - [ ] **3.** Complete the [14 open Wi-Fi verification checks](docs/cve-status.md#more-evidence-needed) and update [security status](SECURITY.md).
 - [ ] **4.** Close [ESP-IDF behavior gaps](docs/idf-behavior.md) in supported options, event order, parameters and error returns.
@@ -120,7 +120,7 @@ The following proposals still need a feasibility check on the original ESP32.
 
 ### 🧪 Hardware validation
 
-- [ ] Repeat the NVS restart and reset checks on a spare ESP32 with a disposable partition and test profiles.
+- [x] [NVS restart and reset](docs/api.md#test-with-a-disposable-partition) on two M5StickC Plus2 boards, with full and station-only firmware.
 - [ ] Exercise all SoftAP slots together, including a sleeping client and group rekey (item 5).
 - [ ] Validate TKIP on the ESP32
 - [x] Test discovery, reconnect and modem sleep with a physical hidden AP
