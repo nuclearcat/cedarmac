@@ -39,6 +39,13 @@ if(CONFIG_CEDARMAC_IDF_API)
     list(APPEND role profile_key.c scan_auth.c)
     list(APPEND sources crypto/sha1-pbkdf2.c)
 endif()
+if(CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA)
+    # Hostap's shared OWE code handles groups 19, 20 and 21. The
+    # CedarMAC station requests only group 19.
+    list(APPEND sources crypto/sha384.c crypto/sha384-internal.c crypto/sha384-kdf.c
+                        crypto/sha384-prf.c crypto/sha512.c crypto/sha512-internal.c
+                        crypto/sha512-kdf.c crypto/sha512-prf.c)
+endif()
 if(CONFIG_CEDARMAC_STA_NO_SAE)
     list(REMOVE_ITEM sources common/sae.c common/dragonfly.c)
 endif()

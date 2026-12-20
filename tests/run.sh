@@ -14,7 +14,7 @@ src=$(python3 tools/prepare_wpa.py)
 cc=${CC:-cc}
 read -ra extra <<< "${CFLAGS:-}"
 flags=(-std=gnu17 -g -ffunction-sections -fdata-sections -fno-strict-aliasing
-       -DCONFIG_CEDARMAC_WDS=1 "${extra[@]}"
+       -DCONFIG_CEDARMAC_WDS=1 -DCONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA=1 "${extra[@]}"
        -I"$base/include" -I"$hardware/include" -I"$PWD/main" -I"$driver" -I"$driver/include")
 upstream=(-include "$base/config.h" -I"$src" -I"$src/utils")
 station=("$driver"/station.c "$driver"/candidates.c "$driver"/channel_switch.c "$driver"/roam.c "$driver"/dot11.c "$driver"/join.c
@@ -23,13 +23,14 @@ station=("$driver"/station.c "$driver"/candidates.c "$driver"/channel_switch.c "
 mapfile -t sources < "$base/sources.txt"
 (
     cd "$tmp"
-    "$cc" "${flags[@]}" "${upstream[@]}" -c "${sources[@]/#/$src/}"
-    # Exercise the same SAE implementation as the ESP32. Keep only the
+    "$cc" "${flags[@]}" "${upstream[@]}" -c "${sources[@]/#/$src/}" \
+        "$src"/crypto/sha{384,512}{,-internal,-kdf,-prf}.c
+    # Exercise the same SAE and OWE code as the ESP32. Keep only the
     # elliptic curve and bignum interface from the host OpenSSL backend.
     "$cc" "${flags[@]}" "${upstream[@]}" -Wno-deprecated-declarations \
         -c "$src/crypto/crypto_openssl.c" -o openssl.full
     objcopy --wildcard --keep-global-symbol='crypto_bignum_*' \
-        --keep-global-symbol='crypto_ec_*' openssl.full ec.o
+        --keep-global-symbol='crypto_ec_*' --keep-global-symbol='crypto_ecdh_*' openssl.full ec.o
     "$cc" "${flags[@]}" "${upstream[@]}" -Wall -Wextra -Wno-unused-parameter \
         -c "$base"/{personal,protect,ccmp,pmf,sae_exchange,port}.c
     ar rcs cedarmac_wpa.a ./*.o
@@ -228,7 +229,7 @@ EOF
 for variant in noft nosae compact; do
     dir="$tmp/$variant"
     mkdir "$dir"
-    features=(-DCONFIG_CEDARMAC_STA_ONLY=1 -UCONFIG_CEDARMAC_WDS)
+    features=(-DCONFIG_CEDARMAC_STA_ONLY=1 -UCONFIG_CEDARMAC_WDS -UCONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA)
     selected=("$base"/{personal,protect,ccmp,pmf,port,scan_auth}.c)
     backend=()
     if [[ $variant != nosae ]]; then features+=(-DCONFIG_CEDARMAC_STA_NO_FT=1); fi

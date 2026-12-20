@@ -6,7 +6,7 @@
 #include "pmf.h"
 #include "sae_exchange.h"
 
-typedef enum { PERSONAL_WPA2, PERSONAL_WPA, PERSONAL_WPA3 } personal_mode_t;
+typedef enum { PERSONAL_WPA2, PERSONAL_WPA, PERSONAL_WPA3, PERSONAL_OWE } personal_mode_t;
 enum { CEDARMAC_MAX_AMSDU = 3839 };
 typedef struct personal personal_t;
 typedef bool (*personal_send_t)(void *ctx, const uint8_t *eapol, size_t length);

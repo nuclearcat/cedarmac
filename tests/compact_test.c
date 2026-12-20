@@ -28,6 +28,9 @@ int main(void)
 {
     wifi_config_t config = {.sta = {.ssid = "compact-test", .password = "example-pass",
                                    .threshold.authmode = WIFI_AUTH_WPA2_PSK}};
+    omitted(&(wifi_config_t){.sta = {.ssid = "enhanced", .owe_enabled = true,
+                                    .threshold.authmode = WIFI_AUTH_OWE}});
+    assert(!personal_create(PERSONAL_OWE, NULL, false, send_eapol, NULL));
     idf_profile_t profile;
     assert(idf_profile_prepare(WIFI_IF_STA, &config, &profile) == ESP_OK);
     assert(profile.auth == WIFI_AUTH_WPA2_PSK);

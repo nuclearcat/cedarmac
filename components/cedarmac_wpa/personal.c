@@ -160,19 +160,25 @@ personal_t *personal_create(personal_mode_t mode, const uint8_t pmk[32], bool al
         return NULL;
     }
 #endif
-    if (!send || (unsigned)mode > PERSONAL_WPA3 ||
-        (mode == PERSONAL_WPA3 && (!SAE_ENABLED || allow_ft)) || (mode != PERSONAL_WPA3 && !pmk)) {
+#ifndef CONFIG_OWE
+    if (mode == PERSONAL_OWE) {
+        return NULL;
+    }
+#endif
+    bool derive = mode == PERSONAL_WPA3 || mode == PERSONAL_OWE;
+    if (!send || (unsigned)mode > PERSONAL_OWE || (mode == PERSONAL_WPA3 && !SAE_ENABLED) ||
+        (derive ? allow_ft : !pmk)) {
         return NULL;
     }
     personal_t *p = calloc(1, sizeof(*p));
     if (p) {
         p->mode = mode;
-        p->pmf_policy = mode == PERSONAL_WPA3 ? CEDAR_PMF_REQUIRED :
+        p->pmf_policy = derive ? CEDAR_PMF_REQUIRED :
                         mode == PERSONAL_WPA2 ? CEDAR_PMF_OPTIONAL : CEDAR_PMF_OFF;
         p->allow_ft = allow_ft;
         p->send = send;
         p->ctx = ctx;
-        if (mode != PERSONAL_WPA3) {
+        if (!derive) {
             memcpy(p->pmk, pmk, sizeof(p->pmk));
         }
     }
@@ -212,7 +218,7 @@ void personal_select(personal_t *p, personal_mode_t mode, const uint8_t pmk[32])
 bool personal_set_pmf(personal_t *p, cedar_pmf_t policy)
 {
     if (!p || p->sm || (unsigned)policy > CEDAR_PMF_REQUIRED ||
-        (p->mode == PERSONAL_WPA3 && policy != CEDAR_PMF_REQUIRED) ||
+        ((p->mode == PERSONAL_WPA3 || p->mode == PERSONAL_OWE) && policy != CEDAR_PMF_REQUIRED) ||
         (p->pwe && policy == CEDAR_PMF_OFF) ||
         (p->mode == PERSONAL_WPA && policy != CEDAR_PMF_OFF)) {
         return false;
@@ -229,7 +235,8 @@ void cedar_pmksa_clear(cedar_pmksa_t *session)
 bool personal_set_sae(personal_t *p, cedar_sae_pwe_t pwe, const uint8_t *password, size_t len,
                       cedar_pmksa_t *session)
 {
-    if (!SAE_ENABLED || !p || p->sm || !p->pmf_policy || !pwe || (unsigned)pwe > CEDAR_SAE_BOTH ||
+    if (!SAE_ENABLED || !p || p->mode == PERSONAL_OWE || p->sm || !p->pmf_policy ||
+        !pwe || (unsigned)pwe > CEDAR_SAE_BOTH ||
         !password || !len || len > sizeof(p->password)) {
         return false;
     }
@@ -309,6 +316,12 @@ static bool check_suites(const personal_t *p, personal_mode_t mode, cedar_pmf_t 
          (rsn && (parsed->capabilities & WPA_CAPABILITY_MFPR))) && !pmf) {
         return false;
     }
+#ifdef CONFIG_OWE
+    if (mode == PERSONAL_OWE) {
+        return pmf && parsed->key_mgmt == WPA_KEY_MGMT_OWE &&
+               parsed->pairwise_cipher == WPA_CIPHER_CCMP && parsed->group_cipher == WPA_CIPHER_CCMP;
+    }
+#endif
     if (p->pwe && (parsed->key_mgmt & WPA_KEY_MGMT_SAE)) {
         // A failed SAE negotiation never authorizes a PSK retry on this offer.
         const uint8_t *ext = ies->rsnxe;
@@ -354,7 +367,7 @@ unsigned personal_rank(const personal_t *p, const personal_ies_t *ies)
     if (p->pwe && (parsed.key_mgmt & WPA_KEY_MGMT_SAE)) {
         return 4;
     }
-    return p->mode == PERSONAL_WPA ? 2 : 3;
+    return p->mode == PERSONAL_WPA || p->mode == PERSONAL_OWE ? 2 : 3;
 }
 
 bool personal_compatible(const personal_t *p, const personal_ies_t *ies)
@@ -478,6 +491,19 @@ static bool association_ies(personal_t *p)
     if (wpa_sm_set_assoc_wpa_ie_default(p->sm, p->assoc_ie, &p->ie_len)) {
         return false;
     }
+#ifdef CONFIG_OWE
+    if (p->mode == PERSONAL_OWE) {
+        struct wpabuf *dh = owe_build_assoc_req(p->sm, 19);
+        if (!dh || wpabuf_len(dh) > sizeof(p->assoc_ie) - p->ie_len) {
+            wpabuf_free(dh);
+            return false;
+        }
+        memcpy(p->assoc_ie + p->ie_len, wpabuf_head(dh), wpabuf_len(dh));
+        p->ie_len += wpabuf_len(dh);
+        wpabuf_free(dh);
+        return true;
+    }
+#endif
     if (SAE_ENABLED && p->sae) {
         // The Personal-only hostap build has no 802.1X cache. Generate
         // the same PMKID-bearing RSNE for association and EAPOL-Key 2/4.
@@ -548,7 +574,8 @@ bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t ma
     p->h2e = p->sae && (p->pwe & CEDAR_SAE_H2E) && advertises_h2e(ies);
     p->ft = !p->sae && ft_suites(p, ies, &parsed);
     p->pmf = can_protect(p->pmf_policy, &parsed);
-    int akm = p->sae ? WPA_KEY_MGMT_SAE : p->ft ? WPA_KEY_MGMT_FT_PSK :
+    int akm = p->mode == PERSONAL_OWE ? WPA_KEY_MGMT_OWE :
+              p->sae ? WPA_KEY_MGMT_SAE : p->ft ? WPA_KEY_MGMT_FT_PSK :
               p->pmf && (parsed.key_mgmt & WPA_KEY_MGMT_PSK_SHA256) ?
               WPA_KEY_MGMT_PSK_SHA256 : WPA_KEY_MGMT_PSK;
     p->pairwise = (parsed.pairwise_cipher & WPA_CIPHER_CCMP) ? WPA_CIPHER_CCMP : WPA_CIPHER_TKIP;
@@ -559,7 +586,7 @@ bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t ma
     };
     wpa_sm_set_config(p->sm, &config);
     wpa_sm_set_own_addr(p->sm, mac);
-    if (!p->sae) {
+    if (!p->sae && p->mode != PERSONAL_OWE) {
         wpa_sm_set_pmk(p->sm, p->pmk, 32, NULL, NULL);
     }
     unsigned mfp = p->sae ? CEDAR_PMF_REQUIRED : p->pmf ? p->pmf_policy : 0;
@@ -662,6 +689,11 @@ bool personal_associated(personal_t *p, const uint8_t *ies, size_t len)
     if (p->exchange) {
         return false;
     }
+#ifdef CONFIG_OWE
+    if (p->mode == PERSONAL_OWE && owe_process_assoc_resp(p->sm, p->ap, ies, len)) {
+        return false;
+    }
+#endif
     if (SAE_ENABLED && p->resume_until) {
         struct os_reltime now;
         if (os_get_reltime(&now) || now.sec >= p->resume_until) {

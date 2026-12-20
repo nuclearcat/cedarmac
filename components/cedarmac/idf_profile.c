@@ -68,8 +68,19 @@ static esp_err_t station(idf_profile_t *p, const wifi_sta_config_t *in)
         return ESP_ERR_NOT_SUPPORTED;
     }
 #endif
-    if ((in->pmf_cfg.required && (!in->password[0] || in->threshold.authmode == WIFI_AUTH_WPA_PSK)) ||
-        in->owe_enabled || in->sae_pk_mode == WPA3_SAE_PK_MODE_ONLY || in->sae_h2e_identifier[0] ||
+    bool owe = in->owe_enabled;
+#ifdef CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA
+    if (owe && (in->threshold.authmode != WIFI_AUTH_OWE || in->password[0] ||
+                in->sae_pwe_h2e != WPA3_SAE_PWE_UNSPECIFIED)) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+#else
+    if (owe) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+#endif
+    if ((in->pmf_cfg.required && !owe && (!in->password[0] || in->threshold.authmode == WIFI_AUTH_WPA_PSK)) ||
+        in->sae_pk_mode == WPA3_SAE_PK_MODE_ONLY || in->sae_h2e_identifier[0] ||
         (in->ft_enabled && (!in->password[0] || in->threshold.authmode == WIFI_AUTH_WPA_PSK)) ||
         (in->btm_enabled && in->bssid_set) || in->mbo_enabled || in->transition_disable ||
         (in->scan_method != WIFI_FAST_SCAN && in->scan_method != WIFI_ALL_CHANNEL_SCAN) ||
@@ -87,14 +98,16 @@ static esp_err_t station(idf_profile_t *p, const wifi_sta_config_t *in)
     }
 #endif
     if ((strict && in->ft_enabled) ||
-        (!strict && requested != WIFI_AUTH_OPEN && requested != WIFI_AUTH_WPA_PSK &&
+        (!strict && !owe && requested != WIFI_AUTH_OPEN && requested != WIFI_AUTH_WPA_PSK &&
          requested != WIFI_AUTH_WPA2_PSK && requested != WIFI_AUTH_WPA_WPA2_PSK)) {
         return ESP_ERR_NOT_SUPPORTED;
     }
     p->config.sta = *in;
     clear_padding(p->config.sta.ssid, n, p->config.sta.password);
     memcpy(p->ssid, in->ssid, n);
-    if (!in->password[0]) {
+    if (owe) {
+        p->auth = WIFI_AUTH_OWE;
+    } else if (!in->password[0]) {
         if (requested != WIFI_AUTH_OPEN) {
             return ESP_ERR_WIFI_PASSWORD;
         }
@@ -120,7 +133,7 @@ static esp_err_t station(idf_profile_t *p, const wifi_sta_config_t *in)
             }
         }
     }
-    if (strict) {
+    if (strict || owe) {
         p->config.sta.pmf_cfg.required = true;
     }
     // ESP-IDF reports station capability even on an open profile.

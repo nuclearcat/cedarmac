@@ -68,6 +68,8 @@ static void load_sta(wifi_sta_config_t *c, const saved_sta_t *s)
     c->scan_method = s->scan;
     c->sort_method = s->sort;
     c->threshold.authmode = s->auth;
+    // OWE-only has a distinct threshold and always requires opt-in.
+    c->owe_enabled = s->auth == WIFI_AUTH_OWE;
     c->threshold.rssi = s->rssi;
     c->sae_pwe_h2e = s->pwe;
     c->sae_pk_mode = s->pk;

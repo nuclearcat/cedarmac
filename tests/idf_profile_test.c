@@ -15,6 +15,28 @@ static void reject(wifi_interface_t role, const wifi_config_t *input, esp_err_t 
     }
 }
 
+static void enhanced_open(void)
+{
+    wifi_config_t cfg = {.sta = {.ssid = "enhanced", .threshold.authmode = WIFI_AUTH_OWE}};
+    reject(WIFI_IF_STA, &cfg, ESP_ERR_NOT_SUPPORTED);
+    cfg.sta.owe_enabled = true;
+    assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
+    assert(profile.auth == WIFI_AUTH_OWE && !profile.pwe && profile.config.sta.owe_enabled);
+    assert(idf_profile_pmf(&profile.config.sta.pmf_cfg) == CEDAR_PMF_REQUIRED);
+    cfg.sta.ft_enabled = true;
+    reject(WIFI_IF_STA, &cfg, ESP_ERR_NOT_SUPPORTED);
+    cfg.sta.ft_enabled = false;
+    cfg.sta.password[0] = 'x';
+    reject(WIFI_IF_STA, &cfg, ESP_ERR_NOT_SUPPORTED);
+    cfg.sta.password[0] = 0;
+    cfg.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
+    reject(WIFI_IF_STA, &cfg, ESP_ERR_NOT_SUPPORTED);
+    cfg.sta.sae_pwe_h2e = WPA3_SAE_PWE_UNSPECIFIED;
+    cfg.sta.threshold.authmode = WIFI_AUTH_OPEN;
+    reject(WIFI_IF_STA, &cfg, ESP_ERR_NOT_SUPPORTED);
+    puts("PASS  Enhanced Open requires explicit OWE, an empty password and protected management frames");
+}
+
 static void keys(void)
 {
     // Synthetic public example, independently checked with Python hashlib.
@@ -237,6 +259,7 @@ static void reused_buffers(void)
 int main(void)
 {
     keys();
+    enhanced_open();
     sae_station();
     sae_ap();
     profiles();

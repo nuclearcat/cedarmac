@@ -737,8 +737,41 @@ static void management_integrity(void)
     puts("PASS  Unicast management CCMP, separate replay state, multicast BIP and IGTK reinstall");
 }
 
+static void enhanced_open(void)
+{
+    station_t sta;
+    assert(sta_init(&sta, client, "lab", 6));
+    assert(sta_secure(&sta, PERSONAL_OWE, NULL, send_to_ap));
+    personal_t *p = sta.security;
+    assert(!personal_set_pmf(p, CEDAR_PMF_OPTIONAL));
+    const uint8_t rsne[] = {48, 20, 1, 0, 0, 15, 172, 4, 1, 0, 0, 15, 172, 4,
+                            1, 0, 0, 15, 172, 18, 192, 0};
+    const uint8_t psk[] = {48, 20, 1, 0, 0, 15, 172, 4, 1, 0, 0, 15, 172, 4,
+                           1, 0, 0, 15, 172, 2, 192, 0};
+    const personal_ies_t offer = {.rsn = rsne};
+    assert(!personal_compatible(p, &(personal_ies_t){0}));
+    assert(!personal_compatible(p, &(personal_ies_t){.rsn = psk}));
+    assert(personal_compatible(p, &offer));
+    uint8_t request[384], retry[384];
+    for (unsigned join = 0; join < 2; ++join) {
+        assert(personal_prepare(p, &offer, client, ap, (const uint8_t *)"lab", 3));
+        assert(p->pmf && !personal_uses_sae(p) && !personal_uses_ft(p));
+        size_t n = personal_assoc_ie(p, request, sizeof(request));
+        assert(n > 2 && request[0] == WLAN_EID_RSN);
+        size_t dh = 2 + request[1];
+        assert(n == dh + 37 && request[dh] == WLAN_EID_EXTENSION && request[dh + 1] == 35);
+        assert(request[dh + 2] == WLAN_EID_EXT_OWE_DH_PARAM && WPA_GET_LE16(request + dh + 3) == 19);
+        assert(personal_assoc_ie(p, retry, sizeof(retry)) == n && !memcmp(request, retry, n));
+        assert(!personal_associated(p, rsne, sizeof(rsne)));
+        personal_reset(p);
+    }
+    sta_deinit(&sta);
+    puts("PASS  OWE-only selection, group 19 association and retry, required peer parameters");
+}
+
 int main(void)
 {
+    enhanced_open();
     management_integrity();
     saved_profiles();
     protected_vectors();

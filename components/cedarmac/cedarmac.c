@@ -57,6 +57,7 @@ static uint8_t tuned_secondary;
 #include "radio_phy.h"
 #define NETWORK_MODE (personal_uses_sae(sta.security) || \
                       idf.profiles[WIFI_IF_STA].auth == WIFI_AUTH_WPA3_PSK ? "WPA3" : \
+                      idf.profiles[WIFI_IF_STA].auth == WIFI_AUTH_OWE ? "OWE" : \
                       idf.profiles[WIFI_IF_STA].auth == WIFI_AUTH_WPA2_PSK ? "WPA2" : \
                       idf.profiles[WIFI_IF_STA].auth == WIFI_AUTH_WPA_PSK ? "WPA" : "open")
 static _Atomic(TaskHandle_t) radio_worker;

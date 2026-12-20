@@ -1151,7 +1151,8 @@ esp_err_t idf_prepare_join(station_t *sta, const idf_seen_t *target)
 {
     idf_profile_t *p = &idf.profiles[WIFI_IF_STA];
     const wifi_sta_config_t *c = &p->config.sta;
-    personal_mode_t mode = p->auth == WIFI_AUTH_WPA3_PSK ? PERSONAL_WPA3 :
+    personal_mode_t mode = p->auth == WIFI_AUTH_OWE ? PERSONAL_OWE :
+                           p->auth == WIFI_AUTH_WPA3_PSK ? PERSONAL_WPA3 :
                            p->auth == WIFI_AUTH_WPA_PSK ? PERSONAL_WPA : PERSONAL_WPA2;
     if (p->auth != WIFI_AUTH_OPEN &&
         (!sta_secure(sta, mode, p->pmk, sta->submit) ||

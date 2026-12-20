@@ -230,4 +230,15 @@ void idf_nvs_test(void)
     assert(s->bssid_set && !memcmp(s->bssid, full.sta.bssid, 6) && idf.profiles[0].pmk[31] == 0xbb);
     assert(call(IDF_RESTORE) == ESP_OK && call(IDF_DEINIT) == ESP_OK);
     puts("PASS  NVS round trip for a pinned BSSID, 32-byte SSID and full-length PSK in an inactive role");
+
+    wifi_config_t owe = {.sta = {.ssid = "enhanced", .owe_enabled = true,
+                                .threshold.authmode = WIFI_AUTH_OWE}};
+    assert(call(IDF_INIT, .input = &init) == ESP_OK);
+    assert(configure(WIFI_IF_STA, &owe) == ESP_OK);
+    assert(call(IDF_DEINIT) == ESP_OK && call(IDF_INIT, .input = &init) == ESP_OK);
+    assert(s->owe_enabled && s->threshold.authmode == WIFI_AUTH_OWE && !s->password[0]);
+    assert(idf.profiles[0].auth == WIFI_AUTH_OWE && s->pmf_cfg.required);
+    assert(call(IDF_DISABLE_PMF) == ESP_ERR_INVALID_ARG);
+    assert(call(IDF_RESTORE) == ESP_OK && call(IDF_DEINIT) == ESP_OK);
+    puts("PASS  NVS restores the OWE-only threshold and mandatory management frame protection");
 }

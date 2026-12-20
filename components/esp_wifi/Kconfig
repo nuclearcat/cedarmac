@@ -7,6 +7,15 @@ config ESP_WIFI_SOFTAP_SUPPORT
     # Plain routing needs writable headroom for the outgoing Ethernet header.
     select LWIP_L2_TO_L3_COPY if (CEDARMAC_FULL_API || CEDARMAC_APSTA) && LWIP_IP_FORWARD && !LWIP_IPV4_NAPT
 
+config ESP_WIFI_ENABLE_WPA3_OWE_STA
+    bool "Enable Enhanced Open (OWE) for the CedarMAC station"
+    depends on CEDARMAC_IDF_API
+    default n
+    help
+        Enable OWE-only station connections with group 19 and protected
+        management frames. Set owe_enabled and WIFI_AUTH_OWE, leaving the
+        password empty. Open transition partners are not followed.
+
 # A copied stock sdkconfig must not opt a project into credential storage.
 config ESP_WIFI_NVS_ENABLED
     bool

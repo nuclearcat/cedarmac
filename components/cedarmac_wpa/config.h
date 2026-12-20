@@ -11,6 +11,11 @@
 #ifdef ESP_PLATFORM
 #include "sdkconfig.h"
 #endif
+#ifdef CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA
+#define CONFIG_OWE
+#define CONFIG_SHA384
+#define CONFIG_SHA512
+#endif
 #ifndef CONFIG_CEDARMAC_STA_NO_FT
 #define CONFIG_IEEE80211R
 #define CONFIG_IEEE80211R_AP
