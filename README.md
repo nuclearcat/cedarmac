@@ -1,16 +1,13 @@
-# CedarMAC for ESP32
+# CedarMAC
 
-**Open-source Wi-Fi and ESP-NOW for the original ESP32.** CedarMAC replaces
-Espressif’s precompiled Wi-Fi MAC and ESP-NOW libraries. Your app still calls
-[`esp_wifi_connect()`](https://github.com/nuclearcat/cedarmac/blob/458326f06564eba7869e6ebcd4e72da2a7d9d9e5/components/cedarmac/idf_wifi.c#L349).
-Now you can follow it [into the driver](https://github.com/nuclearcat/cedarmac/blob/458326f06564eba7869e6ebcd4e72da2a7d9d9e5/components/cedarmac/idf_driver.c#L1258-L1292).
+**Open-source replacement for the ESP32 Wi-Fi MAC and ESP-NOW binaries.** More chips planned.
 
 [Build](#build-your-project) · [Features](FEATURES.md) · [Roadmap](#roadmap-status) · [Benchmarks](#benchmarks) · [Why CedarMAC?](#why-cedarmac) · [Sponsor a feature](#support-development)
 
 ## Build your project
 
-With ESP-IDF active, run this from your project root. Your original
-`sdkconfig` stays intact.
+With ESP-IDF active, run this from your project root (`IDF_TARGET=esp32`).
+Your `sdkconfig` stays intact.
 
 ```sh
 git clone https://github.com/nuclearcat/cedarmac.git ../cedarmac
@@ -29,7 +26,7 @@ Look for `CedarMAC link check passed`. Use `-B build-cedar` for subsequent
 ## Patch ESP-IDF (optional)
 
 <details>
-<summary>Use CedarMAC for all original ESP32 projects in one SDK checkout</summary>
+<summary>Use CedarMAC for all projects targeting <code>esp32</code> in one SDK checkout</summary>
 
 After cloning, run the [installer](docs/integration.md#install-in-a-dedicated-sdk-checkout)
 with a dedicated ESP-IDF v6.1.1 checkout active. It renames the stock ESP32
@@ -48,8 +45,8 @@ when switching drivers.
 
 ## Standalone run
 
-To try CedarMAC without an existing project, use a 4 MB original ESP32, a USB
-data cable and a 2.4 GHz WPA2-Personal network. Start in the directory
+To try CedarMAC without an existing project, use an ESP32 board with 4 MB
+of flash, a USB data cable and a 2.4 GHz WPA2-Personal network. Start in the directory
 containing `esp-idf`. Skip the clone if you already have `cedarmac` there.
 
 The setup tool prompts privately for your SSID and passphrase. The board
