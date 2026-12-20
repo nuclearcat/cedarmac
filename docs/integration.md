@@ -108,8 +108,9 @@ The second row shows the cost of enabling SoftAP in that same application.
 Compared with stock, the four-buffer station used **33.5% less flash**
 and **34.6% less IRAM**, with **9,356 bytes more static DRAM**. Static DRAM
 includes DMA buffers reserved at link time. The drivers also allocate
-memory at startup and while connected. Measure free heap under load
-before deciding which build fits.
+memory at startup and while connected. Use the
+[two-board heap and throughput test](../tests/footprint/README.md)
+to measure free heap under load.
 
 <details>
 <summary>Default and performance builds</summary>

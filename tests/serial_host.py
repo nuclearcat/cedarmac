@@ -9,6 +9,7 @@ from softap_serial import Check
 from serial_lines import read_port
 from monitor_serial import verify as verify_counts
 from espnow_pair import Board, SIZES, pair
+from footprint.run import trial as footprint_trial
 from wifi_pair import Board as WifiBoard, check_sleep_steps, roam, scan_join, sleep_snapshot, window_timing
 from wpa3_station import results as sae_results, send_profile
 
@@ -24,7 +25,9 @@ class Log:
         return next(self.lines).encode()
 
 
-class SaeConsole(Log):
+class Console(Log):
+    name = "test board"
+
     def __init__(self, lines):
         super().__init__(lines)
         self.received = bytearray()
@@ -43,12 +46,12 @@ def check_sae_console():
     checks = ["W3 LEASE 1", "W3 REPLIES 1 10", "W3 LEASE 2", "W3 REPLIES 2 10", "W3 PASS"]
     output = StringIO()
     with patch("wpa3_station.time.sleep"), redirect_stdout(output):
-        board = SaeConsole([ready, phrase.decode(), *checks])
+        board = Console([ready, phrase.decode(), *checks])
         send_profile(board, name, phrase)
         assert board.received[:8] == b"01000c0d"
         assert bytes.fromhex(board.received[8:].decode()) == name + phrase
         sae_results(board)
-        other = SaeConsole(["WIRE READY cedar"])
+        other = Console(["WIRE READY cedar"])
         with patch("wpa3_station.time.monotonic", side_effect=[1, 11]):
             try:
                 send_profile(other, name, phrase)
@@ -67,6 +70,39 @@ def check_sae_console():
 
 
 check_sae_console()
+
+
+@patch("footprint.run.time.sleep", lambda _: None)
+def check_footprint():
+    station = ["READY station 4 1", "HEAP before 150 145 120", "HEAP started 120 115 95",
+               "LINK -52", "HEAP joined 80 70 60", "UDP 8 1990 0", "UDP 16 4800 0",
+               "TCP 4000000 4000000", "HEAP traffic 75 45 50", "LINK -51",
+               "HEAP joined 80 45 60", "PASS"]
+    sender = ["READY ap 1", "LISTEN", "OFFER 8 2000 3000000", "OFFER 16 4800 3000000",
+              "STREAM 4000000", "PASS"]
+
+    def console(lines):
+        return Console(["FOOT " + s for s in lines])
+
+    sta, ap = console(station), console(sender)
+    result = footprint_trial(sta, ap)
+    assert sta.received == ap.received and len(sta.received) == 41
+    assert sta.received.decode().strip() not in str(result)
+    assert result["udp8"]["offered_mbps"] == 6.4 and result["udp8"]["loss_pct"] == 0.5
+    assert result["tcp"]["mbps"] == 8 and result["traffic"]["minimum"] == 45
+    for old, bad in [(0, "READY stock 11"), (1, "HEAP before 100 145 90"),
+                     (5, "UDP 8 2500 0"), (7, "TCP 3999999 4000000"), (9, "PASS")]:
+        sta, ap = console(station[:old] + [bad]), console(sender)
+        try:
+            footprint_trial(sta, ap)
+            raise AssertionError("invalid paired benchmark accepted")
+        except RuntimeError:
+            if old <= 1:
+                assert not sta.received and not ap.received
+    print("PASS  Paired benchmark distinguishes sender drops, validates heap, TCP totals and reconnect")
+
+
+check_footprint()
 
 
 def reached(lines, expect="ht", **options):
