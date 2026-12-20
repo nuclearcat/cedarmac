@@ -5,6 +5,9 @@
 #include <stdint.h>
 #include "esp_err.h"
 #include "sdkconfig.h"
+#ifdef CONFIG_CEDARMAC_ESPNOW
+#include "cedarmac_now.h"
+#endif
 
 #ifdef __cplusplus
 extern "C" {

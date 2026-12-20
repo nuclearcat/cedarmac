@@ -147,6 +147,8 @@ for existing applications. Some reports concern other ESP32 variants,
 so verify each proposal on the original ESP32.
 
 - [ ] **Let applications limit ESP-NOW retries and set packet deadlines.**
+  [Implemented and host-tested](docs/espnow.md#retry-limits-and-packet-deadlines).
+  Hardware verification is pending.
   Let a peer or packet override the [default retry policy](docs/espnow.md#using-the-api),
   including zero retries. Queue a time-sensitive update behind a packet
   for an unreachable peer. Verify that the driver skips expired packets

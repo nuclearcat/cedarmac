@@ -5,6 +5,9 @@
 #include "now_key.h"
 #include "wifi_rate.h"
 #include "esp_wifi.h"
+#ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
+#include "esp_timer.h"
+#endif
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,11 +32,19 @@ typedef struct {
     void *priv;
     now_key_t lmk;
     uint64_t received;
+#ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
+    cedarmac_now_policy_t policy;
+#endif
 } peer_t;
 
 typedef struct {
     uint32_t pending;
     size_t len;
+#ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
+    int64_t queued;
+    cedarmac_now_policy_t policy;
+    bool override;
+#endif
     uint8_t data[];
 } request_t;
 
@@ -52,6 +63,9 @@ static struct {
     unsigned cursor;
     esp_now_recv_cb_t receive;
     esp_now_send_cb_t sent;
+#ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
+    cedarmac_now_report_cb_t report;
+#endif
     request_t *queue[QUEUE_SIZE];
     unsigned head, count;
     now_visit_t visit;
@@ -215,6 +229,12 @@ esp_err_t esp_now_deinit(void)
     if (ctx.sending || ctx.visit.id) {
         return result(ESP_ERR_INVALID_STATE);
     }
+#ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
+    // Keep accepted sends alive until the radio task reports every destination.
+    if (ctx.count) {
+        return result(ESP_ERR_INVALID_STATE);
+    }
+#endif
     for (unsigned i = 0; i < ctx.count; ++i) {
         request_t *r = ctx.queue[(ctx.head + i) % QUEUE_SIZE];
         wipe(r->data, r->len);
@@ -354,6 +374,9 @@ static esp_err_t update_peer(const esp_now_peer_info_t *in, bool replace)
         .used = true, .slot = WMAC_NOW_CLEAR, .role = in->ifidx, .channel = in->channel,
         .rate = replace ? p->rate : WIFI_PHY_RATE_1M_L, .priv = in->priv,
     };
+#ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
+    next.policy = replace ? p->policy : (cedarmac_now_policy_t){.max_retries = CEDARMAC_NOW_MAX_RETRIES};
+#endif
     memcpy(next.addr, in->peer_addr, 6);
     if (in->encrypt) {
         if (!ctx.pmk_set) {
@@ -690,7 +713,8 @@ static esp_err_t available(const peer_t *p)
     return available_on(p, radio.channel);
 }
 
-static esp_err_t enqueue(uint32_t mask, const uint8_t *data, size_t len)
+static esp_err_t enqueue(uint32_t mask, const uint8_t *data, size_t len,
+                         const cedarmac_now_policy_t *policy)
 {
     if (ctx.count == QUEUE_SIZE) {
         return ESP_ERR_ESPNOW_NO_MEM;
@@ -701,13 +725,23 @@ static esp_err_t enqueue(uint32_t mask, const uint8_t *data, size_t len)
     }
     r->pending = mask;
     r->len = len;
+#ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
+    r->queued = esp_timer_get_time();
+    r->override = policy != NULL;
+    if (policy) {
+        r->policy = *policy;
+    }
+#else
+    (void)policy;
+#endif
     memcpy(r->data, data, len);
     ctx.queue[(ctx.head + ctx.count) % QUEUE_SIZE] = r;
     ++ctx.count;
     return ESP_OK;
 }
 
-esp_err_t esp_now_send(const uint8_t *dest, const uint8_t *data, size_t len)
+static esp_err_t submit(const uint8_t *dest, const uint8_t *data, size_t len,
+                        const cedarmac_now_policy_t *policy)
 {
     if (!acquire()) {
         return ESP_ERR_ESPNOW_NOT_INIT;
@@ -732,12 +766,62 @@ esp_err_t esp_now_send(const uint8_t *dest, const uint8_t *data, size_t len)
     if (!mask) {
         return result(ESP_ERR_ESPNOW_NOT_FOUND);
     }
-    esp_err_t err = enqueue(mask, data, len);
+    esp_err_t err = enqueue(mask, data, len, policy);
     if (err == ESP_OK) {
         radio.wake();
     }
     return result(err);
 }
+
+esp_err_t esp_now_send(const uint8_t *dest, const uint8_t *data, size_t len)
+{
+    return submit(dest, data, len, NULL);
+}
+
+#ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
+static bool valid_policy(const uint8_t *addr, const cedarmac_now_policy_t *policy)
+{
+    return addr && !(addr[0] & 1) && valid_destination(addr) &&
+           (!policy || policy->max_retries <= CEDARMAC_NOW_MAX_RETRIES);
+}
+
+esp_err_t cedarmac_now_set_peer_policy(const uint8_t *addr, const cedarmac_now_policy_t *policy)
+{
+    if (!valid_policy(addr, policy)) {
+        return ESP_ERR_ESPNOW_ARG;
+    }
+    if (!acquire()) {
+        return ESP_ERR_ESPNOW_NOT_INIT;
+    }
+    peer_t *p = find(addr);
+    if (!p) {
+        return result(ESP_ERR_ESPNOW_NOT_FOUND);
+    }
+    if (busy(p)) {
+        return result(ESP_ERR_INVALID_STATE);
+    }
+    p->policy = policy ? *policy : (cedarmac_now_policy_t){.max_retries = CEDARMAC_NOW_MAX_RETRIES};
+    return result(ESP_OK);
+}
+
+esp_err_t cedarmac_now_send(const uint8_t *addr, const uint8_t *data, size_t len,
+                            const cedarmac_now_policy_t *policy)
+{
+    return valid_policy(addr, policy) ? submit(addr, data, len, policy) : ESP_ERR_ESPNOW_ARG;
+}
+
+esp_err_t cedarmac_now_set_report_cb(cedarmac_now_report_cb_t cb)
+{
+    if (!acquire()) {
+        return ESP_ERR_ESPNOW_NOT_INIT;
+    }
+    if (ctx.count) {
+        return result(ESP_ERR_INVALID_STATE);
+    }
+    ctx.report = cb;
+    return result(ESP_OK);
+}
+#endif
 
 // Freeze ordinary queue admission during the two retunes. Reserve the
 // peer and its payload together so a caller can immediately reuse the
@@ -771,7 +855,7 @@ esp_err_t now_reserve(const now_channel_request_t *req, uint8_t id, wifi_interfa
             return result(err);
         }
         iface = p->role;
-        err = enqueue(1u << (p - ctx.peers), tx->data, tx->data_len);
+        err = enqueue(1u << (p - ctx.peers), tx->data, tx->data_len, NULL);
         if (err != ESP_OK) {
             return result(err);
         }
@@ -833,7 +917,7 @@ bool now_visit_drain(void)
         ctx.sending = true;
         ctx.in_flight = __builtin_ctz(ctx.queue[ctx.head]->pending);
         unlock();
-        now_complete(false);
+        now_complete(NULL, false);
         lock();
     }
     unlock();
@@ -926,6 +1010,21 @@ bool now_take(wmac_t *mac, uint8_t f[NOW_MAX_WIRE], now_tx_t *tx)
     ctx.sending = true;
     peer_t *p = &ctx.peers[ctx.in_flight];
     *tx = (now_tx_t){.iface = interface(p), .key_slot = p->slot, .rate = p->rate};
+#ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
+    // A peer cannot change while it has pending destinations. Fanout
+    // therefore keeps one enqueue time but uses each peer's own budget.
+    const cedarmac_now_policy_t *policy = r->override ? &r->policy : &p->policy;
+    tx->max_retries = policy->max_retries;
+    if (policy->max_age_us) {
+        tx->deadline = r->queued > INT64_MAX - policy->max_age_us
+                           ? INT64_MAX : r->queued + policy->max_age_us;
+        if (esp_timer_get_time() >= tx->deadline) {
+            tx->expired = true;
+            unlock();
+            return true;
+        }
+    }
+#endif
     bool secure = p->slot != WMAC_NOW_CLEAR;
     if (available(p) == ESP_OK &&
         (!secure || wmac_now_key_matches(mac, tx->iface, p->slot, p->addr))) {
@@ -953,7 +1052,7 @@ bool now_can_retry(void)
     return retry;
 }
 
-void now_complete(bool acked)
+void now_complete(const now_tx_t *tx, bool acked)
 {
     lock();
     if (!ctx.sending) {
@@ -966,6 +1065,22 @@ void now_complete(bool acked)
     memcpy(dest, p->addr, 6);
     memcpy(src, radio.addr[p->role], 6);
     esp_now_send_cb_t cb = ctx.sent;
+#ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
+    cedarmac_now_report_cb_t report = dest[0] & 1 ? NULL : ctx.report;
+    cedarmac_now_report_t detail;
+    if (report) {
+        unsigned attempts = tx ? tx->attempts : 0;
+        detail = (cedarmac_now_report_t){
+            .status = !tx ? CEDARMAC_NOW_CANCELLED : tx->expired ? CEDARMAC_NOW_EXPIRED :
+                      acked ? CEDARMAC_NOW_ACKED : CEDARMAC_NOW_FAILED,
+            .attempts = attempts, .retries = attempts ? attempts - 1 : 0,
+            .elapsed_us = esp_timer_get_time() - r->queued,
+        };
+        memcpy(detail.peer, dest, 6);
+    }
+#else
+    (void)tx;
+#endif
     esp_now_send_info_t info = {
         .src_addr = src, .des_addr = dest, .ifidx = p->role, .rate = p->rate,
         .tx_status = acked ? WIFI_SEND_SUCCESS : WIFI_SEND_FAIL,
@@ -986,6 +1101,11 @@ void now_complete(bool acked)
     if (cb) {
         cb(&info, acked ? ESP_NOW_SEND_SUCCESS : ESP_NOW_SEND_FAIL);
     }
+#ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
+    if (report) {
+        report(&detail);
+    }
+#endif
 }
 
 static bool addressed(const uint8_t *dest, const peer_t *peer)

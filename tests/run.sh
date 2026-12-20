@@ -183,6 +183,13 @@ country=("$driver"/idf_country.c "$tmp/domains.o")
     "$driver"/{now,now_frame,now_window}.c "$hardware"/{wmac,keys}.c "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o} \
     "$tmp"/{scan_auth.o,profile_key.o,sha1-pbkdf2.o,cedarmac_wpa.a} -pthread -lcrypto -Wl,--gc-sections -o "$tmp/idf_driver"
 "$tmp/idf_driver"
+"$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_NOW_ONLY=1 \
+    -DCONFIG_CEDARMAC_ESPNOW=1 -DCONFIG_CEDARMAC_ESPNOW_TX_POLICY=1 \
+    -I"$tmp/driver" -include "$tmp/driver/mmio.h" tests/now_policy_test.c \
+    "$driver"/{now,now_radio,now_frame,now_window,tx_dma,tx_control,wmm}.c \
+    "$hardware"/{wmac,keys}.c "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o,cedarmac_wpa.a} \
+    -pthread -lcrypto -Wl,--gc-sections -o "$tmp/now_policy"
+"$tmp/now_policy"
 for mode in APSTA NOW_ONLY; do
     "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra "-DCONFIG_CEDARMAC_${mode}=1" \
         tests/now_test.c "$driver"/{now,now_frame,now_window}.c "$hardware"/{wmac,keys}.c \

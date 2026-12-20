@@ -34,8 +34,9 @@ bool now_take(wmac_t *mac, uint8_t frame[NOW_MAX_WIRE], now_tx_t *tx)
     return true;
 }
 
-void now_complete(bool result)
+void now_complete(const now_tx_t *tx, bool result)
 {
+    assert(tx);
     assert(!callbacks++ && now_radio_idle());
     assert(launches == finishes);
     for (unsigned i = 0; i < NOW_MAX_WIRE; i++) {

@@ -16,6 +16,7 @@ FILES = (
     "components/cedarmac/Kconfig",
     "components/cedarmac/linker.lf",
     "components/cedarmac/include/cedarmac.h",
+    "components/cedarmac/include/cedarmac_now.h",
     "components/cedarmac/include/neighbor.h",
     "components/esp_wifi/CMakeLists.txt",
     "components/esp_wifi/Kconfig",

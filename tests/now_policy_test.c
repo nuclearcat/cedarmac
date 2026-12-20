@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: MIT
+// Exercise the public send APIs, real queue and DMA completion loop together.
+#include "cedarmac.h"
+#include "now_radio.h"
+#include "esp32_radio.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+wmac_t test_mac;
+static int64_t clock_us = (INT64_C(1) << 33);
+static unsigned launches, finishes, reports, callbacks, failures;
+static cedarmac_now_report_t last;
+static const uint8_t local[6] = {2, 0, 0, 0, 0, 1}, a[6] = {2, 0, 0, 0, 0, 2};
+static const uint8_t b[6] = {2, 0, 0, 0, 0, 3}, data[] = {42};
+
+int64_t esp_timer_get_time(void) { return clock_us; }
+uint32_t esp_random(void) { return ++launches; }
+bool esp32_radio_tx_complete(void) { ++finishes; return false; }
+static void wake(void) {}
+
+static void report(const cedarmac_now_report_t *r)
+{
+    assert(esp_now_is_peer_exist(r->peer)); // Callback must run outside the mutex.
+    assert(r->retries == (r->attempts ? r->attempts - 1 : 0));
+    last = *r;
+    ++reports;
+}
+
+static void sent(const esp_now_send_info_t *info, esp_now_send_status_t status)
+{
+    assert(esp_now_is_peer_exist(info->des_addr));
+    ++callbacks;
+    failures += status == ESP_NOW_SEND_FAIL;
+}
+
+static void service(void)
+{
+    now_radio_service(NULL, NULL);
+}
+
+static void done(bool ack)
+{
+    assert(launches == finishes + 1 && !now_radio_idle());
+    WMAC_REG(&test_mac, 0xcc8) = 1u << 3;
+    WMAC_REG(&test_mac, 0x1258 - 60 * 3 + 24) = ack ? 0 : 0x5000;
+    service();
+    WMAC_REG(&test_mac, 0xcc8) = 0;
+}
+
+static esp_now_peer_info_t add(const uint8_t *address)
+{
+    esp_now_peer_info_t p = {.ifidx = WIFI_IF_STA};
+    memcpy(p.peer_addr, address, 6);
+    assert(esp_now_add_peer(&p) == ESP_OK);
+    return p;
+}
+
+static void budgets(void)
+{
+    cedarmac_now_policy_t policy = {.max_retries = 7};
+    assert(cedarmac_now_set_peer_policy(a, &policy) == ESP_ERR_ESPNOW_ARG);
+    assert(cedarmac_now_set_peer_policy(a, NULL) == ESP_ERR_ESPNOW_NOT_FOUND);
+    assert(cedarmac_now_send(NULL, data, 1, NULL) == ESP_ERR_ESPNOW_ARG);
+    assert(cedarmac_now_send(now_broadcast, data, 1, NULL) == ESP_ERR_ESPNOW_ARG);
+    esp_now_peer_info_t p = add(a);
+    add(b);
+    assert(cedarmac_now_send(a, data, 1, &policy) == ESP_ERR_ESPNOW_ARG);
+    policy.max_retries = 0;
+    assert(cedarmac_now_set_peer_policy(a, &policy) == ESP_OK);
+    assert(esp_now_mod_peer(&p) == ESP_OK);
+    assert(esp_now_send(a, data, 1) == ESP_OK);
+    assert(cedarmac_now_set_peer_policy(a, NULL) == ESP_ERR_INVALID_STATE);
+    assert(cedarmac_now_set_report_cb(NULL) == ESP_ERR_INVALID_STATE);
+    assert(esp_now_deinit() == ESP_ERR_INVALID_STATE);
+    service();
+    done(false);
+    assert(last.attempts == 1 && last.status == CEDARMAC_NOW_FAILED);
+    assert(callbacks == 1 && reports == 1 && failures == 1 && now_radio_idle());
+
+    policy.max_retries = 1;
+    assert(cedarmac_now_send(a, data, 1, &policy) == ESP_OK);
+    policy.max_retries = 0; // Queued request owns its copy.
+    service();
+    done(false);
+    assert(reports == 1);
+    clock_us += 17;
+    done(true);
+    assert(reports == 2 && last.attempts == 2 && last.elapsed_us == 17);
+    assert(last.status == CEDARMAC_NOW_ACKED);
+    assert(cedarmac_now_send(a, data, 1, NULL) == ESP_OK);
+    service();
+    done(false);
+    assert(reports == 3 && last.attempts == 1 && failures == 2);
+    puts("PASS  ESP-NOW zero retries, peer defaults, copied packet overrides and exact completions");
+}
+
+static void deadlines(void)
+{
+    cedarmac_now_policy_t policy = {.max_retries = 6, .max_age_us = 50};
+    assert(esp_now_send(a, data, 1) == ESP_OK);
+    assert(cedarmac_now_send(b, data, 1, &policy) == ESP_OK);
+    service();
+    clock_us += 50;
+    done(true);
+    assert(reports == 5 && callbacks == 5 && !memcmp(last.peer, b, 6));
+    assert(last.status == CEDARMAC_NOW_EXPIRED && !last.attempts && last.elapsed_us == 50);
+    assert(launches == finishes && now_radio_idle());
+
+    assert(cedarmac_now_send(b, data, 1, &policy) == ESP_OK);
+    service();
+    clock_us += 60;
+    done(true); // An ACK for an attempt already on the air still counts.
+    assert(reports == 6 && last.status == CEDARMAC_NOW_ACKED && last.elapsed_us == 60);
+    assert(cedarmac_now_send(b, data, 1, &policy) == ESP_OK);
+    service();
+    clock_us += 50;
+    done(false);
+    assert(reports == 7 && last.status == CEDARMAC_NOW_EXPIRED && last.attempts == 1);
+
+    for (unsigned extra = 0; extra <= 1; ++extra) {
+        policy.max_age_us = 5000 + extra;
+        assert(cedarmac_now_send(b, data, 1, &policy) == ESP_OK);
+        service();
+        for (unsigned i = 0; i < 4; ++i) {
+            done(false);
+        }
+        assert(now_radio_idle() == !extra);
+        if (extra) {
+            clock_us += 5001; // Late wake, already past the retry deadline.
+            service();
+        }
+        assert(last.status == CEDARMAC_NOW_EXPIRED && last.attempts == 4);
+        assert(now_radio_idle() && launches == finishes);
+    }
+    assert(reports == 9 && callbacks == reports && failures == 6);
+    puts("PASS  ESP-NOW queue expiry, in-flight ACK, immediate retry and deferred retry deadlines");
+}
+
+static void fanout(void)
+{
+    add(now_broadcast);
+    assert(esp_now_send(NULL, data, 1) == ESP_OK);
+    service();
+    done(false);
+    assert(reports == 10 && last.attempts == 1 && !memcmp(last.peer, a, 6));
+    for (unsigned n = 0; n < 4; ++n) {
+        done(false);
+    }
+    for (unsigned wait = 5000; wait <= 20000; wait *= 2) {
+        clock_us += wait;
+        service();
+        done(false);
+    }
+    assert(reports == 11 && last.attempts == 7 && last.elapsed_us == 35000);
+    done(false);
+    assert(reports == 11 && callbacks == 12 && now_radio_idle());
+    assert(cedarmac_now_set_peer_policy(a, NULL) == ESP_OK);
+    assert(esp_now_send(a, data, 1) == ESP_OK);
+    service();
+    done(false);
+    now_home(1, true, false);
+    done(false);
+    assert(reports == 12 && last.attempts == 2 && last.status == CEDARMAC_NOW_FAILED);
+    now_visit_t visit;
+    esp_now_remain_on_channel_t req = {.type = WIFI_ROC_REQ, .channel = 6, .wait_time_ms = 10};
+    assert(esp_now_remain_on_channel(&req) == ESP_OK && now_visit_pending(&visit));
+    now_visit_start();
+    assert(esp_now_send(a, data, 1) == ESP_OK && now_visit_drain());
+    assert(!now_visit_end(true));
+    assert(reports == 13 && callbacks == 14 && last.status == CEDARMAC_NOW_CANCELLED);
+    assert(!last.attempts && launches == finishes);
+    puts("PASS  ESP-NOW fanout retains per-peer budgets, broadcast, retune and visit cancellation");
+}
+
+int main(void)
+{
+    wmac_configure(&test_mac);
+    now_attach(local, NULL, wake);
+    now_home(6, true, false);
+    assert(esp_now_init() == ESP_OK);
+    assert(cedarmac_now_set_report_cb(report) == ESP_OK);
+    assert(esp_now_register_send_cb(sent) == ESP_OK);
+    budgets();
+    deadlines();
+    fanout();
+    assert(cedarmac_now_set_report_cb(NULL) == ESP_OK);
+    assert(esp_now_deinit() == ESP_OK && now_detach());
+}

@@ -1453,7 +1453,7 @@ static void peer_visits(void)
     assert(esp_now_send(bssid, &byte, 1) == ESP_OK);
     now_keys(&mac);
     assert(now_take(&mac, frame, &tx) && tx.len == 44 && frame[39] == byte);
-    now_complete(true);
+    now_complete(&tx, true);
     assert(delivered == 1 && !dropped);
     assert(esp_now_send(bssid, &byte, 1) == ESP_OK);
     r.type = WIFI_ROC_CANCEL;
@@ -1497,7 +1497,7 @@ static void peer_visits(void)
     clock_us += 100000;
     idf_visit_tick(false, false);
     assert(channel == 6 && idf_visit_busy() && !now_can_retry());
-    now_complete(true);
+    now_complete(&tx, true);
     idf_visit_tick(true, false);
     assert(channel == 1 && delivered == 2 && dropped == 1);
     assert(action.status == WIFI_ACTION_TX_DURATION_COMPLETED && action.op_id == s->op_id);

@@ -64,6 +64,16 @@ menu "CedarMAC Wi-Fi"
             in standalone or station mode. For a Wi-Fi station
             enable modem sleep too.
 
+    config CEDARMAC_ESPNOW_TX_POLICY
+        bool "ESP-NOW retry limits, packet deadlines and send reports"
+        depends on CEDARMAC_ESPNOW
+        default n
+        help
+            Allow applications to select a retry budget and maximum
+            packet age for each unicast peer or individual send. Time in
+            the queue counts toward the limit. Leave off to omit policy
+            storage, timestamps and the extra callback.
+
     config CEDARMAC_CSI
         bool "Build the Channel State Information API" if CEDARMAC_EXAMPLES
         default n

@@ -150,7 +150,7 @@ static void windows(void)
     now_tx_t tx;
     assert(now_take(&mac, frame, &tx) && tx.len && now_can_retry());
     assert(!now_schedule(23000).until);
-    now_complete(true);
+    now_complete(&tx, true);
     assert(now_schedule(24000).until == 96000);
     assert(esp_now_del_peer(plain) == ESP_OK);
     assert(esp_now_set_wake_window(0) == ESP_OK && !now_continuous());
@@ -202,7 +202,7 @@ static void queue(void)
             now_home(1, true, true);
             assert(!now_can_retry());
         }
-        now_complete(n != 7);
+        now_complete(&tx, n != 7);
     }
     assert(!now_take(&mac, frame, &tx) && sent == 8 && failed == 1);
     now_home(6, true, true);
@@ -219,7 +219,7 @@ static void queue(void)
         assert(now_take(&mac, frame, &tx));
         assert(tx.len == (n == 2 ? NOW_MAX_WIRE : NOW_MAX_WIRE - 16));
         assert(tx.key_slot == (n == 2 ? 0 : WMAC_NOW_CLEAR));
-        now_complete(true);
+        now_complete(&tx, true);
     }
     assert(sent == 11 && failed == 1);
     assert(esp_now_del_peer(plain) == ESP_OK);

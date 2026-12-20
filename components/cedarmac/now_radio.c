@@ -22,6 +22,9 @@ static WORD_ALIGNED_ATTR uint8_t frame[NOW_MAX_WIRE + TX_TAILROOM];
 static now_tx_t current;
 static unsigned attempt;
 static int64_t retry_at;
+#ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
+_Static_assert((int)CEDARMAC_NOW_MAX_RETRIES == (int)TX_NOW_RETRY_LIMIT, "ESP-NOW retry budget");
+#endif
 #ifdef CONFIG_CEDARMAC_IDF_API
 static bool raw, system_sequence, no_ack;
 _Static_assert(IDF_RAW_MAX + 4 <= NOW_MAX_WIRE, "Raw frame exceeds shared TX buffer");
@@ -43,7 +46,7 @@ static void complete(bool sent)
         bytes[i] = 0;
     }
     if (peer) {
-        now_complete(sent);
+        now_complete(&current, sent);
     }
 }
 
@@ -56,8 +59,19 @@ static bool launch(void)
                           attempt, esp_random());
     }
 #endif
-    return tx_dma_now(ESP32_WMAC, &tx, &send, current.iface,
-                      current.key_slot, attempt, esp_random());
+#ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
+    // Encoding, radio work and timer resolution can all delay a launch.
+    if (current.deadline && esp_timer_get_time() >= current.deadline) {
+        current.expired = true;
+        return false;
+    }
+#endif
+    bool started = tx_dma_now(ESP32_WMAC, &tx, &send, current.iface,
+                              current.key_slot, attempt, esp_random());
+#ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
+    current.attempts += started;
+#endif
+    return started;
 }
 
 bool now_radio_idle(void)
@@ -166,7 +180,11 @@ void now_radio_service(tx_sequences_t *station, tx_sequences_t *ap)
     tx_events_t events = tx_dma_now_events(ESP32_WMAC);
     if (tx_dma_finish(ESP32_WMAC, &tx, TXQ_NOW, events, &status)) {
         esp32_radio_tx_complete();
+#ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
+        unsigned limit = current.max_retries;
+#else
         unsigned limit = TX_NOW_RETRY_LIMIT;
+#endif
 #ifdef CONFIG_CEDARMAC_IDF_API
         if (raw) {
             limit = TX_RETRY_LIMIT;
@@ -179,7 +197,18 @@ void now_radio_service(tx_sequences_t *station, tx_sequences_t *ap)
             if (attempt > TX_RETRY_LIMIT) {
                 // Only ESP-NOW unicast gets the three spaced retries.
                 // Keep the same sequence, random value and CCMP counter.
-                retry_at = esp_timer_get_time() + (5000u << (attempt - TX_RETRY_LIMIT - 1));
+                int64_t now = esp_timer_get_time();
+                unsigned delay = 5000u << (attempt - TX_RETRY_LIMIT - 1);
+#ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
+                // Release the queue immediately if even the earliest
+                // possible retry falls outside this packet's lifetime.
+                if (current.deadline && current.deadline - now <= delay) {
+                    current.expired = true;
+                    complete(false);
+                    return;
+                }
+#endif
+                retry_at = now + delay;
                 return;
             }
             if (launch()) {

@@ -163,6 +163,50 @@ Unicast gets up to six retries. The last three wait at least 5, 10 and
 20 ms. Retries reuse the sequence number and protected frame. A channel
 change ends the retry sequence. Broadcast is sent once.
 
+### Retry limits and packet deadlines
+
+Enable **ESP-NOW retry limits, packet deadlines and send reports**
+(`CONFIG_CEDARMAC_ESPNOW_TX_POLICY`) under **Component config → CedarMAC Wi-Fi**.
+The option defaults off. With it enabled, ordinary calls keep the retry
+schedule above until you change a peer's policy.
+
+For example, after registering a unicast peer, allow two retries for
+ordinary sends and give a single control update one attempt within 5 ms.
+
+```c
+#include "cedarmac.h"
+#include "esp_now.h"
+
+esp_err_t send_update(const uint8_t peer[6], const uint8_t *data, size_t len)
+{
+    const cedarmac_now_policy_t normal = {.max_retries = 2};
+    const cedarmac_now_policy_t urgent = {.max_age_us = 5000, .max_retries = 0};
+    esp_err_t err = cedarmac_now_set_peer_policy(peer, &normal);
+    if (err != ESP_OK) {
+        return err;
+    }
+    return cedarmac_now_send(peer, data, len, &urgent);
+}
+```
+
+Set a peer policy when its queue is empty. Pass `NULL` to restore the
+default. `cedarmac_now_send` copies the override for one unicast.
+Zero retries still requests an ACK. Zero age disables expiry. The deadline
+covers queue time and the start of each attempt. If the next retry cannot
+fit, the driver completes the packet early. An attempt already in progress
+can finish after the deadline.
+
+Register `cedarmac_now_set_report_cb` with an empty queue for one
+[report](../components/cedarmac/include/cedarmac_now.h) per unicast
+destination. It includes elapsed microseconds, actual attempts, retries
+and the outcome. Expired or cancelled sends also report failure to the
+standard callback. Both callbacks run on the radio task after releasing
+the peer lock. The optional report follows the standard callback.
+With this option enabled, wait for all pending sends before deinitializing.
+
+The [host test](../tests/now_policy_test.c) drives the queue and DMA
+completion code with a simulated clock. Radio validation is pending.
+
 ## Scheduled receive windows
 
 After station startup and `esp_now_init()`, use the same two calls as

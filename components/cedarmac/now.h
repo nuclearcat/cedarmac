@@ -3,6 +3,7 @@
 
 #include "now_frame.h"
 #include "now_window.h"
+#include "cedarmac_now.h"
 #include "wmac.h"
 
 // Internal radio-task interface. The public application API is esp_now.h.
@@ -53,13 +54,19 @@ typedef struct {
     unsigned iface, key_slot;
     wifi_phy_rate_t rate;
     size_t len;
+#ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
+    int64_t deadline;
+    uint8_t max_retries, attempts;
+    bool expired;
+#endif
 } now_tx_t;
 
 // Called only by the radio task. A successful take always requires one
 // completion, including failures to launch and changes to the home channel.
 void now_keys(wmac_t *mac);
 bool now_take(wmac_t *mac, uint8_t frame[NOW_MAX_WIRE], now_tx_t *tx);
-void now_complete(bool acked);
+// A NULL descriptor cancels a queued destination without a DMA submission.
+void now_complete(const now_tx_t *tx, bool acked);
 bool now_can_retry(void);
 bool now_receive(wmac_t *mac, const uint8_t *frame, size_t len, size_t stripped,
                  const wifi_pkt_rx_ctrl_t *info);
