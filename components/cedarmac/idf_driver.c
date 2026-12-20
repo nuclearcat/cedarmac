@@ -917,6 +917,28 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
     case IDF_GET_MODE:
         *(wifi_mode_t *)cmd->out = idf.mode;
         return ESP_OK;
+    case IDF_AP_ISOLATION: {
+        if (!idf_ap()) {
+            return ESP_ERR_WIFI_MODE;
+        }
+        if (cmd->out) {
+#ifdef CONFIG_CEDARMAC_AP_RELAY
+            *(bool *)cmd->out = !idf.profiles[WIFI_IF_AP].ap_relay;
+#else
+            *(bool *)cmd->out = true;
+#endif
+            return ESP_OK;
+        }
+        if (idf.started) {
+            return ESP_ERR_WIFI_NOT_STOPPED;
+        }
+#ifdef CONFIG_CEDARMAC_AP_RELAY
+        idf.profiles[WIFI_IF_AP].ap_relay = !cmd->value;
+        return ESP_OK;
+#else
+        return cmd->value ? ESP_OK : ESP_ERR_NOT_SUPPORTED;
+#endif
+    }
     case IDF_AP_DOMAIN: {
         if (!idf_ap()) {
             return ESP_ERR_WIFI_MODE;

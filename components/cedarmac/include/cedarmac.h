@@ -48,6 +48,10 @@ esp_err_t cedarmac_set_power_save(cedarmac_ps_t policy);
 esp_err_t cedarmac_set_modem_sleep(bool enabled);
 #else
 #include "neighbor.h"
+// AP profiles start isolated. Set after esp_wifi_set_config and before
+// esp_wifi_start. Disabling isolation requires CONFIG_CEDARMAC_AP_RELAY.
+esp_err_t cedarmac_ap_set_isolation(bool isolated);
+esp_err_t cedarmac_ap_get_isolation(bool *isolated);
 #ifdef CONFIG_CEDARMAC_AP_STATS
 #include "cedarmac_ap.h"
 // Current unicast counters for an online client. A reused AID starts fresh.

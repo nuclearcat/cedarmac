@@ -13,6 +13,9 @@ typedef struct {
     uint8_t pmk[32];
     cedar_pmksa_t session;
     bool ap_ft;
+#ifdef CONFIG_CEDARMAC_AP_RELAY
+    bool ap_relay;
+#endif
     uint8_t domain[2];
 } idf_profile_t;
 

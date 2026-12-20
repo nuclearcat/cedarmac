@@ -816,6 +816,149 @@ static void ht_aggregate(void)
     puts("PASS  SoftAP HT20 A-MSDU source isolation, whole-frame validation and duplicate handling");
 }
 
+static void client_packet(softap_t *ap, station_t *from, station_t *to,
+                          const uint8_t *dest, bool relay, int64_t now)
+{
+    uint8_t eth[64] = {[12] = 8, [13] = 6};
+    memcpy(eth, dest, 6);
+    memcpy(eth + 6, from->mac, 6);
+    size_t n = sta_encapsulate(from, eth, sizeof(eth), uplink);
+    assert(n && !delivered.bytes);
+    assert(softap_receive(ap, uplink, n, 0, now) == ((relay || (dest[0] & 1)) ? from->aid : 0));
+    if (dest[0] & 1) {
+        check_packet(eth, sizeof(eth));
+    }
+    assert(!delivered.bytes);
+    uplink[1] |= RETRY;
+    assert(!softap_receive(ap, uplink, n, 0, now) && !delivered.bytes);
+    n = next(ap, now);
+    if (relay) {
+        assert(n && same(downlink + RA, dest) && same(downlink + TA, lab.mac));
+        assert(same(downlink + ADDR3, from->mac) && !!(downlink[1] & PROTECTED) == !!to->security);
+        assert(sta_receive(to, downlink, n, now / 1000) == STA_DATA);
+        check_packet(eth, sizeof(eth));
+        assert(!next(ap, now));
+    } else {
+        assert(!n);
+    }
+}
+
+static void mixed_destinations(softap_t *ap, station_t *a, station_t *b, bool relay)
+{
+    uint8_t *p = dot11_start(a, uplink, FC_QOS_DATA, TO_DS, lab.mac);
+    uplink[HEADER] = 0x80;
+    for (int i = 0; i < 2; ++i) {
+        memcpy(p, i ? b->mac : lab.mac, 6);
+        memcpy(p + 6, a->mac, 6);
+        memcpy(p + 12, (uint8_t[]){0, 9, 0xaa, 0xaa, 3, 0, 0, 0, 8, 0, i, 0}, 12);
+        p += i ? 23 : 24;
+    }
+    size_t len = dot11_end(uplink, p);
+    p[-12] ^= 1;
+    assert(!softap_receive(ap, uplink, len, 0, 7000) && !delivered.bytes);
+    p[-12] ^= 1;
+    assert(!softap_receive(ap, uplink, len - 1, 0, 7000) && !delivered.bytes);
+    assert(!next(ap, 7000));
+    if (!relay) {
+        assert(!softap_receive(ap, uplink, len, 0, 7000));
+        assert(!delivered.bytes && !next(ap, 7000));
+        // A group subframe is for the AP alone, even within an A-MSDU.
+        memset(uplink + QOS_HEADER, 0xff, 6);
+        size_t one = QOS_HEADER + 23 + STA_FCS;
+        assert(softap_receive(ap, uplink, one, 0, 7100) == a->aid);
+        assert(delivered.len == 15 && is_broadcast(delivered.bytes) && !next(ap, 7100));
+        free(delivered.bytes);
+        delivered = (sta_ethernet_t){0};
+        uint8_t multicast[] = {1, 0, 94, 0, 0, 1};
+        memcpy(uplink + QOS_HEADER, multicast, 6);
+        assert(softap_receive(ap, uplink, one, 0, 7200) == a->aid);
+        assert(delivered.len == 15 && same(delivered.bytes, multicast) && !next(ap, 7200));
+        free(delivered.bytes);
+        delivered = (sta_ethernet_t){0};
+        return;
+    }
+    assert(softap_receive(ap, uplink, len, 0, 7000) == a->aid);
+    uint8_t eth[15] = {[12] = 8};
+    memcpy(eth, lab.mac, 6);
+    memcpy(eth + 6, a->mac, 6);
+    check_packet(eth, sizeof(eth));
+    len = next(ap, 7000);
+    assert(len && sta_receive(b, downlink, len, 7) == STA_DATA);
+    memcpy(eth, b->mac, 6);
+    eth[14] = 1;
+    check_packet(eth, sizeof(eth));
+    assert(!next(ap, 7000));
+}
+
+static void isolation(bool relay, bool secure)
+{
+    const uint8_t key[32] = {1, 6, 7}, other[] = {2, 1, 2, 3, 4, 6};
+    const uint8_t group[] = {1, 0, 94, 0, 0, 1}, all[] = {255, 255, 255, 255, 255, 255};
+    softap_config_t cfg = lab;
+    cfg.wmm = cfg.ht20 = true;
+    cfg.pmk = secure ? key : NULL;
+#ifdef CONFIG_CEDARMAC_AP_RELAY
+    cfg.relay = relay;
+#endif
+    softap_t *ap = softap_create(&cfg);
+    station_t a, b;
+    join_as(ap, &a, phone, 1000, cfg.pmk, HT_PEER);
+    if (secure) {
+        handshake_at(ap, &a, true, 2000);
+    }
+    join_as(ap, &b, other, 3000, cfg.pmk, HT_PEER);
+    if (secure) {
+        handshake_at(ap, &b, true, 4000);
+    }
+    exchange(ap, &a, 5000);
+    exchange(ap, &b, 5500);
+    client_packet(ap, &a, &b, b.mac, relay, 6000);
+    client_packet(ap, &b, &a, a.mac, relay, 6100);
+    client_packet(ap, &a, &b, group, relay, 6200);
+    client_packet(ap, &a, &b, all, relay, 6300);
+    client_packet(ap, &a, &b, a.mac, false, 6400);
+    if (!secure) {
+        mixed_destinations(ap, &a, &b, relay);
+        // A departing sender cannot leave traffic for a sleeping receiver.
+        size_t n = sta_null_data(&b, uplink, true);
+        softap_receive(ap, uplink, n, 0, 8000);
+        uint8_t eth[64] = {[12] = 8};
+        memcpy(eth, b.mac, 6);
+        memcpy(eth + 6, a.mac, 6);
+        assert(softap_ethernet(ap, eth, sizeof(eth)) == SOFTAP_TX_DROPPED);
+        n = sta_encapsulate(&a, eth, sizeof(eth), uplink);
+        assert(n && softap_receive(ap, uplink, n, 0, 8000) == (relay ? a.aid : 0));
+        assert(!next(ap, 8000) && softap_disconnect(ap, a.aid));
+#ifdef CONFIG_CEDARMAC_AP_STATS
+        cedarmac_ap_stats_t stats;
+        assert(softap_peer_stats(ap, b.aid, &stats) && !stats.depth && stats.source_left == relay);
+#endif
+        assert(next(ap, 8000) && downlink[0] == FC_DEAUTH);
+        n = sta_null_data(&b, uplink, false);
+        softap_receive(ap, uplink, n, 0, 8100);
+        assert(!next(ap, 8100));
+        join_as(ap, &a, phone, 9000, NULL, HT_PEER);
+        exchange(ap, &a, 10000);
+        client_packet(ap, &a, &b, b.mac, relay, 10100);
+        client_packet(ap, &b, &a, all, relay, 10200);
+        n = sta_null_data(&b, uplink, true);
+        softap_receive(ap, uplink, n, 0, 10300);
+        n = sta_encapsulate(&a, eth, sizeof(eth), uplink);
+        assert(n && softap_receive(ap, uplink, n, 0, 10300) == (relay ? a.aid : 0));
+        unsigned old = b.aid;
+        assert(softap_disconnect(ap, old));
+        assert(next(ap, 10400) && downlink[0] == FC_DEAUTH);
+        join_as(ap, &b, (uint8_t[]){2, 5, 6, 7, 8, 9}, 10500, NULL, HT_PEER);
+        assert(b.aid == old && !next(ap, 10600));
+        client_packet(ap, &a, &b, b.mac, relay, 10700);
+    }
+    sta_deinit(&a);
+    sta_deinit(&b);
+    softap_destroy(ap);
+    printf("PASS  SoftAP %s client policy with %s\n", relay ? "forwarding" : "isolated",
+           secure ? "WPA2 and receiver keys" : "group delivery, A-MSDU and reconnect");
+}
+
 static void ht_clients(void)
 {
     softap_config_t cfg = lab;
@@ -2231,6 +2374,12 @@ int main(void)
     multimedia();
     ht_clients();
     ht_aggregate();
+    isolation(false, false);
+    isolation(false, true);
+#ifdef CONFIG_CEDARMAC_AP_RELAY
+    isolation(true, false);
+    isolation(true, true);
+#endif
     secure();
     sae_ap();
     pmf_policy();

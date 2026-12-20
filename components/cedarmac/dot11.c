@@ -122,39 +122,45 @@ bool dot11_eapol(void *ctx, const uint8_t *payload, size_t len)
     return sent;
 }
 
-typedef struct {
-    const uint8_t *dest, *src, *llc;
-    size_t len;
-} msdu_t;
-
-static bool acceptable(const uint8_t *dest, const msdu_t *m)
+static bool valid_msdu(const dot11_msdu_t *m)
 {
     return m->len >= LLC_HEADER && m->len - LLC_HEADER <= STA_MAX_ETHERNET - ETH_HEADER &&
-           ((m->dest[0] & 1) || same(m->dest, dest)) && !(m->src[0] & 1) &&
-           !memcmp(m->llc, rfc1042, sizeof(rfc1042));
+           !(m->src[0] & 1) && !memcmp(m->llc, rfc1042, sizeof(rfc1042));
 }
 
-// Hand off one contiguous, independently owned packet to the network stack.
-static bool deliver(sta_deliver_t receive, const msdu_t *m)
+sta_ethernet_t dot11_ethernet(const dot11_msdu_t *m)
 {
     size_t n = ETH_HEADER + m->len - LLC_HEADER;
     uint8_t *eth = malloc(n);
     if (!eth) {
-        return false;
+        return (sta_ethernet_t){0};
     }
     memcpy(eth, m->dest, 6);
     memcpy(eth + 6, m->src, 6);
     memcpy(eth + 12, m->llc + sizeof(rfc1042), n - 12);
-    receive((sta_ethernet_t){eth, n});
+    return (sta_ethernet_t){eth, n};
+}
+
+static bool station_msdu(void *ctx, const dot11_msdu_t *m, bool commit)
+{
+    station_t *s = ctx;
+    if (!commit) {
+        return (m->dest[0] & 1) || same(m->dest, s->mac);
+    }
+    sta_ethernet_t packet = dot11_ethernet(m);
+    if (!packet.bytes) {
+        return false;
+    }
+    s->deliver(packet);
     return true;
 }
 
-bool dot11_amsdu(const uint8_t *dest, const uint8_t *source, sta_deliver_t receive,
-                 const uint8_t *body, size_t len)
+bool dot11_amsdu(const uint8_t *source, const uint8_t *body, size_t len,
+                 dot11_msdu_sink_t sink, void *ctx)
 {
     // CCMP does not authenticate the A-MSDU bit. Never reinterpret an
     // ordinary LLC header as the first subframe destination.
-    if (!receive || len < ETH_HEADER + LLC_HEADER || len > CEDARMAC_MAX_AMSDU ||
+    if (!sink || len < ETH_HEADER + LLC_HEADER || len > CEDARMAC_MAX_AMSDU ||
         !memcmp(body, rfc1042, sizeof(rfc1042))) {
         return false;
     }
@@ -168,14 +174,16 @@ bool dot11_amsdu(const uint8_t *dest, const uint8_t *source, sta_deliver_t recei
             if (left < ETH_HEADER) {
                 return false;
             }
-            msdu_t m = {p, p + 6, p + ETH_HEADER, be16(p + 12)};
+            dot11_msdu_t m = {p, p + 6, p + ETH_HEADER, be16(p + 12)};
             size_t span = ETH_HEADER + m.len;
-            if (span > left || !acceptable(dest, &m) || (source && !same(m.src, source)) ||
+            if (span > left || !valid_msdu(&m) || (source && !same(m.src, source)) ||
                 be16(m.llc + 6) == EAPOL) {
                 return false;
             }
             if (pass) {
-                sent |= deliver(receive, &m);
+                sent |= sink(ctx, &m, true);
+            } else if (!sink(ctx, &m, false)) {
+                return false;
             }
             if (span == left) {
                 break;
@@ -191,7 +199,7 @@ bool dot11_amsdu(const uint8_t *dest, const uint8_t *source, sta_deliver_t recei
     return sent;
 }
 
-static sta_event_t key_message(station_t *s, const msdu_t *m, bool encrypted, int64_t now)
+static sta_event_t key_message(station_t *s, const dot11_msdu_t *m, bool encrypted, int64_t now)
 {
     if (!s->security || !same(m->dest, s->mac) || !same(m->src, s->bssid)) {
         return STA_IDLE;
@@ -217,7 +225,7 @@ sta_event_t dot11_data(station_t *s, const uint8_t *f, size_t len, int64_t now, 
         return STA_IDLE;
     }
 
-    msdu_t m = {f + RA, f + ADDR3, f + header, len - header};
+    dot11_msdu_t m = {f + RA, f + ADDR3, f + header, len - header};
     bool encrypted = f[1] & PROTECTED;
     if (encrypted) {
         if (!s->security) {
@@ -232,7 +240,7 @@ sta_event_t dot11_data(station_t *s, const uint8_t *f, size_t len, int64_t now, 
 
     bool bundled = qos && (f[HEADER] & 0x80);
     if (!bundled) {
-        if (!acceptable(s->mac, &m)) {
+        if (!valid_msdu(&m) || !station_msdu(s, &m, false)) {
             return STA_IDLE;
         }
         if (be16(m.llc + 6) == EAPOL) {
@@ -248,8 +256,8 @@ sta_event_t dot11_data(station_t *s, const uint8_t *f, size_t len, int64_t now, 
         return STA_IDLE;
     }
     bool sent = bundled ? s->ht.mcs && !(f[RA] & 1) &&
-                          dot11_amsdu(s->mac, NULL, s->deliver, m.llc, m.len)
-                        : deliver(s->deliver, &m);
+                          dot11_amsdu(NULL, m.llc, m.len, station_msdu, s)
+                        : station_msdu(s, &m, true);
     if (!sent) {
         return STA_IDLE;
     }

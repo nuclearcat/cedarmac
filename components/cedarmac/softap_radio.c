@@ -404,6 +404,9 @@ void softap_radio_stop(void)
 static softap_config_t profile = {
     .ssid = SOFTAP_SSID, .channel = SOFTAP_CHANNEL, .max_clients = CONFIG_CEDARMAC_AP_CLIENTS,
     .deliver = deliver, .event = client_event,
+#ifdef CONFIG_CEDARMAC_AP_RELAY
+    .relay = true,
+#endif
 #ifdef CONFIG_CEDARMAC_AP_WMM
     .wmm = true,
 #endif
@@ -446,6 +449,9 @@ esp_err_t softap_radio_prepare(void)
         .password = p->pwe ? p->config.ap.password : NULL, .pwe = p->pwe,
         .pmf = idf_profile_pmf(&p->config.ap.pmf_cfg),
         .mobility_domain = p->ap_ft ? p->domain : NULL,
+#ifdef CONFIG_CEDARMAC_AP_RELAY
+        .relay = p->ap_relay,
+#endif
         .channel = p->config.ap.channel, .max_clients = p->config.ap.max_connection,
         .channels = idf.channels,
         .hidden = p->config.ap.ssid_hidden, .wmm = true,

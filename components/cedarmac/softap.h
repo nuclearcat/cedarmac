@@ -29,6 +29,9 @@ typedef struct {
     unsigned channel, max_clients;
     uint16_t channels; // Zero selects the standalone channel range.
     bool hidden, wmm, ht20, disable_11b;
+#ifdef CONFIG_CEDARMAC_AP_RELAY
+    bool relay;
+#endif
     sta_deliver_t deliver;
     void (*event)(softap_event_t event, unsigned aid);
     void (*on_probe)(const uint8_t mac[6]);

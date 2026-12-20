@@ -362,6 +362,7 @@ static void lifecycle(void)
     assert(call(IDF_AP_NEIGHBORS) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_AP_BTM, .value = true) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_AP_DOMAIN) == ESP_ERR_WIFI_MODE);
+    assert(call(IDF_AP_ISOLATION, .value = true) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_AP_FT) == ESP_ERR_WIFI_MODE);
 #ifdef CONFIG_CEDARMAC_AP_STATS
     assert(call(IDF_AP_PEER_STATS) == ESP_ERR_WIFI_MODE);
@@ -447,7 +448,19 @@ static void lifecycle(void)
     assert(call(IDF_AP_DOMAIN, .input = domain) == ESP_OK);
     domain[0] = 0;
     assert(idf.profiles[1].ap_ft && idf.profiles[1].domain[0] == 0x12);
+    bool isolated = false;
+    assert(call(IDF_AP_ISOLATION, .out = &isolated) == ESP_OK && isolated);
+    assert(call(IDF_AP_ISOLATION, .value = true) == ESP_OK);
+#ifdef CONFIG_CEDARMAC_AP_RELAY
+    assert(call(IDF_AP_ISOLATION, .value = false) == ESP_OK);
+    assert(call(IDF_AP_ISOLATION, .out = &isolated) == ESP_OK && !isolated);
+#else
+    assert(call(IDF_AP_ISOLATION, .value = false) == ESP_ERR_NOT_SUPPORTED);
+#endif
     assert(call(IDF_START) == ESP_OK && call(IDF_AP_DOMAIN) == ESP_ERR_WIFI_NOT_STOPPED);
+    assert(call(IDF_AP_ISOLATION, .value = true) == ESP_ERR_WIFI_NOT_STOPPED);
+    bool active_policy;
+    assert(call(IDF_AP_ISOLATION, .out = &active_policy) == ESP_OK && active_policy == isolated);
     cedarmac_ft_status_t ft;
     assert(call(IDF_AP_FT, .value = 1, .out = &ft) == ESP_OK && ft == CEDARMAC_FT_INITIAL);
     assert(call(IDF_AP_FT, .value = 2, .out = &ft) == ESP_ERR_NOT_FOUND);
@@ -458,10 +471,13 @@ static void lifecycle(void)
     assert(call(IDF_AP_PEER_STATS, .value = 2, .out = &peer_stats) == ESP_ERR_NOT_FOUND);
 #endif
     assert(call(IDF_STOP) == ESP_OK && idf.profiles[1].ap_ft);
+    assert(call(IDF_AP_ISOLATION, .out = &active_policy) == ESP_OK && active_policy == isolated);
     assert(call(IDF_AP_DOMAIN) == ESP_OK && !idf.profiles[1].ap_ft);
     assert(call(IDF_AP_DOMAIN, .input = domain) == ESP_OK);
     assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &p,
                 .profile_generation = idf_profile_generation()) == ESP_OK && !idf.profiles[1].ap_ft);
+    assert(call(IDF_AP_ISOLATION, .out = &isolated) == ESP_OK && isolated);
+    puts("PASS  SoftAP isolation starts enabled, stays fixed while active and resets with the profile");
     idf_profile_clear(&p);
     puts("PASS  FT domain requires a stopped WPA2 AP and survives only with its current RAM profile");
     assert(call(IDF_RESTORE) == ESP_OK && !idf.profiles[1].ssid[0] && idf.home == 1);

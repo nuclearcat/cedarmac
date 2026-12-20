@@ -4,7 +4,7 @@ SoftAP creates a local 2.4 GHz network. A phone or laptop can obtain an IPv4
 address and reach the board at [http://192.168.4.1/](http://192.168.4.1/).
 The standalone AP excludes the station profile. A [combined build](#simultaneous-station-and-ap)
 lets the ESP32 use a separate upstream connection. The AP provides local
-access to the board without NAT or forwarding between clients.
+access to the board. [Client isolation](#client-isolation) is on by default.
 
 For a WPA3-only or mixed WPA2/WPA3 network, use the
 [ESP-IDF SoftAP API](api.md#wpa3-personal) and provide the password in
@@ -60,12 +60,49 @@ Open **Component config → CedarMAC Wi-Fi** in menuconfig. The supplied AP defa
 | `CONFIG_CEDARMAC_AP_PAGE` | On | Serve one static page at the AP address on port 80. Disable it for a DHCP-only connectivity check. |
 | `CONFIG_CEDARMAC_AP_HIDDEN` | Off | Omit the name from beacons and respond only to probes for the exact name. |
 | `CONFIG_CEDARMAC_AP_OPEN` | Off | For isolated tests only. Anyone in range can join and traffic is unencrypted. |
+| `CONFIG_CEDARMAC_AP_RELAY` | Off | Allow local forwarding on a trusted AP. See [client isolation](#client-isolation) for the difference between API and standalone builds. |
 
 With the open option enabled, `CONFIG_CEDARMAC_AP_SSID` and
 `CONFIG_CEDARMAC_AP_CHANNEL` select the public test name and channel.
 The build ignores any private AP profile. With a hidden AP, enter the name
 manually on the client. Directed probes, responses and association traffic
 can reveal the name on the air. Hiding it adds no access control.
+
+## Client isolation
+
+Each station can reach AP services such as DHCP. By default CedarMAC
+never relays traffic from one station to another. This applies to
+unicast, broadcast, multicast and individual A-MSDU subframes. The AP
+can still receive group traffic and originate its own replies.
+
+In the [Wi-Fi API](api.md), set the policy after configuring the AP
+and before starting Wi-Fi. Both AP and APSTA support it.
+
+```c
+bool isolated;
+ESP_ERROR_CHECK(cedarmac_ap_set_isolation(true));
+ESP_ERROR_CHECK(cedarmac_ap_get_isolation(&isolated));
+```
+
+The getter also works while running. Changing the policy while Wi-Fi
+is started returns `ESP_ERR_WIFI_NOT_STOPPED`. Stop and start preserve
+the setting. Replacing the AP profile restores isolation.
+
+For a trusted network that needs local client-to-client traffic, enable
+`CONFIG_CEDARMAC_AP_RELAY`. API applications must then call
+`cedarmac_ap_set_isolation(false)` before starting. With the option off,
+that call returns `ESP_ERR_NOT_SUPPORTED`. In fixed SoftAP and APSTA
+examples, enabling the build option directly enables forwarding.
+
+Forwarding stays within the BSS. The AP validates the source and all
+subframes first. It queues unicast for the receiving station, preserves
+the sender address and uses the receiver's power-save and key state.
+Group deliveries use the AP group queue. Leaving the BSS removes queued
+traffic belonging to the departing station. Forwarding does not connect
+the AP to the upstream station interface or provide NAT.
+
+Isolation controls the MAC's relay path. An application's own bridging,
+routing or proxy code needs its own access policy.
 
 ## Simultaneous station and AP
 

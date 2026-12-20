@@ -470,7 +470,9 @@ ESP_ERROR_CHECK(esp_wifi_remain_on_channel(&visit));
   The plural API also accepts the highest generation. HT40 requires
   a station-only build with `CONFIG_CEDARMAC_HT40`. In APSTA mode
   both roles stay on the configured AP channel at 20 MHz. The two
-  interfaces are isolated and have no forwarding or NAT.
+  interfaces are isolated and have no forwarding or NAT. The separate
+  [SoftAP client isolation policy](softap.md#client-isolation) applies
+  only to traffic between clients of the same AP.
 - To disable 802.11b transmission on a station or AP, call
   `esp_wifi_config_11b_rate(ifx, true)` after initialization and before
   starting Wi-Fi. Each role keeps its own setting across stop and start.
@@ -592,7 +594,9 @@ the client's traffic indication bit set. It cannot establish reception.
 `polls` counts valid PS-Polls and `poll_releases` counts unicast payloads
 released in response. Queue depth excludes the in-flight frame.
 `deferred` counts backpressure events on an awake client's full queue.
-`dropped_full` counts drops on a sleeping client's full queue.
+`dropped_full` counts drops on a sleeping client's full queue or a
+forwarded frame that cannot wait for queue space. `source_left` counts
+buffered frames discarded when the forwarding source disconnects.
 `no_memory` counts allocation failures. `attempts` and `retries`
 count DMA submissions. `acked`, `failed` and `tx_errors` distinguish
 ACKs, failed radio completions and local preparation or launch failures.

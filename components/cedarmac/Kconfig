@@ -181,6 +181,17 @@ menu "CedarMAC Wi-Fi"
             starts on the station's first successful connection and both
             roles stay on that channel until reboot.
 
+    config CEDARMAC_AP_RELAY
+        bool "Allow forwarding between trusted SoftAP clients"
+        depends on CEDARMAC_SOFTAP || CEDARMAC_APSTA || CEDARMAC_IDF_API
+        default n
+        help
+            Leave off to exclude client forwarding. With the Wi-Fi API,
+            this option permits cedarmac_ap_set_isolation(false) on a
+            stopped AP. The application must request it after configuring
+            the AP. In fixed SoftAP and APSTA examples, enabling this
+            option directly enables forwarding within the AP.
+
     if CEDARMAC_SOFTAP || CEDARMAC_APSTA
     config CEDARMAC_AP_OPEN
         bool "Run an open test AP without encryption"

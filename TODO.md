@@ -182,11 +182,12 @@ so verify each proposal on the original ESP32.
   [ESP-IDF #19269](https://github.com/espressif/esp-idf/issues/19269) ·
   [ESP-IDF #18882](https://github.com/espressif/esp-idf/issues/18882)
 
-- [ ] **Make SoftAP client isolation an explicit policy.** Preserve
-  [the current default](docs/softap.md) that prevents forwarding between
-  clients. With two clients, verify that each can reach the AP and that
-  the AP does not relay unicast, multicast or broadcast traffic between
-  them. Include aggregated frames and repeat after reconnecting.
+- [ ] **Make SoftAP client isolation an explicit policy.** The
+  [default isolated policy](docs/softap.md#client-isolation) and optional
+  local forwarding have host coverage with two stations, WPA2, group
+  traffic, aggregates, sleep and AID reuse. Repeat AP service and
+  inter-client traffic checks on two physical clients after reconnecting.
+  [CedarMAC #5](https://github.com/nuclearcat/cedarmac/issues/5) ·
   [ESP-IDF #13781](https://github.com/espressif/esp-idf/issues/13781) ·
   [ESP-IDF #19427](https://github.com/espressif/esp-idf/issues/19427) ·
   [ESP-IDF #19584](https://github.com/espressif/esp-idf/issues/19584)

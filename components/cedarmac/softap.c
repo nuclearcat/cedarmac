@@ -73,6 +73,9 @@ typedef enum { AP_CONTROL, AP_REKEY, AP_PAYLOAD } packet_kind_t;
 typedef struct packet {
     struct packet *next;
     uint8_t aid; // 0 for group delivery and unassociated recipients.
+#ifdef CONFIG_CEDARMAC_AP_RELAY
+    uint8_t origin; // Source AID, zero for locally generated traffic.
+#endif
     packet_kind_t kind;
     size_t len;
     uint8_t bytes[];
@@ -83,6 +86,9 @@ struct softap {
     uint16_t channels;
     uint8_t country[6];
     bool hidden, wmm, ht20, disable_11b, ft;
+#ifdef CONFIG_CEDARMAC_AP_RELAY
+    bool relay;
+#endif
     bool sae_only;
     cedar_sae_pwe_t pwe;
     sae_pending_t pending_sae[SOFTAP_MAX_CLIENTS];
@@ -139,6 +145,9 @@ softap_t *softap_create(const softap_config_t *cfg)
         ap->limit = cfg->max_clients;
         ap->inactive_us = IDLE_US;
         ap->hidden = cfg->hidden;
+#ifdef CONFIG_CEDARMAC_AP_RELAY
+        ap->relay = cfg->relay;
+#endif
         ap->wmm = cfg->wmm;
         ap->ht20 = cfg->ht20 && cfg->wmm;
         ap->disable_11b = cfg->disable_11b;
@@ -184,7 +193,8 @@ static client_t *find(softap_t *ap, const uint8_t *addr)
     return NULL;
 }
 
-static bool enqueue(softap_t *ap, unsigned aid, packet_kind_t kind, const uint8_t *f, size_t len)
+static bool queue_from(softap_t *ap, unsigned aid, packet_kind_t kind, const uint8_t *f,
+                       size_t len, unsigned origin)
 {
     bool data = kind != AP_CONTROL;
     unsigned *count = data ? &ap->pending[aid] : &ap->control;
@@ -198,6 +208,11 @@ static bool enqueue(softap_t *ap, unsigned aid, packet_kind_t kind, const uint8_
         return false;
     }
     *p = (packet_t){.aid = aid, .kind = kind, .len = len};
+#ifdef CONFIG_CEDARMAC_AP_RELAY
+    p->origin = origin;
+#else
+    (void)origin;
+#endif
     memcpy(p->bytes, f, len);
     packet_t **at = &ap->queue;
     while (*at && (data || (*at)->kind == AP_CONTROL)) {
@@ -207,6 +222,11 @@ static bool enqueue(softap_t *ap, unsigned aid, packet_kind_t kind, const uint8_
     *at = p;
     ++*count;
     return true;
+}
+
+static bool enqueue(softap_t *ap, unsigned aid, packet_kind_t kind, const uint8_t *f, size_t len)
+{
+    return queue_from(ap, aid, kind, f, len, 0);
 }
 
 static void discard(softap_t *ap, packet_t **at)
@@ -266,7 +286,16 @@ static void retire_client(softap_t *ap, client_t *c, uint16_t reason)
     // Group frames queued under an old membership must not reach new peers.
     for (packet_t **at = &ap->queue; *at;) {
         packet_t *p = *at;
-        if (p->aid == c->aid || (p->kind == AP_PAYLOAD && !p->aid)) {
+        bool remove = p->aid == c->aid || (p->kind == AP_PAYLOAD && !p->aid);
+#ifdef CONFIG_CEDARMAC_AP_RELAY
+#ifdef CONFIG_CEDARMAC_AP_STATS
+        if (p->origin == c->aid && p->aid) {
+            ++ap->clients[p->aid - 1].stats.source_left;
+        }
+#endif
+        remove |= p->origin == c->aid;
+#endif
+        if (remove) {
             discard(ap, at);
         } else {
             at = &p->next;
@@ -1137,16 +1166,63 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
     open_port(ap, c);
 }
 
+static softap_tx_result_t send_ethernet(softap_t *ap, const uint8_t *eth, size_t len, unsigned origin);
+
+typedef struct {
+    softap_t *ap;
+    client_t *client;
+} ingress_t;
+
+static bool accepts(const ingress_t *in, const uint8_t *dest)
+{
+    if ((dest[0] & 1) || same(dest, in->ap->mac)) {
+        return true;
+    }
+#ifdef CONFIG_CEDARMAC_AP_RELAY
+    if (in->ap->relay) {
+        const client_t *target = find(in->ap, dest);
+        return target && target->online && target != in->client;
+    }
+#endif
+    return false;
+}
+
+static bool client_msdu(void *ctx, const dot11_msdu_t *m, bool commit)
+{
+    const ingress_t *in = ctx;
+    if (!commit) {
+        return accepts(in, m->dest);
+    }
+    softap_t *ap = in->ap;
+    sta_ethernet_t packet = dot11_ethernet(m);
+    if (!packet.bytes) {
+        return false;
+    }
+#ifdef CONFIG_CEDARMAC_AP_RELAY
+    if (ap->relay && !same(m->dest, ap->mac)) {
+        softap_tx_result_t queued = send_ethernet(ap, packet.bytes, packet.len, in->client->aid);
+        if (!(m->dest[0] & 1)) {
+            free(packet.bytes);
+            return queued == SOFTAP_TX_QUEUED;
+        }
+    }
+#endif
+    // Group traffic also belongs to AP services such as DHCP and ARP.
+    ap->deliver(packet);
+    return true;
+}
+
 static unsigned receive_data(softap_t *ap, client_t *c, const uint8_t *f, size_t len,
                              size_t stripped, int64_t now)
 {
+    ingress_t in = {ap, c};
     bool qos = f[0] == FC_QOS_DATA || f[0] == QOS_NULL;
     bool null = f[0] == FC_NULL || f[0] == QOS_NULL;
     size_t hdr = qos ? QOS_HEADER : HEADER;
     if (!c || !c->associated || len < hdr || (f[1] & (TO_DS | FROM_DS)) != TO_DS ||
         (qos && ((f[HEADER] & 8) || (!null && !c->wmm))) ||
         (null && (len != hdr || (f[1] & PROTECTED))) ||
-        (!same(f + ADDR3, ap->mac) && !(f[ADDR3] & 1))) {
+        !accepts(&in, f + ADDR3)) {
         return 0;
     }
     bool aggregate = qos && (f[HEADER] & 0x80);
@@ -1191,23 +1267,14 @@ static unsigned receive_data(softap_t *ap, client_t *c, const uint8_t *f, size_t
     if ((f[1] & RETRY) && seq == c->rx_seq[stream]) {
         return 0;
     }
-    if (aggregate) {
-        if (!dot11_amsdu(ap->mac, c->mac, ap->deliver, body, n)) {
-            return 0;
-        }
-        c->rx_seq[stream] = seq;
-        return c->aid;
+    dot11_msdu_t m = {f + ADDR3, c->mac, body, n};
+    bool sent = aggregate ? dot11_amsdu(c->mac, body, n, client_msdu, &in)
+                          : client_msdu(&in, &m, true);
+    if (!sent) {
+        return 0;
     }
     c->rx_seq[stream] = seq;
-    uint8_t *eth = malloc(n + 6);
-    if (eth) {
-        memcpy(eth, f + ADDR3, 6);
-        memcpy(eth + 6, c->mac, 6);
-        memcpy(eth + 12, body + 6, n - 6);
-        ap->deliver((sta_ethernet_t){eth, n + 6});
-        return c->aid;
-    }
-    return 0;
+    return c->aid;
 }
 
 static void decline_addba(softap_t *ap, client_t *c, const uint8_t *f, size_t len)
@@ -1408,45 +1475,59 @@ softap_tx_result_t softap_ethernet(softap_t *ap, const uint8_t *eth, size_t len)
         (eth[12] == 0x88 && eth[13] == 0x8e)) {
         return SOFTAP_TX_DROPPED;
     }
+    return send_ethernet(ap, eth, len, 0);
+}
+
+// Origin is set only by client_msdu after source and access checks. Use
+// the receiving client's queue, power-save state and outbound key.
+static softap_tx_result_t send_ethernet(softap_t *ap, const uint8_t *eth, size_t len, unsigned origin)
+{
     unsigned aid = 0;
     if (eth[0] & 1) {
         bool online = false;
         for (unsigned i = 0; i < ap->limit; ++i) {
-            online |= ap->clients[i].online;
+            online |= ap->clients[i].online && i + 1 != origin;
         }
         if (!online) {
             return SOFTAP_TX_DROPPED;
         }
     } else {
         client_t *c = find(ap, eth);
-        if (!c || !c->online) {
+        if (!c || !c->online || c->aid == origin) {
             return SOFTAP_TX_DROPPED;
         }
         aid = c->aid;
         // A TX completion frees space for an awake client. A sleeping
         // client must never stall the interface waiting for a PS-Poll.
         if (ap->pending[aid] >= DATA_LIMIT) {
+            // A received packet has no network queue to defer to.
+            bool drop = c->asleep || origin;
 #ifdef CONFIG_CEDARMAC_AP_STATS
-            if (c->asleep) {
+            if (drop) {
                 ++c->stats.dropped_full;
             } else {
                 ++c->stats.deferred;
             }
 #endif
-            return c->asleep ? SOFTAP_TX_DROPPED : SOFTAP_TX_DEFERRED;
+            return drop ? SOFTAP_TX_DROPPED : SOFTAP_TX_DEFERRED;
         }
     }
     uint8_t frame[STA_MAX_TX];
     bool qos = aid && ap->clients[aid - 1].wmm;
     uint8_t *p = header(ap, frame, qos ? FC_QOS_DATA : FC_DATA, eth);
     frame[1] = FROM_DS;
+#ifdef CONFIG_CEDARMAC_AP_RELAY
+    if (origin) {
+        memcpy(frame + ADDR3, eth + 6, 6);
+    }
+#endif
     if (qos) {
         put16(p, wmm_tid(eth, len));
         p += 2;
     }
     memcpy(p, snap, sizeof(snap));
     memcpy(p + sizeof(snap), eth + 12, len - 12);
-    bool queued = enqueue(ap, aid, AP_PAYLOAD, frame, (p - frame) + 6 + len - 12);
+    bool queued = queue_from(ap, aid, AP_PAYLOAD, frame, (p - frame) + 6 + len - 12, origin);
 #ifdef CONFIG_CEDARMAC_AP_STATS
     if (aid) {
         client_t *c = &ap->clients[aid - 1];

@@ -44,10 +44,18 @@ uint8_t *dot11_start(const station_t *sta, uint8_t *out, uint8_t type, uint8_t f
 size_t dot11_end(uint8_t *out, uint8_t *end);
 bool dot11_submit_action(station_t *sta, const uint8_t *frame, size_t len);
 bool dot11_eapol(void *ctx, const uint8_t *payload, size_t len);
-// Validate the entire A-MSDU before delivery. An AP also restricts the
-// source of each subframe to the associated transmitter.
-bool dot11_amsdu(const uint8_t *dest, const uint8_t *source, sta_deliver_t receive,
-                 const uint8_t *body, size_t len);
+typedef struct {
+    const uint8_t *dest, *src, *llc;
+    size_t len;
+} dot11_msdu_t;
+
+// Copy a validated MSDU into an independently owned Ethernet packet.
+sta_ethernet_t dot11_ethernet(const dot11_msdu_t *m);
+// Validate all addresses and subframes before delivering any. The sink
+// must have no side effects when commit is false. An AP pins the source.
+typedef bool (*dot11_msdu_sink_t)(void *ctx, const dot11_msdu_t *m, bool commit);
+bool dot11_amsdu(const uint8_t *source, const uint8_t *body, size_t len,
+                 dot11_msdu_sink_t sink, void *ctx);
 
 // Length excludes FCS. A STA_CONNECTED result means the caller can open
 // the controlled port. The station task owns that state transition.

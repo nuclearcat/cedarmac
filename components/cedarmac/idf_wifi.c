@@ -359,6 +359,16 @@ esp_err_t esp_wifi_statis_dump(uint32_t modules)
     return err == ESP_OK ? idf_stats_write(stdout, modules, &snapshot) : err;
 }
 
+esp_err_t cedarmac_ap_set_isolation(bool isolated)
+{
+    return set(IDF_AP_ISOLATION, isolated);
+}
+
+esp_err_t cedarmac_ap_get_isolation(bool *isolated)
+{
+    return get(IDF_AP_ISOLATION, isolated);
+}
+
 esp_err_t cedarmac_ap_set_mobility_domain(const uint8_t domain[2])
 {
     return submit((idf_command_t){.op = IDF_AP_DOMAIN, .input = domain});
