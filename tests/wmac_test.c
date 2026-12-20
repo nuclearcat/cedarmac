@@ -94,11 +94,24 @@ static void setup(void)
     assert(REG(0x250) == 0xc0005005 && REG(0x260) == 1 && REG(0x264) == 1);
     REG(0x240) = 0x80;
     REG(0x244) = 0x20;
+    assert(!wmac_ap_block_ack(&r, WMAC_AP_BA_SLOTS, peer, 1, 0));
+    assert(!wmac_ap_block_ack(&r, UINT32_MAX, NULL, 0, 0));
+    assert(wmac_ap_block_ack(&r, 0, local, 0, 13));
+    assert(wmac_ap_block_ack(&r, 1, peer, 5, 4095));
+    assert(wmac_ap_block_ack(&r, 2, peer, 6, 0));
+    assert(REG(0x210) == 0xc0000005 && REG(0x21c) == 0x8000d);
+    assert(REG(0x1f0) == 0xc0005005 && REG(0x1fc) == 0x80fff);
+    assert(REG(0x1d0) == 0xc0006005 && REG(0x1dc) == 0x80000);
+    REG(0x1e0) = 3;
+    assert(wmac_ap_block_ack(&r, 1, NULL, 0, 0));
+    assert(!REG(0x1f0) && REG(0x210) == 0xc0000005 && REG(0x1e0) == 3);
+    assert(REG(0x250) == 0xc0005005 && REG(0x260) == 1 && REG(0x264) == 1);
     assert(wmac_block_ack(&r, 0, NULL, 0, 0));
     assert(!REG(0x250) && !REG(0x260) && !REG(0x264));
     assert(REG(0x230) == 0xc0006005 && REG(0x240) == 0x80 && REG(0x244) == 0x20);
     assert(wmac_block_ack(&r, 1, NULL, 0, 0));
     assert(!REG(0x230) && !REG(0x240) && !REG(0x244));
+    assert(REG(0x210) == 0xc0000005 && REG(0x1d0) == 0xc0006005 && REG(0x1e0) == 3);
     puts("PASS  ESP32 defaults, station filters, scan policy and receive Block ACK registers");
 }
 

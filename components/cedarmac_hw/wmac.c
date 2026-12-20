@@ -63,13 +63,13 @@ void wmac_monitor(wmac_t *r, bool enabled, uint32_t control_types)
     WMAC_REG(r, RX_POLICY + 12) = enabled ? 0xf0e0 : 0x700f;
 }
 
-bool wmac_block_ack(wmac_t *r, unsigned slot, const uint8_t *peer, uint8_t tid, uint16_t start)
+static bool block_ack(wmac_t *r, unsigned slot, const uint8_t *peer, uint8_t tid, uint16_t start)
 {
-    if (slot >= WMAC_STA_BA_SLOTS || (peer && (tid > 15 || start > 4095))) {
+    if (peer && (tid > 15 || start > 4095)) {
         return false;
     }
-    // ESP-IDF v6.1.1 uses 0x250 and 0x230 for the station. Each
-    // agreement has its own peer address, start and response bitmap.
+    // ESP-IDF v6.1.1 uses 0x250 and 0x230 for the station and
+    // 0x210, 0x1f0 and 0x1d0 for AP clients. Keep the roles disjoint.
     unsigned base = BA_BASE - slot * BA_STRIDE;
     // Invalidate before reusing the bitmap for a new sequence space.
     WMAC_REG(r, base) &= ~(1u << 31);
@@ -87,6 +87,16 @@ bool wmac_block_ack(wmac_t *r, unsigned slot, const uint8_t *peer, uint8_t tid, 
         WMAC_REG(r, base) = 0;
     }
     return true;
+}
+
+bool wmac_block_ack(wmac_t *r, unsigned slot, const uint8_t *peer, uint8_t tid, uint16_t start)
+{
+    return slot < WMAC_STA_BA_SLOTS && block_ack(r, slot, peer, tid, start);
+}
+
+bool wmac_ap_block_ack(wmac_t *r, unsigned slot, const uint8_t *peer, uint8_t tid, uint16_t start)
+{
+    return slot < WMAC_AP_BA_SLOTS && block_ack(r, WMAC_STA_BA_SLOTS + slot, peer, tid, start);
 }
 
 // The caller has already reset the Wi-Fi peripheral and stopped RX.
