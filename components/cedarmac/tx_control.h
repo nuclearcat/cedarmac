@@ -15,6 +15,9 @@ typedef struct {
     uint8_t rate[TX_RETRY_LIMIT + 1];
 } tx_rates_t;
 
+// Estimate one data PPDU, including PLCP and signal extension but
+// excluding contention, interframe spacing and the receiver's response.
+uint32_t tx_airtime_us(uint8_t rate, bool wide, uint16_t wire_len);
 uint16_t tx_rate_mask(uint8_t half_mbps);
 uint8_t tx_half_mbps(uint8_t code);
 unsigned tx_tenths_mbps(uint8_t code, bool wide);

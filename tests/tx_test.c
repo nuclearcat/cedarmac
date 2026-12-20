@@ -282,6 +282,15 @@ int main(void)
     assert(tx_result(0x5000, false, 4, tx_retry_limit(tx), 2, 2) == TX_FAILED);
     assert(tx_result(0, false, 4, tx_retry_limit(tx), 2, 2) == TX_ACKED);
     puts("PASS  One extra HT recovery keeps the original sequence and stops at key changes");
+    assert(tx_airtime_us(TX_CCK_1, false, 100) == 992);
+    assert(tx_airtime_us(3, false, 100) == 265);
+    assert(tx_airtime_us(TX_OFDM_6, false, 100) == 166);
+    assert(tx_airtime_us(0x17, false, 100) == 58);
+    assert(tx_airtime_us(0x1f, false, 100) == 57);
+    assert(tx_airtime_us(0x17, true, 100) == 50);
+    assert(!tx_airtime_us(5, false, 100) && !tx_airtime_us(32, false, 100));
+    assert(!tx_airtime_us(TX_HT, false, 0));
+    puts("PASS  Estimated PHY airtime for DSSS, OFDM and mixed HT with both guard intervals");
     assert(tx_tenths_mbps(2, true) == 55 && tx_tenths_mbps(0x17, false) == 650);
     assert(tx_tenths_mbps(0x1f, false) == 722 && tx_tenths_mbps(0x1f, true) == 1500);
     assert(tx_tenths_mbps(0x18, true) == 150 && tx_tenths_mbps(0x10, true) == 135);

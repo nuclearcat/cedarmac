@@ -54,6 +54,25 @@ unsigned tx_tenths_mbps(uint8_t code, bool wide)
     return (100 * symbol_bits(code, wide) + duration / 2) / duration;
 }
 
+uint32_t tx_airtime_us(uint8_t rate, bool wide, uint16_t wire_len)
+{
+    if (!wire_len || rate >= 32) {
+        return 0;
+    }
+    unsigned bits = 8u * wire_len;
+    if (rate < 8) {
+        // CedarMAC uses the long DSSS/CCK preamble.
+        unsigned half = tx_half_mbps(rate);
+        return half ? 192 + (bits * 2 + half - 1) / half : 0;
+    }
+    bool ht = rate >= TX_HT;
+    unsigned per_symbol = ht ? symbol_bits(rate, wide) : 2 * tx_half_mbps(rate);
+    // SERVICE, one BCC encoder tail, and complete OFDM symbols.
+    unsigned symbols = (16 + bits + 6 + per_symbol - 1) / per_symbol;
+    unsigned tenths = ht && (rate & 8) ? 36 : 40;
+    return (ht ? 36 : 20) + 6 + (symbols * tenths + 9) / 10;
+}
+
 tx_member_t tx_member_layout(uint16_t length, uint16_t seq, uint8_t code,
                              const ht_link_t *link, bool last)
 {
