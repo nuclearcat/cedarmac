@@ -167,7 +167,7 @@ personal_t *personal_create(personal_mode_t mode, const uint8_t pmk[32], bool al
 #endif
     bool derive = mode == PERSONAL_WPA3 || mode == PERSONAL_OWE;
     if (!send || (unsigned)mode > PERSONAL_OWE || (mode == PERSONAL_WPA3 && !SAE_ENABLED) ||
-        (derive ? allow_ft : !pmk)) {
+        (!derive && !pmk) || (mode == PERSONAL_OWE && allow_ft)) {
         return NULL;
     }
     personal_t *p = calloc(1, sizeof(*p));
@@ -262,15 +262,22 @@ static size_t ie_size(const uint8_t *ie)
     return ie ? 2u + ie[1] : 0;
 }
 
-static bool ft_suites(const personal_t *p, const personal_ies_t *ies, const struct wpa_ie_data *rsn)
+static bool ft_suites(const personal_t *p, const personal_ies_t *ies,
+                      const struct wpa_ie_data *rsn, int akm)
 {
 #ifndef CONFIG_IEEE80211R
     return false;
 #else
     return p->allow_ft && rsn->proto == WPA_PROTO_RSN && ies->mdie && ies->mdie[1] == 3 &&
-           (rsn->key_mgmt & WPA_KEY_MGMT_FT_PSK) && (rsn->pairwise_cipher & WPA_CIPHER_CCMP) &&
+           (rsn->key_mgmt & akm) && (rsn->pairwise_cipher & WPA_CIPHER_CCMP) &&
            rsn->group_cipher == WPA_CIPHER_CCMP;
 #endif
+}
+
+static bool sae_suites(const personal_t *p, const personal_ies_t *ies, const struct wpa_ie_data *rsn)
+{
+    return SAE_ENABLED && p->pwe && ((rsn->key_mgmt & WPA_KEY_MGMT_SAE) ||
+                                    ft_suites(p, ies, rsn, WPA_KEY_MGMT_FT_SAE));
 }
 
 static bool can_protect(cedar_pmf_t policy, const struct wpa_ie_data *rsn)
@@ -322,7 +329,7 @@ static bool check_suites(const personal_t *p, personal_mode_t mode, cedar_pmf_t 
                parsed->pairwise_cipher == WPA_CIPHER_CCMP && parsed->group_cipher == WPA_CIPHER_CCMP;
     }
 #endif
-    if (p->pwe && (parsed->key_mgmt & WPA_KEY_MGMT_SAE)) {
+    if (sae_suites(p, ies, parsed)) {
         // A failed SAE negotiation never authorizes a PSK retry on this offer.
         const uint8_t *ext = ies->rsnxe;
         if (!pmf || (ext && (!ext[1] || ext[1] != 1 + (ext[2] & 15)))) {
@@ -332,7 +339,7 @@ static bool check_suites(const personal_t *p, personal_mode_t mode, cedar_pmf_t 
         return hash || (!ies->h2e_only && (p->pwe & CEDAR_SAE_HUNT));
     }
     return mode != PERSONAL_WPA3 && !p->sae &&
-           ((parsed->key_mgmt & WPA_KEY_MGMT_PSK) || ft_suites(p, ies, parsed) ||
+           ((parsed->key_mgmt & WPA_KEY_MGMT_PSK) || ft_suites(p, ies, parsed, WPA_KEY_MGMT_FT_PSK) ||
             (pmf && (parsed->key_mgmt & WPA_KEY_MGMT_PSK_SHA256))) &&
            (parsed->pairwise_cipher & (WPA_CIPHER_CCMP | WPA_CIPHER_TKIP)) &&
            (parsed->group_cipher == WPA_CIPHER_CCMP || parsed->group_cipher == WPA_CIPHER_TKIP);
@@ -357,14 +364,15 @@ unsigned personal_rank(const personal_t *p, const personal_ies_t *ies)
     if (!p || !ies || !parse_suites(p, ies, &parsed) ||
         (p->pmf && !can_protect(p->pmf_policy, &parsed)) ||
 #ifdef CONFIG_IEEE80211R
-        (p->ft && (p->pmf != can_protect(p->pmf_policy, &parsed) || !ft_suites(p, ies, &parsed) ||
+        (p->ft && (p->pmf != can_protect(p->pmf_policy, &parsed) ||
+                   !ft_suites(p, ies, &parsed, p->sae ? WPA_KEY_MGMT_FT_SAE : WPA_KEY_MGMT_FT_PSK) ||
                    !wpa_sm_has_ft_keys(p->sm, ies->mdie + 2))) ||
 #endif
         (p->pairwise == WPA_CIPHER_CCMP && !(parsed.pairwise_cipher & WPA_CIPHER_CCMP)) ||
         (p->group == WPA_CIPHER_CCMP && parsed.group_cipher != WPA_CIPHER_CCMP)) {
         return 0;
     }
-    if (p->pwe && (parsed.key_mgmt & WPA_KEY_MGMT_SAE)) {
+    if (sae_suites(p, ies, &parsed)) {
         return 4;
     }
     return p->mode == PERSONAL_WPA || p->mode == PERSONAL_OWE ? 2 : 3;
@@ -453,7 +461,9 @@ static void resume_sae(personal_t *p, const uint8_t mac[6], const uint8_t *ssid,
         return;
     }
     struct os_reltime now;
-    if (p->sae && s->h2e == p->h2e && !os_get_reltime(&now) && now.sec < s->expires &&
+    // A normal SAE PMKSA belongs to a single AP. FT uses the supplicant's
+    // mobility-domain state and starts with a fresh SAE exchange.
+    if (p->sae && !p->ft && s->h2e == p->h2e && !os_get_reltime(&now) && now.sec < s->expires &&
         !memcmp(s->local, mac, 6) && !memcmp(s->ap, p->ap, 6) &&
         len == s->ssid_len && !memcmp(s->ssid, ssid, len)) {
         p->pending_sae = s->keys;
@@ -465,7 +475,8 @@ static void resume_sae(personal_t *p, const uint8_t mac[6], const uint8_t *ssid,
 
 void personal_save_sae(personal_t *p, const uint8_t mac[6], const uint8_t *ssid, size_t len)
 {
-    if (!SAE_ENABLED || !p || !p->sae || !p->session || p->session->expires || !personal_ready(p)) {
+    if (!SAE_ENABLED || !p || !p->sae || p->ft || !p->session ||
+        p->session->expires || !personal_ready(p)) {
         return;
     }
     cedar_pmksa_t *s = p->session;
@@ -570,12 +581,13 @@ bool personal_prepare(personal_t *p, const personal_ies_t *ies, const uint8_t ma
         return false;
     }
     memcpy(p->ap, ap, 6);
-    p->sae = SAE_ENABLED && p->pwe && (parsed.key_mgmt & WPA_KEY_MGMT_SAE);
+    p->sae = sae_suites(p, ies, &parsed);
     p->h2e = p->sae && (p->pwe & CEDAR_SAE_H2E) && advertises_h2e(ies);
-    p->ft = !p->sae && ft_suites(p, ies, &parsed);
+    unsigned ft_akm = p->sae ? WPA_KEY_MGMT_FT_SAE : WPA_KEY_MGMT_FT_PSK;
+    p->ft = ft_suites(p, ies, &parsed, ft_akm);
     p->pmf = can_protect(p->pmf_policy, &parsed);
     int akm = p->mode == PERSONAL_OWE ? WPA_KEY_MGMT_OWE :
-              p->sae ? WPA_KEY_MGMT_SAE : p->ft ? WPA_KEY_MGMT_FT_PSK :
+              p->ft ? ft_akm : p->sae ? WPA_KEY_MGMT_SAE :
               p->pmf && (parsed.key_mgmt & WPA_KEY_MGMT_PSK_SHA256) ?
               WPA_KEY_MGMT_PSK_SHA256 : WPA_KEY_MGMT_PSK;
     p->pairwise = (parsed.pairwise_cipher & WPA_CIPHER_CCMP) ? WPA_CIPHER_CCMP : WPA_CIPHER_TKIP;
@@ -661,7 +673,7 @@ bool personal_sae_response(personal_t *p, unsigned status, const uint8_t *payloa
         return false;
     }
     const cedar_sae_keys_t *keys = cedar_sae_keys(p->exchange);
-    if (p->session) {
+    if (p->session && !p->ft) {
         p->pending_sae = *keys;
     }
     wpa_sm_set_pmk(p->sm, keys->pmk, sizeof(keys->pmk), NULL, NULL);
@@ -704,7 +716,8 @@ bool personal_associated(personal_t *p, const uint8_t *ies, size_t len)
 #ifdef CONFIG_IEEE80211R
     if (p->ft) {
         struct wpa_ft_ies info = {0};
-        if (wpa_ft_parse_ies(ies, len, &info, WPA_KEY_MGMT_FT_PSK, false)) {
+        int akm = p->sae ? WPA_KEY_MGMT_FT_SAE : WPA_KEY_MGMT_FT_PSK;
+        if (wpa_ft_parse_ies(ies, len, &info, akm, false)) {
             return false;
         }
         bool valid = info.mdie && info.mdie_len == 3 && info.ftie && info.r0kh_id &&

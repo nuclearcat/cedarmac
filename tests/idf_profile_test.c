@@ -134,7 +134,9 @@ static void sae_station(void)
     reject(WIFI_IF_STA, &cfg, ESP_ERR_NOT_SUPPORTED);
     cfg.sta.sae_h2e_identifier[0] = 0;
     cfg.sta.ft_enabled = true;
-    reject(WIFI_IF_STA, &cfg, ESP_ERR_NOT_SUPPORTED);
+    assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
+    assert(profile.auth == WIFI_AUTH_WPA3_PSK && profile.config.sta.ft_enabled &&
+           profile.config.sta.pmf_cfg.required);
     cfg.sta.ft_enabled = false;
     memset(cfg.sta.password, 'a', 64);
     reject(WIFI_IF_STA, &cfg, ESP_ERR_WIFI_PASSWORD);

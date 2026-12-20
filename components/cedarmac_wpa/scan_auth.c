@@ -28,7 +28,7 @@ bool scan_auth(const personal_ies_t *security, scan_auth_t *out)
             return false;
         }
         out->psk = fields.key_mgmt & (WPA_KEY_MGMT_PSK | WPA_KEY_MGMT_PSK_SHA256 | WPA_KEY_MGMT_FT_PSK);
-        out->sae = fields.key_mgmt & WPA_KEY_MGMT_SAE;
+        out->sae = fields.key_mgmt & (WPA_KEY_MGMT_SAE | WPA_KEY_MGMT_FT_SAE);
         out->owe = fields.key_mgmt & WPA_KEY_MGMT_OWE;
     }
     out->enterprise = fields.key_mgmt & (WPA_KEY_MGMT_IEEE8021X | WPA_KEY_MGMT_IEEE8021X_SHA256);

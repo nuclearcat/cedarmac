@@ -998,7 +998,8 @@ static void handle_event(sta_event_t event)
         if (sta.security) {
             ESP_LOGI(CLIENT_TAG, "%s keys installed", NETWORK_MODE);
             if (personal_uses_ft(sta.security)) {
-                ESP_LOGI(CLIENT_TAG, "FT-PSK %s", sta.fast_transition ? "handoff" : "initial association");
+                ESP_LOGI(CLIENT_TAG, "%s %s", personal_uses_sae(sta.security) ? "FT-SAE" : "FT-PSK",
+                         sta.fast_transition ? "handoff" : "initial association");
             }
         }
         ESP_LOGI(CLIENT_TAG, "%s", link_up ? "Reassociated, keeping network interface up" :

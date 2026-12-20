@@ -97,9 +97,8 @@ static esp_err_t station(idf_profile_t *p, const wifi_sta_config_t *in)
         return ESP_ERR_NOT_SUPPORTED;
     }
 #endif
-    if ((strict && in->ft_enabled) ||
-        (!strict && !owe && requested != WIFI_AUTH_OPEN && requested != WIFI_AUTH_WPA_PSK &&
-         requested != WIFI_AUTH_WPA2_PSK && requested != WIFI_AUTH_WPA_WPA2_PSK)) {
+    if (!strict && !owe && requested != WIFI_AUTH_OPEN && requested != WIFI_AUTH_WPA_PSK &&
+        requested != WIFI_AUTH_WPA2_PSK && requested != WIFI_AUTH_WPA_WPA2_PSK) {
         return ESP_ERR_NOT_SUPPORTED;
     }
     p->config.sta = *in;

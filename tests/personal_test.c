@@ -737,6 +737,39 @@ static void management_integrity(void)
     puts("PASS  Unicast management CCMP, separate replay state, multicast BIP and IGTK reinstall");
 }
 
+static void ft_sae_selection(void)
+{
+    const uint8_t mdie[] = {54, 3, 0x12, 0x34, 0};
+    uint8_t rsne[] = {48, 20, 1, 0, 0, 15, 172, 4, 1, 0, 0, 15, 172, 4,
+                      1, 0, 0, 15, 172, 9, 192, 0};
+    personal_ies_t offer = {.rsn = rsne, .mdie = mdie};
+    for (unsigned ft = 0; ft < 2; ++ft) {
+        station_t sta;
+        assert(sta_init(&sta, client, "lab", 6));
+        sta.ft_enabled = ft;
+        assert(sta_secure(&sta, PERSONAL_WPA3, NULL, send_to_ap));
+        personal_t *p = sta.security;
+        assert(personal_set_sae(p, CEDAR_SAE_BOTH, (const uint8_t *)"test phrase", 11, NULL));
+        rsne[19] = 9;
+        assert(!!personal_compatible(p, &offer) == ft);
+        assert(!personal_compatible(p, &(personal_ies_t){.rsn = rsne}));
+        rsne[20] = 0;
+        assert(!personal_compatible(p, &offer));
+        rsne[20] = 192;
+        rsne[19] = 4;
+        assert(!personal_compatible(p, &offer));
+        for (rsne[19] = 8; rsne[19] <= 8 + ft; ++rsne[19]) {
+            assert(personal_prepare(p, &offer, client, ap, (const uint8_t *)"lab", 3));
+            assert(personal_uses_sae(p) && p->pmf && personal_sae_sequence(p) == 1);
+            assert(personal_uses_ft(p) == (rsne[19] == 9));
+            assert(p->assoc_ie[0] == WLAN_EID_RSN && p->assoc_ie[19] == rsne[19]);
+            personal_reset(p);
+        }
+        sta_deinit(&sta);
+    }
+    puts("PASS  Optional FT-SAE selects a WPA3 mobility domain and retains ordinary SAE fallback");
+}
+
 static void enhanced_open(void)
 {
     station_t sta;
@@ -771,6 +804,7 @@ static void enhanced_open(void)
 
 int main(void)
 {
+    ft_sae_selection();
     enhanced_open();
     management_integrity();
     saved_profiles();
