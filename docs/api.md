@@ -796,9 +796,11 @@ submitting another or changing channels.
 - Use system sequencing while connected or serving clients. On an idle
   interface, pass `false` to keep the supplied sequence number.
 - Before starting, set a rate per interface with `esp_wifi_config_80211_tx_rate`
-  or pass the mode and rate to `esp_wifi_config_80211_tx`. Supported rates
-  are 11b/g and HT20 MCS 0–7 with either guard interval, subject to
-  protocol and 11b settings. The default is 1 Mbps, or 6 Mbps with 11b off.
+  or pass the mode and rate to `esp_wifi_config_80211_tx`. Use the rate-only
+  setter for [compatibility with ESP-IDF v6.1.1](idf-behavior.md#return-codes-and-settings).
+  Supported rates are 11b/g and HT20 MCS 0–7 with either guard interval,
+  subject to protocol and 11b settings. The default is 1 Mbps, or 6 Mbps
+  with 11b off.
 - Register a short callback with `esp_wifi_register_80211_tx_cb`. The
   frame and addresses are valid only during the callback. Keep the
   original length. As on the [reference ESP32](#two-board-radio-test),
@@ -1160,8 +1162,11 @@ The [ESP-IDF behavior comparison](idf-behavior.md) checks return codes,
 selected output fields and callback order against the stock driver.
 Select the mode explicitly before start and wait for both stop events
 in APSTA. The station stop event precedes the AP stop event. A successful
-home channel change reports the previous and new channel. Temporary
-scan visits do not generate these events.
+home channel change reports the previous and new channel. This history
+survives Wi-Fi deinitialization and restore within one boot. CedarMAC skips
+the event on a same-channel restart and during temporary scan visits.
+Wait for `WIFI_EVENT_AP_START` to detect SoftAP startup. The [number of channel
+events](idf-behavior.md#events-an-application-can-observe) can differ.
 
 ## Two-board radio test
 

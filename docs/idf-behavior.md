@@ -1,4 +1,4 @@
-# ESP-IDF behavior on the original ESP32
+# ESP-IDF behavior on ESP32
 
 The [same application](../tests/idf_behavior/main/app.c) ran against ESP-IDF
 v6.1.1 and CedarMAC in [ESP Emulator 1.6.0](https://github.com/espressif/esp-emulator/releases/tag/v1.6.0).
@@ -11,6 +11,24 @@ keep a single owner for scan results and disconnect before changing
 the station role. Wait for both APSTA stop events before freeing shared
 resources. Use the station IP event to begin IPv4 traffic.
 
+## Priorities
+
+The remaining differences in [roadmap item 4](../TODO.md#progress-checklist)
+are ranked by their impact on application code.
+
+| Rank | Difference | Next step |
+| ---: | --- | --- |
+| 1 | **20 MHz SoftAP events.** Stock sends extra channel changes on start and restart. Both drivers end on channel 6. | Verify the transient secondary channel on hardware. Use `WIFI_EVENT_AP_START` to detect startup. |
+| 2 | **Rate changes while running.** Stock accepts both setters. CedarMAC returns `ESP_ERR_WIFI_NOT_STOPPED`. | Check whether a successful call changes the rate of subsequent traffic and affects pending transmissions. |
+| 3 | **Initial mode.** With SoftAP support, stock reports AP and CedarMAC reports STA. Station-only builds agree. | Check applications that omit `esp_wifi_set_mode()` before considering an opt-in AP default. |
+| 4 | **Default bandwidth.** Stock reports 40 MHz and CedarMAC 20 MHz. This explains ten readings and five event stages. | Check fallback across role and country changes. Keep APSTA at 20 MHz and respect the [HT40 options](ht.md#association-and-fallback). |
+| 5 | **Full rate setter while stopped.** Stock returns `ESP_FAIL` in three cases that CedarMAC accepts. | Keep pre-start support. Use the rate-only setter for portable code and recheck on the next SDK update. |
+
+**Fixed and tested** — both bandwidth setters now return `ESP_ERR_INVALID_ARG`
+for an inactive interface. Home-channel events retain the last reported
+channel across Wi-Fi deinit and restore within one boot. Restarting on the
+same channel no longer emits a redundant change.
+
 ## Results
 
 The [complete comparison](../tests/idf_behavior/esp32.txt) records the
@@ -18,23 +36,28 @@ stock result first. A second result after `|` shows a difference.
 
 | Observation | Count |
 | --- | ---: |
-| Calls made on both drivers | 319 |
-| Same return and selected outputs | 306 |
-| Different return codes | 1 |
-| Same return code, different outputs | 12 |
-| Stages with events on either driver | 22 |
-| Same event sequence and selected fields | 17 |
+| Calls made on both drivers | 364 |
+| Same return and selected outputs | 346 |
+| Different return codes | 5 |
+| Same return code, different outputs | 13 |
+| Stages with events on either driver | 31 |
+| Same event sequence and selected fields | 24 |
 | Same event order, different fields | 5 |
-| Different events or counts | 0 |
+| Different event counts or order | 2 |
+
+The original 319 paired calls and 22 event stages are unchanged. Starting
+at `save20`, 45 more calls and nine event stages check saved settings,
+restarts and rate setters. Both event-count differences occur in these
+additional cases.
 
 The application exercised 89 Wi-Fi functions on CedarMAC and 88 on stock.
-Of the 88 shared functions, 4 differed in at least one case. Several
+Of the 88 shared functions, 5 differed in at least one case. Several
 calls exercise the same function in different states. Matching an error
 code alone says little about a feature's working behavior.
 
 The ESP32 reference libraries lack a definition for `esp_wifi_get_csi_config()`
 despite its declaration. Two calls to this getter, stopped and started,
-are marked `SKIP` on stock and excluded from the 319 paired calls.
+are marked `SKIP` on stock and excluded from the 364 paired calls.
 The [API inventory](api.md#api-inventory) checks linked names separately.
 
 ## Events an application can observe
@@ -58,21 +81,31 @@ gives channel, authentication mode, association ID and SSID length.
 | Start another scan, then cancel | Two canceled completions | Same |
 | Disconnect explicitly | STA_DISCONNECTED → NETIF_DOWN | Same |
 | Stop while connected | STA_DISCONNECTED → STA_STOP → NETIF_DOWN | Same |
-| Start SoftAP on channel 6 | HOME_CHANNEL_CHANGE → AP_START → NETIF_UP | Same order, different secondary channel |
+| Start SoftAP on channel 6 with default width | HOME_CHANNEL_CHANGE → AP_START → NETIF_UP | Same order, different secondary channel |
+| Start a 20 MHz SoftAP on channel 6 after STA | HOME_CHANNEL_CHANGE twice → AP_START → NETIF_UP | HOME_CHANNEL_CHANGE once → AP_START → NETIF_UP |
+| Restart that SoftAP on the same channel | HOME_CHANNEL_CHANGE twice → AP_START | AP_START |
+| Start APSTA with both interfaces set to 20 MHz | HOME_CHANNEL_CHANGE → STA_START → HOME_CHANNEL_CHANGE → AP_START | Same order and fields |
 | Start APSTA on channel 6 after stopping the AP | HOME_CHANNEL_CHANGE → STA_START → HOME_CHANNEL_CHANGE → AP_START | Same order, different secondary channels |
 | Stop APSTA | STA_STOP → AP_STOP | Same |
 | Add an AP to the idle station | HOME_CHANNEL_CHANGE → AP_START | Same order, different secondary channel |
 | Remove the station from APSTA | STA_STOP | Same |
 | Replace the AP with a station | AP_STOP → STA_START | Same |
 
-Both drivers reported reason 8 on local disconnect. Both started the
-station before the AP in APSTA. Both tuned the initial station
-channel and then the AP channel. CedarMAC waits for both tunes and AP
-startup to succeed before announcing the sequence. There is no duplicate
-home event when the channels are equal. All 22 stages now match in
-event count and order. The five field differences reflect the AP's
-secondary channel, including when a subsequent station or null-mode
-start reports the old channel.
+Both drivers reported reason 8 on local disconnect. In APSTA both started
+the station before the AP. CedarMAC waits for both channel changes and AP
+startup to succeed before announcing the sequence.
+
+With the **default width**, the AP's secondary channel differs in
+`softap`, `dual`, `stop_scanning`, `add_ap` and `null_mode`. A later
+event can carry this difference in its old channel.
+
+With **20 MHz selected explicitly**, stock briefly reports a secondary
+channel above channel 6, then clears it before `AP_START`. CedarMAC reports
+the move directly to channel 6 with no secondary channel. On restart,
+stock repeats the two changes while CedarMAC stays on channel 6. In
+`ap20`, `ap20_restart` and `dual20`, both drivers return the same final
+pair from `esp_wifi_get_home_channel()`. The callbacks alone cannot tell
+us whether the radio briefly used 40 MHz.
 
 ## Return codes and settings
 
@@ -83,6 +116,9 @@ start reports the old channel.
 | Running STA → APSTA → AP | Both changes succeed | Same on an idle station with an AP profile |
 | Read band, band mode or channel before start | ESP_OK | Same |
 | Read the inactive interface's protocol, bandwidth or profile | ESP_OK | Same, different default bandwidth |
+| Set bandwidth on an inactive interface, either setter | ESP_ERR_INVALID_ARG | Same |
+| Set bandwidth on `WIFI_IF_MAX` | ESP_ERR_WIFI_IF | Same |
+| Reinitialize with APSTA and both 20 MHz widths saved in NVS | APSTA, 20 MHz on both | Same |
 | Set valid scan defaults before start | ESP_ERR_WIFI_NOT_STARTED | Same |
 | Start a second scan while scanning | ESP_OK, replaces the scan | Same |
 | Stop an idle scan on a running STA | ESP_OK | Same |
@@ -90,17 +126,30 @@ start reports the old channel.
 | Read association ID on an idle, running STA | ESP_OK, output unchanged | Same |
 | Deinitialize while running | ESP_ERR_WIFI_NOT_STOPPED | Same |
 | Select retry count, security sorting or nondefault AP beacon, DTIM or rekey interval | ESP_OK | Same |
-| Configure the stopped STA's explicit 1 Mbps transmit rate with `esp_wifi_config_80211_tx` | ESP_FAIL | ESP_OK |
+| Set 1 Mbps before start or after stop with `esp_wifi_config_80211_tx_rate` | ESP_OK | Same |
+| Set 1 Mbps and 11b before start or after stop with `esp_wifi_config_80211_tx` | ESP_FAIL | ESP_OK |
+| Use either setter on a running, idle station | ESP_OK | ESP_ERR_WIFI_NOT_STOPPED |
 
-The default bandwidth setting was 40 MHz on stock and 20 MHz on
-CedarMAC. The test did not measure the negotiated link width. The
-station PMF capability and the event mask after reinitialization agree.
+The full setter failed on stock both before and after the rate-only
+setter. The [SDK reference](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/include/esp_wifi.h#L1600-L1628)
+places both calls between initialization and start. The probe checks
+return codes only. It sends no frames to measure the selected rate.
+
+The bandwidth getters report a configured width. In a separate three-boot
+check with `CONFIG_CEDARMAC_HT40` and `CONFIG_CEDARMAC_AP_HT40` enabled,
+both drivers accepted `WIFI_BW40` before start in STA-only and AP-only modes.
+The idle station reported channel 1 without a secondary channel. The AP
+reported channel 6 with a secondary channel above. These extra checks
+are outside the table and do not measure negotiated link width.
 
 ## Where the stock driver differs from the guide
 
 - The [mode reference](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html#_CPPv417esp_wifi_set_mode11wifi_mode_t)
-  specifies STA by default. With SoftAP enabled and blank storage, stock
-  reported AP and CedarMAC reported STA.
+  specifies STA by default. With SoftAP enabled, stock reported AP and
+  CedarMAC reported STA on blank flash, with NVS disabled and after
+  `esp_wifi_restore()`. A separate five-boot test with stock
+  `CONFIG_ESP_WIFI_SOFTAP_SUPPORT=n` and CedarMAC `CONFIG_CEDARMAC_STA_ONLY=y`
+  returned STA on both drivers in all three cases.
 - The [scan event guide](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-driver/overview.html#wifi-event-scan-done)
   excludes blocking scans. Both drivers reported successful blocking
   completion here. Both also replaced an active scan.

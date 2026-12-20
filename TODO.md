@@ -28,13 +28,15 @@ Keep the numbers stable so discussions can refer to this list. The
   and keep [security status](SECURITY.md) in sync with the evidence.
   Update the register's feature coverage for optional [fragment reassembly](docs/ht.md#fragmentation-and-reassembly).
   The functional tests for item 22 leave the security checks open.
-- [ ] **4.** Resolve the remaining [ESP-IDF v6.1.1 behavior differences](docs/idf-behavior.md).
-  In the [saved comparison](tests/idf_behavior/esp32.txt), 306 of 319 paired
-  calls matched. The differences cover the initial mode, default bandwidth
-  and the return code for an explicit TX rate on a stopped station. All 22
-  event stages match in count and order, with secondary-channel fields
-  differing in five. Recheck the trace after each change and document any
-  deliberate differences.
+- [ ] **4.** Resolve or document the [ESP-IDF v6.1.1 differences in priority order](docs/idf-behavior.md#priorities).
+  Recheck the [saved comparison](tests/idf_behavior/esp32.txt) after each change.
+  - [ ] Verify the extra channel events on 20 MHz SoftAP start and restart.
+  - [ ] Check whether rate changes accepted by a running stock station take effect.
+  - [ ] Check apps that omit mode selection in builds with SoftAP support.
+  - [ ] Check bandwidth defaults and fallback across role and country changes.
+  - [ ] Recheck the full pre-start rate setter on the next SDK update.
+  - [x] Match both bandwidth setters' errors on inactive interfaces.
+  - [x] Keep home-channel event history across deinit and restore within one boot.
 - [x] **5.** [SoftAP reliability with two physical clients](docs/softap.md#two-client-test), both configured slots occupied, sleep delivery, group rekey and slot reuse.
 
 ### 🟠 P1 — Applications and compatibility
@@ -626,10 +628,9 @@ multi-client, ESP-NOW, monitoring and CSI tests.
   overlapping scans and [running role changes](docs/api.md#changing-roles-while-running).
   Recheck the [comparison](docs/idf-behavior.md) on five emulator boots
   per driver and test live role changes on two boards.
-- [ ] Track default mode, bandwidth, secondary-channel event fields and
-  rate configuration differences under item 4. Keep the
-  [link check](cmake/verify_wifi.cmake) that excludes stock Wi-Fi MAC
-  and supplicant archives.
+- [ ] Track the [remaining differences](docs/idf-behavior.md#priorities)
+  under item 4. Keep the [link check](cmake/verify_wifi.cmake) that
+  excludes stock Wi-Fi MAC and supplicant archives.
 
 ## Verification for each change
 
