@@ -101,7 +101,7 @@ on the original ESP32 with ESP-IDF v6.1.1. Notes under each feature describe Ced
 | Feature and CedarMAC limits | CedarMAC | [IDF](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html) |
 | --- | :---: | :---: |
 | [Station, SoftAP and APSTA](docs/softap.md)<br>*One shared channel, [four AP clients by default](docs/api.md#sharing-pairwise-keys), [optional IPv4 routing and NAT](docs/softap.md#ipv4-routing-and-nat)* | ✅ | ✅ |
-| [802.11b/g/n](docs/ht.md)<br>*Station HT20/HT40, AP HT20* | ✅ | ✅ |
+| [802.11b/g/n](docs/ht.md)<br>*Station and [SoftAP](docs/softap.md#ht40) HT20/HT40* | ✅ | ✅ |
 | [A-MPDU / A-MSDU](docs/ht.md#receive-path)<br>*Eight MPDUs per TX window and up to 32 per RX window, [optional paired A-MSDU TX](docs/ht.md#transmit-a-msdus) on the station* | 🟡 | ✅ |
 | [Active, passive and hidden scans](docs/scan.md)<br>*Optional directed probes* | ✅ | ✅ |
 | [Roaming](docs/scan.md#roaming)<br>*802.11k neighbor reports, 11v BTM, 11r FT-PSK* | 🟡 | ✅ |

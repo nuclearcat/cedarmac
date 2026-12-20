@@ -773,8 +773,10 @@ ESP_ERROR_CHECK(esp_wifi_remain_on_channel(&visit));
   `ESP_ERR_WIFI_STATE`. APSTA keeps a fixed home channel.
 - The original ESP32 uses 2.4 GHz. Set an idle radio to an allowed channel at
   20 MHz. Supported protocol sets are b/g and, with HT enabled, b/g/n.
-  The plural API also accepts the highest generation. HT40 requires
-  a station-only build with `CONFIG_CEDARMAC_HT40`. In APSTA mode
+  The plural API also accepts the highest generation. To allow 40 MHz,
+  enable `CONFIG_CEDARMAC_HT40` in station mode or
+  [`CONFIG_CEDARMAC_AP_HT40`](softap.md#ht40) in AP mode.
+  Select `WIFI_BW40` on the chosen interface before start. In APSTA mode
   both roles stay on the configured AP channel at 20 MHz. By default,
   traffic stays on its own interface. Applications can enable
   [IPv4 routing and NAT](softap.md#ipv4-routing-and-nat) through lwIP. The separate

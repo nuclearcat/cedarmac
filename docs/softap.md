@@ -57,6 +57,7 @@ Open **Component config → CedarMAC Wi-Fi** in menuconfig. The supplied AP defa
 | `CONFIG_CEDARMAC_AP_CLIENTS` | 4 | Limit the AP to 1–4 simultaneous clients. |
 | `CONFIG_CEDARMAC_AP_WMM` | On | Offer Wi-Fi Multimedia (WMM) and use QoS data with clients that opt in. |
 | `CONFIG_CEDARMAC_AP_HT20` | On with WMM | Offer single-stream 802.11n on the primary 20 MHz channel. |
+| `CONFIG_CEDARMAC_AP_HT40` | Off | [Allow 40 MHz operation](#ht40) with a secondary channel in the permitted range. |
 | `CONFIG_CEDARMAC_AP_TX_AMPDU` | Off | [Send queued downlink pairs](#sending-a-mpdus) to awake HT clients. |
 | `CONFIG_CEDARMAC_AP_RX_AMPDU` | Off | [Receive aggregates](#receiving-a-mpdus) on up to three client and priority pairs. |
 | `CONFIG_CEDARMAC_AP_PAGE` | On | Serve one static page at the AP address on port 80. Disable it for a DHCP-only connectivity check. |
@@ -408,6 +409,51 @@ visits.
 ```sh
 python tests/softap_serial.py --require-ht --reconnect
 ```
+
+### HT40
+
+For AP-only operation, enable `CONFIG_CEDARMAC_AP_HT40=y` with WMM and HT.
+The standalone demo selects 40 MHz on startup. In the ESP-IDF API,
+configure the AP profile and call
+`esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW40)` before `esp_wifi_start()`.
+The API defaults to 20 MHz. APSTA uses 20 MHz for both roles.
+
+Use a clear pair of permitted channels. The AP does not survey overlapping
+networks. It selects a secondary four channels above primaries 1–7 and
+below primaries 8–13, trying the other direction if needed. Startup fails
+if the configured country or channel range rules out 40 MHz. While wide,
+the AP rejects country changes that exclude either channel, channel
+switch announcements and live role changes. Stop the AP to reconfigure it.
+
+Legacy traffic, management frames and traffic for HT20-only clients
+remain on the primary. A station declaring 40 MHz intolerance at
+association or requesting 20 MHz in a coexistence action narrows the
+whole BSS until restart. Check `esp_wifi_get_channel` or
+`esp_wifi_get_home_channel` for the active secondary. The configured
+bandwidth remains 40 MHz. The [CedarMAC station](ht.md) can follow the
+change while keeping the same association.
+
+The following [paired tests](api.md#two-board-wi-fi-test) use the
+[two-way aggregation](#sending-a-mpdus) settings, plus the AP option above
+and `CONFIG_CEDARMAC_HT40=y` on a CedarMAC station. All use channel 6
+and secondary 10. Each run checks the station PHY, the AP channel, and
+256 UDP datagrams including full-MTU packets.
+
+| Case | Station | Expected behavior |
+| --- | --- | --- |
+| `ap-ht40` | CedarMAC on `--cedar` | Both devices use HT40 |
+| `ap-ht40-mixed` | CedarMAC on `--cedar` | HT20 station joins the wide AP |
+| `ap-ht40-narrow` | CedarMAC on `--cedar` with both HT40 options | Station requests 20 MHz halfway through, AID and DHCP lease survive |
+| `ap-ht40-idf` | ESP-IDF on `--reference` | Stock station negotiates HT40 with CedarMAC AP on `--cedar` |
+
+Two M5StickC Plus2 boards running ESP-IDF v6.1.1 delivered all 3,072
+datagrams across three runs of each case. The AP logged HT40 data in
+both directions with each wide station and HT20 with the narrow one.
+The three live changes kept the same station AID and lease. An earlier
+stock test intermittently failed the combined channel check despite an
+HT40 record. The final test initializes and checks each result separately
+and takes a single sample. These tests cover one primary channel on air.
+Host tests cover both secondary directions and mixed clients sharing an AP.
 
 ### Receiving A-MPDUs
 
