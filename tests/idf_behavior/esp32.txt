@@ -344,3 +344,57 @@ null_mode.start esp_wifi_start ESP_OK(0)
 null_mode.stop esp_wifi_stop ESP_OK(0)
 EVENT null_mode HOME 6,1,1,0 | HOME 6,0,1,0
 shutdown.deinit esp_wifi_deinit ESP_OK(0)
+save20.init esp_wifi_init ESP_OK(0)
+save20.storage esp_wifi_set_storage ESP_OK(0)
+save20.mode esp_wifi_set_mode ESP_OK(0)
+save20.sta esp_wifi_set_bandwidth ESP_OK(0)
+save20.ap esp_wifi_set_bandwidths ESP_OK(0)
+save20.close esp_wifi_deinit ESP_OK(0)
+reload20.init esp_wifi_init ESP_OK(0)
+reload20.mode esp_wifi_get_mode ESP_OK(0) 3
+reload20.sta esp_wifi_get_bandwidth ESP_OK(0) 1
+reload20.ap esp_wifi_get_bandwidth ESP_OK(0) 1
+reload20.ram esp_wifi_set_storage ESP_OK(0)
+sta20.mode esp_wifi_set_mode ESP_OK(0)
+sta20.inactive esp_wifi_set_bandwidth ESP_ERR_INVALID_ARG(258)
+sta20.inactive_multi esp_wifi_set_bandwidths ESP_ERR_INVALID_ARG(258)
+sta20.invalid esp_wifi_set_bandwidth ESP_ERR_WIFI_IF(12292)
+sta20.tx_config esp_wifi_config_80211_tx ESP_FAIL(-1) | ESP_OK(0)
+sta20.rate esp_wifi_config_80211_tx_rate ESP_OK(0)
+sta20.start esp_wifi_start ESP_OK(0)
+sta20.home esp_wifi_get_home_channel ESP_OK(0) 1,0
+EVENT sta20 STA_START
+rates_running.tx_config esp_wifi_config_80211_tx ESP_OK(0) | ESP_ERR_WIFI_NOT_STOPPED(12291)
+rates_running.rate esp_wifi_config_80211_tx_rate ESP_OK(0) | ESP_ERR_WIFI_NOT_STOPPED(12291)
+rates_running.stop esp_wifi_stop ESP_OK(0)
+EVENT rates_running STA_STOP
+rates_stopped.tx_config esp_wifi_config_80211_tx ESP_FAIL(-1) | ESP_OK(0)
+rates_stopped.rate esp_wifi_config_80211_tx_rate ESP_OK(0)
+ap20.mode esp_wifi_set_mode ESP_OK(0)
+ap20.config esp_wifi_set_config ESP_OK(0)
+ap20.start esp_wifi_start ESP_OK(0)
+ap20.home esp_wifi_get_home_channel ESP_OK(0) 6,0
+EVENT ap20 HOME 1,0,6,1 > HOME 6,1,6,0 > AP_START > NETIF_UP | HOME 1,0,6,0 > AP_START > NETIF_UP
+ap20_stop.inactive esp_wifi_set_bandwidth ESP_ERR_INVALID_ARG(258)
+ap20_stop.inactive_multi esp_wifi_set_bandwidths ESP_ERR_INVALID_ARG(258)
+ap20_stop.stop esp_wifi_stop ESP_OK(0)
+EVENT ap20_stop AP_STOP
+ap20_restart.start esp_wifi_start ESP_OK(0)
+ap20_restart.home esp_wifi_get_home_channel ESP_OK(0) 6,0
+EVENT ap20_restart HOME 6,0,6,1 > HOME 6,1,6,0 > AP_START | AP_START
+ap20_restop.stop esp_wifi_stop ESP_OK(0)
+EVENT ap20_restop AP_STOP
+dual20.mode esp_wifi_set_mode ESP_OK(0)
+dual20.start esp_wifi_start ESP_OK(0)
+dual20.home esp_wifi_get_home_channel ESP_OK(0) 6,0
+EVENT dual20 HOME 6,0,1,0 > STA_START > HOME 1,0,6,0 > AP_START
+dual20_stop.stop esp_wifi_stop ESP_OK(0)
+dual20_stop.restore esp_wifi_restore ESP_OK(0)
+dual20_stop.mode esp_wifi_get_mode ESP_OK(0) 2 | ESP_OK(0) 1
+EVENT dual20_stop STA_STOP > AP_STOP
+restored_sta.mode esp_wifi_set_mode ESP_OK(0)
+restored_sta.start esp_wifi_start ESP_OK(0)
+restored_sta.home esp_wifi_get_home_channel ESP_OK(0) 1,0
+restored_sta.stop esp_wifi_stop ESP_OK(0)
+restored_sta.close esp_wifi_deinit ESP_OK(0)
+EVENT restored_sta HOME 6,0,1,0 > STA_START > STA_STOP

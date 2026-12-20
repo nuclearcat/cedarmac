@@ -488,6 +488,91 @@ static void radio(void)
     esp_netif_destroy_default_wifi(ap);
 }
 
+// Reverse the order used in stopped() to check the full setter on its own.
+// These calls only configure a rate. They send no test frames.
+static void rates(void)
+{
+    wifi_tx_rate_config_t rate = {.rate = WIFI_PHY_RATE_1M_L, .phymode = WIFI_PHY_MODE_11B};
+    TRY(tx_config, esp_wifi_config_80211_tx(WIFI_IF_STA, &rate));
+    TRY(rate, esp_wifi_config_80211_tx_rate(WIFI_IF_STA, rate.rate));
+}
+
+static void start_and_read_home(void)
+{
+    uint8_t primary = UINT8_MAX;
+    wifi_second_chan_t second = WIFI_SECOND_CHAN_ABOVE;
+    TRY(start, esp_wifi_start());
+    READ(home, esp_wifi_get_home_channel(&primary, &second), "%u,%d", primary, second);
+}
+
+// Keep these controls after the default-settings trace. Both drivers get
+// the same persisted mode and width before we compare startup events.
+static void explicit_settings(void)
+{
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    wifi_mode_t mode = WIFI_MODE_MAX;
+    wifi_bandwidth_t width = 0;
+    wifi_bandwidths_t widths = {.ghz_2g = WIFI_BW20};
+    wifi_config_t profile = {.ap = {.ssid = "example", .channel = 6, .max_connection = 3}};
+    esp_netif_t *sta = esp_netif_create_default_wifi_sta();
+    esp_netif_t *ap = esp_netif_create_default_wifi_ap();
+    ESP_ERROR_CHECK(sta && ap ? ESP_OK : ESP_ERR_NO_MEM);
+    stage("save20");
+    TRY(init, esp_wifi_init(&cfg));
+    TRY(storage, esp_wifi_set_storage(WIFI_STORAGE_FLASH));
+    TRY(mode, esp_wifi_set_mode(WIFI_MODE_APSTA));
+    TRY(sta, esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW20));
+    TRY(ap, esp_wifi_set_bandwidths(WIFI_IF_AP, &widths));
+    TRY(close, esp_wifi_deinit());
+    stage("reload20");
+    TRY(init, esp_wifi_init(&cfg));
+    READ(mode, esp_wifi_get_mode(&mode), "%d", mode);
+    READ(sta, esp_wifi_get_bandwidth(WIFI_IF_STA, &width), "%u", width);
+    width = 0;
+    READ(ap, esp_wifi_get_bandwidth(WIFI_IF_AP, &width), "%u", width);
+    TRY(ram, esp_wifi_set_storage(WIFI_STORAGE_RAM));
+
+    stage("sta20");
+    TRY(mode, esp_wifi_set_mode(WIFI_MODE_STA));
+    TRY(inactive, esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW20));
+    TRY(inactive_multi, esp_wifi_set_bandwidths(WIFI_IF_AP, &widths));
+    TRY(invalid, esp_wifi_set_bandwidth(WIFI_IF_MAX, WIFI_BW20));
+    rates();
+    start_and_read_home();
+    stage("rates_running");
+    rates();
+    TRY(stop, esp_wifi_stop());
+    stage("rates_stopped");
+    rates();
+
+    stage("ap20");
+    TRY(mode, esp_wifi_set_mode(WIFI_MODE_AP));
+    TRY(config, esp_wifi_set_config(WIFI_IF_AP, &profile));
+    start_and_read_home();
+    stage("ap20_stop");
+    TRY(inactive, esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW20));
+    TRY(inactive_multi, esp_wifi_set_bandwidths(WIFI_IF_STA, &widths));
+    TRY(stop, esp_wifi_stop());
+    stage("ap20_restart");
+    start_and_read_home();
+    stage("ap20_restop");
+    TRY(stop, esp_wifi_stop());
+    stage("dual20");
+    TRY(mode, esp_wifi_set_mode(WIFI_MODE_APSTA));
+    start_and_read_home();
+    stage("dual20_stop");
+    TRY(stop, esp_wifi_stop());
+    TRY(restore, esp_wifi_restore());
+    READ(mode, esp_wifi_get_mode(&mode), "%d", mode);
+    stage("restored_sta");
+    TRY(mode, esp_wifi_set_mode(WIFI_MODE_STA));
+    start_and_read_home();
+    TRY(stop, esp_wifi_stop());
+    TRY(close, esp_wifi_deinit());
+    esp_netif_destroy_default_wifi(sta);
+    esp_netif_destroy_default_wifi(ap);
+}
+
 void app_main(void)
 {
     ESP_ERROR_CHECK(esp_netif_init());
@@ -567,6 +652,7 @@ void app_main(void)
     stage("after");
     state();
     radio();
+    explicit_settings();
     stage("done");
     puts("COMPARE END");
 }

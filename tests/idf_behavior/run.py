@@ -67,6 +67,10 @@ def parse(output):
     return stages
 
 
+def event_names(events):
+    return [event.partition(" ")[0] for event in events]
+
+
 def compare(stock, cedar, versions):
     if list(stock) != list(cedar):
         raise ValueError("Different stage lists")
@@ -74,7 +78,8 @@ def compare(stock, cedar, versions):
               "# ESP-IDF result | CedarMAC result. Identical results appear once.",
               "# EVENT rows preserve callback order. '-' means no events."]
     apis = set()
-    same = codes = values = skipped = event_stages = event_diffs = 0
+    same = codes = values = skipped = 0
+    event_stages = sequence_diffs = field_diffs = 0
     for stage, (left, first) in stock.items():
         right, second = cedar[stage]
         if list(left) != list(right):
@@ -98,13 +103,17 @@ def compare(stock, cedar, versions):
             event_stages += 1
             row = f"EVENT {stage} " + (" > ".join(first) or "-")
             if first != second:
-                event_diffs += 1
+                if event_names(first) != event_names(second):
+                    sequence_diffs += 1
+                else:
+                    field_diffs += 1
                 row += " | " + (" > ".join(second) or "-")
             report.append(row)
     print(f"{len(apis)} API names, {same + codes + values} paired calls, {same} matched, "
           f"{codes} different codes, {values} different values, {skipped} unpaired")
-    print(f"{event_diffs} of {event_stages} stages with events differed")
-    return "\n".join(report) + "\n", bool(codes or values or skipped or event_diffs)
+    print(f"{event_stages} stages with events, {sequence_diffs} with different counts or order, "
+          f"{field_diffs} with different fields only")
+    return "\n".join(report) + "\n", bool(codes or values or skipped or sequence_diffs or field_diffs)
 
 
 def build(driver, directory):
