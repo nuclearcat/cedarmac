@@ -91,6 +91,15 @@ Keep the numbers stable so discussions can refer to this list. The
 - [x] **28.** [Optional multicast-to-unicast conversion](docs/softap.md#multicast-to-unicast). IPv4 delivery verified on hardware, IPv6 and relaying on the host.
 - [x] **29.** [Optional station protocols](docs/integration.md#station-protocol-costs) with flash, DRAM, IRAM, heap and throughput measured on two ESP32s.
 
+### Feasibility studies
+
+These features are currently unsupported. The reviews will help us decide
+which ones to add to the numbered roadmap.
+
+- [ ] **ESP-MESH** — Assess interoperability with ESP-IDF mesh nodes.
+- [ ] **SmartConfig** — Assess compatibility with existing Wi-Fi provisioning apps.
+- [ ] **WAPI** — Assess the authentication and encryption support required on the original ESP32.
+
 ### ⚡ [Power saving](#power-management)
 
 - [x] Continuous reception

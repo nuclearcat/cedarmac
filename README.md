@@ -126,6 +126,9 @@ on the original ESP32 with ESP-IDF v6.1.1. Notes under each feature describe Ced
 | [Wi-Fi API](docs/api.md#api-inventory)<br>*89 of 89 `esp_wifi.h` functions, [some options differ](docs/api.md#remaining-gaps)* | 🟡 | ✅ |
 | [Flash-backed profiles](docs/api.md#flash-storage)<br>*Opt in with `CONFIG_CEDARMAC_NVS=y`. Restart and reset verified in QEMU and on [two M5StickC Plus2 boards](docs/api.md#test-with-a-disposable-partition).* | ✅ | ✅ |
 
+**ESP-MESH, SmartConfig and WAPI** remain on the [TODO list](TODO.md#feasibility-studies).
+We’re studying whether CedarMAC can support each on the original ESP32.
+
 Two M5StickCs verified [live link quality](docs/api.md#live-link-quality),
 [multi-SSID scans](docs/api.md#multi-ssid-scans) and
 [joining from scan results](docs/api.md#connect-from-a-scan-result).
