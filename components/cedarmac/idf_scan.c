@@ -20,8 +20,10 @@ esp_err_t idf_scan_defaults(const wifi_scan_default_params_t *input,
 {
     const wifi_scan_default_params_t initial = WIFI_SCAN_PARAMS_DEFAULT_CONFIG();
     wifi_scan_default_params_t next = input ? *input : initial;
-    if (next.max_offchan_duration_ms) {
-        return ESP_ERR_NOT_SUPPORTED;
+    // This bound only applies to scans away from a live home channel.
+    // Such scans remain prohibited while connected or serving an AP.
+    if (next.max_offchan_duration_ms > 4500) {
+        return ESP_ERR_INVALID_ARG;
     }
     if (!next.scan_time.active.max) {
         next.scan_time.active.max = initial.scan_time.active.max;

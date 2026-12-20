@@ -372,11 +372,12 @@ frames. PMF does not authenticate ordinary discovery beacons.
   channel finish early. A valid beacon or probe response extends the
   visit to the maximum even if the AP fails the profile filters. Pass
   `NULL` to restore the defaults when no scan or join is running.
-- A blocking scan returns on completion. A nonblocking scan posts
-  `WIFI_EVENT_SCAN_DONE` on the default loop. Check its status before
-  fetching results. Cancellation wakes a blocked caller or sends a
-  failed completion event. Opening a new scan during a join or another
-  scan returns `ESP_ERR_WIFI_STATE`.
+- Successful scans post `WIFI_EVENT_SCAN_DONE` on the default loop,
+  including blocking scans. Fetch results once, either on return or
+  from the event handler. Cancellation wakes a blocked caller or sends
+  a failed completion event for an asynchronous scan. Starting a valid
+  replacement scan cancels the previous one after validation and
+  allocation. A scan during a join returns `ESP_ERR_WIFI_STATE`.
 - Results retain up to 32 distinct BSSIDs in descending RSSI order.
   A zero `max_scan_ap_num` selects that limit. Reading one record removes
   it. A bulk read releases the entire list even when the output is
@@ -955,8 +956,10 @@ Enterprise authentication and OWE remain outside the supported subset.
 
 The [ESP-IDF behavior comparison](idf-behavior.md) checks return codes,
 selected output fields and callback order against the stock driver.
-Set the mode explicitly before start, serialize scans and wait for both
-stop events in APSTA. These paths differ between the drivers.
+Select the mode explicitly before start and wait for both stop events
+in APSTA. The station stop event precedes the AP stop event. A successful
+home channel change reports the previous and new channel. Temporary
+scan visits do not generate these events.
 
 ## Two-board radio test
 

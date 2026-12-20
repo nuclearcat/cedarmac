@@ -76,6 +76,8 @@ typedef struct {
     wifi_ps_type_t ps;
     uint32_t event_mask;
     uint8_t mac[2][6], protocol[2], home, current, ap_target;
+    uint8_t announced_home;
+    wifi_second_chan_t announced_second;
     wifi_bandwidth_t width[2];
     wifi_country_t configured, country;
     uint16_t channels, probe_channels;
@@ -180,6 +182,7 @@ void idf_radio_leave(void);
 esp_err_t idf_radio_tune(uint8_t channel);
 esp_err_t idf_radio_country(const wifi_country_t *country);
 void idf_ap_country(void);
+void idf_ap_netif_start(void);
 bool idf_probe(const uint8_t *frame, size_t len);
 esp_err_t idf_clients(wifi_sta_list_t *list, const uint8_t *mac, uint16_t *aid);
 esp_err_t idf_disconnect_client(uint16_t aid);

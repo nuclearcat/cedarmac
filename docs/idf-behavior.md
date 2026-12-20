@@ -2,11 +2,11 @@
 
 The [same application](../tests/idf_behavior/main/app.c) ran against ESP-IDF
 v6.1.1 and CedarMAC in [ESP Emulator 1.6.0](https://github.com/espressif/esp-emulator/releases/tag/v1.6.0).
-Each driver reproduced its results across five fresh boots. This is an
+Each driver reproduced its results across two fresh boots. This is an
 emulator comparison. Physical radio behavior and timing still need verification.
 
 **For portable applications**, select the mode explicitly before start,
-finish or cancel one scan before starting another and stop Wi-Fi before
+keep a single owner for scan results and stop Wi-Fi before
 changing roles. Wait for both APSTA stop events before freeing shared
 resources. Use the station IP event to begin IPv4 traffic.
 
@@ -18,16 +18,16 @@ stock result first. A second result after `|` shows a difference.
 | Observation | Count |
 | --- | ---: |
 | Calls made on both drivers | 319 |
-| Same return and selected outputs | 231 |
-| Different return codes | 76 |
-| Same return code, different outputs | 12 |
+| Same return and selected outputs | 302 |
+| Different return codes | 3 |
+| Same return code, different outputs | 14 |
 | Stages with events on either driver | 22 |
-| Same event sequence and selected fields | 8 |
-| Same events, different order | 3 |
-| Different events or counts | 11 |
+| Same event sequence and selected fields | 15 |
+| Same event order, different fields | 2 |
+| Different events or counts | 5 |
 
 The application exercised 89 Wi-Fi functions on CedarMAC and 88 on stock.
-Of the 88 shared functions, 37 differed in at least one case. Several
+Of the 88 shared functions, 5 differed in at least one case. Several
 calls exercise the same function in different states. Matching an error
 code alone says little about a feature's working behavior.
 
@@ -53,40 +53,42 @@ gives channel, authentication mode, association ID and SSID length.
 | Join a missing network | STA_DISCONNECTED, reason 201 | Same |
 | Finish an asynchronous scan | SCAN_DONE, status 0, one result | Same |
 | Cancel an asynchronous scan | SCAN_DONE, status 1, zero results | Same |
-| Finish a blocking passive scan | SCAN_DONE | No event |
-| Start another scan, then cancel | Two canceled completions | Second start rejected, one canceled completion |
-| Disconnect explicitly | STA_DISCONNECTED → NETIF_DOWN | NETIF_DOWN → STA_DISCONNECTED |
-| Stop while connected | STA_DISCONNECTED → STA_STOP → NETIF_DOWN | NETIF_DOWN → STA_DISCONNECTED → STA_STOP |
-| Start SoftAP on channel 6 | HOME_CHANNEL_CHANGE → AP_START → NETIF_UP | NETIF_UP → AP_START |
-| Stop APSTA | STA_STOP → AP_STOP | AP_STOP → STA_STOP |
+| Finish a blocking passive scan | SCAN_DONE | Same |
+| Start another scan, then cancel | Two canceled completions | Same |
+| Disconnect explicitly | STA_DISCONNECTED → NETIF_DOWN | Same |
+| Stop while connected | STA_DISCONNECTED → STA_STOP → NETIF_DOWN | Same |
+| Start SoftAP on channel 6 | HOME_CHANNEL_CHANGE → AP_START → NETIF_UP | Same order, different secondary channel |
+| Stop APSTA | STA_STOP → AP_STOP | Same |
 
-Both drivers reported reason 8 on a local disconnect. Both started the
-station before the AP in APSTA. Stock also reported home-channel changes
-during startup and explicit channel selection. CedarMAC omitted those
-notifications in this test. Changing the mode on a running station
-generated role events only on stock.
+Both drivers reported reason 8 on local disconnect. Both started the
+station before the AP in APSTA. The reference started on the station
+channel and then changed to the AP's primary and secondary. CedarMAC
+tuned the shared primary once and reported no secondary. The first
+station start after APSTA also reflected that difference. Changing mode
+on a running station and the later null-mode start generated additional
+events on stock.
 
 ## Return codes and settings
 
 | Call or state | ESP-IDF v6.1.1 | CedarMAC |
 | --- | --- | --- |
-| Initialize a second time | ESP_ERR_INVALID_STATE | ESP_ERR_WIFI_INIT_STATE |
-| Set mode to WIFI_MODE_MAX | ESP_ERR_INVALID_ARG | ESP_ERR_WIFI_MODE |
+| Initialize a second time | ESP_ERR_INVALID_STATE | Same |
+| Set mode to WIFI_MODE_MAX | ESP_ERR_INVALID_ARG | Same |
 | Running STA → APSTA → AP | Both changes succeed | Both return ESP_ERR_WIFI_NOT_STOPPED, STA stays active |
-| Read band, band mode or channel before start | ESP_OK | ESP_ERR_WIFI_NOT_STARTED |
-| Read the inactive interface's protocol, bandwidth or profile | ESP_OK | ESP_ERR_WIFI_MODE |
-| Set valid scan defaults before start | ESP_ERR_WIFI_NOT_STARTED | ESP_OK |
-| Start a second scan while scanning | ESP_OK, replaces the scan | ESP_ERR_WIFI_STATE |
-| Stop an idle scan on a running STA | ESP_OK | ESP_ERR_WIFI_STATE |
-| Disconnect an idle, running STA | ESP_OK | ESP_ERR_WIFI_NOT_CONNECT |
-| Read association ID on an idle, running STA | ESP_OK, output unchanged | ESP_ERR_WIFI_NOT_CONNECT |
+| Read band, band mode or channel before start | ESP_OK | Same |
+| Read the inactive interface's protocol, bandwidth or profile | ESP_OK | Same, different default bandwidth |
+| Set valid scan defaults before start | ESP_ERR_WIFI_NOT_STARTED | Same |
+| Start a second scan while scanning | ESP_OK, replaces the scan | Same |
+| Stop an idle scan on a running STA | ESP_OK | Same |
+| Disconnect an idle, running STA | ESP_OK | Same |
+| Read association ID on an idle, running STA | ESP_OK, output unchanged | Same |
 | Deinitialize while running | ESP_ERR_WIFI_NOT_STOPPED | Same |
-| Select retry count, security sorting or nondefault AP beacon, DTIM or rekey interval | ESP_OK | ESP_ERR_NOT_SUPPORTED |
+| Select retry count, security sorting or nondefault AP beacon, DTIM or rekey interval | ESP_OK | Same |
+| Configure the stopped STA's explicit 1 Mbps transmit rate with `esp_wifi_config_80211_tx` | ESP_FAIL | ESP_OK |
 
 The default bandwidth setting was 40 MHz on stock and 20 MHz on
-CedarMAC. The test did not measure the negotiated link width. The station
-profile also differed in the PMF capability flag. The event mask read
-back differently after deinitialization and reinitialization.
+CedarMAC. The test did not measure the negotiated link width. The
+station PMF capability and the event mask after reinitialization agree.
 
 ## Where the stock driver differs from the guide
 
@@ -94,10 +96,10 @@ back differently after deinitialization and reinitialization.
   specifies STA by default. With SoftAP enabled and blank storage, stock
   reported AP and CedarMAC reported STA.
 - The [scan event guide](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-driver/overview.html#wifi-event-scan-done)
-  excludes blocking scans. CedarMAC follows that rule here. The same
-  guide describes replacing an active scan, which stock did in this test.
+  excludes blocking scans. Both drivers reported successful blocking
+  completion here. Both also replaced an active scan.
 - The [association ID reference](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/include/esp_wifi.h#L1646-L1655)
-  specifies zero when disconnected. Stock wrote zero while stopped but
+  specifies zero when disconnected. Both drivers wrote zero while stopped and
   left the test value 65535 untouched on a running, idle station.
 
 ## Reproduce without boards

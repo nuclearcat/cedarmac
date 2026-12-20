@@ -24,28 +24,28 @@ flash.mode esp_wifi_get_mode ESP_OK(0) 2 | ESP_OK(0) 1
 flash.ps esp_wifi_get_ps ESP_OK(0) 1
 flash.mask esp_wifi_get_event_mask ESP_OK(0) 1
 flash.country esp_wifi_get_country ESP_OK(0) 48,49,32,1,11,0,20
-flash.band esp_wifi_get_band ESP_OK(0) 1 | ESP_ERR_WIFI_NOT_STARTED(12290)
-flash.band_mode esp_wifi_get_band_mode ESP_OK(0) 1 | ESP_ERR_WIFI_NOT_STARTED(12290)
-flash.channel esp_wifi_get_channel ESP_OK(0) 0,0 | ESP_ERR_WIFI_NOT_STARTED(12290)
+flash.band esp_wifi_get_band ESP_OK(0) 1
+flash.band_mode esp_wifi_get_band_mode ESP_OK(0) 1
+flash.channel esp_wifi_get_channel ESP_OK(0) 0,0
 flash.home esp_wifi_get_home_channel ESP_ERR_WIFI_NOT_STARTED(12290)
 flash.power esp_wifi_get_max_tx_power ESP_ERR_WIFI_NOT_STARTED(12290)
-flash.monitor esp_wifi_get_promiscuous ESP_OK(0) 0 | ESP_ERR_WIFI_NOT_INIT(12289)
+flash.monitor esp_wifi_get_promiscuous ESP_OK(0) 0
 flash.storage esp_wifi_set_storage ESP_OK(0)
 flash.restore esp_wifi_restore ESP_OK(0)
 flash.close esp_wifi_deinit ESP_OK(0)
 init.first esp_wifi_init ESP_OK(0)
-init.twice esp_wifi_init ESP_ERR_INVALID_STATE(259) | ESP_ERR_WIFI_INIT_STATE(12307)
+init.twice esp_wifi_init ESP_ERR_INVALID_STATE(259)
 init.ram esp_wifi_set_storage ESP_OK(0)
 init.mode esp_wifi_get_mode ESP_OK(0) 2 | ESP_OK(0) 1
 init.ps esp_wifi_get_ps ESP_OK(0) 1
 init.mask esp_wifi_get_event_mask ESP_OK(0) 1
 init.country esp_wifi_get_country ESP_OK(0) 48,49,32,1,11,0,20
-init.band esp_wifi_get_band ESP_OK(0) 1 | ESP_ERR_WIFI_NOT_STARTED(12290)
-init.band_mode esp_wifi_get_band_mode ESP_OK(0) 1 | ESP_ERR_WIFI_NOT_STARTED(12290)
-init.channel esp_wifi_get_channel ESP_OK(0) 0,0 | ESP_ERR_WIFI_NOT_STARTED(12290)
+init.band esp_wifi_get_band ESP_OK(0) 1
+init.band_mode esp_wifi_get_band_mode ESP_OK(0) 1
+init.channel esp_wifi_get_channel ESP_OK(0) 0,0
 init.home esp_wifi_get_home_channel ESP_ERR_WIFI_NOT_STARTED(12290)
 init.power esp_wifi_get_max_tx_power ESP_ERR_WIFI_NOT_STARTED(12290)
-init.monitor esp_wifi_get_promiscuous ESP_OK(0) 0 | ESP_ERR_WIFI_NOT_INIT(12289)
+init.monitor esp_wifi_get_promiscuous ESP_OK(0) 0
 init.stop esp_wifi_stop ESP_OK(0)
 init.sta esp_wifi_set_mode ESP_OK(0)
 sta.mac esp_wifi_get_mac ESP_OK(0)
@@ -55,12 +55,12 @@ sta.bw esp_wifi_get_bandwidth ESP_OK(0) 2 | ESP_OK(0) 1
 sta.bws esp_wifi_get_bandwidths ESP_OK(0) 2 | ESP_OK(0) 1
 sta.inactive esp_wifi_get_inactive_time ESP_ERR_WIFI_NOT_STARTED(12290)
 sta.config esp_wifi_get_config ESP_OK(0)
-sta.ap_info esp_wifi_sta_get_ap_info ESP_ERR_WIFI_CONN(12295) | ESP_ERR_WIFI_NOT_STARTED(12290)
-sta.aid esp_wifi_sta_get_aid ESP_OK(0) 0 | ESP_ERR_WIFI_NOT_STARTED(12290)
+sta.ap_info esp_wifi_sta_get_ap_info ESP_ERR_WIFI_CONN(12295)
+sta.aid esp_wifi_sta_get_aid ESP_OK(0) 0
 sta.phy esp_wifi_sta_get_negotiated_phymode ESP_ERR_WIFI_NOT_STARTED(12290)
-sta.rssi esp_wifi_sta_get_rssi ESP_FAIL(-1) | ESP_ERR_WIFI_NOT_STARTED(12290)
-sta.clients esp_wifi_ap_get_sta_list ESP_ERR_WIFI_MODE(12293) | ESP_ERR_WIFI_NOT_STARTED(12290)
-sta.peer esp_wifi_ap_get_sta_aid ESP_ERR_WIFI_MODE(12293) | ESP_ERR_WIFI_NOT_STARTED(12290)
+sta.rssi esp_wifi_sta_get_rssi ESP_FAIL(-1)
+sta.clients esp_wifi_ap_get_sta_list ESP_ERR_WIFI_MODE(12293)
+sta.peer esp_wifi_ap_get_sta_aid ESP_ERR_WIFI_MODE(12293)
 sta.count esp_wifi_scan_get_ap_num ESP_ERR_WIFI_NOT_STARTED(12290)
 sta.stop_scan esp_wifi_scan_stop ESP_ERR_WIFI_NOT_STARTED(12290)
 sta.clear esp_wifi_clear_ap_list ESP_ERR_WIFI_NOT_STARTED(12290)
@@ -68,21 +68,21 @@ sta.disconnect esp_wifi_disconnect ESP_ERR_WIFI_NOT_STARTED(12290)
 sta.connect esp_wifi_connect ESP_ERR_WIFI_NOT_STARTED(12290)
 sta.scan esp_wifi_scan_start ESP_ERR_WIFI_NOT_STARTED(12290)
 sta_other.mac esp_wifi_get_mac ESP_OK(0)
-sta_other.protocol esp_wifi_get_protocol ESP_OK(0) 7 | ESP_ERR_WIFI_MODE(12293)
-sta_other.protocols esp_wifi_get_protocols ESP_OK(0) 7 | ESP_ERR_WIFI_MODE(12293)
-sta_other.bw esp_wifi_get_bandwidth ESP_OK(0) 2 | ESP_ERR_WIFI_MODE(12293)
-sta_other.bws esp_wifi_get_bandwidths ESP_OK(0) 2 | ESP_ERR_WIFI_MODE(12293)
-sta_other.inactive esp_wifi_get_inactive_time ESP_ERR_WIFI_NOT_STARTED(12290) | ESP_ERR_WIFI_MODE(12293)
-sta_other.config esp_wifi_get_config ESP_OK(0) | ESP_ERR_WIFI_MODE(12293)
-scan.defaults esp_wifi_get_scan_parameters ESP_ERR_WIFI_CONN(12295) | ESP_OK(0) 0,120,360,30,0
-scan.short esp_wifi_set_scan_parameters ESP_ERR_WIFI_NOT_STARTED(12290) | ESP_ERR_INVALID_ARG(258)
-scan.min esp_wifi_set_scan_parameters ESP_ERR_WIFI_NOT_STARTED(12290) | ESP_OK(0)
-scan.max esp_wifi_set_scan_parameters ESP_ERR_WIFI_NOT_STARTED(12290) | ESP_OK(0)
-scan.long esp_wifi_set_scan_parameters ESP_ERR_WIFI_NOT_STARTED(12290) | ESP_ERR_INVALID_ARG(258)
-scan.passive esp_wifi_set_scan_parameters ESP_ERR_WIFI_NOT_STARTED(12290) | ESP_ERR_INVALID_ARG(258)
-scan.offchannel esp_wifi_set_scan_parameters ESP_ERR_WIFI_NOT_STARTED(12290) | ESP_ERR_NOT_SUPPORTED(262)
-scan.reset esp_wifi_set_scan_parameters ESP_ERR_WIFI_NOT_STARTED(12290) | ESP_OK(0)
-scan.reset_read esp_wifi_get_scan_parameters ESP_ERR_WIFI_CONN(12295) | ESP_OK(0) 0,120,360,30,0
+sta_other.protocol esp_wifi_get_protocol ESP_OK(0) 7
+sta_other.protocols esp_wifi_get_protocols ESP_OK(0) 7
+sta_other.bw esp_wifi_get_bandwidth ESP_OK(0) 2 | ESP_OK(0) 1
+sta_other.bws esp_wifi_get_bandwidths ESP_OK(0) 2 | ESP_OK(0) 1
+sta_other.inactive esp_wifi_get_inactive_time ESP_ERR_WIFI_NOT_STARTED(12290)
+sta_other.config esp_wifi_get_config ESP_OK(0)
+scan.defaults esp_wifi_get_scan_parameters ESP_ERR_WIFI_CONN(12295)
+scan.short esp_wifi_set_scan_parameters ESP_ERR_WIFI_NOT_STARTED(12290)
+scan.min esp_wifi_set_scan_parameters ESP_ERR_WIFI_NOT_STARTED(12290)
+scan.max esp_wifi_set_scan_parameters ESP_ERR_WIFI_NOT_STARTED(12290)
+scan.long esp_wifi_set_scan_parameters ESP_ERR_WIFI_NOT_STARTED(12290)
+scan.passive esp_wifi_set_scan_parameters ESP_ERR_WIFI_NOT_STARTED(12290)
+scan.offchannel esp_wifi_set_scan_parameters ESP_ERR_WIFI_NOT_STARTED(12290)
+scan.reset esp_wifi_set_scan_parameters ESP_ERR_WIFI_NOT_STARTED(12290)
+scan.reset_read esp_wifi_get_scan_parameters ESP_ERR_WIFI_CONN(12295)
 options.masked esp_wifi_set_event_mask ESP_OK(0)
 options.mask esp_wifi_get_event_mask ESP_OK(0) 4294967295
 options.unmask esp_wifi_set_event_mask ESP_OK(0)
@@ -97,7 +97,7 @@ options.mode_2g esp_wifi_set_band_mode ESP_ERR_WIFI_NOT_STARTED(12290)
 options.channel esp_wifi_set_channel ESP_ERR_WIFI_NOT_STARTED(12290)
 options.power esp_wifi_set_max_tx_power ESP_ERR_WIFI_NOT_STARTED(12290)
 options.quiet esp_wifi_set_inactive_time ESP_ERR_WIFI_NOT_STARTED(12290)
-options.low_rssi esp_wifi_set_rssi_threshold ESP_OK(0) | ESP_ERR_WIFI_NOT_STARTED(12290)
+options.low_rssi esp_wifi_set_rssi_threshold ESP_OK(0)
 options.disable_11b esp_wifi_config_11b_rate ESP_OK(0)
 options.enable_11b esp_wifi_config_11b_rate ESP_OK(0)
 options.pmf esp_wifi_disable_pmf_config ESP_OK(0)
@@ -113,55 +113,55 @@ ap.bw esp_wifi_get_bandwidth ESP_OK(0) 2 | ESP_OK(0) 1
 ap.bws esp_wifi_get_bandwidths ESP_OK(0) 2 | ESP_OK(0) 1
 ap.inactive esp_wifi_get_inactive_time ESP_ERR_WIFI_NOT_STARTED(12290)
 ap.config esp_wifi_get_config ESP_OK(0)
-ap.ap_info esp_wifi_sta_get_ap_info ESP_ERR_WIFI_CONN(12295) | ESP_ERR_WIFI_NOT_STARTED(12290)
-ap.aid esp_wifi_sta_get_aid ESP_OK(0) 0 | ESP_ERR_WIFI_NOT_STARTED(12290)
+ap.ap_info esp_wifi_sta_get_ap_info ESP_ERR_WIFI_CONN(12295)
+ap.aid esp_wifi_sta_get_aid ESP_OK(0) 0
 ap.phy esp_wifi_sta_get_negotiated_phymode ESP_ERR_WIFI_NOT_STARTED(12290)
-ap.rssi esp_wifi_sta_get_rssi ESP_FAIL(-1) | ESP_ERR_WIFI_NOT_STARTED(12290)
-ap.clients esp_wifi_ap_get_sta_list ESP_ERR_WIFI_CONN(12295) | ESP_ERR_WIFI_NOT_STARTED(12290)
-ap.peer esp_wifi_ap_get_sta_aid ESP_ERR_WIFI_CONN(12295) | ESP_ERR_WIFI_NOT_STARTED(12290)
+ap.rssi esp_wifi_sta_get_rssi ESP_FAIL(-1)
+ap.clients esp_wifi_ap_get_sta_list ESP_ERR_WIFI_CONN(12295)
+ap.peer esp_wifi_ap_get_sta_aid ESP_ERR_WIFI_CONN(12295)
 ap.count esp_wifi_scan_get_ap_num ESP_ERR_WIFI_NOT_STARTED(12290)
 ap.stop_scan esp_wifi_scan_stop ESP_ERR_WIFI_NOT_STARTED(12290)
 ap.clear esp_wifi_clear_ap_list ESP_ERR_WIFI_NOT_STARTED(12290)
 ap.disconnect esp_wifi_disconnect ESP_ERR_WIFI_NOT_STARTED(12290)
 ap_other.mac esp_wifi_get_mac ESP_OK(0)
-ap_other.protocol esp_wifi_get_protocol ESP_OK(0) 7 | ESP_ERR_WIFI_MODE(12293)
-ap_other.protocols esp_wifi_get_protocols ESP_OK(0) 7 | ESP_ERR_WIFI_MODE(12293)
-ap_other.bw esp_wifi_get_bandwidth ESP_OK(0) 2 | ESP_ERR_WIFI_MODE(12293)
-ap_other.bws esp_wifi_get_bandwidths ESP_OK(0) 2 | ESP_ERR_WIFI_MODE(12293)
-ap_other.inactive esp_wifi_get_inactive_time ESP_ERR_WIFI_NOT_STARTED(12290) | ESP_ERR_WIFI_MODE(12293)
-ap_other.config esp_wifi_get_config ESP_OK(0) | ESP_ERR_WIFI_MODE(12293)
+ap_other.protocol esp_wifi_get_protocol ESP_OK(0) 7
+ap_other.protocols esp_wifi_get_protocols ESP_OK(0) 7
+ap_other.bw esp_wifi_get_bandwidth ESP_OK(0) 2 | ESP_OK(0) 1
+ap_other.bws esp_wifi_get_bandwidths ESP_OK(0) 2 | ESP_OK(0) 1
+ap_other.inactive esp_wifi_get_inactive_time ESP_ERR_WIFI_NOT_STARTED(12290)
+ap_other.config esp_wifi_get_config ESP_OK(0)
 both.set esp_wifi_set_mode ESP_OK(0)
 both.mode esp_wifi_get_mode ESP_OK(0) 3
 both.ps esp_wifi_get_ps ESP_OK(0) 1
 both.mask esp_wifi_get_event_mask ESP_OK(0) 0
 both.country esp_wifi_get_country ESP_OK(0) 48,49,32,1,11,0,20
-both.band esp_wifi_get_band ESP_OK(0) 1 | ESP_ERR_WIFI_NOT_STARTED(12290)
-both.band_mode esp_wifi_get_band_mode ESP_OK(0) 1 | ESP_ERR_WIFI_NOT_STARTED(12290)
-both.channel esp_wifi_get_channel ESP_OK(0) 0,0 | ESP_ERR_WIFI_NOT_STARTED(12290)
+both.band esp_wifi_get_band ESP_OK(0) 1
+both.band_mode esp_wifi_get_band_mode ESP_OK(0) 1
+both.channel esp_wifi_get_channel ESP_OK(0) 0,0
 both.home esp_wifi_get_home_channel ESP_ERR_WIFI_NOT_STARTED(12290)
 both.power esp_wifi_get_max_tx_power ESP_ERR_WIFI_NOT_STARTED(12290)
-both.monitor esp_wifi_get_promiscuous ESP_OK(0) 0 | ESP_ERR_WIFI_NOT_INIT(12289)
+both.monitor esp_wifi_get_promiscuous ESP_OK(0) 0
 null.set esp_wifi_set_mode ESP_OK(0)
-null.ap_info esp_wifi_sta_get_ap_info ESP_ERR_WIFI_CONN(12295) | ESP_ERR_WIFI_NOT_STARTED(12290)
-null.aid esp_wifi_sta_get_aid ESP_OK(0) 0 | ESP_ERR_WIFI_NOT_STARTED(12290)
+null.ap_info esp_wifi_sta_get_ap_info ESP_ERR_WIFI_CONN(12295)
+null.aid esp_wifi_sta_get_aid ESP_OK(0) 0
 null.phy esp_wifi_sta_get_negotiated_phymode ESP_ERR_WIFI_NOT_STARTED(12290)
-null.rssi esp_wifi_sta_get_rssi ESP_FAIL(-1) | ESP_ERR_WIFI_NOT_STARTED(12290)
-null.clients esp_wifi_ap_get_sta_list ESP_ERR_WIFI_MODE(12293) | ESP_ERR_WIFI_NOT_STARTED(12290)
-null.peer esp_wifi_ap_get_sta_aid ESP_ERR_WIFI_MODE(12293) | ESP_ERR_WIFI_NOT_STARTED(12290)
+null.rssi esp_wifi_sta_get_rssi ESP_FAIL(-1)
+null.clients esp_wifi_ap_get_sta_list ESP_ERR_WIFI_MODE(12293)
+null.peer esp_wifi_ap_get_sta_aid ESP_ERR_WIFI_MODE(12293)
 null.count esp_wifi_scan_get_ap_num ESP_ERR_WIFI_NOT_STARTED(12290)
 null.stop_scan esp_wifi_scan_stop ESP_ERR_WIFI_NOT_STARTED(12290)
 null.clear esp_wifi_clear_ap_list ESP_ERR_WIFI_NOT_STARTED(12290)
 null.disconnect esp_wifi_disconnect ESP_ERR_WIFI_NOT_STARTED(12290)
 profile.mode esp_wifi_set_mode ESP_OK(0)
 profile.sta esp_wifi_set_config ESP_OK(0)
-profile.sta_read esp_wifi_get_config ESP_OK(0) 1,0,3,0,1,0 | ESP_OK(0) 1,0,3,0,0,0
-profile.retry esp_wifi_set_config ESP_OK(0) | ESP_ERR_NOT_SUPPORTED(262)
-profile.sort esp_wifi_set_config ESP_OK(0) | ESP_ERR_NOT_SUPPORTED(262)
+profile.sta_read esp_wifi_get_config ESP_OK(0) 1,0,3,0,1,0
+profile.retry esp_wifi_set_config ESP_OK(0)
+profile.sort esp_wifi_set_config ESP_OK(0)
 profile.ap esp_wifi_set_config ESP_OK(0)
 profile.ap_read esp_wifi_get_config ESP_OK(0) 7,6,3,0,100,1,0
-profile.beacon esp_wifi_set_config ESP_OK(0) | ESP_ERR_NOT_SUPPORTED(262)
-profile.dtim esp_wifi_set_config ESP_OK(0) | ESP_ERR_NOT_SUPPORTED(262)
-profile.rekey esp_wifi_set_config ESP_OK(0) | ESP_ERR_NOT_SUPPORTED(262)
+profile.beacon esp_wifi_set_config ESP_OK(0)
+profile.dtim esp_wifi_set_config ESP_OK(0)
+profile.rekey esp_wifi_set_config ESP_OK(0)
 settings.mac esp_wifi_set_mac ESP_OK(0)
 settings.read_mac esp_wifi_get_mac ESP_OK(0) 1
 settings.bw esp_wifi_set_bandwidth ESP_OK(0)
@@ -171,7 +171,7 @@ settings.bg esp_wifi_get_protocol ESP_OK(0) 3
 settings.protos esp_wifi_set_protocols ESP_OK(0)
 settings.bgn esp_wifi_get_protocol ESP_OK(0) 7
 settings.bad_role esp_wifi_get_protocol ESP_ERR_WIFI_IF(12292)
-settings.bad_mode esp_wifi_set_mode ESP_ERR_INVALID_ARG(258) | ESP_ERR_WIFI_MODE(12293)
+settings.bad_mode esp_wifi_set_mode ESP_ERR_INVALID_ARG(258)
 settings.plan esp_wifi_set_country ESP_OK(0)
 settings.reset esp_wifi_set_country_code ESP_OK(0)
 stopped.records esp_wifi_scan_get_ap_records ESP_ERR_WIFI_NOT_STARTED(12290)
@@ -181,8 +181,8 @@ stopped.sleep esp_wifi_force_wakeup_release ESP_ERR_WIFI_NOT_STARTED(12290)
 stopped.evict esp_wifi_deauth_sta ESP_ERR_WIFI_NOT_STARTED(12290)
 stopped.clear_vendor esp_wifi_set_vendor_ie ESP_OK(0)
 stopped.clear_cb esp_wifi_set_vendor_ie_cb ESP_OK(0)
-stopped.cancel_roc esp_wifi_remain_on_channel ESP_OK(0) | ESP_ERR_WIFI_NOT_STARTED(12290)
-stopped.cancel_visit esp_wifi_action_tx_req ESP_ERR_INVALID_ARG(258) | ESP_ERR_WIFI_NOT_STARTED(12290)
+stopped.cancel_roc esp_wifi_remain_on_channel ESP_OK(0)
+stopped.cancel_visit esp_wifi_action_tx_req ESP_ERR_INVALID_ARG(258)
 stopped.rate esp_wifi_config_80211_tx_rate ESP_OK(0)
 stopped.tx_config esp_wifi_config_80211_tx ESP_FAIL(-1) | ESP_OK(0)
 stopped.clear_tx_cb esp_wifi_register_80211_tx_cb ESP_OK(0)
@@ -190,17 +190,17 @@ stopped.ftm_start esp_wifi_ftm_initiate_session ESP_ERR_WIFI_NOT_STARTED(12290)
 stopped.ftm_report esp_wifi_ftm_get_report ESP_ERR_WIFI_NOT_STARTED(12290)
 stopped.ftm_offset esp_wifi_ftm_resp_set_offset ESP_ERR_WIFI_NOT_STARTED(12290)
 stopped.ftm_end esp_wifi_ftm_end_session ESP_ERR_WIFI_NOT_STARTED(12290)
-stopped.empty_tx esp_wifi_80211_tx ESP_ERR_INVALID_ARG(258) | ESP_ERR_WIFI_NOT_STARTED(12290)
+stopped.empty_tx esp_wifi_80211_tx ESP_ERR_INVALID_ARG(258)
 stopped.tsf esp_wifi_get_tsf_time VALUE 0
 stopped.diag esp_wifi_statis_dump ESP_OK(0)
-capture.rx_cb esp_wifi_set_promiscuous_rx_cb ESP_OK(0) | ESP_ERR_WIFI_NOT_INIT(12289)
-capture.get esp_wifi_get_promiscuous_filter ESP_OK(0) 5 | ESP_ERR_WIFI_NOT_INIT(12289)
-capture.get_ctrl esp_wifi_get_promiscuous_ctrl_filter ESP_OK(0) 0 | ESP_ERR_WIFI_NOT_INIT(12289)
-capture.off esp_wifi_set_promiscuous ESP_OK(0) | ESP_ERR_WIFI_NOT_INIT(12289)
-capture.csi_cb esp_wifi_set_csi_rx_cb ESP_OK(0) | ESP_ERR_WIFI_NOT_INIT(12289)
-capture.set_csi esp_wifi_set_csi_config ESP_ERR_WIFI_NOT_STARTED(12290) | ESP_ERR_WIFI_NOT_INIT(12289)
-capture.get_csi esp_wifi_get_csi_config SKIP | ESP_ERR_WIFI_NOT_INIT(12289)
-capture.csi_off esp_wifi_set_csi ESP_ERR_WIFI_NOT_STARTED(12290) | ESP_ERR_WIFI_NOT_INIT(12289)
+capture.rx_cb esp_wifi_set_promiscuous_rx_cb ESP_OK(0)
+capture.get esp_wifi_get_promiscuous_filter ESP_OK(0) 5
+capture.get_ctrl esp_wifi_get_promiscuous_ctrl_filter ESP_OK(0) 0
+capture.off esp_wifi_set_promiscuous ESP_OK(0)
+capture.csi_cb esp_wifi_set_csi_rx_cb ESP_OK(0)
+capture.set_csi esp_wifi_set_csi_config ESP_ERR_WIFI_NOT_STARTED(12290)
+capture.get_csi esp_wifi_get_csi_config SKIP | ESP_OK(0) 1,1
+capture.csi_off esp_wifi_set_csi ESP_ERR_WIFI_NOT_STARTED(12290)
 cleanup.stop esp_wifi_stop ESP_OK(0)
 cleanup.deinit esp_wifi_deinit ESP_OK(0)
 cleanup.twice esp_wifi_deinit ESP_ERR_WIFI_NOT_INIT(12289)
@@ -219,11 +219,11 @@ radio.ram esp_wifi_set_storage ESP_OK(0)
 radio.mode esp_wifi_set_mode ESP_OK(0)
 radio.start esp_wifi_start ESP_OK(0)
 radio.awake esp_wifi_set_ps ESP_OK(0)
-EVENT radio HOME 0,0,1,0 > STA_START | STA_START
+EVENT radio HOME 0,0,1,0 > STA_START
 restart.again esp_wifi_start ESP_OK(0)
 running.mode esp_wifi_get_mode ESP_OK(0) 1
 running.ps esp_wifi_get_ps ESP_OK(0) 0
-running.mask esp_wifi_get_event_mask ESP_OK(0) 0 | ESP_OK(0) 1
+running.mask esp_wifi_get_event_mask ESP_OK(0) 0
 running.country esp_wifi_get_country ESP_OK(0) 48,49,32,1,11,0,20
 running.band esp_wifi_get_band ESP_OK(0) 1
 running.band_mode esp_wifi_get_band_mode ESP_OK(0) 1
@@ -239,15 +239,15 @@ running.bws esp_wifi_get_bandwidths ESP_OK(0) 2 | ESP_OK(0) 1
 running.inactive esp_wifi_get_inactive_time ESP_OK(0) 6
 running.config esp_wifi_get_config ESP_OK(0)
 running.ap_info esp_wifi_sta_get_ap_info ESP_ERR_WIFI_NOT_CONNECT(12303)
-running.aid esp_wifi_sta_get_aid ESP_OK(0) 65535 | ESP_ERR_WIFI_NOT_CONNECT(12303)
+running.aid esp_wifi_sta_get_aid ESP_OK(0) 65535
 running.phy esp_wifi_sta_get_negotiated_phymode ESP_ERR_WIFI_NOT_CONNECT(12303)
-running.rssi esp_wifi_sta_get_rssi ESP_FAIL(-1) | ESP_ERR_WIFI_NOT_CONNECT(12303)
+running.rssi esp_wifi_sta_get_rssi ESP_FAIL(-1)
 running.clients esp_wifi_ap_get_sta_list ESP_ERR_WIFI_MODE(12293)
 running.peer esp_wifi_ap_get_sta_aid ESP_ERR_WIFI_MODE(12293)
 running.count esp_wifi_scan_get_ap_num ESP_OK(0) 0
-running.stop_scan esp_wifi_scan_stop ESP_OK(0) | ESP_ERR_WIFI_STATE(12294)
+running.stop_scan esp_wifi_scan_stop ESP_OK(0)
 running.clear esp_wifi_clear_ap_list ESP_OK(0)
-running.disconnect esp_wifi_disconnect ESP_OK(0) | ESP_ERR_WIFI_NOT_CONNECT(12303)
+running.disconnect esp_wifi_disconnect ESP_OK(0)
 running.deinit esp_wifi_deinit ESP_ERR_WIFI_NOT_STOPPED(12291)
 scan_running.defaults esp_wifi_get_scan_parameters ESP_OK(0) 0,120,360,30,0
 scan_running.short esp_wifi_set_scan_parameters ESP_ERR_INVALID_ARG(258)
@@ -255,7 +255,7 @@ scan_running.min esp_wifi_set_scan_parameters ESP_OK(0)
 scan_running.max esp_wifi_set_scan_parameters ESP_OK(0)
 scan_running.long esp_wifi_set_scan_parameters ESP_ERR_INVALID_ARG(258)
 scan_running.passive esp_wifi_set_scan_parameters ESP_ERR_INVALID_ARG(258)
-scan_running.offchannel esp_wifi_set_scan_parameters ESP_OK(0) | ESP_ERR_NOT_SUPPORTED(262)
+scan_running.offchannel esp_wifi_set_scan_parameters ESP_OK(0)
 scan_running.reset esp_wifi_set_scan_parameters ESP_OK(0)
 scan_running.reset_read esp_wifi_get_scan_parameters ESP_OK(0) 0,120,360,30,0
 capture_running.rx_cb esp_wifi_set_promiscuous_rx_cb ESP_OK(0)
@@ -268,12 +268,12 @@ capture_running.get_csi esp_wifi_get_csi_config SKIP | ESP_OK(0) 1,1
 capture_running.csi_off esp_wifi_set_csi ESP_OK(0)
 tune.six esp_wifi_set_channel ESP_OK(0)
 tune.one esp_wifi_set_channel ESP_OK(0)
-EVENT tune HOME 1,0,6,0 > HOME 6,0,1,0 | -
+EVENT tune HOME 1,0,6,0 > HOME 6,0,1,0
 blocking.scan esp_wifi_scan_start ESP_OK(0)
 blocking.count esp_wifi_scan_get_ap_num ESP_OK(0) 0
 blocking.first esp_wifi_scan_get_ap_record ESP_FAIL(-1)
 blocking.clear esp_wifi_clear_ap_list ESP_OK(0)
-EVENT blocking SCAN_DONE 0,0 | -
+EVENT blocking SCAN_DONE 0,0
 async.scan esp_wifi_scan_start ESP_OK(0)
 async.count esp_wifi_scan_get_ap_num ESP_OK(0) 1
 async.first esp_wifi_scan_get_ap_record ESP_OK(0) 1,0
@@ -284,10 +284,10 @@ cancel.cancel esp_wifi_scan_stop ESP_OK(0)
 cancel.clear esp_wifi_clear_ap_list ESP_OK(0)
 EVENT cancel SCAN_DONE 1,0
 overlap.first esp_wifi_scan_start ESP_OK(0)
-overlap.second esp_wifi_scan_start ESP_OK(0) | ESP_ERR_WIFI_STATE(12294)
+overlap.second esp_wifi_scan_start ESP_OK(0)
 overlap.stop esp_wifi_scan_stop ESP_OK(0)
 overlap.clear esp_wifi_clear_ap_list ESP_OK(0)
-EVENT overlap SCAN_DONE 1,0 > SCAN_DONE 1,0 | SCAN_DONE 1,0
+EVENT overlap SCAN_DONE 1,0 > SCAN_DONE 1,0
 absent.config esp_wifi_set_config ESP_OK(0)
 absent.connect esp_wifi_connect ESP_OK(0)
 EVENT absent STA_DISCONNECTED 201
@@ -299,19 +299,19 @@ connected.aid esp_wifi_sta_get_aid ESP_OK(0) 1
 connected.phy esp_wifi_sta_get_negotiated_phymode ESP_OK(0) 2
 connected.rssi esp_wifi_sta_get_rssi ESP_OK(0)
 leave.disconnect esp_wifi_disconnect ESP_OK(0)
-EVENT leave STA_DISCONNECTED 8 > NETIF_DOWN | NETIF_DOWN > STA_DISCONNECTED 8
+EVENT leave STA_DISCONNECTED 8 > NETIF_DOWN
 rejoin.connect esp_wifi_connect ESP_OK(0)
 EVENT rejoin STA_CONNECTED 1,0,1,7 > NETIF_UP > GOT_IP
 stop.stop esp_wifi_stop ESP_OK(0)
-EVENT stop STA_DISCONNECTED 8 > STA_STOP > NETIF_DOWN | NETIF_DOWN > STA_DISCONNECTED 8 > STA_STOP
+EVENT stop STA_DISCONNECTED 8 > STA_STOP > NETIF_DOWN
 restop.again esp_wifi_stop ESP_OK(0)
 softap.mode esp_wifi_set_mode ESP_OK(0)
 softap.config esp_wifi_set_config ESP_OK(0)
 softap.start esp_wifi_start ESP_OK(0)
-EVENT softap HOME 1,0,6,1 > AP_START > NETIF_UP | NETIF_UP > AP_START
+EVENT softap HOME 1,0,6,1 > AP_START > NETIF_UP | HOME 1,0,6,0 > AP_START > NETIF_UP
 softap_running.again esp_wifi_start ESP_OK(0)
 softap_running.connect esp_wifi_connect ESP_ERR_WIFI_MODE(12293)
-softap_running.scan esp_wifi_scan_start ESP_FAIL(-1) | ESP_ERR_WIFI_MODE(12293)
+softap_running.scan esp_wifi_scan_start ESP_FAIL(-1)
 softap_stop.stop esp_wifi_stop ESP_OK(0)
 EVENT softap_stop AP_STOP
 dual.mode esp_wifi_set_mode ESP_OK(0)
@@ -319,12 +319,12 @@ dual.start esp_wifi_start ESP_OK(0)
 EVENT dual HOME 6,1,1,0 > STA_START > HOME 1,0,6,1 > AP_START | STA_START > AP_START
 dual_running.again esp_wifi_start ESP_OK(0)
 dual_stop.stop esp_wifi_stop ESP_OK(0)
-EVENT dual_stop STA_STOP > AP_STOP | AP_STOP > STA_STOP
+EVENT dual_stop STA_STOP > AP_STOP
 stop_scanning.mode esp_wifi_set_mode ESP_OK(0)
 stop_scanning.start esp_wifi_start ESP_OK(0)
 stop_scanning.scan esp_wifi_scan_start ESP_OK(0)
 stop_scanning.stop esp_wifi_stop ESP_OK(0)
-EVENT stop_scanning HOME 6,1,1,0 > STA_START > SCAN_DONE 1,0 > STA_STOP | STA_START > SCAN_DONE 1,0 > STA_STOP
+EVENT stop_scanning HOME 6,1,1,0 > STA_START > SCAN_DONE 1,0 > STA_STOP | HOME 6,0,1,0 > STA_START > SCAN_DONE 1,0 > STA_STOP
 switch.mode esp_wifi_set_mode ESP_OK(0)
 switch.start esp_wifi_start ESP_OK(0)
 EVENT switch STA_START

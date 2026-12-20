@@ -56,6 +56,8 @@ esp_err_t idf_read_mac(wifi_interface_t role, uint8_t mac[6])
     return ESP_OK;
 }
 
+static wifi_event_home_channel_change_t last_home;
+
 void idf_event(wifi_event_t event, const void *p, size_t n)
 {
     assert((unsigned)event < WIFI_EVENT_MAX);
@@ -78,8 +80,9 @@ void idf_event(wifi_event_t event, const void *p, size_t n)
     }
     if (event == WIFI_EVENT_HOME_CHANNEL_CHANGE) {
         const wifi_event_home_channel_change_t *e = p;
-        assert(n == sizeof(*e) && e->old_chan == 6 && e->new_chan == 1);
-        assert(e->old_snd == WIFI_SECOND_CHAN_NONE && e->new_snd == WIFI_SECOND_CHAN_NONE);
+        assert(n == sizeof(*e) && e->new_chan == idf.home && idf.started);
+        assert(e->old_chan != e->new_chan || e->old_snd != e->new_snd);
+        last_home = *e;
     }
     if (event == WIFI_EVENT_STA_DISCONNECTED) {
         assert(n == sizeof(wifi_event_sta_disconnected_t));
@@ -91,6 +94,11 @@ void idf_event(wifi_event_t event, const void *p, size_t n)
         assert(n == sizeof(*e) && e->aid == 9 && e->ssid_len == 4);
         assert(!memcmp(e->ssid, "test", 4) && !memcmp(e->bssid, bssid, 6));
     }
+}
+
+void idf_ap_netif_start(void)
+{
+    assert(idf_ap() && events[WIFI_EVENT_AP_START] > events[WIFI_EVENT_AP_STOP]);
 }
 
 esp_err_t idf_radio_start(void)
@@ -364,6 +372,25 @@ static void lifecycle(void)
     mask = WIFI_EVENT_MASK_NONE;
     assert(call(IDF_SET_EVENT_MASK, .input = &mask) == ESP_OK && idf_event_enabled(WIFI_EVENT_AP_PROBEREQRECVED));
     assert(call(IDF_SET_BAND, .value = WIFI_BAND_2G) == ESP_ERR_WIFI_NOT_STARTED);
+    wifi_band_t initial_band;
+    uint8_t primary = UINT8_MAX, protocol;
+    wifi_second_chan_t second = WIFI_SECOND_CHAN_ABOVE;
+    uint16_t no_aid = UINT16_MAX;
+    wifi_config_t inactive;
+    wifi_scan_default_params_t defaults;
+    assert(call(IDF_GET_BAND, .out = &initial_band) == ESP_OK && initial_band == WIFI_BAND_2G);
+    assert(call(IDF_GET_CHANNEL, .out = &primary, .extra = &second) == ESP_OK &&
+           primary == 0 && second == WIFI_SECOND_CHAN_NONE);
+    assert(call(IDF_GET_HOME, .out = &primary, .extra = &second) == ESP_ERR_WIFI_NOT_STARTED);
+    assert(call(IDF_STA_AID, .out = &no_aid) == ESP_OK && !no_aid);
+    assert(call(IDF_RSSI_THRESHOLD, .value = -65) == ESP_OK);
+    assert(call(IDF_RSSI_THRESHOLD, .value = -101) == ESP_ERR_INVALID_ARG);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_MAX) == ESP_ERR_INVALID_ARG);
+    assert(call(IDF_GET_PROTOCOL, .role = WIFI_IF_AP, .out = &protocol) == ESP_OK && protocol == 7);
+    assert(call(IDF_GET_CONFIG, .role = WIFI_IF_AP, .out = &inactive) == ESP_OK);
+    assert(call(IDF_SET_TIMES) == ESP_ERR_WIFI_NOT_STARTED);
+    assert(call(IDF_GET_TIMES, .out = &defaults) == ESP_ERR_WIFI_CONN);
+    assert(call(IDF_CLIENTS) == ESP_ERR_WIFI_MODE && call(IDF_AP_INFO) == ESP_ERR_WIFI_CONN);
     assert(call(IDF_CONNECT) == ESP_ERR_WIFI_NOT_STARTED);
 #ifdef CONFIG_CEDARMAC_NVS
     assert(call(IDF_STORAGE, .value = WIFI_STORAGE_FLASH) == ESP_OK && !idf.store_flash);
@@ -385,6 +412,7 @@ static void lifecycle(void)
     assert(call(IDF_START) == ESP_OK && call(IDF_START) == ESP_OK && starts == 2);
     assert(call(IDF_GET_STATS, .out = &stats) == ESP_OK && stats.rx_pool == 10 && stats.channel == 1);
     assert(!events[WIFI_EVENT_STA_START] && !events[WIFI_EVENT_AP_START]);
+    assert(events[WIFI_EVENT_HOME_CHANNEL_CHANGE] == 1 && !last_home.old_chan && last_home.new_chan == 1);
     assert(call(IDF_SET_TIMES) == ESP_ERR_NOT_SUPPORTED);
     wifi_band_t band;
     wifi_band_mode_t mode;
@@ -474,11 +502,14 @@ static void lifecycle(void)
     assert(call(IDF_AP_SWITCH, .value = 1) == ESP_OK && idf.ap_target == 1);
     assert(call(IDF_AP_SWITCH, .value = 2) == ESP_ERR_WIFI_STATE && idf.home == 6);
     idf_ap_switched(false);
-    assert(!idf.ap_target && idf.home == 6 && !events[WIFI_EVENT_HOME_CHANNEL_CHANGE]);
+    assert(!idf.ap_target && idf.home == 6 && last_home.new_chan == 6);
+    unsigned changes = events[WIFI_EVENT_HOME_CHANNEL_CHANGE];
     assert(call(IDF_AP_SWITCH, .value = 1) == ESP_OK);
     idf_ap_switched(true);
     assert(!idf.ap_target && idf.home == 1 && idf.profiles[WIFI_IF_AP].config.ap.channel == 1);
-    assert(events[WIFI_EVENT_HOME_CHANNEL_CHANGE] == 1);
+    assert(events[WIFI_EVENT_HOME_CHANNEL_CHANGE] == changes + 1);
+    assert(last_home.old_chan == 6 && last_home.new_chan == 1);
+    assert(last_home.old_snd == WIFI_SECOND_CHAN_NONE && last_home.new_snd == WIFI_SECOND_CHAN_NONE);
     assert(call(IDF_AP_SWITCH, .value = 6) == ESP_OK);
     assert(call(IDF_STOP) == ESP_OK && !idf.ap_target);
     puts("PASS  SoftAP channel switch rejects concurrent work, handles failures and cancels on stop");
@@ -610,7 +641,9 @@ static void scanning(void)
                             .scan_time = {.active = {.min = 10, .max = 60}, .passive = 120}};
     assert(call(IDF_SCAN, .input = &c) == ESP_OK);
     assert(call(IDF_SET_TIMES) == ESP_ERR_INVALID_STATE);
-    assert(call(IDF_SCAN) == ESP_ERR_WIFI_STATE && call(IDF_CONNECT) == ESP_ERR_WIFI_STATE);
+    wifi_scan_config_t invalid = {.channel = 14};
+    assert(call(IDF_SCAN, .input = &invalid) == ESP_ERR_INVALID_ARG && idf.scanning);
+    assert(call(IDF_CONNECT) == ESP_ERR_WIFI_STATE);
     clock_us = 1000000; // RX and the dwell scheduler use the same clock.
     idf_scan_tick(clock_us / 1000);
     assert(channel == 6 && probes == 1 && idf_scan_wait(1001) == 9);
@@ -648,7 +681,21 @@ static void scanning(void)
     assert(channel == 13);
     idf_scan_tick(5130);
     assert(call(IDF_COUNT, .out = &count) == ESP_OK && count == 0);
-    assert(call(IDF_RECORDS, .out = &ap) == ESP_FAIL && call(IDF_STOP) == ESP_OK);
+    assert(call(IDF_RECORDS, .out = &ap) == ESP_FAIL);
+    unsigned completed = events[WIFI_EVENT_SCAN_DONE];
+    c = (wifi_scan_config_t){.channel = 1, .scan_type = WIFI_SCAN_TYPE_PASSIVE, .scan_time.passive = 80};
+    assert(call(IDF_SCAN, .input = &c, .out = &signals) == ESP_OK);
+    idf_scan_tick(6000);
+    idf_scan_tick(6080);
+    assert(signals == 4 && signal_result == ESP_OK && events[WIFI_EVENT_SCAN_DONE] == completed + 1);
+    assert(call(IDF_SCAN, .input = &c) == ESP_OK);
+    assert(call(IDF_SCAN, .input = &c, .out = &signals) == ESP_OK);
+    assert(events[WIFI_EVENT_SCAN_DONE] == completed + 2 && signals == 4);
+    assert(call(IDF_SCAN, .input = &c) == ESP_OK && signals == 5 && signal_result == ESP_ERR_WIFI_STATE);
+    assert(call(IDF_CANCEL) == ESP_OK && call(IDF_CANCEL) == ESP_OK && !idf.scanning);
+    assert(events[WIFI_EVENT_SCAN_DONE] == completed + 3 && signals == 5);
+    assert(call(IDF_STOP) == ESP_OK);
+    puts("PASS  Scan replacement validates input before cancelling, releases each waiter once and reports completions");
     puts("PASS  ESP-IDF shutdown drops pending scan state before a new first visit");
     puts("PASS  ESP-IDF active and passive dwell, results, cancellation, timeout and waiter release");
 }
@@ -864,9 +911,11 @@ static void connection(void)
     assert(beacon(-51) && beacon(-52) && events[WIFI_EVENT_STA_BSS_RSSI_LOW] == 1);
     carrier_checks();
     sta.channel = 1;
+    unsigned changes = events[WIFI_EVENT_HOME_CHANNEL_CHANGE];
     idf_switched(&sta);
     assert(idf.dynamic_cs && sense_dbm == -99);
-    assert(idf.connected && events[WIFI_EVENT_HOME_CHANNEL_CHANGE] == 2 && leaves == 1);
+    assert(idf.connected && events[WIFI_EVENT_HOME_CHANNEL_CHANGE] == changes + 1 && leaves == 1);
+    assert(last_home.old_chan == 6 && last_home.new_chan == 1);
     assert(call(IDF_GET_TSF, .out = &timestamp) == ESP_OK && !timestamp);
     wifi_ap_record_t info;
     assert(call(IDF_AP_INFO, .out = &info) == ESP_OK && info.primary == 1);
@@ -880,8 +929,10 @@ static void connection(void)
     assert(sense_dbm == -99);
     assert(call(IDF_GET_TSF, .out = &timestamp) == ESP_OK && !timestamp);
     puts("PASS  ESP-IDF TSF uses accepted beacons, checks overflow and resets after disconnect");
-    assert(call(IDF_DISCONNECT) == ESP_ERR_WIFI_NOT_CONNECT);
-    assert(call(IDF_STA_AID, .out = &aid) == ESP_ERR_WIFI_NOT_CONNECT);
+    assert(call(IDF_DISCONNECT) == ESP_OK && leaves == 2);
+    aid = UINT16_MAX;
+    assert(call(IDF_STA_AID, .out = &aid) == ESP_OK && aid == UINT16_MAX);
+    assert(call(IDF_RSSI, .out = &rssi) == ESP_FAIL);
     assert(call(IDF_STA_FT, .out = &ft) == ESP_ERR_WIFI_NOT_CONNECT);
 #ifdef CONFIG_CEDARMAC_LINK_QUALITY
     assert(call(IDF_STA_QUALITY, .out = &quality) == ESP_ERR_WIFI_NOT_CONNECT);
@@ -1195,6 +1246,8 @@ static void raw_frames(void)
 {
     assert(call(IDF_INIT) == ESP_OK);
     assert(call(IDF_RAW_TX) == ESP_ERR_WIFI_NOT_STARTED);
+    idf_frame_t empty = {0};
+    assert(call(IDF_RAW_TX, .input = &empty) == ESP_ERR_INVALID_ARG);
     wifi_tx_rate_config_t rate = {.phymode = WIFI_PHY_MODE_11B, .rate = WIFI_PHY_RATE_6M};
     assert(call(IDF_RAW_RATE, .input = &rate) == ESP_ERR_INVALID_ARG);
     assert(call(IDF_RAW_RATE, .role = WIFI_IF_MAX, .input = &rate) == ESP_ERR_WIFI_IF);
@@ -1332,6 +1385,10 @@ static void visits(void)
     assert(call(IDF_INIT) == ESP_OK);
     wifi_roc_req_t r = {.type = WIFI_ROC_REQ, .channel = 6, .rx_cb = received_action};
     assert(call(IDF_ROC, .out = &r) == ESP_ERR_WIFI_NOT_STARTED);
+    wifi_roc_req_t cancel_roc = {.ifx = WIFI_IF_STA, .type = WIFI_ROC_CANCEL};
+    wifi_action_tx_req_t cancel_visit = {.ifx = WIFI_IF_STA, .type = WIFI_OFFCHAN_TX_CANCEL};
+    assert(call(IDF_ROC, .out = &cancel_roc) == ESP_OK);
+    assert(call(IDF_ACTION_TX, .out = &cancel_visit) == ESP_ERR_INVALID_ARG);
     assert(call(IDF_START) == ESP_OK);
     assert(call(IDF_ROC, .out = &r) == ESP_ERR_INVALID_ARG);
     r.wait_time_ms = 85;

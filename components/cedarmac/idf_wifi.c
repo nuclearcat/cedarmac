@@ -138,7 +138,7 @@ static esp_err_t submit(idf_command_t cmd)
     esp_err_t result = ESP_OK;
     if (cmd.op == IDF_INIT) {
         if (task) {
-            result = ESP_ERR_WIFI_INIT_STATE;
+            result = ESP_ERR_INVALID_STATE;
         } else {
             done = xSemaphoreCreateBinaryStatic(&done_storage);
             const wifi_init_config_t *c = cmd.input;

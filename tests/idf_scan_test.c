@@ -38,6 +38,11 @@ static void plans(void)
     assert(idf_scan_defaults(&custom, &defaults) == ESP_OK);
     assert(idf_scan_plan(&defaults, &c, &plan) == ESP_OK);
     assert(plan.time.active.min == 121 && plan.time.active.max == 200);
+    custom.max_offchan_duration_ms = 4500;
+    assert(idf_scan_defaults(&custom, &defaults) == ESP_OK && defaults.max_offchan_duration_ms == 4500);
+    custom.max_offchan_duration_ms = 4501;
+    assert(idf_scan_defaults(&custom, &defaults) == ESP_ERR_INVALID_ARG);
+    custom.max_offchan_duration_ms = 0;
     custom.scan_time.active.max = 2000;
     assert(idf_scan_defaults(&custom, &defaults) == ESP_ERR_INVALID_ARG);
     assert(defaults.scan_time.active.max == 200);

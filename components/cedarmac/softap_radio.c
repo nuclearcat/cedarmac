@@ -504,6 +504,31 @@ esp_err_t softap_radio_prepare(void)
     return ESP_OK;
 }
 
+static esp_err_t start_netif(void)
+{
+    esp_netif_action_start(port.iface, NULL, 0, NULL);
+    esp_netif_dhcp_status_t status;
+    ESP_RETURN_ON_ERROR(esp_netif_dhcps_get_status(port.iface, &status), TAG, "Check DHCP server");
+#ifndef CONFIG_CEDARMAC_IDF_API
+    ESP_RETURN_ON_FALSE(status == ESP_NETIF_DHCP_STARTED, ESP_FAIL, TAG, "Start DHCP server");
+#endif
+#ifdef CONFIG_CEDARMAC_AP_PAGE
+    ESP_ERROR_CHECK(softap_page_start());
+#endif
+    ESP_LOGI(TAG, "Ready %s, channel %u, limit %u, DHCP server %s", AP_SECURITY,
+             profile.channel, profile.max_clients, status == ESP_NETIF_DHCP_STARTED ? "active" : "off");
+    next_report = esp_timer_get_time() + 10000000;
+    return ESP_OK;
+}
+
+#ifdef CONFIG_CEDARMAC_IDF_API
+// Match the SDK's AP_START before NETIF_UP ordering.
+void idf_ap_netif_start(void)
+{
+    ESP_ERROR_CHECK_WITHOUT_ABORT(start_netif());
+}
+#endif
+
 esp_err_t softap_radio_start(uint8_t channel)
 {
     // A station reconnect must preserve clients, the GTK and DHCP leases.
@@ -530,19 +555,11 @@ esp_err_t softap_radio_start(uint8_t channel)
 #else
     wmac_filter(ESP32_WMAC, profile.mac, profile.mac);
 #endif
-    esp_netif_action_start(port.iface, NULL, 0, NULL);
-    esp_netif_dhcp_status_t status;
-    ESP_RETURN_ON_ERROR(esp_netif_dhcps_get_status(port.iface, &status), TAG, "Check DHCP server");
-#ifndef CONFIG_CEDARMAC_IDF_API
-    ESP_RETURN_ON_FALSE(status == ESP_NETIF_DHCP_STARTED, ESP_FAIL, TAG, "Start DHCP server");
-#endif
-#ifdef CONFIG_CEDARMAC_AP_PAGE
-    ESP_ERROR_CHECK(softap_page_start());
-#endif
-    ESP_LOGI(TAG, "Ready %s, channel %u, limit %u, DHCP server %s", AP_SECURITY,
-             profile.channel, profile.max_clients, status == ESP_NETIF_DHCP_STARTED ? "active" : "off");
-    next_report = esp_timer_get_time() + 10000000;
+#ifdef CONFIG_CEDARMAC_IDF_API
     return ESP_OK;
+#else
+    return start_netif();
+#endif
 }
 
 void softap_radio_service(void)
