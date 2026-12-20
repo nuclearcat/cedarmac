@@ -22,6 +22,7 @@ typedef struct {
     QueueHandle_t queue;
     TickType_t max_wait;
     atomic_uint drops, waits;
+    atomic_uint wait_peak_us, wait_timeouts, no_memory, input_no_memory;
 } net_port_t;
 
 // The queue transfers one allocation per Ethernet frame to the radio task.

@@ -262,6 +262,10 @@ esp_err_t idf_open_port(net_role_t role)
     const uint8_t *mac = idf.mac[role == NET_PORT_STA ? WIFI_IF_STA : WIFI_IF_AP];
     atomic_store(&port->drops, 0);
     atomic_store(&port->waits, 0);
+    atomic_store(&port->wait_peak_us, 0);
+    atomic_store(&port->wait_timeouts, 0);
+    atomic_store(&port->no_memory, 0);
+    atomic_store(&port->input_no_memory, 0);
     return open_port(role, mac);
 }
 

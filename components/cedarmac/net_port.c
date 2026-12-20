@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "net_port.h"
 #include "station.h"
+#include "esp_timer.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -14,7 +15,17 @@ static bool enqueue(net_port_t *port, net_packet_t *packet)
         return false;
     }
     atomic_fetch_add_explicit(&port->waits, 1, memory_order_relaxed);
-    return xQueueSendToBack(port->queue, &packet, port->max_wait) == pdPASS;
+    int64_t started = esp_timer_get_time();
+    bool queued = xQueueSendToBack(port->queue, &packet, port->max_wait) == pdPASS;
+    unsigned elapsed = esp_timer_get_time() - started;
+    unsigned peak = atomic_load_explicit(&port->wait_peak_us, memory_order_relaxed);
+    while (elapsed > peak && !atomic_compare_exchange_weak_explicit(&port->wait_peak_us,
+            &peak, elapsed, memory_order_relaxed, memory_order_relaxed)) {
+    }
+    if (!queued) {
+        atomic_fetch_add_explicit(&port->wait_timeouts, 1, memory_order_relaxed);
+    }
+    return queued;
 }
 
 esp_err_t net_port_send(net_port_t *port, const void *data, size_t length)
@@ -36,6 +47,8 @@ esp_err_t net_port_send(net_port_t *port, const void *data, size_t length)
             return ESP_OK;
         }
         free(packet);
+    } else {
+        atomic_fetch_add_explicit(&port->no_memory, 1, memory_order_relaxed);
     }
     atomic_fetch_add_explicit(&port->drops, 1, memory_order_relaxed);
     return ESP_ERR_NO_MEM;
@@ -62,7 +75,11 @@ bool net_port_input(net_port_t *port, uint8_t *buffer, size_t length)
 {
     // wlanif_input returns the final argument to release_input even if the
     // interface is down, the pbuf allocation fails or lwIP rejects the frame.
-    return esp_netif_receive(port->iface, buffer, length, buffer) == ESP_OK;
+    esp_err_t err = esp_netif_receive(port->iface, buffer, length, buffer);
+    if (err == ESP_ERR_NO_MEM) {
+        atomic_fetch_add_explicit(&port->input_no_memory, 1, memory_order_relaxed);
+    }
+    return err == ESP_OK;
 }
 
 net_packet_t *net_port_take(net_port_t *port)

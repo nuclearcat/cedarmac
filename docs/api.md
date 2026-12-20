@@ -825,6 +825,13 @@ bits are ignored. `WIFI_STATIS_ALL` selects all five lines.
 | `WIFI_STATIS_DIAG` | Station failures, collisions and timeouts, AP failures and discards. |
 | `WIFI_STATIS_PS` | Requested and effective policy, wake locks, naps, buffered packets, missed beacons, total and longest PHY-off times in microseconds. |
 
+The buffer report distinguishes a full queue from an allocation failure.
+`sta_waits` counts blocked station enqueues and `sta_wait_timeouts` counts
+those that expired. `sta_wait_peak_us` is the longest such wait, successful
+or expired. `sta_nomem` counts failed Ethernet TX copies. `netif_nomem`
+counts station RX submissions where ESP-NETIF returned
+`ESP_ERR_NO_MEM`. These counters reset when opening the station port.
+
 Compare snapshots within one association. The station's HT, aggregation,
 ESP-NETIF drop and sleep counters restart on joining. The reorder counters
 belong to the current Block ACK window. General RX and TX totals cover

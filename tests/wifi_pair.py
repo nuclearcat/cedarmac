@@ -1182,11 +1182,13 @@ def ht_bursts(ap, station, rx_window=None):
                 after["channel"] != 6 or after["secondary"]):
             raise RuntimeError("Association, requested power save mode or HT20 channel changed")
         keys = ("delivered", "rx_ampdu", "netif_drops", "rx_skipped", "rx_nomem", "sta_tx",
-                "ht_acked", "tx_ba_acked", "sta_failed", "sta_waits", "sta_drops", "buffered", "naps")
+                "ht_acked", "tx_ba_acked", "sta_failed", "sta_waits", "sta_drops", "buffered", "naps",
+                "sta_wait_timeouts", "sta_nomem", "netif_nomem", "sta_retries", "collisions", "timeouts")
         delta = {key: after[key] - before[key] for key in keys}
         window = after["rx_ba_window"]
         print(f"HT20 {'max' if policy else 'off'} {count}/120, RX window {window}, AP waits {int(report[2])}, " +
-              ", ".join(f"{k} {v}" for k, v in delta.items()), flush=True)
+              ", ".join(f"{k} {v}" for k, v in delta.items()) +
+              f", peak wait {after['sta_wait_peak_us']} us", flush=True)
         if rx_window is not None and window != rx_window:
             raise RuntimeError(f"Negotiated RX window {window}, expected {rx_window}")
         if (count != 120 or not window or delta["rx_ampdu"] <= 0 or delta["tx_ba_acked"] <= 0 or

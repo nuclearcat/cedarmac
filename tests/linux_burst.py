@@ -24,10 +24,12 @@ def trial(station, sock, policy, count):
             after["channel"] != 6 or after["secondary"]):
         raise RuntimeError("Policy or HT20 channel changed during a trial")
     keys = ("delivered", "rx_ampdu", "netif_drops", "rx_skipped", "rx_nomem", "sta_tx",
-            "ht_acked", "tx_ba_acked", "sta_failed", "sta_waits", "sta_drops", "buffered", "naps")
+            "ht_acked", "tx_ba_acked", "sta_failed", "sta_waits", "sta_drops", "buffered", "naps",
+            "sta_wait_timeouts", "sta_nomem", "netif_nomem", "sta_retries", "collisions", "timeouts")
     delta = {key: after[key] - before[key] for key in keys}
     print(f"HT20 {'max' if policy else 'off'} {count - lost}/{count}, RX window {after['rx_ba_window']}, "
-          + ", ".join(f"{k} {v}" for k, v in delta.items()), flush=True)
+          + ", ".join(f"{k} {v}" for k, v in delta.items()) +
+          f", peak wait {after['sta_wait_peak_us']} us", flush=True)
     return (not lost and delta["rx_ampdu"] > 0 and delta["tx_ba_acked"] > 0 and
             not delta["netif_drops"] and not delta["sta_drops"] and not delta["rx_nomem"] and
             (delta["naps"] > 0 and delta["buffered"] > 0 if policy else not delta["naps"]))

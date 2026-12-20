@@ -1910,6 +1910,10 @@ void idf_radio_stats(idf_stats_t *s)
         s->sta_queue = uxQueueMessagesWaiting(port.queue);
         s->sta_drops = atomic_load(&port.drops);
         s->sta_waits = atomic_load(&port.waits);
+        s->sta_wait_peak_us = atomic_load(&port.wait_peak_us);
+        s->sta_wait_timeouts = atomic_load(&port.wait_timeouts);
+        s->sta_nomem = atomic_load(&port.no_memory);
+        s->netif_nomem = atomic_load(&port.input_no_memory);
         s->netif_drops = rx_netif_drops;
         s->rx_skipped = sta.ba.window.skipped;
         s->rx_nomem = sta.ba.window.no_memory;

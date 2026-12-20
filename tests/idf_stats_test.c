@@ -12,12 +12,14 @@ static void check(uint32_t mask)
         .sta_failures = 14, .sta_collisions = 15, .sta_timeouts = 16, .ap_failures = 17, .ap_discarded = 18,
         .ps_policy = 2, .ps_effective = 0, .locks = 1, .naps = 23, .buffered = 21, .missed = 22,
         .off_us = 4294967555ULL, .longest_us = 921234,
+        .sta_wait_peak_us = 40010, .sta_wait_timeouts = 7, .sta_nomem = 8, .netif_nomem = 9,
         .sta_waits = 24, .netif_drops = 25, .rx_skipped = 26, .rx_nomem = 27,
         .delivered = 28, .rx_ampdu = 29, .rx_ba_window = 16, .tx_acked = 30, .tx_ba_acked = 31,
     };
     const char *expected[] = {
         "CedarMAC buffers rx_pool 10 sta_queued 1 ap_queued 2 sta_drops 3 ap_drops 4 "
-        "sta_waits 24 netif_drops 25 rx_skipped 26 rx_nomem 27\n",
+        "sta_waits 24 netif_drops 25 rx_skipped 26 rx_nomem 27 "
+        "sta_wait_peak_us 40010 sta_wait_timeouts 7 sta_nomem 8 netif_nomem 9\n",
         "CedarMAC traffic sta_rx 5 sta_tx 6 sta_retries 7 ap_rx 8 ap_tx_done 9 beacons 10 "
         "delivered 28 rx_ampdu 29 rx_ba_window 16 ht_acked 30 tx_ba_acked 31\n",
         "CedarMAC radio channel 11 secondary 1 tx_busy 2 rx_invalid 12 rx_chains 13\n",
