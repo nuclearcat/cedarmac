@@ -154,13 +154,20 @@ static void fanout(void)
     for (unsigned n = 0; n < 4; ++n) {
         done(false);
     }
+#ifdef CONFIG_CEDARMAC_ESPNOW_INDEPENDENT_RETRIES
+    assert(now_retry_pending() && launches == finishes + 1);
+    done(false); // The remaining broadcast can run before B retries.
+    assert(reports == 10 && callbacks == 11 && !now_radio_idle());
+#endif
     for (unsigned wait = 5000; wait <= 20000; wait *= 2) {
         clock_us += wait;
         service();
         done(false);
     }
     assert(reports == 11 && last.attempts == 7 && last.elapsed_us == 35000);
+#ifndef CONFIG_CEDARMAC_ESPNOW_INDEPENDENT_RETRIES
     done(false);
+#endif
     assert(reports == 11 && callbacks == 12 && now_radio_idle());
     assert(cedarmac_now_set_peer_policy(a, NULL) == ESP_OK);
     assert(esp_now_send(a, data, 1) == ESP_OK);
@@ -221,6 +228,177 @@ static void diagnostics(void)
 }
 #endif
 
+#ifdef CONFIG_CEDARMAC_ESPNOW_INDEPENDENT_RETRIES
+static void independent(void)
+{
+    const cedarmac_now_policy_t short_lived = {.max_age_us = 20000};
+    unsigned start = reports;
+    now_home(6, true, false);
+    // A is silent, but an update for B expires in 20 ms. Model 250 us
+    // attempts. A subsequent packet for A must stay behind the first one.
+    assert(esp_now_send(a, data, 1) == ESP_OK);
+    assert(cedarmac_now_send(a, data, 1, &short_lived) == ESP_OK);
+    assert(cedarmac_now_send(b, data, 1, &short_lived) == ESP_OK);
+    service();
+    for (int i = 0; i < 4; ++i) {
+        clock_us += 250;
+        done(false);
+    }
+    assert(launches == finishes + 1 && now_retry_pending());
+    assert(esp_now_del_peer(a) == ESP_ERR_INVALID_STATE);
+    assert(esp_now_deinit() == ESP_ERR_INVALID_STATE);
+    clock_us += 250;
+    done(true);
+    assert(reports == start + 1 && !memcmp(last.peer, b, 6));
+    assert(last.status == CEDARMAC_NOW_ACKED && last.elapsed_us == 1250 && last.attempts == 1);
+    assert(!now_radio_idle() && launches == finishes);
+    now_plan_t plan = now_radio_plan();
+    assert(plan.edge == clock_us + 4750 && !plan.until);
+    clock_us = plan.edge - 1;
+    service();
+    assert(launches == finishes);
+    ++clock_us;
+    service();
+    for (int i = 0; i < 3; ++i) {
+        clock_us += 250;
+        done(false);
+        if (i < 2) {
+            clock_us += 10000 << i;
+            service();
+        }
+    }
+    assert(reports == start + 3 && !memcmp(last.peer, a, 6));
+    assert(last.status == CEDARMAC_NOW_EXPIRED && last.elapsed_us == 36750 && !last.attempts);
+    assert(now_radio_idle() && launches == finishes);
+    puts("PASS  A silent peer retains its retry budget while another peer finishes in 1250 us");
+
+    // There was no other work at the fourth miss. A send arriving partway
+    // through the wait still runs, and a channel change cancels the retry.
+    assert(esp_now_send(a, data, 1) == ESP_OK);
+    service();
+    for (int i = 0; i < 4; ++i) {
+        done(false);
+    }
+    clock_us += 300;
+    assert(esp_now_send(b, data, 1) == ESP_OK);
+    service();
+    assert(now_retry_pending());
+    done(true);
+    assert(last.status == CEDARMAC_NOW_ACKED && !memcmp(last.peer, b, 6));
+    now_home(1, true, false);
+    service();
+    assert(!memcmp(last.peer, a, 6) && last.status == CEDARMAC_NOW_FAILED && last.attempts == 4);
+    assert(launches == finishes && now_radio_idle() && reports == start + 5);
+    puts("PASS  A later peer uses a retry wait and a channel change prevents resubmission");
+}
+
+static void overlapping_waits(void)
+{
+    // Enter two overlapping waits, then complete a different destination
+    // from a full ring. The first peer comes due during the broadcast.
+    unsigned start = reports;
+    for (unsigned i = 0; i < 7; ++i) {
+        assert(esp_now_send(i % 2 ? b : a, data, 1) == ESP_OK);
+    }
+    assert(esp_now_send(now_broadcast, data, 1) == ESP_OK);
+    service();
+    for (unsigned i = 0; i < 8; ++i) {
+        clock_us += 250;
+        done(false);
+    }
+    assert(now_retry_pending() && reports == start && launches == finishes + 1);
+#ifdef CONFIG_CEDARMAC_ESPNOW_STATS
+    cedarmac_now_stats_t s;
+    assert(cedarmac_now_get_peer_stats(a, &s) == ESP_OK && s.in_flight && s.depth == 4);
+    assert(cedarmac_now_get_peer_stats(b, &s) == ESP_OK && s.in_flight && s.depth == 3);
+#endif
+    assert(now_radio_plan().edge == clock_us + 4000);
+    clock_us += 4000;
+    assert(now_radio_plan().edge == clock_us + 1000);
+    done(true);
+    done(true);
+    assert(last.attempts == 5 && !memcmp(last.peer, a, 6));
+    // B is still waiting. A may send again, even across the ring wrap.
+    assert(esp_now_send(b, data, 1) == ESP_OK);
+    clock_us += 1000;
+    done(true);
+    assert(last.attempts == 1 && !memcmp(last.peer, a, 6));
+    done(true);
+    assert(last.attempts == 5 && !memcmp(last.peer, b, 6));
+    for (unsigned i = 0; i < 5; ++i) {
+        done(true);
+        assert(last.attempts == 1 && !memcmp(last.peer, i % 2 ? a : b, 6));
+    }
+    assert(now_radio_idle() && reports == start + 8 && launches == finishes);
+    puts("PASS  Overlapping retry timers preserve per-peer order across a full ring");
+}
+
+static void saved_frame(void)
+{
+    uint8_t frame[NOW_MAX_WIRE], copy[NOW_MAX_WIRE];
+    now_tx_t tx;
+    esp_now_peer_info_t p;
+    assert(esp_now_get_peer(a, &p) == ESP_OK);
+    p.encrypt = true;
+    memset(p.lmk, 0x12, sizeof(p.lmk));
+    assert(esp_now_set_pmk((uint8_t[16]){1}) == ESP_OK && esp_now_mod_peer(&p) == ESP_OK);
+    assert(esp_now_send(a, data, 1) == ESP_OK && esp_now_send(b, data, 1) == ESP_OK);
+    now_keys(&test_mac);
+    assert(now_take(&test_mac, frame, &tx) && tx.len && (frame[1] & 0x40));
+    tx.attempts = 4;
+    frame[1] |= 8;
+    frame[22] = 0x70;
+    memcpy(copy, frame, tx.len);
+    size_t len = tx.len;
+    assert(now_defer(&tx, frame, clock_us + 5000));
+    memset(frame, 0, sizeof(frame));
+    assert(now_take(&test_mac, frame, &tx) && tx.len && !memcmp(frame + 4, b, 6));
+    tx.attempts = 1;
+    now_complete(&tx, true);
+    assert(!now_take(&test_mac, frame, &tx));
+    clock_us += 5000;
+    assert(now_take(&test_mac, frame, &tx) && tx.attempts == 4 && tx.len == len);
+    assert(!memcmp(frame, copy, len) && !now_retry_pending());
+    ++tx.attempts;
+    now_complete(&tx, true);
+    assert(last.attempts == 5 && !memcmp(last.peer, a, 6));
+    puts("PASS  A deferred encrypted submission resumes with identical bytes and retry state");
+}
+
+static void full_retry_list(void)
+{
+    // One fanout can have more waiting peers than the eight queue slots.
+    // The ninth destination must keep ownership if it cannot be suspended.
+    assert(esp_now_del_peer(now_broadcast) == ESP_OK);
+    for (unsigned i = 0; i < 8; ++i) {
+        add((uint8_t[6]){2, 0, 0, 0, 1, i});
+    }
+    unsigned start = reports;
+    assert(esp_now_send(NULL, data, 1) == ESP_OK);
+    now_keys(&test_mac);
+    uint8_t frame[NOW_MAX_WIRE];
+    now_tx_t tx;
+    for (unsigned i = 0; i < 9; ++i) {
+        assert(now_take(&test_mac, frame, &tx) && tx.len);
+        tx.attempts = 4;
+        assert(now_defer(&tx, frame, clock_us + 5000) == (i < 8));
+    }
+    assert(now_can_retry());
+    clock_us += 5000;
+    ++tx.attempts;
+    now_complete(&tx, true);
+    assert(last.peer[5] == 6 && last.peer[4] == 1);
+    for (unsigned i = 0; i < 9; ++i) {
+        assert(now_take(&test_mac, frame, &tx) && tx.len);
+        assert(tx.attempts == (i == 8 ? 0 : 4));
+        ++tx.attempts;
+        now_complete(&tx, true);
+    }
+    assert(reports == start + 10 && !now_retry_pending() && now_radio_idle());
+    puts("PASS  Fanout falls back to in-place retry at eight saved frames");
+}
+#endif
+
 int main(void)
 {
     wmac_configure(&test_mac);
@@ -234,6 +412,12 @@ int main(void)
     fanout();
 #ifdef CONFIG_CEDARMAC_ESPNOW_STATS
     diagnostics();
+#endif
+#ifdef CONFIG_CEDARMAC_ESPNOW_INDEPENDENT_RETRIES
+    independent();
+    overlapping_waits();
+    saved_frame();
+    full_retry_list();
 #endif
     assert(cedarmac_now_set_report_cb(NULL) == ESP_OK);
     assert(esp_now_deinit() == ESP_OK && now_detach());

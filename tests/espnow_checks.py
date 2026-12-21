@@ -50,12 +50,33 @@ def pair(sensor, gateway):
     gateway.bind(sensor, keys)
 
 
-def checks(sensor, gateway):
+def schedule(sensor, gateway, mode):
+    sensor.port.write(b"YI\n")
+    first = reply(sensor, b"DELIVERY", 4)
+    second = reply(sensor, b"DELIVERY", 4)
+    if reply(sensor, b"COMMAND", 1) != [0]:
+        raise RuntimeError("Wrong completion order or offline peer counters")
+    offline, live = (second, first) if mode == "independent" else (first, second)
+    if offline[:3] != [1, 7, 6] or offline[3] < 35000:
+        raise RuntimeError("Offline destination did not use its retry budget")
+    if mode == "independent":
+        if live[:3] not in ([0, 1, 0], [0, 2, 1]) or not live[3]:
+            raise RuntimeError("Live peer missed the update during the retry wait")
+        sensor.check_delivery(gateway, 74, 1)
+        outcome = "ACK"
+    else:
+        if live[:3] != [2, 0, 0] or live[3] < 30000:
+            raise RuntimeError("FIFO control did not expire behind the offline peer")
+        outcome = "expiry"
+    print(f"PASS  {mode} live peer {outcome} at {live[3]} us, offline peer failed at {offline[3]} us")
+
+
+def checks(sensor, gateway, mode=None):
     sensor.boot()
     gateway.boot()
     if sensor.mac == gateway.mac or (sensor.channel, gateway.channel) != (1, 11):
         raise RuntimeError("Use separate boards, starting on channels 1 and 11")
-    sensor.command(b"YP")  # Occupy the first 32 slots, no sends to these entries.
+    sensor.command(b"YP")  # The sensor's inactive SoftAP address and 31 unused entries.
     pair(sensor, gateway)
     gateway.command(b"YG")
     search(sensor, b"C", 2, sensor.channel)
@@ -83,6 +104,8 @@ def checks(sensor, gateway):
             gateway.command(b"D")
             pair(sensor, gateway)
     print("PASS  Encrypted traffic in both directions through slot 33 and after reuse", flush=True)
+    if mode:
+        schedule(sensor, gateway, mode)
     # Hold only the test gateway in reset to make its address unreachable.
     gateway.port.rts = True
     time.sleep(0.16)
@@ -98,13 +121,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sensor", default="/dev/ttyUSB0")
     parser.add_argument("--gateway", default="/dev/ttyUSB1")
+    parser.add_argument("--schedule", choices=("fifo", "independent"),
+                        help="also check a live peer queued behind an offline destination")
     args = parser.parse_args()
     if Path(args.sensor).resolve() == Path(args.gateway).resolve():
         parser.error("select two different boards")
     opts = dict(baudrate=115200, timeout=0.2, write_timeout=2, exclusive=True)
     with serial.Serial(args.sensor, **opts) as a, serial.Serial(args.gateway, **opts) as b:
         try:
-            checks(Board(a, "cedar"), Board(b, "cedar"))
+            checks(Board(a, "cedar"), Board(b, "cedar"), args.schedule)
         finally:
             a.rts = b.rts = True
             time.sleep(0.15)

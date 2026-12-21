@@ -87,6 +87,17 @@ menu "CedarMAC Wi-Fi"
             the queue counts toward the limit. Leave off to omit policy
             storage, timestamps and the extra callback.
 
+    config CEDARMAC_ESPNOW_INDEPENDENT_RETRIES
+        bool "Send to other ESP-NOW peers during retry waits"
+        depends on CEDARMAC_ESPNOW_TX_POLICY
+        default n
+        help
+            Keep sends ordered per peer while allowing a ready peer to
+            use the 5, 10 and 20 ms retry waits of another destination.
+            Completion order can differ across peers. Hold at most eight
+            extra frames, allocated only under contention. Temporary
+            channel visits keep exclusive access.
+
     config CEDARMAC_ESPNOW_RECOVERY
         bool "ESP-NOW coordinator channel recovery"
         depends on CEDARMAC_ESPNOW

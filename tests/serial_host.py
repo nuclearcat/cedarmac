@@ -10,7 +10,7 @@ from softap_serial import Check
 from serial_lines import read_port
 from monitor_serial import verify as verify_counts
 from espnow_pair import Board, SIZES, pair
-from espnow_checks import delivery as now_delivery, search as now_search
+from espnow_checks import delivery as now_delivery, schedule as now_schedule, search as now_search
 from footprint.run import summary as footprint_summary, trial as footprint_trial
 from wifi_pair import (Board as WifiBoard, BLE, CLASSIC, LinuxClassic, ap_agreements, ap_tx_agreements, check_agreements,
                        check_sleep_steps, roam, scan_join, sleep_snapshot, window_timing)
@@ -428,6 +428,17 @@ def check_now_reports():
     with redirect_stdout(StringIO()):
         now_delivery(Board(Console(offline), "cedar"), None, False)
         now_search(Board(Console(["PAIR SEARCH 0 11", "PAIR COMMAND 0"]), "cedar"), b"S", 0, 11)
+        now_schedule(Board(Console(offline[1:]), "cedar"), None, "fifo")
+        active = ["PAIR DELIVERY 0 2 1 6030", offline[1], offline[3]]
+        now_schedule(Board(Console(active), "cedar"),
+                     Board(Console(["PAIR RX 1 74 1 0"]), "cedar"), "independent")
+    for mode, lines in (("fifo", active), ("independent", offline[1:]),
+                        ("independent", active[:2] + ["PAIR COMMAND 1"])):
+        try:
+            now_schedule(Board(Console(lines), "cedar"), None, mode)
+        except RuntimeError:
+            continue
+        raise AssertionError("Wrong ESP-NOW scheduling order or status accepted")
     try:
         now_delivery(Board(Console(offline), "cedar"), None, True)
     except RuntimeError as exc:

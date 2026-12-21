@@ -314,13 +314,15 @@ country=("$driver"/idf_country.c "$tmp/domains.o")
     "${station[@]}" "${country[@]}" "$tmp"/{scan_auth.o,profile_key.o,sha1-pbkdf2.o,cedarmac_wpa.a} \
     -pthread -lcrypto -Wl,--gc-sections -o "$tmp/sta_only"
 "$tmp/sta_only"
-"$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_NOW_ONLY=1 \
-    -DCONFIG_CEDARMAC_ESPNOW=1 -DCONFIG_CEDARMAC_ESPNOW_TX_POLICY=1 \
-    -DCONFIG_CEDARMAC_ESPNOW_STATS=1 -I"$tmp/driver" -include "$tmp/driver/mmio.h" tests/now_policy_test.c \
-    "$driver"/{now,now_radio,now_frame,now_window,tx_dma,tx_control,wmm}.c \
-    "$hardware"/{wmac,keys}.c "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o,cedarmac_wpa.a} \
-    -pthread -lcrypto -Wl,--gc-sections -o "$tmp/now_policy"
-"$tmp/now_policy"
+for mode in -UCONFIG_CEDARMAC_ESPNOW_INDEPENDENT_RETRIES -DCONFIG_CEDARMAC_ESPNOW_INDEPENDENT_RETRIES=1; do
+    "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_NOW_ONLY=1 \
+        -DCONFIG_CEDARMAC_ESPNOW=1 -DCONFIG_CEDARMAC_ESPNOW_TX_POLICY=1 \
+        -DCONFIG_CEDARMAC_ESPNOW_STATS=1 "$mode" -I"$tmp/driver" -include "$tmp/driver/mmio.h" \
+        tests/now_policy_test.c "$driver"/{now,now_radio,now_frame,now_window,tx_dma,tx_control,wmm}.c \
+        "$hardware"/{wmac,keys}.c "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o,cedarmac_wpa.a} \
+        -pthread -lcrypto -Wl,--gc-sections -o "$tmp/now_policy"
+    "$tmp/now_policy"
+done
 for policy in -UCONFIG_CEDARMAC_ESPNOW_TX_POLICY -DCONFIG_CEDARMAC_ESPNOW_TX_POLICY=1; do
     "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_NOW_ONLY=1 \
         -DCONFIG_CEDARMAC_ESPNOW_RECOVERY=1 -DCONFIG_CEDARMAC_ESPNOW_STATS=1 \

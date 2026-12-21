@@ -41,6 +41,7 @@ Two M5StickCs verified [live link quality](docs/api.md#live-link-quality),
 [joining from scan results](docs/api.md#connect-from-a-scan-result).
 The [community checklist](TODO.md#implementing-community-wishes) tracks testing for
 [ESP-NOW deadlines](docs/espnow.md#retry-limits-and-packet-deadlines),
+[independent retries](docs/espnow.md#independent-retries),
 [four-address bridging](docs/wds.md) and [ad-hoc Wi-Fi](docs/ibss.md).
 
 [Hardware tests](docs/api.md#hardware-results) · [Driver internals](docs/guide.md#what-runs-on-the-board)

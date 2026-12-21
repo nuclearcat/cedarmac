@@ -280,6 +280,9 @@ the original requests and credit the people who raised them.
   - [x] [Two M5StickCs](docs/espnow.md#retry-capacity-and-recovery-test)
     verified live delivery, offline retries, queued expiry and one final
     report per accepted unicast in six consecutive runs.
+  - [x] [Independent retries](docs/espnow.md#independent-retries) let a live
+    destination use another peer's retry waits. The gateway received all
+    five 30 ms updates. With the default FIFO all three expired in the queue.
 
 - [x] **[Configurable ESP-NOW peer capacity](docs/espnow.md#peer-capacity).**
   Choose 1–256 entries independently of hardware keys. The guide lists

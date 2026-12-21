@@ -88,5 +88,10 @@ bool now_take(wmac_t *mac, uint8_t frame[NOW_MAX_WIRE], now_tx_t *tx);
 // A NULL descriptor cancels a queued destination without a DMA submission.
 void now_complete(const now_tx_t *tx, bool acked);
 bool now_can_retry(void);
+#ifdef CONFIG_CEDARMAC_ESPNOW_INDEPENDENT_RETRIES
+// Save an idle destination only when another peer can use the radio.
+bool now_defer(const now_tx_t *tx, const uint8_t *frame, int64_t due);
+bool now_retry_pending(void);
+#endif
 bool now_receive(wmac_t *mac, const uint8_t *frame, size_t len, size_t stripped,
                  const wifi_pkt_rx_ctrl_t *info);

@@ -83,6 +83,20 @@ typedef struct {
     uint8_t data[];
 } request_t;
 
+#ifdef CONFIG_CEDARMAC_ESPNOW_INDEPENDENT_RETRIES
+typedef struct {
+    unsigned peer;
+    uint32_t epoch;
+    int64_t due;
+    now_tx_t tx;
+    uint8_t frame[];
+} delayed_t;
+
+// Only the radio task changes the list. Queued destinations prevent
+// deinitialization until every saved frame has been completed.
+static atomic_uint delayed_count;
+#endif
+
 #ifdef CONFIG_CEDARMAC_ESPNOW_RECOVERY
 // This extension travels in the encrypted ESP-NOW application payload.
 // Only peers explicitly authorized for recovery reserve this format.
@@ -124,6 +138,10 @@ static struct {
 #endif
     request_t *queue[QUEUE_SIZE];
     unsigned head, count;
+#ifdef CONFIG_CEDARMAC_ESPNOW_INDEPENDENT_RETRIES
+    unsigned selected;
+    delayed_t *delayed[QUEUE_SIZE];
+#endif
     now_visit_t visit;
 #ifdef NOW_RECOVERY_CLIENT
     search_t search;
@@ -139,6 +157,15 @@ static struct {
     unsigned next;
 } ctx;
 static atomic_bool ready, active, dirty, periodic;
+
+static unsigned selected(void)
+{
+#ifdef CONFIG_CEDARMAC_ESPNOW_INDEPENDENT_RETRIES
+    return ctx.selected;
+#else
+    return ctx.head;
+#endif
+}
 
 #ifdef ESP_PLATFORM
 static StaticSemaphore_t storage;
@@ -714,6 +741,20 @@ now_plan_t now_schedule(int64_t now)
     if (ctx.count || ctx.visit.id || atomic_load(&dirty)) {
         plan.until = 0;
     }
+#ifdef CONFIG_CEDARMAC_ESPNOW_INDEPENDENT_RETRIES
+    for (unsigned i = 0; i < delayed_count; ++i) {
+        const delayed_t *d = ctx.delayed[i];
+        int64_t edge = d->epoch == radio.epoch ? d->due : now;
+        // A ready retry cannot preempt active DMA or an in-place retry
+        // under memory pressure. Wait for its interrupt or retry timer.
+        if (ctx.sending && edge <= now) {
+            continue;
+        }
+        if (!plan.edge || edge < plan.edge) {
+            plan.edge = edge;
+        }
+    }
+#endif
     unlock();
     return plan;
 }
@@ -810,8 +851,15 @@ esp_err_t cedarmac_now_get_peer_stats(const uint8_t *addr, cedarmac_now_stats_t 
     *out = p->stats;
     out->in_flight = ctx.sending && &ctx.peers[ctx.in_flight] == p && out->depth;
 #ifdef CONFIG_CEDARMAC_ESPNOW_RECOVERY
-    if (out->in_flight && ctx.queue[ctx.head]->internal) {
+    if (out->in_flight && ctx.queue[selected()]->internal) {
         out->in_flight = false;
+    }
+#endif
+#ifdef CONFIG_CEDARMAC_ESPNOW_INDEPENDENT_RETRIES
+    for (unsigned i = 0; i < delayed_count; ++i) {
+        if (&ctx.peers[ctx.delayed[i]->peer] == p) {
+            out->in_flight = true;
+        }
     }
 #endif
     return result(ESP_OK);
@@ -1285,6 +1333,9 @@ bool now_visit_drain(void)
     // destination exactly once, without transmitting on the home channel.
     while (ctx.count) {
         ctx.sending = true;
+#ifdef CONFIG_CEDARMAC_ESPNOW_INDEPENDENT_RETRIES
+        ctx.selected = ctx.head;
+#endif
         ctx.in_flight = first_peer(&ctx.queue[ctx.head]->pending);
         unlock();
         now_complete(NULL, false);
@@ -1381,6 +1432,97 @@ static size_t encrypt_header(uint8_t *f, size_t n)
     return n + 16;
 }
 
+#ifdef CONFIG_CEDARMAC_ESPNOW_INDEPENDENT_RETRIES
+// Look past a peer waiting for its retry, including later sends to the
+// same address. The oldest request containing a ready destination wins.
+static bool next_peer(int64_t now, unsigned *index, unsigned *dest)
+{
+    peer_set_t blocked = {0};
+    if (ctx.sending) {
+        include_peer(&blocked, ctx.in_flight);
+    }
+    for (unsigned i = 0; i < delayed_count; ++i) {
+        const delayed_t *d = ctx.delayed[i];
+        if (d->epoch == radio.epoch && now < d->due) {
+            include_peer(&blocked, d->peer);
+        }
+    }
+    for (unsigned i = 0; i < ctx.count; ++i) {
+        unsigned slot = (ctx.head + i) % QUEUE_SIZE;
+        peer_set_t ready = ctx.queue[slot]->pending;
+        for (unsigned word = 0; word < WORDS; ++word) {
+            ready.bits[word] &= ~blocked.bits[word];
+        }
+        unsigned peer = first_peer(&ready);
+        if (peer != PEERS) {
+            *index = slot;
+            *dest = peer;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool now_retry_pending(void)
+{
+    return delayed_count != 0;
+}
+
+bool now_defer(const now_tx_t *tx, const uint8_t *frame, int64_t due)
+{
+    lock();
+    unsigned index, peer;
+    // A visit owns the channel exclusively. Leave its cancellation and
+    // recovery path unchanged. Never allocate for an uncontested retry.
+    if (!ctx.sending || ctx.visit.id || ctx.tx_epoch != radio.epoch ||
+        delayed_count == QUEUE_SIZE || !next_peer(esp_timer_get_time(), &index, &peer)) {
+        unlock();
+        return false;
+    }
+#ifdef CONFIG_CEDARMAC_ESPNOW_RECOVERY
+    if (ctx.queue[selected()]->internal) {
+        unlock();
+        return false;
+    }
+#endif
+    delayed_t *d = malloc(sizeof(*d) + tx->len);
+    if (!d) {
+        unlock();
+        return false; // Continue to retry in place under memory pressure.
+    }
+    *d = (delayed_t){.peer = ctx.in_flight, .epoch = ctx.tx_epoch, .due = due, .tx = *tx};
+    memcpy(d->frame, frame, tx->len);
+    ctx.delayed[delayed_count++] = d;
+    ctx.sending = false;
+    unlock();
+    return true;
+}
+
+static bool resume_retry(uint8_t *frame, now_tx_t *tx)
+{
+    for (unsigned i = 0; i < delayed_count; ++i) {
+        delayed_t *d = ctx.delayed[i];
+        if (d->peer != ctx.in_flight) {
+            continue;
+        }
+        ctx.tx_epoch = d->epoch;
+        *tx = d->tx;
+        if (d->epoch == radio.epoch) {
+            // Keep the encoded bytes, including sequence and retry state.
+            memcpy(frame, d->frame, tx->len);
+        } else {
+            tx->len = 0;
+        }
+        wipe(d->frame, d->tx.len);
+        free(d);
+        ctx.delayed[i] = ctx.delayed[--delayed_count];
+        ctx.delayed[delayed_count] = NULL;
+        return true;
+    }
+    return false;
+}
+#endif
+
 bool now_take(wmac_t *mac, uint8_t f[NOW_MAX_WIRE], now_tx_t *tx)
 {
     if (!now_active() || !acquire()) {
@@ -1391,10 +1533,23 @@ bool now_take(wmac_t *mac, uint8_t f[NOW_MAX_WIRE], now_tx_t *tx)
         unlock();
         return false;
     }
+#ifdef CONFIG_CEDARMAC_ESPNOW_INDEPENDENT_RETRIES
+    if (!next_peer(esp_timer_get_time(), &ctx.selected, &ctx.in_flight)) {
+        unlock();
+        return false;
+    }
+    ctx.sending = true;
+    if (resume_retry(f, tx)) {
+        unlock();
+        return true;
+    }
+    request_t *r = ctx.queue[ctx.selected];
+#else
     request_t *r = ctx.queue[ctx.head];
     ctx.in_flight = first_peer(&r->pending);
-    ctx.tx_epoch = radio.epoch;
     ctx.sending = true;
+#endif
+    ctx.tx_epoch = radio.epoch;
     peer_t *p = &ctx.peers[ctx.in_flight];
     *tx = (now_tx_t){.iface = interface(p), .key_slot = p->slot, .rate = p->rate};
 #ifdef CONFIG_CEDARMAC_ESPNOW_TX_POLICY
@@ -1446,7 +1601,7 @@ void now_complete(const now_tx_t *tx, bool acked)
         unlock();
         return;
     }
-    request_t *r = ctx.queue[ctx.head];
+    request_t *r = ctx.queue[selected()];
     peer_t *p = &ctx.peers[ctx.in_flight];
     uint8_t dest[6], src[6];
     memcpy(dest, p->addr, 6);
@@ -1486,6 +1641,15 @@ void now_complete(const now_tx_t *tx, bool acked)
     if (first_peer(&r->pending) == PEERS) {
         wipe(r->data, r->len);
         free(r);
+#ifdef CONFIG_CEDARMAC_ESPNOW_INDEPENDENT_RETRIES
+        // Close a hole in the ring without changing per-peer ordering.
+        unsigned at = ctx.selected;
+        while (at != ctx.head) {
+            unsigned prev = (at + QUEUE_SIZE - 1) % QUEUE_SIZE;
+            ctx.queue[at] = ctx.queue[prev];
+            at = prev;
+        }
+#endif
         ctx.queue[ctx.head] = NULL;
         ctx.head = (ctx.head + 1) % QUEUE_SIZE;
         --ctx.count;

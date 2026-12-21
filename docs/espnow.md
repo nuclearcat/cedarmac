@@ -90,8 +90,9 @@ on that board.
 
 Use two CedarMAC boards and the same USB precautions as above. The
 [runner](../tests/espnow_checks.py) uses channels 1, 6 and 11. The
-sensor registers 32 unused local addresses before its one encrypted
-peer. Only that last entry carries traffic. All keys are temporary.
+sensor registers its own inactive SoftAP address and 31 unused entries
+before its one encrypted peer. Only the last entry carries traffic
+unless you request the retry scheduling comparison. All keys are temporary.
 
 ```sh
 cedarmac_now_checks() {
@@ -281,6 +282,44 @@ With this option enabled, wait for all pending sends before deinitializing.
 The [host test](../tests/now_policy_test.c) drives the queue and DMA
 completion code with a simulated clock. The [two-board test](#retry-capacity-and-recovery-test)
 checks retry timing and expiry on hardware.
+
+### Independent retries
+
+By default all destinations share a FIFO. A silent peer can hold up a
+short-lived update for a different device. Enable
+`CONFIG_CEDARMAC_ESPNOW_INDEPENDENT_RETRIES` with the TX policy option
+to let another destination use the 5, 10 and 20 ms retry waits.
+The initial attempt and three immediate retries still run together.
+The radio takes the oldest request with a ready destination, including
+individual destinations in a fanout. It preserves order for each peer.
+Use the callback's destination address to match completions across peers.
+
+The first attempt keeps its sequence number and encoded bytes through
+all retries. Waiting counts against the original deadline. A retune
+invalidates a saved transmission. Temporary channel visits keep exclusive
+access. A peer waiting to retry remains busy and counts as in flight.
+
+The scheduler saves at most eight frames on the heap. It allocates only
+when another peer can use the gap, with one frame and its retry state
+per waiting peer. When memory or slots run out, the current packet
+retries in place. On the 33-peer test build the option added 48 bytes
+of static RAM and 1,088 bytes to the ESP32 image.
+
+To compare, run the [two-board check](#retry-capacity-and-recovery-test)
+with `--schedule fifo`. Enable independent retries on the sensor in
+`menuconfig`, flash it again and run with `--schedule independent`.
+The test queues a send to the sensor's inactive SoftAP address, then
+an encrypted update with a 30 ms lifetime to the live gateway.
+
+| Sensor | Live gateway | Time to live peer callback |
+| --- | --- | ---: |
+| FIFO | Expired without a radio attempt on 3/3 boots | 45.6–55.4 ms |
+| Independent retries | Received and acknowledged on 5/5 boots | 4.7–9.9 ms |
+
+Both M5StickC Plus2 boards used ESP-IDF v6.1.1. The offline destination
+made seven attempts on every boot. These times include queueing.
+Contention, other radio work and short deadlines can still delay or
+expire an update.
 
 ## Scheduled receive windows
 

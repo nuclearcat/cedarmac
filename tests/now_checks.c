@@ -2,6 +2,8 @@
 // USB-only paired test. Never send to the filler entries.
 #include "espnow_peer/main/endpoint.h"
 #include "cedarmac_now.h"
+#include "esp_check.h"
+#include "esp_mac.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include <stdio.h>
@@ -15,6 +17,7 @@ typedef struct {
 } result_t;
 
 static QueueHandle_t results;
+static uint8_t offline[6];
 
 static void sent(const esp_now_send_info_t *info, esp_now_send_status_t status)
 {
@@ -60,6 +63,33 @@ static bool delivery(const uint8_t *peer)
     return true;
 }
 
+static bool check_schedule(const uint8_t *peer)
+{
+    // This station's unused SoftAP address is the offline destination.
+    // The second send expires before the first can exhaust its retries.
+    static const uint8_t payload = 74;
+    const cedarmac_now_policy_t retry = {.max_retries = 6};
+    const cedarmac_now_policy_t update = {.max_age_us = 30000, .max_retries = 1};
+    if (cedarmac_now_send(offline, &payload, 1, &retry) != ESP_OK ||
+        cedarmac_now_send(peer, &payload, 1, &update) != ESP_OK) {
+        return false;
+    }
+#ifdef CONFIG_CEDARMAC_ESPNOW_INDEPENDENT_RETRIES
+    if (!delivery(peer) || !delivery(offline)) {
+        return false;
+    }
+#else
+    if (!delivery(offline) || !delivery(peer)) {
+        return false;
+    }
+#endif
+    cedarmac_now_stats_t s;
+    return !uxQueueMessagesWaiting(results) &&
+           cedarmac_now_get_peer_stats(offline, &s) == ESP_OK &&
+           !s.depth && !s.in_flight && s.attempts == 7 && s.retries == 6 &&
+           s.failed == 1 && s.callbacks == 1;
+}
+
 static bool check_policy(const uint8_t *peer, bool reachable)
 {
     static const uint8_t payload = 73;
@@ -102,7 +132,11 @@ esp_err_t now_test_check(char op, const uint8_t *peer, esp_now_send_cb_t restore
         }
     }
     if (op == 'P' && !peer) {
-        for (unsigned i = 0; i < 32; ++i) {
+        esp_now_peer_info_t inactive = {.ifidx = WIFI_IF_STA};
+        ESP_RETURN_ON_ERROR(esp_read_mac(offline, ESP_MAC_WIFI_SOFTAP), "test", "SoftAP address");
+        memcpy(inactive.peer_addr, offline, 6);
+        ESP_RETURN_ON_ERROR(esp_now_add_peer(&inactive), "test", "offline peer");
+        for (unsigned i = 1; i < 32; ++i) {
             esp_now_peer_info_t p = {.peer_addr = {2, 0, 0, 0, 1, i}, .ifidx = WIFI_IF_STA};
             esp_err_t err = esp_now_add_peer(&p);
             if (err != ESP_OK) {
@@ -117,13 +151,14 @@ esp_err_t now_test_check(char op, const uint8_t *peer, esp_now_send_cb_t restore
     if (op == 'G') {
         return cedarmac_now_set_responder(peer, true);
     }
-    if (op == 'A' || op == 'F') {
+    if (op == 'A' || op == 'F' || op == 'I') {
         esp_now_peer_num_t n;
         if (esp_now_get_peer_num(&n) != ESP_OK || n.total_num != 33 || n.encrypt_num != 1 ||
             esp_now_register_send_cb(sent) != ESP_OK) {
             return ESP_ERR_INVALID_STATE;
         }
-        bool ok = cedarmac_now_set_report_cb(report) == ESP_OK && check_policy(peer, op == 'A');
+        bool ok = cedarmac_now_set_report_cb(report) == ESP_OK &&
+                  (op == 'I' ? check_schedule(peer) : check_policy(peer, op == 'A'));
         esp_err_t reset = cedarmac_now_set_report_cb(NULL);
         return esp_now_register_send_cb(restore) == ESP_OK && reset == ESP_OK && ok ?
                ESP_OK : ESP_ERR_INVALID_RESPONSE;

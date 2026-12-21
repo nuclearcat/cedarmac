@@ -30,6 +30,14 @@ static bool raw, system_sequence, no_ack;
 _Static_assert(IDF_RAW_MAX + 4 <= NOW_MAX_WIRE, "Raw frame exceeds shared TX buffer");
 #endif
 
+static void clear_frame(void)
+{
+    volatile uint8_t *bytes = frame;
+    for (unsigned i = 0; i < sizeof(frame); ++i) {
+        bytes[i] = 0;
+    }
+}
+
 static void complete(bool sent)
 {
     bool peer = true;
@@ -41,10 +49,7 @@ static void complete(bool sent)
 #endif
     // DMA no longer owns the reusable frame. Raw callbacks borrow the
     // frame above. ESP-NOW callbacks never receive the plaintext buffer.
-    volatile uint8_t *bytes = frame;
-    for (unsigned i = 0; i < sizeof(frame); ++i) {
-        bytes[i] = 0;
-    }
+    clear_frame();
     if (peer) {
         now_complete(&current, sent);
     }
@@ -79,6 +84,11 @@ static bool launch(void)
 
 bool now_radio_idle(void)
 {
+#ifdef CONFIG_CEDARMAC_ESPNOW_INDEPENDENT_RETRIES
+    if (now_retry_pending()) {
+        return false;
+    }
+#endif
     return !tx.busy[TXQ_NOW] && !retry_at;
 }
 
@@ -170,6 +180,44 @@ static bool retry_allowed(void)
     return now_can_retry();
 }
 
+static void start_next(tx_sequences_t *station, tx_sequences_t *ap)
+{
+    if (tx.busy[TXQ_NOW]) {
+        return;
+    }
+    now_keys(ESP32_WMAC);
+    if (!now_take(ESP32_WMAC, frame, &current)) {
+        return;
+    }
+    // Management frames on the same interface share one sequence space.
+    tx_sequences_t *seq = current.iface || !station ? ap : station;
+    if (seq) {
+        tx.seq.legacy = seq->legacy;
+    }
+#ifdef CONFIG_CEDARMAC_ESPNOW_INDEPENDENT_RETRIES
+    // A resumed packet has already acquired its sequence number.
+    attempt = current.attempts;
+#else
+    attempt = 0;
+#endif
+    if (!current.len || !launch()) {
+        complete(false);
+    } else if (seq) {
+        seq->legacy = tx.seq.legacy;
+    }
+}
+
+#ifdef CONFIG_CEDARMAC_ESPNOW_INDEPENDENT_RETRIES
+static void serve_waiting_peer(tx_sequences_t *station, tx_sequences_t *ap)
+{
+    if (now_defer(&current, frame, retry_at)) {
+        retry_at = 0;
+        clear_frame();
+        start_next(station, ap);
+    }
+}
+#endif
+
 void now_radio_service(tx_sequences_t *station, tx_sequences_t *ap)
 {
     if (retry_at) {
@@ -178,6 +226,9 @@ void now_radio_service(tx_sequences_t *station, tx_sequences_t *ap)
         // another radio service woke the task before the retry time.
         bool valid = now_can_retry();
         if (valid && esp_timer_get_time() < retry_at) {
+#ifdef CONFIG_CEDARMAC_ESPNOW_INDEPENDENT_RETRIES
+            serve_waiting_peer(station, ap);
+#endif
             return;
         }
         retry_at = 0;
@@ -219,6 +270,9 @@ void now_radio_service(tx_sequences_t *station, tx_sequences_t *ap)
                 }
 #endif
                 retry_at = now + delay;
+#ifdef CONFIG_CEDARMAC_ESPNOW_INDEPENDENT_RETRIES
+                serve_waiting_peer(station, ap);
+#endif
                 return;
             }
             if (launch()) {
@@ -227,24 +281,7 @@ void now_radio_service(tx_sequences_t *station, tx_sequences_t *ap)
         }
         complete(r == TX_ACKED);
     }
-    if (tx.busy[TXQ_NOW]) {
-        return;
-    }
-    now_keys(ESP32_WMAC);
-    if (!now_take(ESP32_WMAC, frame, &current)) {
-        return;
-    }
-    // Management frames on the same interface share one sequence space.
-    tx_sequences_t *seq = current.iface || !station ? ap : station;
-    if (seq) {
-        tx.seq.legacy = seq->legacy;
-    }
-    attempt = 0;
-    if (!current.len || !launch()) {
-        complete(false);
-    } else if (seq) {
-        seq->legacy = tx.seq.legacy;
-    }
+    start_next(station, ap);
 }
 
 void now_radio_receive(const uint8_t *b, size_t len, uint8_t channel, uint8_t secondary)

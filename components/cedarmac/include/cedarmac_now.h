@@ -43,7 +43,8 @@ esp_err_t cedarmac_now_set_peer_policy(const uint8_t *peer, const cedarmac_now_p
 esp_err_t cedarmac_now_send(const uint8_t *peer, const uint8_t *data, size_t len,
                             const cedarmac_now_policy_t *policy);
 // One report per unicast destination, in addition to the ESP-IDF send
-// callback. Runs on the radio task. Pass NULL to stop reports.
+// callback. Runs on the radio task. Pass NULL to stop reports. With
+// independent retries, only sends to the same peer complete in order.
 esp_err_t cedarmac_now_set_report_cb(cedarmac_now_report_cb_t cb);
 #endif
 
@@ -58,7 +59,8 @@ typedef struct {
 } cedarmac_now_stats_t;
 
 // Application traffic since peer registration. Depth includes the current
-// destination until completion. Attempt totals update at completion.
+// destination until completion. In-flight includes a spaced retry, even
+// while another peer transmits. Attempt totals update at completion.
 esp_err_t cedarmac_now_get_peer_stats(const uint8_t *peer, cedarmac_now_stats_t *stats);
 #endif
 
