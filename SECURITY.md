@@ -1,61 +1,50 @@
 # CedarMAC security status
 
-**Verification incomplete · 20 December 2026**
+**14 Wi-Fi software checks passed · 5 device checks pending · 21 December 2026**
 
-The review accounts for all 103 distinct CVE IDs in the
-[listed sources](docs/cve-status.md#sources). Fourteen still need evidence
-about CedarMAC’s behavior. Five depend on the chip and its configuration.
-These counts describe open checks. They do not establish that a device is
-vulnerable or safe to deploy.
+We checked [CedarMAC `52a12f3`](https://github.com/nuclearcat/cedarmac/tree/52a12f3067a06af52d8208b01a2b4053d2a3867a)
+for ESP32 with ESP-IDF v6.1.1 and selected Hostap 2.12.2 sources. The
+[host tests](tests/run.sh) passed with default flags and with `-O2`.
+Four [firmware builds](docs/cve-status.md#build-evidence) passed the link
+and feature checks. No physical device was used.
 
-This assessment covers [CedarMAC `79ef3e0`](https://github.com/nuclearcat/cedarmac/tree/79ef3e00f6788cf619771b1123dc5d7c552f05d6)
-on the original ESP32 with ESP-IDF v6.1.1 and selected Hostap 2.12.2 sources.
+The register tracks the 103 distinct IDs in the [20 December source list](docs/cve-status.md#sources).
+Each row describes the evidence available for that ID. Passing a control
+check does not certify a product or rule out every condition in an advisory.
 
 | [CVE register](docs/cve-status.md) | IDs | What the evidence shows |
 | --- | ---: | --- |
-| [More evidence needed](docs/cve-status.md#more-evidence-needed) | 14 | Related tests cover only part of the required behavior. |
+| [Software controls checked](docs/cve-status.md#software-controls-checked) | 14 | Source review and host tests cover the listed Wi-Fi behavior. |
 | [Device check](docs/cve-status.md#device-check) | 5 | Check the silicon revision and provisioning records. |
 | [Fix verified in source history](docs/cve-status.md#fix-verified-in-source-history) | 2 | The tested SDK and lwIP histories contain the DNS and DHCP fixes. |
 | [Version checked](docs/cve-status.md#version-checked) | 10 | The selected upstream release meets the vendor’s version guidance. |
-| [Feature absent](docs/cve-status.md#feature-absent) | 65 | The three builds omit or disable the affected feature. |
+| [Feature absent](docs/cve-status.md#feature-absent) | 65 | The four builds omit or disable the affected feature. |
 | [Outside this target](docs/cve-status.md#outside-this-target) | 7 | The advisory covers a different chip, port or implementation. |
 
-## What remains open
+## Before shipping
 
-An update to Espressif’s Wi-Fi library does not update CedarMAC’s independent
-implementation. The remaining Wi-Fi checks cover four areas.
+Check your silicon revision, bootloader, eFuse settings and provisioning
+records against the [five device advisories](docs/cve-status.md#device-check).
+Compare your image with the [reviewed configurations](docs/cve-status.md#build-evidence).
+The host tests simulate DMA and key registers. See the
+[verification limits](docs/cve-status.md#more-evidence-needed). The review
+excludes the internals of Espressif’s `libphy.a` and `librtc.a`, your
+application and its additional dependencies.
 
-| Area | IDs | Evidence still needed |
-| --- | ---: | --- |
-| Protected connections | 1 | Protection stays in force for the life of the association. |
-| Wi-Fi fragments and aggregation | 6 | Station and SoftAP enforce the same receive policy and discard unsupported fragments. |
-| Key management | 6 | Pairwise, group and roaming key operations preserve the required security state. |
-| ESP-NOW | 1 | The full receive path enforces the length limits checked on the host. |
-
-The [host suite](tests/run.sh) passed. Three clean firmware builds passed the
-link check. No board was accessed. All three builds retain Espressif’s
-`libphy.a` and `librtc.a`. The review excludes the internals of these binaries
-and does not cover your application or its full dependency tree.
-
-Before shipping, compare your build and installed bootloader with the
-[reviewed configurations](docs/cve-status.md#build-evidence). Reassess any
-features or packages you enable separately.
-
-Optional [Wi-Fi profile storage](docs/api.md#flash-storage) was added after
-this review. It stores configured credentials in the default NVS partition.
+Optional [Wi-Fi profile storage](docs/api.md#flash-storage) stores
+configured credentials in the default NVS partition.
 Use [NVS encryption](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/storage/nvs_encryption.html)
 to protect them at rest.
 
-Optional [SmartConfig](docs/smartconfig.md) also postdates this review.
-Use a short, user-initiated setup window. AirKiss, ESPTouch v1 and plain v2 expose
+If you enable [SmartConfig](docs/smartconfig.md), use a short, user-initiated
+setup window. AirKiss, ESPTouch v1 and plain v2 expose
 the Wi-Fi settings to nearby receivers. For encrypted v2 use a device-specific
 setup key and a phone app that generates a fresh IV. CedarMAC rejects the
 legacy fixed-IV mode covered by [CVE-2024-53845](https://github.com/espressif/esp-idf/security/advisories/GHSA-wm57-466g-mhrr).
 
-The optional [Bluetooth test builds](docs/integration.md#bluetooth-le)
-also postdate the review. They enable the ESP-IDF controller and host
-stack. The register's Bluetooth exclusions apply to the three original
-Wi-Fi builds.
+The [Bluetooth test builds](docs/integration.md#bluetooth-le) enable the
+ESP-IDF controller and host stack. Review Bluetooth advisories separately
+for those builds.
 
 ## Private reports
 
