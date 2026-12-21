@@ -93,7 +93,9 @@ esp_err_t cedarmac_ap_get_isolation(bool *isolated);
 #define CEDARMAC_VIRTUAL_AP_IFKEY "CEDAR_AP_2"
 // Configure a second SSID after the primary AP, while stopped in WIFI_MODE_AP.
 // Zero channel and beacon interval inherit the primary settings. Zero client
-// limit selects one. Stop/start keeps the RAM profile. NULL removes it.
+// limit selects one. The first valid profile allocates RAM on demand and
+// can return ESP_ERR_NO_MEM. Stop releases the interface and retains the
+// profile for restart. Pass NULL while stopped to wipe and free it.
 esp_err_t cedarmac_ap_set_virtual(const wifi_config_t *config);
 // Standard ESP-IDF AP operations and events refer to the primary BSS only.
 esp_err_t cedarmac_ap_get_virtual_sta_list(wifi_sta_list_t *list);

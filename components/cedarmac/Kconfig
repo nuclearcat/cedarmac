@@ -135,8 +135,10 @@ menu "CedarMAC Wi-Fi"
             Call cedarmac_ap_set_virtual in AP mode to use the station
             receiver for a second BSSID. Both networks share a 20 MHz
             channel and beacon interval. Each has its own client table,
-            authenticator and IPv4 DHCP server. The second profile stays
-            in RAM. A simultaneous station requires the same receiver.
+            authenticator and IPv4 DHCP server. The second profile uses
+            heap only after configuration. Stopping Wi-Fi releases the
+            second interface and keeps its profile for the next start.
+            A simultaneous station requires the same receiver.
 
     config CEDARMAC_WDS
         bool "Experimental four-address station for Ethernet bridging"

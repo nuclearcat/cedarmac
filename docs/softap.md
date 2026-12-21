@@ -143,10 +143,12 @@ esp_netif_t *other = esp_netif_get_handle_from_ifkey(CEDARMAC_VIRTUAL_AP_IFKEY);
   disconnect all clients on that SSID. With `CONFIG_CEDARMAC_AP_STATS`,
   `cedarmac_ap_get_virtual_peer_stats(mac, &stats)` reads one client's
   counters. Association IDs can repeat across networks.
-- The second profile stays in RAM across stop/start. Stop Wi-Fi and
-  call `cedarmac_ap_set_virtual(NULL)` before changing the primary
-  profile, key split or Wi-Fi mode. Deinitialization and restore also
-  clear the second profile. Live channel changes are unavailable.
+- The first valid call allocates the second profile. If it returns
+  `ESP_ERR_NO_MEM`, the primary AP remains usable. Replacing the profile
+  reuses its allocation. Stop Wi-Fi and call `cedarmac_ap_set_virtual(NULL)`
+  to wipe and free the profile before changing the primary profile, key
+  split or Wi-Fi mode. Deinitialization and restore also clear the profile.
+  Live channel changes are unavailable.
 - A zero client limit selects one on the second network. With the
   [default key split](api.md#sharing-pairwise-keys), two protected networks
   can reserve four clients plus one, three plus two, or two plus two as in
@@ -289,14 +291,60 @@ do not establish its cause.
 | Two | Primary | Second | 35/40 |
 | Two | Second | Primary | 37/40 |
 
-#### Memory use and authentication modes
+#### Idle memory
 
-Building [the same API application](../main/idf_example.c) with only
-`CONFIG_CEDARMAC_VIRTUAL_AP` changed added 3,184 bytes to the firmware
-image, 600 bytes of static DRAM and 52 bytes of IRAM with ESP-IDF
-v6.1.1 and the API defaults. The [WPA2 example](../main/virtual_ap_example.c)
-also ran on the Plus2. The stock station joined each network, received a
-lease and reached only its own gateway.
+**The default build uses no extra idle heap.** The [heap test](../tests/virtual_ap_heap.c)
+ran on an M5StickC Plus2 with ESP-IDF v6.1.1 and the API defaults. Across
+two boots, all 44 samples matched the build before two-SSID support
+(`80efcb9`) for free bytes, largest free block and allocated block count.
+The largest free block was 110,592 bytes throughout.
+
+| Idle state after warm-up | Default free bytes | Feature enabled, second SSID unconfigured |
+| --- | ---: | ---: |
+| Station | 205,376 | 205,368 |
+| Single SoftAP | 192,356 | 192,348 |
+| AP+STA | 192,316 | 192,308 |
+| Wi-Fi stopped | 205,472 | 205,464 |
+
+Enabling `CONFIG_CEDARMAC_VIRTUAL_AP` in [the API example](../main/idf_example.c)
+added 3,264 bytes to the firmware image, 8 bytes of static DRAM and
+48 bytes of IRAM. The 8-byte difference above comes from static storage.
+No second profile or interface is allocated until requested.
+
+- Configuring the second SSID consumed **388 bytes** in one heap block.
+  Replacing the profile reused the block.
+- Running both WPA2 networks without clients left 178,028–178,040 bytes
+  free. This used about **14 KiB more** than one AP, including the saved
+  profile. Queued traffic and connected clients need additional memory.
+- Each of ten stops and four failed starts returned to 205,076 bytes
+  free with the saved profile. Clearing the profile restored 205,464 bytes.
+
+The test generates temporary credentials in RAM. Use an isolated board
+where channel 1 is permitted. Run each build separately, waiting
+for `IDLE DONE` before exiting the monitor. The enabled build deliberately
+tests two rejected starts with overlapping subnets.
+
+```sh
+cedarmac_heap_test() {
+    idf.py -B "build-heap-$1" -D SDKCONFIG="$PWD/sdkconfig.heap-$1" \
+        -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.api.defaults$2" \
+        -D CEDARMAC_IDF_APP="$PWD/tests/virtual_ap_heap.c" \
+        -p /dev/ttyUSB0 build flash monitor
+}
+cedarmac_heap_test default ""
+cedarmac_heap_test enabled ";sdkconfig.virtual-ap.defaults"
+```
+
+Each `IDLE` line reports the phase, free bytes, largest free block,
+minimum free bytes since boot and live block count for internal 8-bit
+heap. The test samples 350 ms after start and 100 ms after stop.
+The minimum includes transient activity and can vary between runs.
+
+#### Authentication modes
+
+The [WPA2 example](../main/virtual_ap_example.c) also ran on the Plus2.
+The stock station joined each network, received a lease and reached
+only its own gateway.
 
 In a variant of the example, the primary used WPA3-SAE with H2E and
 mandatory PMF while the second used WPA2-PSK. The stock ESP32 alternated
@@ -305,13 +353,6 @@ ping replies from its own gateways and 0/12 from the other gateways.
 On channel 1, OpenWrt stayed on WPA2 through two WPA3 joins and
 disconnects by the stock ESP32. Each client received 20/20 replies
 from its own gateway. The ESP32 received 0/6 from the WPA2 gateway.
-
-In a separate build of that example, starting the second network with
-no clients used **13,796 bytes of additional heap**. The test sampled
-`heap_caps_get_free_size(MALLOC_CAP_8BIT)` 350 ms after each start
-and 100 ms after each stop. It ran one single-AP cycle, twelve dual-AP
-cycles and a final single-AP cycle. All fourteen stops returned to
-205,528 free bytes. Queues and connected clients require more memory.
 
 ## Client isolation
 
