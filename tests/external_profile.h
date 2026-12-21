@@ -23,7 +23,7 @@ static bool decode_profile(char *line, size_t *key_len)
                (strchr(digits, line[2 * i + 1]) - digits);
     }
     size_t name = p[2], size = n / 2 - PROFILE_HEADER;
-    if ((p[0] != 1 && p[0] != 6 && p[0] != 11) || (p[1] != 8 && p[1] != 10) ||
+    if ((p[0] != 1 && p[0] != 6 && p[0] != 11) || !p[1] || p[1] > 10 ||
         (p[3] & 1) || !memcmp(p + 3, (uint8_t[6]){0}, 6) || !name || name > 32 ||
         size < name + 8 || size > name + 64 || memchr(p + PROFILE_HEADER, 0, name)) {
         return false;

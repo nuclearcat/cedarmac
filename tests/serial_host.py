@@ -847,10 +847,18 @@ def check_external():
             raise AssertionError("sent private profile to unexpected firmware")
         except RuntimeError:
             assert not board.received
-    for name, password in ((ssid, key), (b"x" * 32, b"Ab" * 32)):
+    for interval, name, password in ((1, ssid, key), (3, ssid, key), (8, b"x" * 32, b"Ab" * 32)):
         board = Console([ready, done])
-        linux_burst.start_external(WifiBoard(board, "cedar"), name, ap, password, 11, 8)
-        assert board.received == b"!" + (bytes([11, 8, len(name)]) + ap + name + password).hex().encode() + b"\n"
+        linux_burst.start_external(WifiBoard(board, "cedar"), name, ap, password, 11, interval)
+        body = bytes([11, interval, len(name)]) + ap + name + password
+        assert board.received == b"!" + body.hex().encode() + b"\n"
+    with patch("sys.argv", ["linux_burst.py", "--wifi-device", "wlan0", "--listen-interval", "1"]), \
+            redirect_stderr(StringIO()) as errors:
+        try:
+            linux_burst.main()
+            raise AssertionError("temporary AP accepted an unsupported interval")
+        except SystemExit as error:
+            assert error.code == 2 and "8 and 10 beacons" in errors.getvalue()
     board = Console([ready, "WIRE " + key.hex()])
     try:
         linux_burst.start_external(WifiBoard(board, "cedar"), ssid, ap, key, 1, 10)

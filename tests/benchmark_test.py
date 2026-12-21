@@ -58,6 +58,22 @@ def check_echo():
         for size in (6, 12, 24):
             assert echo(Replies(), size) == 0
         assert echo(Replies(), burst_size=1, count=10, interval=1.15) == 0
+        # Two twenty-packet trains with replies in reverse order. Advance
+        # the clock only between individual sends and receives.
+        clock = [0.0]
+
+        class Timed(Replies):
+            def send(self, packet):
+                clock[0] += 0.001
+                super().send(packet)
+
+            def recv(self, size):
+                clock[0] += 0.001
+                return super().recv(size)
+
+        with patch("ht_echo.time.monotonic", side_effect=lambda: clock[0]), redirect_stdout(StringIO()) as report:
+            assert echo(Timed(), burst_size=20, count=40) == 0
+        assert "median 20.00, p95 37.00, max 39.00" in report.getvalue()
         polls = []
         assert echo(Replies(), 24, 7200, lambda: polls.append(1)) == 0
         assert len(polls) == 301
@@ -87,6 +103,7 @@ def check_echo():
                     raise AssertionError(f"Missed {error}")
     print("PASS  Echo bursts check full payloads, MTU, reordering, loss, duplicates and corruption")
     print("PASS  Late echo replies get one bounded modem sleep interval without retransmission")
+    print("PASS  Echo latency matches replies by sequence and uses the nearest-rank 95th percentile")
 
 
 def check_echo_status():

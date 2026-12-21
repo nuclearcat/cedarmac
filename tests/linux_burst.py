@@ -41,7 +41,7 @@ def start_external(station, ssid, bssid, password, channel, listen_interval):
     if (not 1 <= len(ssid) <= 32 or b"\0" in ssid or
             len(bssid) != 6 or not any(bssid) or bssid[0] & 1 or
             not re.fullmatch(rb"[ -~]{8,63}|[0-9a-fA-F]{64}", password) or
-            channel not in (1, 6, 11) or listen_interval not in (8, 10)):
+            channel not in (1, 6, 11) or not 1 <= listen_interval <= 10):
         raise RuntimeError("Invalid WPA2 HT20 profile")
     # Only this opt-in image accepts an existing profile. Hex keeps control
     # characters off the wire. Use a trusted board and a direct USB cable.
@@ -181,14 +181,16 @@ def main():
     traffic.add_argument("--count", default=120, type=burst_count, help="requests per trial in six-request bursts")
     traffic.add_argument("--spaced", action="store_true",
                          help="send ten individual requests 1.15 seconds apart per trial")
-    parser.add_argument("--listen-interval", type=int, choices=(8, 10), default=10,
-                        help="station listen interval in beacons (default 10)")
+    parser.add_argument("--listen-interval", type=int, choices=range(1, 11), default=10,
+                        help="listen interval in beacons, 1–10 for an existing AP or 8 and 10 for Linux (default 10)")
     parser.add_argument("--channel", type=int, choices=(1, 6, 11), default=6,
                         help="HT20 AP channel (default 6)")
     parser.add_argument("--classic-ssh", type=classic_ssh_host,
                         help="also check a Classic Bluetooth link to a separate Linux host")
     parser.add_argument("--history", action="store_true", help="freeze the station recorder on burst failures")
     args = parser.parse_args()
+    if not args.external_ap and args.listen_interval not in (8, 10):
+        parser.error("--wifi-device supports listen intervals of 8 and 10 beacons")
     if args.idf and args.history:
         parser.error("--history requires the CedarMAC station recorder")
     with serial.Serial(args.idf or args.cedar, 115200, timeout=0.25, write_timeout=2, exclusive=True) as port:

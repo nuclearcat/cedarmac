@@ -2,7 +2,9 @@
 """Check mixed-size echo replies and HT aggregation on a connected ESP32."""
 import argparse
 from collections import Counter
+from math import ceil
 from pathlib import Path
+from statistics import median
 import secrets
 import select
 import socket
@@ -34,7 +36,9 @@ def sleep_budget(radio):
 
 def echo(sock, burst_size=6, count=TOTAL, poll=None, interval=None, extra_wait=0, *, require_all_sizes=True):
     sent = {}
+    sent_at = {}
     received = set()
+    delays = []
     bursts = count // burst_size
     # The sleep check spaces individual requests over multiple DTIMs.
     gap = burst_size / 60 if interval is None else interval
@@ -62,11 +66,13 @@ def echo(sock, burst_size=6, count=TOTAL, poll=None, interval=None, extra_wait=0
                 sent[seq] = body
                 # Linux supplies the identifier and checksum on a ping socket.
                 sock.send(struct.pack("!BBHHH", 8, 0, 0, 0, seq) + body)
+                sent_at[seq] = time.monotonic()
             peak = max(peak, len(sent) - len(received))
         while (remaining := deadline - time.monotonic()) > 0:
             if not select.select([sock], [], [], remaining)[0]:
                 break
             packet = sock.recv(1536)
+            arrived = time.monotonic()
             if len(packet) < 8 or packet[:2] != b"\0\0":
                 raise RuntimeError("Expected an ICMP echo reply")
             seq = struct.unpack_from("!H", packet, 6)[0]
@@ -75,6 +81,7 @@ def echo(sock, burst_size=6, count=TOTAL, poll=None, interval=None, extra_wait=0
             if seq in received:
                 raise RuntimeError(f"Duplicate reply {seq}")
             received.add(seq)
+            delays.append((arrived - sent_at[seq]) * 1000)
             if burst > bursts:
                 late += 1
     missing = Counter(len(sent[i]) for i in sent.keys() - received)
@@ -83,6 +90,10 @@ def echo(sock, burst_size=6, count=TOTAL, poll=None, interval=None, extra_wait=0
         print(f"Received {late} late {noun} during the extra modem sleep interval")
     print(f"Verified {len(received)} of {len(sent)} replies, peak unanswered {peak}. "
           f"Missing by payload size {dict(missing)}")
+    if delays:
+        delays.sort()
+        p95 = delays[ceil(len(delays) * 0.95) - 1]
+        print(f"Reply time in ms, median {median(delays):.2f}, p95 {p95:.2f}, max {delays[-1]:.2f}")
     if missing:
         print("First missing sequences", sorted(sent.keys() - received)[:24])
     if (require_all_sizes or not missing) and {len(sent[i]) for i in received} != set(SIZES):

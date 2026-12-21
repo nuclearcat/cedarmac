@@ -838,6 +838,14 @@ serial recording and use only a board and network you control. The test
 image keeps Wi-Fi settings in RAM and accepts only station test commands.
 The regular pair image still accepts only generated profiles.
 
+The existing AP fixture accepts `--listen-interval` values from 1 to 10
+beacons. For a latency comparison, use 1 to listen at each beacon or
+3 for the ESP-IDF station default. The temporary AP fixture uses 8 or 10.
+The sender reports the median, 95th percentile (nearest rank) and
+maximum round-trip time of verified replies. It matches sequence
+numbers even when the order changes. Missing replies count as loss
+and have no latency sample.
+
 The test checks the pinned BSSID, channel, HT20 negotiation, WPA2 and
 one DHCP lease. It uses a directly connected private IPv4 address for
 the bursts and checks five gateway replies before and after the four

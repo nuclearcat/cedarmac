@@ -39,8 +39,11 @@ int main(void)
     assert(!valid(p, sizeof(p) - 1));
     name[31] = 0xff;
     p[0] = 11;
+    for (p[1] = 1; p[1] <= 10; ++p[1]) {
+        assert(valid(p, sizeof(p) - 1));
+    }
+    assert(!valid(p, sizeof(p) - 1));
     p[1] = 8;
-    assert(valid(p, sizeof(p) - 1));
     for (unsigned i = 0; i < 4; ++i) {
         uint8_t saved = p[i];
         p[i] = i == 3 ? 1 : 0;
