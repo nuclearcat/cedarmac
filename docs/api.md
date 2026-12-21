@@ -1399,6 +1399,14 @@ separate ESP-IDF reference project. The test uses channel 6.
 For [automatic light sleep](sleep.md#two-board-sleep-test), use the
 profiling configuration for the station instead.
 
+For a [station-only build](integration.md#station-only-build), replace
+`sdkconfig.pair.defaults` with `tests/sdkconfig.pair-sta.defaults` on
+the CedarMAC side. Start with a fresh build directory and sdkconfig.
+Choose a station case such as [HT20 bursts](sleep.md#paired-ht20-burst-test)
+or [Classic Bluetooth](integration.md#optional-classic-scheduler).
+Cases that use the CedarMAC SoftAP, ESP-NOW or off-channel requests
+need the full build.
+
 ```sh
 cedarmac_pair_build() {
     idf.py -B build-pair -D SDKCONFIG="$PWD/sdkconfig.pair" \

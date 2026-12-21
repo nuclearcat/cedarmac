@@ -5,7 +5,10 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#ifndef CONFIG_CEDARMAC_STA_ONLY
+#define PAIR_ESPNOW
 #include "esp_now.h"
+#endif
 #ifdef CONFIG_CEDARMAC_KEY_SPLIT
 #include "esp_random.h"
 #endif
@@ -129,12 +132,18 @@ static atomic_uint associated_auth;
 static wifi_auth_mode_t expected_auth, expected_record;
 static atomic_uint neighbor_channel;
 static uint16_t joined_aid;
-enum { VISIT_DONE = 256, LINK_READY = 2048 };
+enum { LINK_READY = 2048 };
+#ifdef PAIR_ESPNOW
+static atomic_uint visit_id, visit_channel, visit_status;
+static uint8_t expected_id;
+static unsigned initial_joins, initial_leases;
+enum { VISIT_DONE = 256 };
 enum { WINDOW_START = 512, WINDOW_ECHO = 1024, WINDOW_COUNT = 6 };
 static uint8_t window_peer[6];
 static bool window_responder;
 static atomic_uint window_at, echo_at, window_token;
 static unsigned window_gaps[WINDOW_COUNT - 1], slowest_echo;
+#endif
 static atomic_int sense;
 static atomic_uint sense_writes;
 
@@ -147,9 +156,6 @@ void __wrap_set_rx_sense(int dbm)
     sense = dbm;
     ++sense_writes;
 }
-static atomic_uint visit_id, visit_channel, visit_status;
-static uint8_t expected_id;
-static unsigned initial_joins, initial_leases;
 static atomic_uint vendor_seen;
 static atomic_uint rates_b, rates_g, sent_b, sent_g, unexpected;
 static int disable_b = -1;
@@ -233,6 +239,7 @@ static void on_event(void *ctx, esp_event_base_t base, int32_t id, void *data)
         associated_auth = ((wifi_event_sta_connected_t *)data)->authmode;
         ++associations;
         xEventGroupSetBits(events, LINK_READY);
+#ifdef PAIR_ESPNOW
     } else if (id == WIFI_EVENT_CONNECTIONLESS_MODULE_WAKE_INTERVAL_START) {
         window_at = esp_timer_get_time();
         xEventGroupSetBits(events, WINDOW_START);
@@ -242,6 +249,7 @@ static void on_event(void *ctx, esp_event_base_t base, int32_t id, void *data)
         visit_channel = e->channel;
         visit_status = e->status;
         xEventGroupSetBits(events, VISIT_DONE);
+#endif
     } else if (id == WIFI_EVENT_HOME_CHANNEL_CHANGE) {
         wifi_event_home_channel_change_t *e = data;
         old_channel = e->old_chan;
@@ -1033,6 +1041,7 @@ static esp_err_t timed_join(uint8_t channel)
     return ESP_OK;
 }
 
+#ifdef PAIR_ESPNOW
 static esp_err_t visit_result(bool cancelled)
 {
     if (!wait_for(VISIT_DONE, 2500) || visit_id != expected_id || visit_channel != 1 ||
@@ -1095,6 +1104,7 @@ static esp_err_t visit_start(char op)
     err = esp_wifi_remain_on_channel(&r);
     return err == ESP_OK ? visit_result(true) : err;
 }
+#endif
 
 static esp_err_t move_channel(uint8_t target)
 {
@@ -1150,6 +1160,7 @@ static esp_err_t client(void)
     return ESP_OK;
 }
 
+#ifdef PAIR_ESPNOW
 // The AP and the associated station are also one another's ESP-NOW peers.
 // Only the AP echoes, and only to the client from this test association.
 static void window_receive(const esp_now_recv_info_t *info, const uint8_t *data, int len)
@@ -1302,6 +1313,7 @@ static esp_err_t window_test(unsigned policy)
     }
     return associations == 1 && leases == 1 && !reason ? ESP_OK : ESP_ERR_INVALID_STATE;
 }
+#endif
 
 static esp_err_t stop(void)
 {
@@ -2190,7 +2202,7 @@ static esp_err_t change_roles(char op)
 }
 #endif
 
-#ifdef CONFIG_CEDARMAC_IDF_API
+#ifdef CONFIG_CEDARMAC_FULL_API
 static esp_err_t custom_interfaces(void)
 {
     // Replace the station as protocol_examples_common does. Keep and
@@ -2265,7 +2277,7 @@ static esp_err_t command(const char *line)
         return history();
     }
 #endif
-#ifdef CONFIG_CEDARMAC_IDF_API
+#ifdef CONFIG_CEDARMAC_FULL_API
     if (!running && !strcmp(line, "NI")) {
         return custom_interfaces();
     }
@@ -2354,9 +2366,11 @@ static esp_err_t command(const char *line)
         return reserve_keys(line[1] == 'A' ? 10 : line[1] - '0');
     }
 #endif
+#ifdef PAIR_ESPNOW
     if (running && line[0] == 'N' && (line[1] == 'A' || line[1] == 'S')) {
         return pair_encrypted(line[1] == 'A', line + 2);
     }
+#endif
 #ifndef CONFIG_CEDARMAC_IDF_API
     if (running && mode == WIFI_MODE_AP && !strcmp(line, "PB")) {
         if (joined != 1 || left || !client_ip) {
@@ -2385,6 +2399,7 @@ static esp_err_t command(const char *line)
     }
     if (running && line[0] == 'N' && line[1] && !line[2]) {
         switch (line[1]) {
+#ifdef PAIR_ESPNOW
         case '0': return window_pair(mode == WIFI_MODE_AP, NULL);
         case 'E': return send_echo();
         case '1': case '2': return window_test(line[1] - '0');
@@ -2396,6 +2411,7 @@ static esp_err_t command(const char *line)
                 return ESP_ERR_INVALID_STATE;
             }
             return esp_now_deinit();
+#endif
 #ifdef PAIR_LIGHT_SLEEP
         case '4':
             sleep_snapshot(7);
@@ -2613,6 +2629,7 @@ static esp_err_t command(const char *line)
     case 'V': case 'J': case 'Y': return vendor_test(line[0]);
     case 'R': vendor_seen = 0; return ESP_OK;
     case 'W': return ESP_OK;
+#ifdef PAIR_ESPNOW
     case 'w': case 'e': return visit_start(line[0]);
     case 'y': return visit_result(false);
     case 'x': {
@@ -2624,6 +2641,7 @@ static esp_err_t command(const char *line)
         esp_err_t closed = esp_now_deinit();
         return err == ESP_OK ? closed : err;
     }
+#endif
     case 'F': return scan(NULL, false, NULL);
     case 's': {
         // The disconnect stress case needs at least two beacon periods
@@ -2694,8 +2712,10 @@ void app_main(void)
     events = xEventGroupCreate();
     ESP_ERROR_CHECK(events ? ESP_OK : ESP_ERR_NO_MEM);
     station = esp_netif_create_default_wifi_sta();
+    ESP_ERROR_CHECK(station ? ESP_OK : ESP_ERR_NO_MEM);
+#ifndef CONFIG_CEDARMAC_STA_ONLY
     ap = esp_netif_create_default_wifi_ap();
-    ESP_ERROR_CHECK(ap && station ? ESP_OK : ESP_ERR_NO_MEM);
+    ESP_ERROR_CHECK(ap ? ESP_OK : ESP_ERR_NO_MEM);
     // Distinct subnets let both boards use both roles at once.
     esp_netif_ip_info_t info = {0};
     info.ip.addr = ESP_IP4TOADDR(192, 168, LOCAL, 1);
@@ -2704,6 +2724,7 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_netif_dhcps_stop(ap));
     ESP_ERROR_CHECK(esp_netif_set_ip_info(ap, &info));
     ESP_ERROR_CHECK(esp_netif_dhcps_start(ap));
+#endif
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, ESP_EVENT_ANY_ID, on_event, NULL));
 #ifdef CONFIG_CEDARMAC_IDF_API
@@ -2731,6 +2752,7 @@ void app_main(void)
                     err = command(line);
                 }
                 char report = used == 1 && err == ESP_OK ? line[0] : 0;
+#ifdef PAIR_ESPNOW
                 if (used == 2 && err == ESP_OK && line[0] == 'N' &&
                     (line[1] == '1' || line[1] == '2')) {
                     printf("WIRE WINDOWS %u", slowest_echo);
@@ -2739,6 +2761,7 @@ void app_main(void)
                     }
                     puts("");
                 }
+#endif
                 wipe(line, sizeof(line));
                 used = 0;
 #ifdef CONFIG_CEDARMAC_IDF_API
@@ -2768,5 +2791,7 @@ void app_main(void)
     stop();
     ESP_ERROR_CHECK(esp_wifi_deinit());
     esp_netif_destroy_default_wifi(station);
-    esp_netif_destroy_default_wifi(ap);
+    if (ap) {
+        esp_netif_destroy_default_wifi(ap);
+    }
 }
