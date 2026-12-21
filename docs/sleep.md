@@ -840,6 +840,12 @@ the bursts and checks five gateway replies before and after the four
 trials. Each Classic run also checks numbered L2CAP echoes through Wi-Fi
 shutdown. The runner resets the station on exit, including after a failure.
 
+For a low-rate control, replace `--count 1200` with `--spaced` on either
+AP fixture. Each trial sends ten single requests 1.15 seconds apart,
+longer than a ten-beacon nap at 100 TU. CedarMAC still checks for naps
+and buffered delivery at maximum sleep. Only the six-request bursts
+require evidence of aggregation in both directions.
+
 ### Retest with WMM and DFS
 
 On `e29e60c` the same M5StickC Plus2 ran both fixtures with ESP-IDF

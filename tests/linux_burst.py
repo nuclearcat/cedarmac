@@ -15,6 +15,7 @@ import dbus
 import serial
 
 from ht_echo import echo
+from serial_test import MIN_PROBE_GAP, PROBE_COUNT
 from wifi_lab import STATION_LAN, wireless_ap
 from wifi_pair import (Board, bluetooth_link, burst_count, burst_delta, burst_report, burst_snapshot,
                        classic_ssh_host, profiles, report_incident, start_burst_station)
@@ -68,7 +69,7 @@ def lease(station):
     return address, bytes.fromhex(match[3].decode())
 
 
-def trial(station, sock, policy, count, history, link=None, channel=6):
+def trial(station, sock, policy, count, history, link=None, channel=6, *, spaced=False):
     stock = station.name == "idf"
     station.command("M" if policy else "M0")
     time.sleep(1.25)
@@ -77,7 +78,10 @@ def trial(station, sock, policy, count, history, link=None, channel=6):
     before = None if stock else burst_snapshot(station)
     if link:
         last = link.progress(station, None)
-    lost = echo(sock, 6, count, extra_wait=1.024 if policy else 0)
+    # Space single probes beyond a ten-beacon nap at 100 TU. They need
+    # buffered delivery during sleep but need not form aggregates.
+    lost = echo(sock, 1 if spaced else 6, count, interval=MIN_PROBE_GAP if spaced else None,
+                extra_wait=1.024 if policy else 0)
     after = None if stock else burst_snapshot(station)
     if link:
         link.check_burst(station, None, last)
@@ -93,12 +97,14 @@ def trial(station, sock, policy, count, history, link=None, channel=6):
     delta = burst_delta(before, after)
     print(f"HT20 {'max' if policy else 'off'} {count - lost}/{count}, RX window {after['rx_ba_window']}, "
           + burst_report(before, after, delta), flush=True)
-    return (not lost and delta["rx_ampdu"] > 0 and delta["tx_ba_acked"] > 0 and
+    return (not lost and (spaced or (delta["rx_ampdu"] > 0 and delta["tx_ba_acked"] > 0)) and
             not delta["netif_drops"] and not delta["sta_drops"] and not delta["rx_nomem"] and
             (delta["naps"] > 0 and delta["buffered"] > 0 if policy else not delta["naps"]))
 
 
-def run(station, interface, count, history=False, listen_interval=10, classic_ssh=None, channel=6):
+def run(station, interface, count, history=False, listen_interval=10, classic_ssh=None, channel=6, *, spaced=False):
+    if spaced:
+        count = PROBE_COUNT
     with ExitStack() as stack:
         if interface is None:
             start_external(station, *private_profile(), channel, listen_interval)
@@ -126,7 +132,8 @@ def run(station, interface, count, history=False, listen_interval=10, classic_ss
                 sock.bind((str(STATION_LAN[1]), 0))
             sock.connect((str(target), 0))
             # Complete the full comparison even when some replies go missing.
-            results = [trial(station, sock, policy, count, history, link, channel) for policy in (0, 2, 2, 0)]
+            results = [trial(station, sock, policy, count, history, link, channel, spaced=spaced)
+                       for policy in (0, 2, 2, 0)]
         station.command("U")
         station.command("TK")
         station.command("D")
@@ -136,6 +143,8 @@ def run(station, interface, count, history=False, listen_interval=10, classic_ss
     if not all(results):
         if station.name == "idf":
             raise RuntimeError("Missing traffic on ESP-IDF")
+        if spaced:
+            raise RuntimeError("Missing traffic or sleep evidence")
         raise RuntimeError("Missing traffic, aggregation or sleep evidence")
     print(f"PASS  {count * 4} laptop echoes on one HT20 association with sleep off and maximum")
 
@@ -150,7 +159,10 @@ def main():
     ap.add_argument("--wifi-device", help="idle Linux NetworkManager Wi-Fi adapter")
     ap.add_argument("--external-ap", action="store_true",
                     help="use an existing WPA2 AP and DHCP on the local LAN with the private USB test image")
-    parser.add_argument("--count", default=120, type=burst_count, help="requests per trial in six-request bursts")
+    traffic = parser.add_mutually_exclusive_group()
+    traffic.add_argument("--count", default=120, type=burst_count, help="requests per trial in six-request bursts")
+    traffic.add_argument("--spaced", action="store_true",
+                         help="send ten individual requests 1.15 seconds apart per trial")
     parser.add_argument("--listen-interval", type=int, choices=(8, 10), default=10,
                         help="station listen interval in beacons (default 10)")
     parser.add_argument("--channel", type=int, choices=(1, 6, 11), default=6,
@@ -165,7 +177,7 @@ def main():
         station = Board(port, "idf" if args.idf else "cedar")
         try:
             run(station, args.wifi_device, args.count, args.history, args.listen_interval,
-                args.classic_ssh, args.channel)
+                args.classic_ssh, args.channel, spaced=args.spaced)
         finally:
             if station.ready:
                 port.rts = True

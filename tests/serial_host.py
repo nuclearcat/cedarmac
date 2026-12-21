@@ -873,6 +873,33 @@ def check_external():
 
 check_external()
 
+
+def check_spaced():
+    station = Mock()
+    station.name = "cedar"
+    samples = burst_samples()
+    for sample in samples:
+        sample["rx_ampdu"] = sample["tx_ba_acked"] = 0
+    with patch.object(linux_burst, "wireless_ap"), patch.object(linux_burst.socket, "socket"), \
+            patch.object(linux_burst, "echo", return_value=0) as send, \
+            patch.object(linux_burst, "burst_snapshot", side_effect=samples), \
+            patch("time.sleep"), redirect_stdout(StringIO()):
+        linux_burst.run(station, "wlan0", 120, spaced=True)
+    assert send.call_count == 4
+    assert all(c.args[1:] == (1, 10) and c.kwargs["interval"] == 1.15 for c in send.call_args_list)
+    assert [c.kwargs["extra_wait"] for c in send.call_args_list] == [0, 1.024, 1.024, 0]
+    for spaced, buffered, lost in ((True, 0, 0), (True, 1, 1), (False, 1, 0)):
+        before, after = samples[2:4]
+        after["buffered"] = buffered
+        with patch.object(linux_burst, "echo", return_value=lost), \
+                patch.object(linux_burst, "burst_snapshot", side_effect=[before, after]), \
+                patch("time.sleep"), redirect_stdout(StringIO()):
+            assert not linux_burst.trial(station, Mock(), 2, 10 if spaced else 120, False, spaced=spaced)
+    print("PASS  Spaced HT20 checks require delivery and sleep evidence while keeping burst aggregation checks")
+
+
+check_spaced()
+
 for link in (BLE, CLASSIC):
     with patch("wifi_pair.time.sleep"):
         ap, station = Mock(), Mock()
