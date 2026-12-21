@@ -182,12 +182,12 @@ def main():
     ap.add_argument("--external-ap", action="store_true",
                     help="use an existing WPA2 AP and DHCP on the local LAN with the private USB test image")
     traffic = parser.add_mutually_exclusive_group()
-    traffic.add_argument("--count", default=120, type=burst_count,
-                         help="requests per trial, a multiple of 6 from 12 to 1200")
+    traffic.add_argument("--count", default=120, type=int,
+                         help="requests per trial, from 12 to 1200 in whole bursts (default 120)")
     traffic.add_argument("--spaced", action="store_true",
                          help="send ten individual requests 1.15 seconds apart per trial")
-    parser.add_argument("--burst-size", type=int, choices=(3, 6),
-                        help="send 3 requests every 50 ms or 6 every 100 ms (default)")
+    parser.add_argument("--burst-size", type=int, choices=(3, 4, 6, 12),
+                        help="requests per burst at 60 per second (default 6), must divide --count")
     parser.add_argument("--listen-interval", type=int, choices=range(1, 11), default=10,
                         help="listen interval in beacons, 1–10 for an existing AP or 8 and 10 for Linux (default 10)")
     parser.add_argument("--channel", type=int, choices=(1, 6, 11), default=6,
@@ -198,6 +198,11 @@ def main():
     args = parser.parse_args()
     if args.spaced and args.burst_size is not None:
         parser.error("--spaced and --burst-size cannot be combined")
+    size = args.burst_size or 6
+    try:
+        count = burst_count(args.count, size)
+    except argparse.ArgumentTypeError as error:
+        parser.error(f"--count {error}")
     if not args.external_ap and args.listen_interval not in (8, 10):
         parser.error("--wifi-device supports listen intervals of 8 and 10 beacons")
     if args.idf and args.history:
@@ -205,8 +210,8 @@ def main():
     with serial.Serial(args.idf or args.cedar, 115200, timeout=0.25, write_timeout=2, exclusive=True) as port:
         station = Board(port, "idf" if args.idf else "cedar")
         try:
-            run(station, args.wifi_device, args.count, args.history, args.listen_interval,
-                args.classic_ssh, args.channel, spaced=args.spaced, burst_size=args.burst_size or 6)
+            run(station, args.wifi_device, count, args.history, args.listen_interval,
+                args.classic_ssh, args.channel, spaced=args.spaced, burst_size=size)
         finally:
             if station.ready:
                 port.rts = True

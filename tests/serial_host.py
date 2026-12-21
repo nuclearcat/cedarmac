@@ -895,18 +895,23 @@ check_external()
 
 
 def check_burst_size():
-    base = ["linux_burst.py", "--external-ap", "--idf", "port", "--burst-size", "3"]
-    with patch("sys.argv", base + ["--count", "1200"]), patch.object(linux_burst, "run") as run, \
-            patch.object(linux_burst, "Board") as board, patch.object(linux_burst.serial, "Serial", MagicMock()):
-        board.return_value.ready = False
-        linux_burst.main()
-        assert run.call_args.args[2] == 1200 and run.call_args.kwargs["burst_size"] == 3
-    with patch("sys.argv", base + ["--spaced"]), redirect_stderr(StringIO()) as errors:
-        try:
+    base = ["linux_burst.py", "--external-ap", "--idf", "port", "--burst-size"]
+    for size, count in ((3, 15), (4, 16), (6, 18), (12, 1200)):
+        args = base + [str(size), "--count", str(count)]
+        with patch("sys.argv", args), patch.object(linux_burst, "run") as run, \
+                patch.object(linux_burst, "Board") as board, patch.object(linux_burst.serial, "Serial", MagicMock()):
+            board.return_value.ready = False
             linux_burst.main()
-            raise AssertionError("combined burst sizing with spaced probes")
-        except SystemExit as error:
-            assert error.code == 2 and "--spaced and --burst-size" in errors.getvalue()
+            assert run.call_args.args[2] == count and run.call_args.kwargs["burst_size"] == size
+    for args, message in ((["3", "--spaced"], "--spaced and --burst-size"),
+                          (["4", "--count", "18"], "multiple of 4"),
+                          (["12", "--count", "30"], "multiple of 12")):
+        with patch("sys.argv", base + args), redirect_stderr(StringIO()) as errors:
+            try:
+                linux_burst.main()
+                raise AssertionError("accepted a partial burst or conflicting spaced probes")
+            except SystemExit as error:
+                assert error.code == 2 and message in errors.getvalue()
     station = Mock()
     station.name = "cedar"
     with patch.object(linux_burst, "wireless_ap"), patch.object(linux_burst.socket, "socket"), \
@@ -915,7 +920,7 @@ def check_burst_size():
         linux_burst.run(station, "wlan0", 1200, burst_size=3)
     assert send.call_count == 4
     assert all(c.args[1:] == (3, 1200) and c.kwargs["interval"] is None for c in send.call_args_list)
-    print("PASS  Three-request HT20 bursts keep the trial count and reject conflicting spaced probes")
+    print("PASS  HT20 burst sizes keep the trial count and reject partial bursts and conflicting spaced probes")
 
 
 check_burst_size()

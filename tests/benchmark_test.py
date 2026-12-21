@@ -58,7 +58,7 @@ def check_echo():
         for size in (6, 12, 24):
             assert echo(Replies(), size) == 0
         # Compare the same traffic volume in different size bursts.
-        for size, gap in ((3, 0.05), (6, 0.1)):
+        for size, gap in ((3, 0.05), (4, 1 / 15), (6, 0.1), (12, 0.2)):
             gaps = []
 
             def ready(readers, _write, _errors, timeout):

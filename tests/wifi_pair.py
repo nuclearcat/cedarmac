@@ -1854,10 +1854,10 @@ def priorities(ap, station, case):
         print("PASS  32 station datagrams on eight QoS TIDs delivered to the ESP-IDF AP", flush=True)
 
 
-def burst_count(value):
+def burst_count(value, burst_size=6):
     count = int(value)
-    if not 12 <= count <= 1200 or count % 6:
-        raise argparse.ArgumentTypeError("expected a multiple of 6 between 12 and 1200")
+    if not 12 <= count <= 1200 or count % burst_size:
+        raise argparse.ArgumentTypeError(f"expected a multiple of {burst_size} between 12 and 1200")
     return count
 
 

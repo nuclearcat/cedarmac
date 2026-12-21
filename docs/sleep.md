@@ -878,16 +878,22 @@ Any lost reply fails the comparison. If only some gateway pings return
 on the original association, the runner reports the loss and continues
 collecting burst results. A disconnect or no gateway response stops the test.
 
-On either AP fixture, use `--burst-size 3` with the same `--count` to send
-three requests every 50 ms. The default is six every 100 ms. This keeps
-the nominal rate at 60 requests per second while changing the number
-that can arrive between scheduled wakes. Both burst sizes require
-evidence of aggregation in both directions on CedarMAC.
+On either AP fixture, choose `--burst-size` 3, 4, 6 (default) or 12.
+At 60 requests per second these give gaps of 50, 66.7, 100 and 200 ms
+respectively. Choose a request count from 12 to 1,200 that gives a
+whole number of bursts. Use `--count 1200` for a 20-second send window
+at each setting. All burst tests require evidence of aggregation in
+both directions on CedarMAC.
+
+The 50 ms gap matches CedarMAC's [idle period](../components/cedarmac/power_save.c)
+after activity. A stream at that interval can keep the PHY awake
+through most of a maximum-sleep trial. Compare `naps` and `off_us`
+alongside latency and delivery.
 
 For a low-rate control, use `--spaced` in place of `--count` and
 `--burst-size`. Each trial sends ten single requests 1.15 seconds apart,
 longer than a ten-beacon nap at 100 TU. CedarMAC checks for naps and
-buffered delivery at maximum sleep without requiring aggregation.
+buffered unicast indications at maximum sleep without requiring aggregation.
 
 ### Retest with WMM and DFS
 
