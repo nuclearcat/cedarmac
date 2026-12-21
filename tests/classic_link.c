@@ -146,6 +146,13 @@ static esp_err_t start(const char *cmd)
     esp_bt_controller_config_t controller = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
     esp_bluedroid_config_t host = BT_BLUEDROID_INIT_CONFIG_DEFAULT();
     esp_err_t err = esp_iface_mac_addr_set(local, ESP_MAC_BT);
+#ifdef CONFIG_BTDM_CTRL_MODE_BR_EDR_ONLY
+    // Return the unused BLE region before starting the controller. This
+    // fixture only uses Classic until reset, including Wi-Fi restarts.
+    if (err == ESP_OK) {
+        err = esp_bt_controller_mem_release(ESP_BT_MODE_BLE);
+    }
+#endif
     if (err == ESP_OK) {
         err = esp_bt_controller_init(&controller);
     }

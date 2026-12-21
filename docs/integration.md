@@ -359,6 +359,13 @@ and accept one peer. The fixture requests no L2CAP security. Use it
 only on a test bench with dummy data. Neither image initializes NVS.
 Bluedroid can report that it could not load a saved configuration.
 
+Both Classic test images limit the host and controller to one ACL
+connection and omit SDP record management. The client already knows
+the L2CAP service number. In BR/EDR-only mode the fixture also
+[releases the unused BLE controller memory](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/bluetooth/controller_vhci.html#_CPPv429esp_bt_controller_mem_release13esp_bt_mode_t)
+before controller initialization. BLE then stays unavailable until
+reset. CedarMAC leaves that decision to the application.
+
 Follow the [paired Wi-Fi build](api.md#two-board-wi-fi-test) with fresh
 build directories and sdkconfig files. Set `-D CEDARMAC_PAIR_CLASSIC=ON`
 in both projects. Use absolute paths in `SDKCONFIG_DEFAULTS`.
@@ -569,6 +576,37 @@ link from Linux, checked progress for 650 ms and closed the client.
 The last series took 2.18–2.29 seconds per connection from starting
 the SSH client to confirming the first echo. All three used the same
 station firmware and the standard Bluetooth page scan settings.
+
+#### Classic traffic and receive memory
+
+With a Wi-Fi-only ESP-IDF AP and the Linux L2CAP client, matching the
+station listen intervals exposed a difference in the number of unanswered
+requests. These runs used the scheduled beacon windows and the original
+Classic test memory settings. Each boot sent 240 requests with sleep off
+and 240 with maximum modem sleep.
+
+| Station | Beacons | Boots | Sleep off | Maximum sleep | Peak unanswered at maximum sleep | L2CAP echoes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ESP-IDF | 10 | 2 | 480/480 | 480/480 | 6–12 | 411 |
+| ESP-IDF | 8 | 2 | 480/480 | 480/480 | 6 | 410 |
+| CedarMAC | 10 | 3 | 720/720 | 715/720 | 60–66 | 638 |
+| CedarMAC | 8 | 3 | 720/720 | 720/720 | 48–54 | 645 |
+
+Two instrumented ten-beacon runs each missed request 65. In each run
+one 1,513-byte Ethernet allocation failed before ESP-NETIF could see
+the packet. With the [station recorder](api.md#station-incident-recorder)
+and the updated counters, a repeat missed requests 64 and 65. It
+recorded `rx_nomem 2`, a full 16-entry TX queue and zero ESP-NETIF drops.
+
+Releasing the unused BLE region raised free heap during the test from
+about 70,460 to 75,220 bytes. Matching the host to the single controller
+connection and omitting SDP record management brought it to about 77,520
+bytes. On a [Linux AP](sleep.md#linux-ap-burst-test), the latter build
+returned 960/960 replies with sleep off and 959/960 at ten beacons with
+maximum sleep. The missing request coincided with another 1,513-byte
+allocation failure. Leave room for buffered traffic when sizing a
+Classic application. Compare both intervals and check `rx_nomem` under
+the intended load.
 
 ## Use a prebuilt library
 
