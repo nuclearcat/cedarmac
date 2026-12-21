@@ -439,6 +439,31 @@ The stock control checks the same 480 replies and association.
 CedarMAC also checks the negotiated RX window, Block ACK, buffer
 drops and modem naps.
 
+#### Wi-Fi shutdown and simultaneous traffic
+
+On two M5StickC Plus2 boards with ESP-IDF v6.1.1 and a Linux
+BR/EDR client, the stock station passed both startup orders, all
+30 pings in each order and the separate 480-reply burst. The stock
+AP had no Bluetooth link of its own.
+
+With CedarMAC, L2CAP continued after disassociation but stalled at
+Wi-Fi shutdown in all three runs that reached that step. Restoring
+Bluetooth priority after the final Wi-Fi MAC reset kept the link
+moving in all seven runs that reached shutdown. Two more attempts
+could not open the link and one stopped early while waiting for the
+AP to report departure. The isolated shutdown test now leaves that
+last check to the full cycle test. A two-board Classic link also
+passed the isolated check.
+
+Simultaneous traffic still fails. The CedarMAC station returned
+480/480 replies without Bluetooth. With Classic active, it returned
+79/480 before the shutdown change and 96/480 after it. In the first
+120-request burst before the change, the station delivered 120
+packets to ESP-NETIF, recorded 617 TX retries and 101 failed
+transmissions, and the AP received 24 replies. The station recorded
+no interface or TX queue drops in that interval. With Classic first,
+the station could still fail to join with reason 201.
+
 ## Use a prebuilt library
 
 Extract `cedarmac-package.zip` and set `CEDAR` to the extracted directory.

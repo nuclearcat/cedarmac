@@ -65,6 +65,14 @@ bool esp32_radio_pause(void)
     return wait_for(WMAC_CONTROL, WMAC_BUSY, 0);
 }
 
+static void reset_mac(void)
+{
+    periph_module_reset(PERIPH_WIFI_MODULE);
+    // Gating the Wi-Fi clock just after reset can stall an active
+    // Classic link. Restore Bluetooth priority first, as at startup.
+    coex_bt_high_prio();
+}
+
 static void release_module(void)
 {
     // Match IDF's Wi-Fi-specific clock gate. The generic module disable
@@ -96,8 +104,7 @@ esp_err_t esp32_radio_init(void)
         release_module();
         return result;
     }
-    periph_module_reset(PERIPH_WIFI_MODULE);
-    coex_bt_high_prio();
+    reset_mac();
 
     // RX stays disabled until the queue and interrupt handler are ready.
     WMAC_REG(ESP32_WMAC, WMAC_RX_CONTROL) &= ~WMAC_RX_ENABLE;
@@ -158,7 +165,7 @@ esp_err_t esp32_radio_close(intr_handle_t interrupt)
     }
     WMAC_REG(ESP32_WMAC, WMAC_RX_BASE) = 0;
     WMAC_REG(ESP32_WMAC, WMAC_IRQ_CLEAR) = UINT32_MAX;
-    periph_module_reset(PERIPH_WIFI_MODULE);
+    reset_mac();
     radio_phy_close();
     release_module();
     return result;

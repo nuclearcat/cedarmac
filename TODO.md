@@ -49,8 +49,10 @@ Keep the numbers stable so discussions can refer to this list. The
   [One BLE link](docs/integration.md#bluetooth-le) passed Wi-Fi restarts and
   1,440/1,440 burst echoes. Starting Classic first can prevent Wi-Fi from
   joining. Starting Wi-Fi first can lead to lost replies once L2CAP is active.
-  Compare both startup orders with the stock controls. Verify that L2CAP
-  survives each Wi-Fi restart and that the 480-echo Wi-Fi burst passes.
+  The [Linux client](docs/integration.md#linux-classic-client) verified
+  both stock startup orders. Established Classic links now survive
+  isolated Wi-Fi shutdown. Check intermittent link setup, both full
+  restart cycles and the 480-echo Wi-Fi burst (96/480 with Classic).
 - [x] **8.** [Deep sleep with fast reconnection](docs/sleep.md#timer-sleep-and-reconnection) and a fallback scan after channel changes.
 - [x] **9.** [Manual light sleep with station restart](docs/sleep.md#timer-sleep-and-reconnection) on wake.
 - [ ] **10.** Add WPA2/WPA3-Enterprise station authentication with 802.1X/EAP.
