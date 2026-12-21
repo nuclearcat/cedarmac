@@ -20,6 +20,8 @@ All four different return codes involved the [full transmit-rate setter](docs/id
 
 **Maximum modem sleep.** The [paired HT20 burst test](docs/sleep.md#paired-ht20-burst-test)
 returned 720/720 replies with sleep off and 720/720 with maximum sleep.
+The [Linux AP retest](docs/sleep.md#retest-with-wmm-and-dfs) returned
+2,400/2,400 in each mode with no queue or ESP-NETIF drops.
 Packet loss on the original external AP remains unexplained.
 
 **Hardware coverage.** The two-client test filled both configured slots

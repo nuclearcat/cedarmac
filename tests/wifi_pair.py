@@ -1300,6 +1300,16 @@ def burst_snapshot(station):
     return {key: value for group in stats.values() for key, value in group.items()}
 
 
+def burst_delta(before, after):
+    """Compare the same station counters for ESP-IDF and Linux traffic sources."""
+    keys = ("delivered", "rx_ampdu", "netif_drops", "rx_skipped", "rx_nomem", "sta_tx",
+            "ht_acked", "tx_ba_acked", "sta_failed", "sta_waits", "sta_drops", "buffered", "naps",
+            "sta_wait_timeouts", "sta_nomem", "netif_nomem", "sta_retries", "collisions", "timeouts")
+    # Older test images only reported total skipped positions.
+    keys += tuple(k for k in ("rx_skip_bar", "rx_skip_timeout") if k in before and k in after)
+    return {key: after[key] - before[key] for key in keys}
+
+
 class BluetoothProbe:
     def __init__(self, protocol, activity):
         self.status_line = re.compile(protocol.encode() + rb" (\d+) (\d+) (\d+)")
@@ -1749,10 +1759,7 @@ def ht_bursts(ap, station, rx_window=None, link=None):
         if (after["policy"] != policy or after["effective"] != policy or
                 after["channel"] != 6 or after["secondary"]):
             raise RuntimeError("Association, requested power save mode or HT20 channel changed")
-        keys = ("delivered", "rx_ampdu", "netif_drops", "rx_skipped", "rx_nomem", "sta_tx",
-                "ht_acked", "tx_ba_acked", "sta_failed", "sta_waits", "sta_drops", "buffered", "naps",
-                "sta_wait_timeouts", "sta_nomem", "netif_nomem", "sta_retries", "collisions", "timeouts")
-        delta = {key: after[key] - before[key] for key in keys}
+        delta = burst_delta(before, after)
         window = after["rx_ba_window"]
         print(f"HT20 {'max' if policy else 'off'} {count}/120, RX window {window}, AP waits {int(report[2])}, " +
               ", ".join(f"{k} {v}" for k, v in delta.items()) +

@@ -11,7 +11,7 @@ import serial
 
 from ht_echo import echo
 from wifi_lab import STATION_LAN, wireless_ap
-from wifi_pair import Board, burst_snapshot, profiles
+from wifi_pair import Board, burst_delta, burst_snapshot, profiles
 
 
 def trial(station, sock, policy, count):
@@ -23,12 +23,7 @@ def trial(station, sock, policy, count):
     if (after["policy"] != policy or after["effective"] != policy or
             after["channel"] != 6 or after["secondary"]):
         raise RuntimeError("Policy or HT20 channel changed during a trial")
-    keys = ("delivered", "rx_ampdu", "netif_drops", "rx_skipped", "rx_nomem", "sta_tx",
-            "ht_acked", "tx_ba_acked", "sta_failed", "sta_waits", "sta_drops", "buffered", "naps",
-            "sta_wait_timeouts", "sta_nomem", "netif_nomem", "sta_retries", "collisions", "timeouts")
-    # Keep the same traffic source usable with the original test image.
-    keys += tuple(k for k in ("rx_skip_bar", "rx_skip_timeout") if k in before and k in after)
-    delta = {key: after[key] - before[key] for key in keys}
+    delta = burst_delta(before, after)
     print(f"HT20 {'max' if policy else 'off'} {count - lost}/{count}, RX window {after['rx_ba_window']}, "
           + ", ".join(f"{k} {v}" for k, v in delta.items()) +
           f", peak wait {after['sta_wait_peak_us']} us", flush=True)

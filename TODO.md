@@ -19,7 +19,9 @@ Keep the numbers stable so discussions can refer to this list. The
 - [ ] **2.** Resolve [HT20 burst loss with maximum modem sleep](docs/sleep.md#packet-loss-after-joining).
   Increasing the wait for TX queue space addressed one source of loss.
   The [paired test](docs/sleep.md#paired-ht20-burst-test) returned 720/720
-  replies with sleep off and 720/720 with maximum sleep. Repeat that
+  replies with sleep off and 720/720 with maximum sleep. The
+  [Linux AP retest](docs/sleep.md#retest-with-wmm-and-dfs) returned
+  2,400/2,400 in each mode despite 793 waits at maximum sleep. Repeat that
   comparison on the original external AP. Record
   ESP-NETIF drops, TX queue waits, missed acknowledgments and skipped receive
   positions for each burst. The [core affinity results](docs/sleep.md#core-affinity)

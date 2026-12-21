@@ -745,6 +745,29 @@ uses 150 ms to accommodate these waits without increasing the queue
 depth. This isolates one cause of lost replies. The earlier network
 interface drops on the external AP remain unexplained.
 
+### Retest with WMM and DFS
+
+On `e29e60c` the same M5StickC Plus2 ran both fixtures with ESP-IDF
+v6.1.1, default task affinities, WMM, DFS and an eight-entry receive
+window. The ESP-IDF AP rows combine three boots. The Linux AP rows
+use one association on an ath12k adapter. Each trial used six requests
+per 100 ms. The counters cover all station traffic during the trials.
+
+| AP | Sleep | Echo replies | TX queue waits | TX retries |
+| --- | --- | ---: | ---: | ---: |
+| ESP-IDF | Off | 720/720 | 0 | 94 |
+| ESP-IDF | Maximum | 720/720 | 198 | 55 |
+| Linux | Off | 2,400/2,400 | 0 | 928 |
+| Linux | Maximum | 2,400/2,400 | 793 | 599 |
+
+The peak enqueue wait was 10.9 ms with the ESP-IDF AP and 31.7 ms with
+Linux. No queue waits timed out. Both fixtures recorded zero final TX
+failures, allocation failures, queue drops, skipped receive positions
+and ESP-NETIF drops. The original external AP still needs a comparison
+with the same traffic and both sleep settings. Both test runners now
+separate skips caused by a Block Ack Request from reorder timeouts
+when the station firmware supplies those counters.
+
 ### Core affinity
 
 With the longer station HT retry chain in `6fc9d9e`, repeat the Linux
