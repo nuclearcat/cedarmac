@@ -259,6 +259,7 @@ which ones to add to the numbered roadmap.
 - [ ] Test simultaneous encrypted ESP-NOW peers.
 - [x] Verified [SoftAP isolation](docs/softap.md#two-client-test) and opt-in forwarding with two physical clients.
 - [x] Verify [APSTA NAT](docs/softap.md#ipv4-routing-and-nat) with a physical client, including DNS, return traffic and an upstream reconnect.
+- [x] Verify the [single-client IPv4 relay](examples/ipv4_relay/) on two ESP32s with separate LAN leases, DHCP renewal, inbound TCP and optional UDP broadcast discovery.
 - [ ] Test plain IPv4 routing without NAT on hardware with a static return route on the upstream router.
 - [ ] Verify [HT40 and STBC CSI](docs/csi.md) on hardware. Compare
   subcarrier order and scaling with an independent receiver. Current live

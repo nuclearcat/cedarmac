@@ -45,6 +45,11 @@ The [ESP-IDF compatibility audit](docs/idf-compatibility.md) covers
 and [23 configuration checks](tests/idf_profiles/esp32.csv). The [porting guide](docs/integration.md#porting-an-existing-project)
 lists settings to review when switching drivers.
 
+The [IPv4 relay example](examples/ipv4_relay/) extends Wi-Fi to one device
+without WDS or NAT. Your router gives the device and the ESP32 separate
+DHCP leases. LAN applications can connect directly to the device and
+optionally discover it over one UDP broadcast port.
+
 CedarMAC can host [two SoftAP networks on one ESP32 radio](docs/softap.md#two-virtual-softap-networks).
 Each has its own SSID, BSSID, keys and IPv4 DHCP server.
 Both use the same 20 MHz channel. The second AP occupies the station

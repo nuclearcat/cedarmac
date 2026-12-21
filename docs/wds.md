@@ -10,8 +10,10 @@ lwIP Ethernet interfaces on that station. Both boards used their ESP32
 radios. A [physical Ethernet adapter and two wired devices](#volunteer-hardware-check)
 still need testing, tracked in [CedarMAC #7](https://github.com/nuclearcat/cedarmac/issues/7).
 
-For a Wi-Fi client that needs outbound connectivity through an ordinary
-router, use [APSTA with IPv4 NAT](softap.md#ipv4-routing-and-nat).
+For one Wi-Fi client that needs its own LAN address through an ordinary
+router, use the [IPv4 relay example](../examples/ipv4_relay/).
+For outbound access from a separate subnet, use
+[APSTA with IPv4 NAT](softap.md#ipv4-routing-and-nat).
 The WDS station requires `WIFI_MODE_STA`. It cannot simultaneously
 offer a SoftAP to act as a transparent Wi-Fi repeater.
 

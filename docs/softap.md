@@ -525,6 +525,10 @@ the local page only.
 
 ## IPv4 routing and NAT
 
+For direct LAN access to one downstream Wi-Fi device, try the
+[IPv4 relay example](../examples/ipv4_relay/). The upstream router issues
+both DHCP leases and the ESP32 can forward one UDP discovery port.
+
 APSTA keeps the two networks separate by default. CedarMAC honors
 [ESP-IDF's lwIP options](https://github.com/espressif/esp-idf/blob/v6.1.1/components/lwip/Kconfig#L259-L270)
 in both component and patched SDK builds. Leave IPv6 forwarding off.

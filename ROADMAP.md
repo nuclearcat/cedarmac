@@ -79,7 +79,9 @@ work with the station and SoftAP. [Independent ESP-NOW retries](docs/espnow.md#i
 let a ready peer use another peer's retry delay. The [station recorder](docs/api.md#station-incident-recorder)
 can retain the events leading up to a failure.
 
-**Relay testing.** [APSTA with IPv4 NAT](docs/softap.md#ipv4-routing-and-nat)
+**Relay testing.** The [single-client IPv4 relay](examples/ipv4_relay/)
+passed LAN discovery and incoming TCP after two DHCP renewals.
+[APSTA with IPv4 NAT](docs/softap.md#ipv4-routing-and-nat)
 passed DNS and upstream pings before and after reconnecting. A separate
 [HTTPS OTA test](docs/softap.md#relay-management-and-ota) verified both
 rollback and a successful update. [Open hardware checks](TODO.md#-hardware-validation)

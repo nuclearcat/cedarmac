@@ -1,0 +1,9 @@
+menu "IPv4 relay example"
+    config RELAY_STICKC_QUIET
+        bool "Switch off original M5StickC peripherals"
+        depends on IDF_TARGET_ESP32 && ESPTOOLPY_FLASHMODE_DIO
+        default n
+        help
+            Only for the original M5StickC with AXP192, MPU6886 and no accessories.
+            Other boards can use these pins for flash.
+endmenu

@@ -30,6 +30,7 @@ Roaming, SmartConfig and saved Wi-Fi profiles may need changes.
 
 ### Integration and diagnostics
 
+- [Extend Wi-Fi to a sensor](examples/ipv4_relay/) with one ESP32. Your router gives the sensor its own LAN address. Reach it directly without WDS, NAT or port forwarding.
 - Run [two SoftAP SSIDs](docs/softap.md#two-virtual-softap-networks) on one ESP32 with independent WPA2 or WPA3 settings, DHCP servers and IPv4 subnets. They share one 20 MHz channel and use both receivers, leaving no Wi-Fi uplink. The default build uses [no extra idle heap](docs/softap.md#idle-memory).
 - Keep your own [ESP-NETIF interfaces](docs/api.md#custom-wi-fi-interfaces) for station and SoftAP.
 - Enable [independent ESP-NOW retries](docs/espnow.md#independent-retries) so a silent peer does not hold up a ready peer during retry waits.

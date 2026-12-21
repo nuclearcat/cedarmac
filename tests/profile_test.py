@@ -9,8 +9,10 @@ import tempfile
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples/ipv4_relay"))
 import configure
 import prepare_wpa
+import provision
 
 
 def saved_profiles(local, original):
@@ -97,6 +99,31 @@ def virtual_profiles(local, ap):
     print("PASS  Two separate SoftAP profiles, hidden prompts and atomic replacement")
 
 
+def relay_profiles(directory):
+    path = directory / "relay.local.h"
+    output = io.StringIO()
+    prompts = ["upstream", "first-test-key", "downstream", "other-test-key"]
+    args = ["provision.py", "--save", "--channel", "6", "--discovery-port", "50123"]
+    with patch.object(provision, "HERE", directory), patch("sys.argv", args), \
+            patch("getpass.getpass", side_effect=prompts), contextlib.redirect_stdout(output):
+        provision.main()
+    upstream, ap = (prompts[0].encode(), prompts[1]), (prompts[2].encode(), prompts[3])
+    wire = provision.profile(6, 50123, upstream, ap)
+    assert bytes.fromhex(wire) == (bytes([6, 195, 203, 8, 10]) + upstream[0] + ap[0] +
+                                  configure.derive_key(*upstream) + configure.derive_key(*ap))
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert wire in path.read_text() and wire not in output.getvalue()
+    assert all(text not in path.read_text() + output.getvalue() for text in prompts)
+    for port, other in [(67, ap), (68, ap), (65536, ap), (0, (upstream[0], ap[1])),
+                        (0, (ap[0], upstream[1])), (0, (b"x" * 33, ap[1]))]:
+        try:
+            provision.profile(6, port, upstream, other)
+        except ValueError:
+            continue
+        raise AssertionError("Invalid relay profile accepted")
+    print("PASS  Relay profiles, private output and USB wire format")
+
+
 def main():
     key = bytes.fromhex("f42c6fc52df0ebef9ebb4b90b38a5f902e83fe1b135a70e23aed762e9710a12e")
     assert configure.derive_key(b"IEEE", "password") == key
@@ -156,6 +183,7 @@ def main():
                 prompt.assert_not_called()
         print("PASS  Separate private SoftAP credentials, default channel and configuration limits")
         virtual_profiles(local, ap)
+        relay_profiles(Path(tmp))
         archive = Path(tmp) / "bad-release.tar.gz"
         archive.write_bytes(b"not the pinned source archive")
         with patch.object(prepare_wpa, "CACHE", Path(tmp)), \

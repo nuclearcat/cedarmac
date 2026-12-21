@@ -26,6 +26,9 @@ flags=(-std=gnu17 -g -ffunction-sections -fdata-sections -fno-strict-aliasing
 upstream=(-include "$base/config.h" -I"$src" -I"$src/utils")
 "$cc" "${flags[@]}" -Wall -Wextra tests/external_profile_test.c -o "$tmp/external_profile"
 "$tmp/external_profile"
+relay=examples/ipv4_relay/main
+"$cc" -std=c11 "${extra[@]}" -Wall -Wextra -I"$relay" tests/ipv4_relay_test.c "$relay/relay.c" -o "$tmp/ipv4_relay"
+"$tmp/ipv4_relay"
 station=("$driver"/station.c "$driver"/candidates.c "$driver"/channel_switch.c "$driver"/roam.c "$driver"/dot11.c "$driver"/join.c
          "$driver"/rrm.c "$driver"/mbo.c "$driver"/reports.c "$driver"/measurement.c "$driver"/transition.c "$driver"/ht.c "$driver"/tx_control.c "$driver"/rx_window.c "$driver"/rx_ba.c "$driver"/tx_ba.c
          "$driver"/wds.c "$driver"/fragment.c)

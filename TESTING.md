@@ -20,6 +20,7 @@ different firmware revisions.
 | [WPA3 and WPA2](docs/api.md#wpa3-and-wpa2-joins) | Two M5StickCs swapped station and AP roles. The full run returned 180/180 pings across 12 SAE and six WPA2 joins. An earlier run lost one ping. |
 | [SoftAP and simultaneous station mode](docs/softap.md#verification) | A phone obtained a lease and opened the ESP32’s web page while the station answered 120/120 pings from a laptop. |
 | [APSTA with IPv4 NAT](docs/softap.md#ipv4-routing-and-nat) | A stock ESP32 client retained its DHCP address, resolved names and received 10/10 upstream gateway replies before and after the relay reconnected. |
+| [IPv4 relay without WDS or NAT](examples/ipv4_relay/README.md#tested-on-two-m5stickcs) | Across two joins and DHCP renewals, a laptop received 10/10 ping replies from each board, 6/6 discovery replies and two successful TCP echoes from the client. |
 | [Relay management and OTA](docs/softap.md#relay-management-and-ota) | The relay received 64 KiB over TCP from the upstream LAN. A separate two-board HTTPS update test verified rollback and a confirmed reboot. |
 | [Four-address Wi-Fi (WDS)](docs/wds.md#two-board-radio-test) | A CedarMAC SoftAP and station exchanged pings over WPA2 using three separate leases before and after a station reboot. Two Ethernet interfaces ran on the station board. |
 | [Client isolation](docs/softap.md#two-client-test) | Linux and a stock ESP32 joined a CedarMAC AP. Across four reconnect cycles, client-to-client pings followed the selected isolation policy. |
