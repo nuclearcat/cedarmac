@@ -77,6 +77,9 @@ typedef enum {
 #endif
 #ifdef CONFIG_CEDARMAC_AP_STATS
     IDF_AP_PEER_STATS,
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+    IDF_VIRTUAL_PEER_STATS,
+#endif
 #ifdef CONFIG_CEDARMAC_AP_AIRTIME
     IDF_AP_PEER_LIMIT,
 #endif
@@ -276,6 +279,9 @@ esp_err_t idf_ap_transition(unsigned aid, cedarmac_transition_t *result);
 esp_err_t idf_ap_ft(unsigned aid, cedarmac_ft_status_t *status);
 #ifdef CONFIG_CEDARMAC_AP_STATS
 esp_err_t idf_ap_peer_stats(unsigned aid, cedarmac_ap_stats_t *out);
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+esp_err_t idf_virtual_peer_stats(const uint8_t mac[6], cedarmac_ap_stats_t *out);
+#endif
 #ifdef CONFIG_CEDARMAC_AP_AIRTIME
 typedef struct {
     uint32_t association, kbps;

@@ -2568,6 +2568,15 @@ static void scan_connect(void)
 #endif
 
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+#ifdef CONFIG_CEDARMAC_AP_STATS
+esp_err_t idf_virtual_peer_stats(const uint8_t mac[6], cedarmac_ap_stats_t *out)
+{
+    assert(idf_dual_ap() && idf.started && !memcmp(mac, bssid, 6));
+    *out = (cedarmac_ap_stats_t){.association = 7, .group_generation = 3};
+    return ESP_OK;
+}
+#endif
+
 esp_err_t idf_virtual_clients(wifi_sta_list_t *list, const uint8_t *disconnect)
 {
     assert(idf_dual_ap() && idf.mode == WIFI_MODE_AP && idf.started);
@@ -2621,6 +2630,11 @@ static void virtual_ap_commands(void)
         assert(call(IDF_SET_MODE, .value = WIFI_MODE_STA) == ESP_ERR_WIFI_MODE);
         assert(call(IDF_AP_SWITCH, .value = 1) == ESP_ERR_NOT_SUPPORTED);
         assert(call(IDF_VIRTUAL_CLIENTS, .out = &list) == ESP_OK && list.num == 1);
+#ifdef CONFIG_CEDARMAC_AP_STATS
+        cedarmac_ap_stats_t stats;
+        assert(call(IDF_VIRTUAL_PEER_STATS, .input = bssid, .out = &stats) == ESP_OK);
+        assert(stats.association == 7 && stats.group_generation == 3);
+#endif
         assert(call(IDF_VIRTUAL_DEAUTH, .input = bssid) == ESP_ERR_NOT_FOUND);
         assert(call(IDF_VIRTUAL_DEAUTH) == ESP_OK);
         assert(call(IDF_STOP) == ESP_OK);

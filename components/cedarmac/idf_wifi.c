@@ -744,6 +744,16 @@ esp_err_t cedarmac_ap_get_peer_stats(uint16_t aid, cedarmac_ap_stats_t *stats)
     return submit((idf_command_t){.op = IDF_AP_PEER_STATS, .value = aid, .out = stats});
 }
 
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+esp_err_t cedarmac_ap_get_virtual_peer_stats(const uint8_t mac[6], cedarmac_ap_stats_t *stats)
+{
+    if (!mac || !idf_unicast(mac) || !stats) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return submit((idf_command_t){.op = IDF_VIRTUAL_PEER_STATS, .input = mac, .out = stats});
+}
+#endif
+
 #ifdef CONFIG_CEDARMAC_AP_AIRTIME
 esp_err_t cedarmac_ap_set_peer_limit(uint16_t aid, uint32_t association, uint32_t kbps)
 {

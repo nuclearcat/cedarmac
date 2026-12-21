@@ -694,6 +694,17 @@ esp_err_t idf_ap_peer_stats(unsigned aid, cedarmac_ap_stats_t *out)
     return softap_peer_stats(ap, aid, out) ? ESP_OK : ESP_ERR_NOT_FOUND;
 }
 
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+esp_err_t idf_virtual_peer_stats(const uint8_t mac[6], cedarmac_ap_stats_t *out)
+{
+    uint16_t aid;
+    if (clients(second, second_rssi, NULL, mac, &aid) != ESP_OK) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    return softap_peer_stats(second, aid, out) ? ESP_OK : ESP_ERR_NOT_FOUND;
+}
+#endif
+
 #ifdef CONFIG_CEDARMAC_AP_AIRTIME
 esp_err_t idf_ap_peer_limit(unsigned aid, const idf_ap_limit_t *limit)
 {
