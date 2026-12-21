@@ -2178,8 +2178,41 @@ static esp_err_t change_roles(char op)
 }
 #endif
 
+#ifdef CONFIG_CEDARMAC_IDF_API
+static esp_err_t custom_interfaces(void)
+{
+    // Replace the station as protocol_examples_common does. Keep and
+    // reattach the AP so its address and DHCP configuration must survive.
+    if (esp_wifi_clear_default_wifi_driver_and_handlers(station) != ESP_OK ||
+        esp_wifi_clear_default_wifi_driver_and_handlers(ap) != ESP_OK ||
+        esp_netif_get_io_driver(station) || esp_netif_get_io_driver(ap)) {
+        return ESP_FAIL;
+    }
+    esp_netif_destroy(station);
+    esp_netif_inherent_config_t cfg = ESP_NETIF_INHERENT_DEFAULT_WIFI_STA();
+    cfg.if_key = "PAIR_STA";
+    cfg.if_desc = "example_netif_sta";
+    cfg.route_prio = 128;
+    station = esp_netif_create_wifi(WIFI_IF_STA, &cfg);
+    if (!station || esp_netif_get_handle_from_ifkey(cfg.if_key) != station ||
+        esp_netif_get_route_prio(station) != cfg.route_prio ||
+        strcmp(esp_netif_get_desc(station), cfg.if_desc) ||
+        esp_netif_attach_wifi_ap(ap) != ESP_OK ||
+        esp_wifi_set_default_wifi_sta_handlers() != ESP_OK ||
+        esp_wifi_set_default_wifi_ap_handlers() != ESP_OK) {
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+#endif
+
 static esp_err_t command(const char *line)
 {
+#ifdef CONFIG_CEDARMAC_IDF_API
+    if (!running && !strcmp(line, "NI")) {
+        return custom_interfaces();
+    }
+#endif
     if (!running && !strncmp(line, "20A", 3)) {
         return ap_start_events(line + 2);
     }

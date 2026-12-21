@@ -1930,6 +1930,10 @@ def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=N
                 ht_bursts(reference, cedar, link=link)
         if case == "stats":
             diagnostics(cedar, reference)
+        if case == "netif":
+            for _ in range(2):
+                cedar.command("NI")
+                diagnostics(cedar, reference)
         if case == "quality":
             link_quality(cedar, reference)
         if case == "key-split":
@@ -1961,7 +1965,7 @@ def main():
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor", "live-roles",
-                                           "ap-start-events", "stats", "quality", "peer-stats", "ht-burst", "wmm", "amsdu",
+                                           "ap-start-events", "stats", "netif", "quality", "peer-stats", "ht-burst", "wmm", "amsdu",
                                            "uapsd", "uapsd-legacy", "fragments", "fragments-idf",
                                            "multi-ba", "multi-ba-both", "ap-ampdu", "ap-ampdu-idf",
                                            "ap-ampdu-both", "ap-ampdu-both-idf",

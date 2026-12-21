@@ -31,7 +31,7 @@ for the `esp32` target in ESP-IDF v6.1.1. Notes under each feature describe Ceda
 | [Off-channel requests](docs/api.md#off-channel-requests)<br>*Station visits up to 500 ms while connected, AP stays on its channel* | 🟡 | ✅ |
 | [Wi-Fi and Bluetooth coexistence](docs/integration.md#bluetooth-le)<br>*One NimBLE link passed traffic and restart tests. [Classic Bluetooth](docs/integration.md#classic-bluetooth) still disrupts Wi-Fi.* | 🟡 | ✅ |
 | [FTM ranging](docs/api.md#fine-timing-measurement)<br>*Compatibility calls only* | ❌ | ❌ |
-| [Wi-Fi API](docs/api.md#api-inventory)<br>*89 of 89 `esp_wifi.h` functions, [some options differ](docs/api.md#remaining-gaps)* | 🟡 | ✅ |
+| [Wi-Fi API](docs/api.md#api-inventory)<br>*89 of 89 `esp_wifi.h` functions and [custom ESP-NETIF interfaces](docs/api.md#custom-wi-fi-interfaces), [some options differ](docs/api.md#remaining-gaps)* | 🟡 | ✅ |
 | [Flash-backed profiles](docs/api.md#flash-storage)<br>*Opt in with `CONFIG_CEDARMAC_NVS=y`. Restart and reset verified in QEMU and on [two M5StickC Plus2 boards](docs/api.md#test-with-a-disposable-partition).* | ✅ | ✅ |
 
 **ESP-MESH and WAPI** are under [feasibility review](TODO.md#feasibility-studies).

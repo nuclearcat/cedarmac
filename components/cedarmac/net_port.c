@@ -174,10 +174,68 @@ void net_port_close(net_port_t *port)
 #endif
 }
 
-esp_err_t net_port_open(net_port_t *port, net_role_t role, const uint8_t mac[6],
-                        unsigned depth, TickType_t max_wait)
+esp_err_t net_port_detach(net_port_t *port)
 {
-    if (!port || !mac || !depth || (role != NET_PORT_STA && role != NET_PORT_AP)) {
+    // Remove callbacks before freeing their queues. The application
+    // retains the interface and may attach it again or destroy it.
+    const esp_netif_driver_ifconfig_t empty = {0};
+    esp_err_t err = esp_netif_set_driver_config(port->iface, &empty);
+    if (err == ESP_OK) {
+        port->iface = NULL;
+        net_port_close(port);
+    }
+    return err;
+}
+
+esp_err_t net_port_attach(net_port_t *port, net_role_t role, esp_netif_t *iface, const uint8_t mac[6])
+{
+    if (!port || !iface || !mac || (role != NET_PORT_STA && role != NET_PORT_AP)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (port->iface || port->queue || esp_netif_get_io_driver(iface) || esp_netif_is_netif_up(iface)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_netif_flags_t flags = esp_netif_get_flags(iface);
+    if (flags & (role == NET_PORT_STA ? ESP_NETIF_DHCP_SERVER : ESP_NETIF_DHCP_CLIENT)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    unsigned depth = role == NET_PORT_STA ? NET_PORT_STA_DEPTH : NET_PORT_AP_DEPTH;
+    port->queue = xQueueCreate(depth, sizeof(net_packet_t *));
+    if (!port->queue) {
+        return ESP_ERR_NO_MEM;
+    }
+#ifdef CONFIG_CEDARMAC_STA_WMM
+    if (role == NET_PORT_STA) {
+        port->slots = xSemaphoreCreateCounting(depth, depth);
+        if (!port->slots) {
+            net_port_close(port);
+            return ESP_ERR_NO_MEM;
+        }
+    }
+#endif
+    port->max_wait = role == NET_PORT_STA ? pdMS_TO_TICKS(NET_PORT_STA_WAIT_MS) : 0;
+    const esp_netif_driver_ifconfig_t ops = {
+        .handle = port,
+        .driver_free_rx_buffer = release_input,
+        .transmit_wrap = send_frame,
+        .transmit = send_raw,
+    };
+    // The setter fills lwIP's hwaddr before DHCP builds its first packet.
+    esp_err_t err = esp_netif_set_mac(iface, (uint8_t *)mac);
+    if (err == ESP_OK) {
+        err = esp_netif_set_driver_config(iface, &ops);
+    }
+    if (err != ESP_OK) {
+        net_port_close(port);
+        return err;
+    }
+    port->iface = iface;
+    return ESP_OK;
+}
+
+esp_err_t net_port_open(net_port_t *port, net_role_t role, const uint8_t mac[6])
+{
+    if (!port || !mac || (role != NET_PORT_STA && role != NET_PORT_AP)) {
         return ESP_ERR_INVALID_ARG;
     }
     if (port->iface || port->queue) {
@@ -195,33 +253,18 @@ esp_err_t net_port_open(net_port_t *port, net_role_t role, const uint8_t mac[6],
         return ESP_ERR_NOT_SUPPORTED;
 #endif
     }
-    port->queue = xQueueCreate(depth, sizeof(net_packet_t *));
-    if (!port->queue) {
+    memcpy(settings.mac, mac, sizeof(settings.mac));
+    const esp_netif_config_t config = {.base = &settings, .stack = stack};
+    esp_netif_t *iface = esp_netif_new(&config);
+    if (!iface) {
         return ESP_ERR_NO_MEM;
     }
-#ifdef CONFIG_CEDARMAC_STA_WMM
-    if (role == NET_PORT_STA) {
-        port->slots = xSemaphoreCreateCounting(depth, depth);
-        if (!port->slots) {
-            net_port_close(port);
-            return ESP_ERR_NO_MEM;
-        }
+    esp_err_t err = net_port_attach(port, role, iface, mac);
+    if (err != ESP_OK) {
+        esp_netif_destroy(iface);
+        return err;
     }
-#endif
-    port->max_wait = max_wait;
-    const esp_netif_driver_ifconfig_t ops = {
-        .handle = port,
-        .driver_free_rx_buffer = release_input,
-        .transmit_wrap = send_frame,
-        .transmit = send_raw,
-    };
-    memcpy(settings.mac, mac, sizeof(settings.mac));
-    const esp_netif_config_t config = {.base = &settings, .stack = stack, .driver = &ops};
-    port->iface = esp_netif_new(&config);
-    // In IDF 6.1 the constructor initializes the ESP-NETIF copy only.
-    // The setter also fills lwIP's hwaddr before DHCP builds its first packet.
-    esp_err_t err = port->iface ? esp_netif_set_mac(port->iface, settings.mac) : ESP_ERR_NO_MEM;
-    if (role == NET_PORT_STA && err == ESP_OK) {
+    if (role == NET_PORT_STA) {
         err = esp_netif_set_hostname(port->iface, settings.if_desc);
     }
     if (err != ESP_OK) {

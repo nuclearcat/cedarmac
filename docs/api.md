@@ -7,6 +7,8 @@ between station, SoftAP, APSTA and null mode at runtime. Applications use
 the SDK's types, function signatures and events. See the
 [behavior and limits](#behavior-and-limits) before porting an application.
 Some options and events differ from Espressif's driver.
+The [interface helpers](#custom-wi-fi-interfaces) also cover the nine
+station and AP functions in `esp_wifi_default.h`.
 For applications that only join a network, the
 [station-only build](integration.md#station-only-build) keeps the
 `esp_wifi.h` entry points and removes the other roles and ESP-NOW.
@@ -90,6 +92,90 @@ idf.py -B build-life -D SDKCONFIG="$PWD/sdkconfig.life" \
    `esp_netif_destroy_default_wifi()` for each application-owned interface.
    Interfaces created implicitly on start are released on stop. Unregister
    application event handlers before freeing their context.
+
+## Custom Wi-Fi interfaces
+
+Use `esp_netif_create_wifi()` to choose the interface key, description,
+route priority, address settings and DHCP flags. Start with the
+inherent configuration for the selected role. For example, after
+initializing ESP-NETIF, the event loop and Wi-Fi, a station can use
+
+```c
+esp_netif_inherent_config_t base = ESP_NETIF_INHERENT_DEFAULT_WIFI_STA();
+base.if_key = "MY_STA";
+base.if_desc = "example_netif_sta";
+base.route_prio = 128;
+esp_netif_t *sta = esp_netif_create_wifi(WIFI_IF_STA, &base);
+ESP_ERROR_CHECK(sta ? ESP_OK : ESP_FAIL);
+ESP_ERROR_CHECK(esp_wifi_set_default_wifi_sta_handlers());
+```
+
+For a network interface created by the application with
+`esp_netif_new()`, call `esp_netif_attach_wifi_station()` or
+`esp_netif_attach_wifi_ap()` instead of creating another interface.
+Use the Wi-Fi stack for that role. Attach one interface per role while
+stopped. A second attachment or an interface already bound to a driver
+returns `ESP_ERR_INVALID_STATE`.
+
+Choose how to handle Wi-Fi events before starting the role.
+
+- Call `esp_wifi_set_default_wifi_sta_handlers()` or
+  `esp_wifi_set_default_wifi_ap_handlers()` for automatic interface
+  and DHCP handling. Like the SDK, these setters share one policy
+  for both interfaces. A default Wi-Fi constructor also enables it.
+  CedarMAC invokes the ESP-NETIF actions on the radio task. Repeated
+  calls do not register extra event handlers.
+- If only custom interfaces are attached, omit both setters to handle
+  the ESP-NETIF actions yourself. Stop the interface before detaching.
+  Enabling automatic actions while a manual role runs returns
+  `ESP_ERR_INVALID_STATE`.
+
+Attached interfaces survive Wi-Fi stop, restart and deinitialization.
+After stopping the role, detach the driver and then reuse or release
+the interface. The last detach clears the automatic policy.
+
+```c
+ESP_ERROR_CHECK(esp_wifi_clear_default_wifi_driver_and_handlers(sta));
+esp_netif_destroy(sta);
+```
+
+`esp_netif_destroy_default_wifi()` combines both steps for an attached
+interface. Clearing a running role returns `ESP_ERR_INVALID_STATE`.
+The station-only build retains the AP symbols but AP creation returns
+`NULL` and the AP attach and handler calls return `ESP_ERR_NOT_SUPPORTED`.
+Mesh and NAN constructors are outside this coverage.
+
+### Interface checks
+
+The unmodified ESP-IDF v6.1.1 `simple_ota_example`, `mqtt` and
+`https_request` examples linked with the full driver and the
+station-only driver. These are build checks for the shared
+`protocol_examples_common` connection helper. They do not exercise
+cloud services or install firmware.
+
+Run the [lifecycle test](../tests/idf_netif.c) only in ESP Emulator
+1.6.0. It uses the [virtual receive adapter](idf-behavior.md#reproduce-without-boards)
+for the open test AP. Expect two DHCP leases, interface reuse and
+`NETIF PASS`. The full build also checks manual and automatic AP startup.
+
+```sh
+idf.py -B build-netif -D SDKCONFIG="$PWD/sdkconfig.netif" \
+    -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.api.defaults" \
+    -D CEDARMAC_IDF_APP="$PWD/tests/idf_netif.c" build
+python tests/idf_api_check.py build-netif
+(
+    cd build-netif
+    python -m esptool --chip esp32 merge-bin --output flash.bin --pad-to-size 4MB @flash_args
+    esp-emu --chip esp32 --firmware flash.bin --net user,net=10.0.2.0/24 \
+        --wifi-ssid fixture --wifi-auth open --wifi-password '' --wifi-fw-ap-password '' \
+        --timeout 30s --exit-on 'NETIF PASS'
+)
+```
+
+For hardware, run the [two-board Wi-Fi test](#two-board-wi-fi-test)
+with `--case netif`. It replaces the station interface, reattaches
+the same AP interface, tests DHCP and traffic in both directions and
+repeats the sequence without rebooting.
 
 ## Behavior and limits
 
@@ -1248,6 +1334,7 @@ python tests/wifi_pair.py --case ap-start-events
 python tests/wifi_pair.py --case hidden-ap
 python tests/wifi_pair.py --case vendor
 python tests/wifi_pair.py --case stats
+python tests/wifi_pair.py --case netif
 python tests/wifi_pair.py --case quality
 python tests/wifi_pair.py --case peer-stats
 python tests/wifi_pair.py --case ap-timing

@@ -5,6 +5,7 @@
 #include "wifi_rate.h"
 #include "cedarmac.h"
 #include "esp_event.h"
+#include "esp_wifi_default.h"
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_rrm.h"
@@ -35,7 +36,8 @@ static SemaphoreHandle_t done;
 static StaticSemaphore_t done_storage;
 static _Atomic(TaskHandle_t) worker;
 static _Atomic(idf_command_t *) request;
-static bool owned[2];
+static enum { PORT_IMPLICIT, PORT_DEFAULT, PORT_CUSTOM } ownership[2];
+static bool default_handlers;
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
 static esp_event_handler_instance_t power_reports;
 #endif
@@ -234,52 +236,172 @@ static esp_err_t open_port(net_role_t role, const uint8_t mac[6])
     if (port->iface) {
         return esp_netif_set_mac(port->iface, (uint8_t *)mac);
     }
-    return net_port_open(port, role, mac, role == NET_PORT_STA ? NET_PORT_STA_DEPTH : 12,
-                         role == NET_PORT_STA ? pdMS_TO_TICKS(NET_PORT_STA_WAIT_MS) : 0);
+    return net_port_open(port, role, mac);
+}
+
+// Serialize changes with the same start/stop commands that use the ports.
+static esp_err_t lock_ports(SemaphoreHandle_t *lock)
+{
+    if (atomic_load(&worker) == xTaskGetCurrentTaskHandle()) {
+        return ESP_ERR_WIFI_WOULD_BLOCK;
+    }
+    *lock = api_mutex();
+    if (!*lock) {
+        return ESP_ERR_NO_MEM;
+    }
+    xSemaphoreTake(*lock, portMAX_DELAY);
+    return ESP_OK;
 }
 
 static esp_netif_t *create_default(net_role_t role)
 {
     net_port_t *port = port_for(role);
-    if (!port || atomic_load(&worker) == xTaskGetCurrentTaskHandle()) {
+    SemaphoreHandle_t lock;
+    if (!port || lock_ports(&lock) != ESP_OK) {
         return NULL;
     }
-    SemaphoreHandle_t m = api_mutex();
-    if (!m) {
-        return NULL;
-    }
-    xSemaphoreTake(m, portMAX_DELAY);
     uint8_t mac[6];
     if (!port->iface && idf_read_mac(role == NET_PORT_STA ? WIFI_IF_STA : WIFI_IF_AP, mac) == ESP_OK) {
         open_port(role, mac);
     }
-    esp_netif_t *iface = port->iface;
-    owned[role] = iface != NULL;
-    xSemaphoreGive(m);
+    esp_netif_t *iface = ownership[role] == PORT_CUSTOM ? NULL : port->iface;
+    if (iface) {
+        ownership[role] = PORT_DEFAULT;
+        default_handlers = true;
+    }
+    xSemaphoreGive(lock);
     return iface;
 }
 
 esp_netif_t *esp_netif_create_default_wifi_sta(void) { return create_default(NET_PORT_STA); }
 esp_netif_t *esp_netif_create_default_wifi_ap(void) { return create_default(NET_PORT_AP); }
 
-void esp_netif_destroy_default_wifi(void *iface)
+static esp_err_t attach_port(net_role_t role, esp_netif_t *iface)
 {
-    if (!iface || atomic_load(&worker) == xTaskGetCurrentTaskHandle()) {
-        return;
+    net_port_t *port = port_for(role);
+    if (!port) {
+        return ESP_ERR_NOT_SUPPORTED;
     }
-    SemaphoreHandle_t m = api_mutex();
-    if (!m) {
-        return;
+    if (!iface) {
+        return ESP_ERR_INVALID_ARG;
     }
-    xSemaphoreTake(m, portMAX_DELAY);
+    SemaphoreHandle_t lock;
+    esp_err_t err = lock_ports(&lock);
+    if (err != ESP_OK) {
+        return err;
+    }
+    uint8_t mac[6];
+    err = idf_read_mac(role == NET_PORT_STA ? WIFI_IF_STA : WIFI_IF_AP, mac);
+    if (err == ESP_OK) {
+        err = net_port_attach(port, role, iface, mac);
+    }
+    if (err == ESP_OK) {
+        ownership[role] = PORT_CUSTOM;
+    }
+    xSemaphoreGive(lock);
+    return err;
+}
+
+esp_err_t esp_netif_attach_wifi_station(esp_netif_t *iface) { return attach_port(NET_PORT_STA, iface); }
+esp_err_t esp_netif_attach_wifi_ap(esp_netif_t *iface) { return attach_port(NET_PORT_AP, iface); }
+
+esp_netif_t *esp_netif_create_wifi(wifi_interface_t role, const esp_netif_inherent_config_t *base)
+{
+    if (!base || !base->if_key || !*base->if_key || atomic_load(&worker) == xTaskGetCurrentTaskHandle()) {
+        return NULL;
+    }
+    esp_netif_config_t config = {.base = base};
+    if (role == WIFI_IF_STA) {
+        config.stack = ESP_NETIF_NETSTACK_DEFAULT_WIFI_STA;
+#ifdef CONFIG_ESP_WIFI_SOFTAP_SUPPORT
+    } else if (role == WIFI_IF_AP) {
+        config.stack = ESP_NETIF_NETSTACK_DEFAULT_WIFI_AP;
+#endif
+    } else {
+        return NULL;
+    }
+    esp_netif_t *iface = esp_netif_new(&config);
+    if (iface && attach_port(role == WIFI_IF_STA ? NET_PORT_STA : NET_PORT_AP, iface) != ESP_OK) {
+        esp_netif_destroy(iface);
+        return NULL;
+    }
+    return iface;
+}
+
+// The SDK's STA and AP setters install shared handlers. The radio task
+// already drives ESP-NETIF synchronously, so select those actions at start
+// without registering a second copy on the event loop.
+static esp_err_t set_default_handlers(net_role_t role)
+{
+    if (!port_for(role)) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    SemaphoreHandle_t lock;
+    esp_err_t err = lock_ports(&lock);
+    if (err != ESP_OK) {
+        return err;
+    }
     for (unsigned i = 0; i < 2; ++i) {
         net_port_t *port = port_for(i);
-        if (port && port->iface == iface && !port->worker) {
-            net_port_close(port);
-            owned[i] = false;
+        if (port && port->worker && port->manual) {
+            // A live manual interface has already skipped its start action.
+            err = ESP_ERR_INVALID_STATE;
         }
     }
-    xSemaphoreGive(m);
+    if (err == ESP_OK) {
+        default_handlers = true;
+    }
+    xSemaphoreGive(lock);
+    return err;
+}
+
+esp_err_t esp_wifi_set_default_wifi_sta_handlers(void) { return set_default_handlers(NET_PORT_STA); }
+esp_err_t esp_wifi_set_default_wifi_ap_handlers(void) { return set_default_handlers(NET_PORT_AP); }
+
+static esp_err_t clear_port(void *iface, bool destroy)
+{
+    if (!iface) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    SemaphoreHandle_t lock;
+    esp_err_t err = lock_ports(&lock);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = ESP_ERR_INVALID_ARG;
+    for (unsigned i = 0; i < 2; ++i) {
+        net_port_t *port = port_for(i);
+        if (!port || port->iface != iface) {
+            continue;
+        }
+        if (port->worker || esp_netif_is_netif_up(iface)) {
+            err = ESP_ERR_INVALID_STATE;
+            break;
+        }
+        err = net_port_detach(port);
+        if (err == ESP_OK) {
+            ownership[i] = PORT_IMPLICIT;
+            if (ownership[NET_PORT_STA] == PORT_IMPLICIT && ownership[NET_PORT_AP] == PORT_IMPLICIT) {
+                default_handlers = false;
+            }
+            if (destroy) {
+                esp_netif_destroy(iface);
+            }
+        }
+        break;
+    }
+    xSemaphoreGive(lock);
+    return err;
+}
+
+esp_err_t esp_wifi_clear_default_wifi_driver_and_handlers(void *iface)
+{
+    return clear_port(iface, false);
+}
+
+void esp_netif_destroy_default_wifi(void *iface)
+{
+    clear_port(iface, true);
 }
 
 esp_err_t idf_open_port(net_role_t role)
@@ -289,6 +411,7 @@ esp_err_t idf_open_port(net_role_t role)
         return ESP_ERR_WIFI_MODE;
     }
     const uint8_t *mac = idf.mac[role == NET_PORT_STA ? WIFI_IF_STA : WIFI_IF_AP];
+    port->manual = ownership[role] == PORT_CUSTOM && !default_handlers;
     atomic_store(&port->drops, 0);
     atomic_store(&port->waits, 0);
     atomic_store(&port->wait_peak_us, 0);
@@ -305,7 +428,7 @@ void idf_release_port(net_role_t role)
         return;
     }
     port->worker = NULL;
-    if (!owned[role]) {
+    if (ownership[role] == PORT_IMPLICIT) {
         net_port_close(port);
     } else if (port->queue) {
         net_port_flush(port);

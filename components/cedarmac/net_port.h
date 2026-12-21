@@ -17,7 +17,7 @@
 // A sleeping peer can receive a whole train of requests at wake.
 // Make room for replies while the radio is retrying the previous
 // transmission. Only the submitting task can wait for the radio.
-enum { NET_PORT_STA_DEPTH = 16, NET_PORT_STA_WAIT_MS = 150 };
+enum { NET_PORT_STA_DEPTH = 16, NET_PORT_STA_WAIT_MS = 150, NET_PORT_AP_DEPTH = 12 };
 
 // Each role owns one zero-initialized port. Publish its task handle before
 // starting the netif.
@@ -28,6 +28,9 @@ typedef struct {
 #ifdef CONFIG_CEDARMAC_STA_WMM
     SemaphoreHandle_t slots;
     traffic_t traffic;
+#endif
+#ifdef CONFIG_CEDARMAC_IDF_API
+    bool manual;  // A custom interface without default event handling.
 #endif
     TickType_t max_wait;
     atomic_uint drops, waits;
@@ -44,9 +47,20 @@ net_port_t *idf_ap_port(void);
 esp_err_t idf_open_port(net_role_t role);
 void idf_release_port(net_role_t role);
 #endif
+static inline void net_port_action(net_port_t *port, esp_event_handler_t action)
+{
+#ifdef CONFIG_CEDARMAC_IDF_API
+    if (port->manual) {
+        return;
+    }
+#endif
+    action(port->iface, NULL, 0, NULL);
+}
+
 void net_port_close(net_port_t *port);
-esp_err_t net_port_open(net_port_t *port, net_role_t role, const uint8_t mac[6],
-                        unsigned depth, TickType_t max_wait);
+esp_err_t net_port_detach(net_port_t *port);
+esp_err_t net_port_attach(net_port_t *port, net_role_t role, esp_netif_t *iface, const uint8_t mac[6]);
+esp_err_t net_port_open(net_port_t *port, net_role_t role, const uint8_t mac[6]);
 // The caller frees the returned packet after consuming its contents.
 net_packet_t *net_port_take(net_port_t *port);
 net_packet_t *net_port_take_data(net_port_t *port, const wmm_edca_t *edca, int tid);

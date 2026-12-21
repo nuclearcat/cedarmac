@@ -20,7 +20,7 @@ def declared(build, sdk, wifi):
     flags = [a for a in args if a.startswith(("-D", "-I"))]
     # Retain line markers to count each SDK header independently.
     headers = {h: sdk / "components/esp_wifi/include" / h
-               for h in ("esp_wifi.h", "esp_now.h", "esp_smartconfig.h")}
+               for h in ("esp_wifi.h", "esp_wifi_default.h", "esp_now.h", "esp_smartconfig.h")}
     for name in ("esp_rrm.h", "esp_wnm.h"):
         headers[name] = sdk / "components/wpa_supplicant/esp_supplicant/include" / name
     source = subprocess.check_output(
@@ -46,7 +46,7 @@ def provided(build, driver):
     if not archive.is_file():
         archive = build / "esp-idf/cedarmac/libcedarmac.a"
     symbols = subprocess.check_output(["xtensa-esp32-elf-nm", "--defined-only", str(archive)], text=True)
-    return set(re.findall(r"\bT (esp_(?:wifi|now|rrm|wnm|smartconfig|esptouch)_\w+)$", symbols, re.M))
+    return set(re.findall(r"\bT (esp_(?:wifi|netif|now|rrm|wnm|smartconfig|esptouch)_\w+)$", symbols, re.M))
 
 
 def main():
@@ -70,10 +70,17 @@ def main():
         if headers.pop("esp_now.h") & actual:
             raise SystemExit("ESP-NOW was linked into the station-only archive")
         print("Station-only build omits all ESP-NOW entry points.")
+    # The default interface header also declares NAN and mesh helpers,
+    # independently of whether those features are built.
+    headers["esp_wifi_default.h"] -= {
+        "esp_netif_create_default_wifi_nan", "esp_wifi_set_default_wifi_nan_handlers",
+        "esp_netif_create_default_wifi_mesh_netifs",
+    }
     for h, names in headers.items():
         if names - actual:
             raise SystemExit(f"Missing {h} functions " + ", ".join(sorted(names - actual)))
-        print(f"CedarMAC defines all {len(names)} functions in {h}.")
+        scope = " station and AP" if h == "esp_wifi_default.h" else ""
+        print(f"CedarMAC defines all {len(names)}{scope} functions in {h}.")
         actual -= names
     if actual - sdk:
         raise SystemExit("Unexpected API symbols " + ", ".join(sorted(actual - sdk)))

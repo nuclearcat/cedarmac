@@ -30,6 +30,12 @@ elseif(CEDARMAC_PAIR_CLASSIC)
 endif()
 
 if(CONFIG_CEDARMAC_IDF_API)
+    if("${PROJECT_DIR}/tests/idf_netif.c" IN_LIST CEDARMAC_IDF_APP)
+        idf_component_get_property(cedar_dir cedarmac COMPONENT_DIR)
+        target_include_directories(${COMPONENT_LIB} PRIVATE ${cedar_dir})
+        target_sources(${COMPONENT_LIB} PRIVATE "../tests/idf_behavior/main/esp_emu_rx.c")
+        target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=rx_unpack")
+    endif()
     if("${CMAKE_CURRENT_LIST_DIR}/../tests/wifi_pair.c" IN_LIST CEDARMAC_IDF_APP
        OR "${PROJECT_DIR}/tests/wifi_pair.c" IN_LIST CEDARMAC_IDF_APP)
         target_sources(${COMPONENT_LIB} PRIVATE "station_sleep.c")

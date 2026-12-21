@@ -55,7 +55,6 @@ _Static_assert(SOFTAP_CHANNEL >= 1 && SOFTAP_CHANNEL <= 11, "SoftAP channel must
 esp_err_t softap_page_start(void);
 #endif
 
-enum { AP_BACKLOG = 12 };
 static const char *TAG = "cedarmac-ap";
 static net_port_t port;
 static softap_t *ap;
@@ -227,7 +226,7 @@ static void drain_rx(void)
 
 static void drain_net(void)
 {
-    for (unsigned i = 0; i < AP_BACKLOG; ++i) {
+    for (unsigned i = 0; i < NET_PORT_AP_DEPTH; ++i) {
         // Only this task consumes the queue. Leave the head in place
         // until the destination can accept it, without another copy.
         net_packet_t *packet;
@@ -694,7 +693,7 @@ esp_err_t softap_radio_prepare(void)
         return ESP_ERR_INVALID_STATE;
     }
     ESP_RETURN_ON_ERROR(esp_read_mac(profile.mac, ESP_MAC_WIFI_SOFTAP), TAG, "Read AP MAC");
-    ESP_RETURN_ON_ERROR(net_port_open(&port, NET_PORT_AP, profile.mac, AP_BACKLOG, 0),
+    ESP_RETURN_ON_ERROR(net_port_open(&port, NET_PORT_AP, profile.mac),
                         TAG, "Create AP interface");
 #endif
     esp_timer_create_args_t alarm = {.callback = alarm_fired, .name = "ap-beacon"};
@@ -727,6 +726,9 @@ static esp_err_t start_netif(void)
 // Match the SDK's AP_START before NETIF_UP ordering.
 void idf_ap_netif_start(void)
 {
+    if (port.manual) {
+        return;
+    }
     netif_started = true;
     ESP_ERROR_CHECK_WITHOUT_ABORT(start_netif());
 }

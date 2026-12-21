@@ -819,7 +819,7 @@ static void resume_scan(void)
 #endif
     if (link_up) {
         link_up = false;
-        esp_netif_action_disconnected(port.iface, NULL, 0, NULL);
+        net_port_action(&port, esp_netif_action_disconnected);
         net_port_flush(&port);
     }
     wmac_filter(ESP32_WMAC, sta.mac, NULL);
@@ -1052,7 +1052,7 @@ static void handle_event(sta_event_t event)
         next_dhcp_check = now_ms() + 15000;
 #endif
         if (!moved) {
-            esp_netif_action_connected(port.iface, NULL, 0, NULL);
+            net_port_action(&port, esp_netif_action_connected);
         }
         break;
     case STA_REJECTED:
@@ -1159,9 +1159,9 @@ static void ibss_link(const ibss_t *s)
     wmac_filter(ESP32_WMAC, s->mac, link_up ? s->status.bssid : NULL);
     if (link_up) {
         net_port_flush(&port);
-        esp_netif_action_connected(port.iface, NULL, 0, NULL);
+        net_port_action(&port, esp_netif_action_connected);
     } else {
-        esp_netif_action_disconnected(port.iface, NULL, 0, NULL);
+        net_port_action(&port, esp_netif_action_disconnected);
         net_port_flush(&port);
     }
 }
@@ -1757,7 +1757,7 @@ static void bind_station(void)
 #ifndef CONFIG_CEDARMAC_IDF_API
 static void radio_task(void *arg)
 {
-    esp_netif_action_start(port.iface, NULL, 0, NULL);
+    net_port_action(&port, esp_netif_action_start);
     ESP_ERROR_CHECK(esp32_radio_init());
     prepare_rx();
     resume_scan();
@@ -1870,7 +1870,7 @@ esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
         return ESP_ERR_NO_MEM;
     }
 #endif
-    esp_err_t err = net_port_open(&port, NET_PORT_STA, sta.mac, NET_PORT_STA_DEPTH, pdMS_TO_TICKS(NET_PORT_STA_WAIT_MS));
+    esp_err_t err = net_port_open(&port, NET_PORT_STA, sta.mac);
     if (err != ESP_OK) {
         sta_deinit(&sta);
         return err;
@@ -2163,13 +2163,13 @@ void idf_radio_stats(idf_stats_t *s)
 static void start_station_port(void)
 {
     port.worker = xTaskGetCurrentTaskHandle();
-    esp_netif_action_start(port.iface, NULL, 0, NULL);
+    net_port_action(&port, esp_netif_action_start);
 }
 
 static void release_station_port(void)
 {
     if (port.worker) {
-        esp_netif_action_stop(port.iface, NULL, 0, NULL);
+        net_port_action(&port, esp_netif_action_stop);
     }
     idf_release_port(NET_PORT_STA);
 }
