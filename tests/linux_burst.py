@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Compare laptop-originated HT20 bursts on a private Linux AP with one ESP32 station."""
+"""Compare HT20 bursts on a temporary Linux AP or an existing private WPA2 AP."""
 import argparse
 from contextlib import ExitStack
+import getpass
+from ipaddress import IPv4Address, IPv4Network
+import re
 import socket
 import subprocess
 import sys
 import time
+import warnings
 
 import dbus
 import serial
@@ -14,6 +18,54 @@ from ht_echo import echo
 from wifi_lab import STATION_LAN, wireless_ap
 from wifi_pair import (Board, bluetooth_link, burst_count, burst_delta, burst_report, burst_snapshot,
                        classic_ssh_host, profiles, report_incident, start_burst_station)
+
+
+def private_profile():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            ssid = getpass.getpass("SSID (hidden): ").encode()
+            bssid = getpass.getpass("AP MAC, colon separated (hidden): ")
+            password = getpass.getpass("WPA2 passphrase or hex key (hidden): ").encode()
+        except (getpass.GetPassWarning, EOFError, UnicodeError):
+            raise RuntimeError("A terminal with hidden input is required") from None
+    if not re.fullmatch(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}", bssid):
+        raise RuntimeError("Expected a six-byte AP MAC")
+    return ssid, bytes.fromhex(bssid.replace(":", "")), password
+
+
+def start_external(station, ssid, bssid, password, channel, listen_interval):
+    if (not 1 <= len(ssid) <= 32 or b"\0" in ssid or
+            len(bssid) != 6 or not any(bssid) or bssid[0] & 1 or
+            not re.fullmatch(rb"[ -~]{8,63}|[0-9a-fA-F]{64}", password) or
+            channel not in (1, 6, 11) or listen_interval not in (8, 10)):
+        raise RuntimeError("Invalid WPA2 HT20 profile")
+    # Only this opt-in image accepts an existing profile. Hex keeps control
+    # characters off the wire. Use a trusted board and a direct USB cable.
+    station.boot(external=True)
+    data = bytes((channel, listen_interval, len(ssid))) + bssid + ssid + password
+    packet = b"!" + data.hex().encode() + b"\n"
+    for pos in range(0, len(packet), 48):
+        chunk = packet[pos:pos + 48]
+        if station.port.write(chunk) != len(chunk):
+            raise RuntimeError("Incomplete serial write")
+        station.port.flush()
+        time.sleep(0.02)
+    station.result("external profile")
+
+
+def lease(station):
+    station.port.write(b"HI\n")
+    station.port.flush()
+    match = re.fullmatch(rb"LEASE (\d{1,10}) (-?\d{1,3}) ([0-9a-f]{12})", station.wait())
+    if not match or int(match[1]) > 0xffffffff:
+        raise RuntimeError("Missing station DHCP lease or wrong AP")
+    station.result("HI")
+    address = IPv4Address(int(match[1]))
+    if not any(address in IPv4Network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
+        raise RuntimeError("Expected a private LAN address")
+    print(f"HT20 association and DHCP, station RSSI {int(match[2])} dBm", flush=True)
+    return address, bytes.fromhex(match[3].decode())
 
 
 def trial(station, sock, policy, count, history, link=None, channel=6):
@@ -47,15 +99,19 @@ def trial(station, sock, policy, count, history, link=None, channel=6):
 
 
 def run(station, interface, count, history=False, listen_interval=10, classic_ssh=None, channel=6):
-    auth = profiles()
-    station.boot()
     with ExitStack() as stack:
-        stack.enter_context(wireless_ap(interface, b"link-5-" + auth[:8], auth[32:], sae=False,
-                                        local_ip=True, channel=channel))
-        start_burst_station(station, auth, listen_interval, channel)
-        station.command("TL")
+        if interface is None:
+            start_external(station, *private_profile(), channel, listen_interval)
+        else:
+            auth = profiles()
+            station.boot()
+            stack.enter_context(wireless_ap(interface, b"link-5-" + auth[:8], auth[32:], sae=False,
+                                            local_ip=True, channel=channel))
+            start_burst_station(station, auth, listen_interval, channel)
+            station.command("TL")
         station.command("s")
         station.command("C")
+        target = lease(station)[0] if interface is None else STATION_LAN[2]
         station.command("U")
         link = None
         if classic_ssh:
@@ -64,8 +120,11 @@ def run(station, interface, count, history=False, listen_interval=10, classic_ss
             link = stack.enter_context(bluetooth_link("classic-burst", station, classic_ssh))
             link.start(station, None)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_ICMP) as sock:
-            sock.bind((str(STATION_LAN[1]), 0))
-            sock.connect((str(STATION_LAN[2]), 0))
+            if interface is None:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_DONTROUTE, 1)
+            else:
+                sock.bind((str(STATION_LAN[1]), 0))
+            sock.connect((str(target), 0))
             # Complete the full comparison even when some replies go missing.
             results = [trial(station, sock, policy, count, history, link, channel) for policy in (0, 2, 2, 0)]
         station.command("U")
@@ -87,19 +146,22 @@ def main():
     images.add_argument("--cedar", metavar="PORT", default="/dev/ttyUSB0",
                         help="CedarMAC station serial port (default /dev/ttyUSB0)")
     images.add_argument("--idf", metavar="PORT", help="stock ESP-IDF station serial port")
-    parser.add_argument("--wifi-device", required=True, help="idle Linux NetworkManager Wi-Fi adapter")
+    ap = parser.add_mutually_exclusive_group(required=True)
+    ap.add_argument("--wifi-device", help="idle Linux NetworkManager Wi-Fi adapter")
+    ap.add_argument("--external-ap", action="store_true",
+                    help="use an existing WPA2 AP and DHCP on the local LAN with the private USB test image")
     parser.add_argument("--count", default=120, type=burst_count, help="requests per trial in six-request bursts")
     parser.add_argument("--listen-interval", type=int, choices=(8, 10), default=10,
                         help="station listen interval in beacons (default 10)")
     parser.add_argument("--channel", type=int, choices=(1, 6, 11), default=6,
-                        help="Linux HT20 AP channel (default 6)")
+                        help="HT20 AP channel (default 6)")
     parser.add_argument("--classic-ssh", type=classic_ssh_host,
                         help="also check a Classic Bluetooth link to a separate Linux host")
     parser.add_argument("--history", action="store_true", help="freeze the station recorder on burst failures")
     args = parser.parse_args()
     if args.idf and args.history:
         parser.error("--history requires the CedarMAC station recorder")
-    with serial.Serial(args.idf or args.cedar, 115200, timeout=0.25, exclusive=True) as port:
+    with serial.Serial(args.idf or args.cedar, 115200, timeout=0.25, write_timeout=2, exclusive=True) as port:
         station = Board(port, "idf" if args.idf else "cedar")
         try:
             run(station, args.wifi_device, args.count, args.history, args.listen_interval,

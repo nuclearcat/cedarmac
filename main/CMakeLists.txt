@@ -39,6 +39,9 @@ if(CONFIG_CEDARMAC_IDF_API)
     if("${CMAKE_CURRENT_LIST_DIR}/../tests/wifi_pair.c" IN_LIST CEDARMAC_IDF_APP
        OR "${PROJECT_DIR}/tests/wifi_pair.c" IN_LIST CEDARMAC_IDF_APP)
         target_sources(${COMPONENT_LIB} PRIVATE "station_sleep.c")
+        if(CEDARMAC_PAIR_EXTERNAL)
+            target_compile_definitions(${COMPONENT_LIB} PRIVATE CEDARMAC_PAIR_EXTERNAL)
+        endif()
         # Observe PHY and authenticator calls only in the paired hardware test.
         idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=set_rx_sense" APPEND)
         idf_build_set_property(LINK_OPTIONS "-Wl,--wrap=ap_auth_prepare" APPEND)

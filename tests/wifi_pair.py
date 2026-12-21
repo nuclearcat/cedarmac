@@ -82,14 +82,15 @@ class Board:
                 not longest <= s.get("longest_us", 0) <= s.get("off_us", 0)):
             raise RuntimeError("sleep counters disagree with the current connection")
 
-    def boot(self):
+    def boot(self, *, external=False):
         self.ready = False
         self.port.dtr = False
         self.port.rts = True
         time.sleep(0.14)
         self.port.reset_input_buffer()
         self.port.rts = False
-        if self.wait() != b"READY " + self.name.encode():
+        suffix = b" EXTERNAL HT20 RAM 1" if external else b""
+        if self.wait() != b"READY " + self.name.encode() + suffix:
             raise RuntimeError(f"wrong firmware on {self.name}")
         self.ready = True
 

@@ -35,6 +35,9 @@
 #include "wifi_rate_check.h"
 #include "../main/station_sleep.h"
 #include "transition_peer.h"
+#ifdef CEDARMAC_PAIR_EXTERNAL
+#include "external_profile.h"
+#endif
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "ping/ping_sock.h"
@@ -824,7 +827,46 @@ static esp_err_t preference_test(unsigned step)
 }
 #endif
 
-static esp_err_t start(const char *line)
+#ifdef CEDARMAC_PAIR_EXTERNAL
+static uint8_t pinned_ap[6];
+
+static esp_err_t external_profile(char *line)
+{
+    size_t key_len;
+    if (!decode_profile(line, &key_len)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    const uint8_t *p = (uint8_t *)line;
+    profile_channel = p[0];
+    mode = WIFI_MODE_STA;
+    expected_auth = expected_record = WIFI_AUTH_WPA2_PSK;
+    wifi_config_t cfg = {0};
+    cfg.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+    cfg.sta.channel = profile_channel;
+    cfg.sta.listen_interval = p[1];
+    cfg.sta.bssid_set = true;
+    memcpy(pinned_ap, p + 3, 6);
+    memcpy(cfg.sta.bssid, pinned_ap, 6);
+    memcpy(cfg.sta.ssid, p + PROFILE_HEADER, p[2]);
+    memcpy(cfg.sta.password, p + PROFILE_HEADER + p[2], key_len);
+    esp_err_t err = esp_wifi_set_mode(mode);
+    if (err == ESP_OK) {
+        err = esp_wifi_set_config(WIFI_IF_STA, &cfg);
+    }
+    wipe(&cfg, sizeof(cfg));
+    if (err == ESP_OK) {
+        err = esp_wifi_get_config(WIFI_IF_STA, &cfg);
+        if (err == ESP_OK && (cfg.sta.listen_interval != p[1] || !cfg.sta.bssid_set ||
+                              memcmp(cfg.sta.bssid, pinned_ap, 6))) {
+            err = ESP_ERR_INVALID_RESPONSE;
+        }
+        wipe(&cfg, sizeof(cfg));
+    }
+    return err;
+}
+#endif
+
+static esp_err_t start(char *line)
 {
     if (running) {
         return ESP_ERR_INVALID_STATE;
@@ -835,7 +877,11 @@ static esp_err_t start(const char *line)
 #endif
     associations = leases = 0;
     xEventGroupClearBits(events, GOT_IP | LOST | LEASE | DONE | STOPPED);
+#ifdef CEDARMAC_PAIR_EXTERNAL
+    esp_err_t err = line[0] == '!' ? external_profile(line + 1) : set_profiles(line);
+#else
     esp_err_t err = set_profiles(line);
+#endif
 #ifdef CONFIG_CEDARMAC_IDF_API
     if (err == ESP_OK && mode != WIFI_MODE_AP) {
         wifi_protocols_t protocols = {.ghz_2g = WIFI_PROTOCOL_11N};
@@ -850,7 +896,7 @@ static esp_err_t start(const char *line)
 #ifdef PAIR_LIGHT_SLEEP
     bool narrow = mode == WIFI_MODE_STA;
 #else
-    bool narrow = line[0] == 'p' || line[0] == 'T';
+    bool narrow = line[0] == 'p' || line[0] == 'T' || line[0] == '!';
 #endif
     if (err == ESP_OK && (wide || narrow) && mode == WIFI_MODE_STA) {
         err = esp_wifi_set_bandwidth(WIFI_IF_STA, wide ? WIFI_BW40 : WIFI_BW20);
@@ -2262,8 +2308,38 @@ static esp_err_t history(void)
 }
 #endif
 
-static esp_err_t command(const char *line)
+static esp_err_t command(char *line)
 {
+#ifdef CEDARMAC_PAIR_EXTERNAL
+    if (line[0] == '!') {
+        return start(line);
+    }
+    if (running && !strcmp(line, "HI")) {
+        wifi_ap_record_t record;
+        esp_netif_ip_info_t ip;
+        uint8_t mac[6];
+        if (esp_wifi_sta_get_ap_info(&record) != ESP_OK || memcmp(record.bssid, pinned_ap, 6) ||
+            esp_netif_get_ip_info(station, &ip) != ESP_OK || !ip.ip.addr ||
+            esp_wifi_get_mac(WIFI_IF_STA, mac) != ESP_OK) {
+            return ESP_ERR_INVALID_STATE;
+        }
+        printf("WIRE LEASE %u %d %02x%02x%02x%02x%02x%02x\n", (unsigned)ntohl(ip.ip.addr),
+               record.rssi, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+        return ESP_OK;
+    }
+    // This image is only a station. Keep AP, roaming and other pair
+    // operations unavailable even after the station stops.
+    static const char *const allowed[] = {
+        "s", "C", "U", "M", "M0", "T6", "TK", "TV0", "TV2", "TRF", "TR", "D", "Q"
+    };
+    bool ok = line[0] == '@';
+    for (size_t i = 0; !ok && i < sizeof(allowed) / sizeof(*allowed); ++i) {
+        ok = !strcmp(line, allowed[i]);
+    }
+    if (!ok) {
+        return ESP_ERR_INVALID_ARG;
+    }
+#endif
 #ifdef CONFIG_CEDARMAC_STA_RECORDER
     if (!strcmp(line, "TRD")) {
         return cedarmac_sta_recorder_arm(CEDARMAC_RECORD_DISCONNECTED);
@@ -2735,7 +2811,11 @@ void app_main(void)
 #if defined(CONFIG_CEDARMAC_STICKC_QUIET) || defined(CONFIG_CEDARMAC_PEER_STICKC_QUIET)
     ESP_ERROR_CHECK(stick_quiet(NULL));
 #endif
+#ifdef CEDARMAC_PAIR_EXTERNAL
+    esp_log_level_set("*", ESP_LOG_NONE);
+#else
     esp_log_level_set("wifi", ESP_LOG_WARN);
+#endif
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     events = xEventGroupCreate();
@@ -2763,8 +2843,13 @@ void app_main(void)
     cfg.nvs_enable = false;
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
+#ifdef CEDARMAC_PAIR_EXTERNAL
+    puts("WIRE READY " BOARD " EXTERNAL HT20 RAM 1");
+    char line[PROFILE_LINE];
+#else
     puts("WIRE READY " BOARD);
     char line[68];
+#endif
     size_t used = 0;
     int64_t last = esp_timer_get_time();
     while (esp_timer_get_time() - last < 90000000) {
@@ -2776,7 +2861,7 @@ void app_main(void)
                 }
             } else if (used) {
                 esp_err_t err = ESP_ERR_INVALID_SIZE;
-                if (used < sizeof(line)) {
+                if (used < sizeof(line) && !memchr(line, 0, used)) {
                     line[used] = 0;
                     err = command(line);
                 }

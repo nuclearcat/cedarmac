@@ -9,6 +9,9 @@ endif()
 idf_component_register(SRCS ${peer}
                        PRIV_REQUIRES esp_wifi esp_event esp_netif esp_pm esp_driver_i2c esp_driver_gpio
                                      esp_timer lwip wpa_supplicant)
+if(CEDARMAC_PEER_WIFI_TEST AND CEDARMAC_PAIR_EXTERNAL)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE CEDARMAC_PAIR_EXTERNAL)
+endif()
 if(CEDARMAC_PAIR_BLE)
     idf_component_optional_requires(PRIVATE bt)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE CEDARMAC_PAIR_BLE)

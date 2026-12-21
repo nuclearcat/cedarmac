@@ -814,6 +814,65 @@ with patch.dict("sys.modules", {"serial": Mock(), "dbus": Mock()}):
 print("PASS  Stock HT20 controls verify each policy, report loss after all trials and reject recorder options")
 print("PASS  Linux AP trials optionally check Classic progress during each burst and through shutdown")
 
+
+@patch("time.sleep", lambda _: None)
+def check_external():
+    ssid, ap, key = b"private lab", bytes.fromhex("020102030405"), b"test key"
+    ready, done = "WIRE READY cedar EXTERNAL HT20 RAM 1", "WIRE RESULT 0 0 0 0 0 0"
+    with patch("getpass.getpass", side_effect=[ssid.decode(), ap.hex(":"), key.decode()]):
+        assert linux_burst.private_profile() == (ssid, ap, key)
+    for invalid in ((b"", ap, key), (ssid, ap, key[:7]), (ssid, ap, b"x" * 64),
+                    (ssid, bytes(6), key), (ssid, b"\xff" * 6, key), (ssid + b"\0", ap, key)):
+        board = Console([])
+        try:
+            linux_burst.start_external(WifiBoard(board, "cedar"), *invalid, 1, 10)
+            raise AssertionError("accepted invalid profile")
+        except RuntimeError:
+            assert not board.received
+    for first in ("WIRE READY cedar", "WIRE READY idf EXTERNAL HT20 RAM 1"):
+        board = Console([first])
+        try:
+            linux_burst.start_external(WifiBoard(board, "cedar"), ssid, ap, key, 1, 10)
+            raise AssertionError("sent private profile to unexpected firmware")
+        except RuntimeError:
+            assert not board.received
+    for name, password in ((ssid, key), (b"x" * 32, b"Ab" * 32)):
+        board = Console([ready, done])
+        linux_burst.start_external(WifiBoard(board, "cedar"), name, ap, password, 11, 8)
+        assert board.received == b"!" + (bytes([11, 8, len(name)]) + ap + name + password).hex().encode() + b"\n"
+    board = Console([ready, "WIRE " + key.hex()])
+    try:
+        linux_burst.start_external(WifiBoard(board, "cedar"), ssid, ap, key, 1, 10)
+        raise AssertionError("accepted a bad profile result")
+    except RuntimeError as error:
+        assert key.hex() not in str(error) and key.decode() not in str(error)
+    for invalid in (0, 0x7f000001, 0x08080808, 0xffffffff, 2**32):
+        board = Console([f"WIRE LEASE {invalid} -49 020506070809", done])
+        try:
+            linux_burst.lease(WifiBoard(board, "cedar"))
+            raise AssertionError("accepted an invalid test target")
+        except RuntimeError:
+            pass
+    board = Console([ready, done, done, done, "WIRE LEASE 3232236802 -49 020506070809", done] + [done] * 13)
+    with patch.object(linux_burst, "private_profile", return_value=(ssid, ap, key)), \
+            patch.object(linux_burst, "wireless_ap") as local, \
+            patch.object(linux_burst.socket, "socket") as socket, \
+            patch.object(linux_burst, "echo", return_value=0) as send, \
+            patch.object(linux_burst, "burst_snapshot", side_effect=burst_samples(1)), \
+            redirect_stdout(StringIO()) as output:
+        linux_burst.run(WifiBoard(board, "cedar"), None, 120, channel=1)
+    assert not local.called and send.call_count == 4
+    sock = socket.return_value.__enter__.return_value
+    sock.connect.assert_called_once_with(("192.168.5.2", 0))
+    assert sock.setsockopt.called and not sock.bind.called
+    assert board.received.endswith(b"\ns\nC\nHI\nU\nM0\nM\nM\nM0\nU\nTK\nD\nQ\n")
+    for value in (ssid.decode(), key.decode(), key.hex(), ap.hex(), "192.168.5.2", "020506070809"):
+        assert value not in output.getvalue()
+    print("PASS  Private HT20 bursts gate credentials, pin the AP and use a local lease without starting an AP")
+
+
+check_external()
+
 for link in (BLE, CLASSIC):
     with patch("wifi_pair.time.sleep"):
         ap, station = Mock(), Mock()

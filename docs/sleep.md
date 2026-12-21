@@ -803,6 +803,43 @@ uses 150 ms to accommodate these waits without increasing the queue
 depth. This isolates one cause of lost replies. The earlier network
 interface drops on the external AP remain unexplained.
 
+### Existing WPA2 AP burst test
+
+Use one original ESP32 and a **trusted direct USB cable**. Connect the
+Linux sender by Ethernet to the same private LAN. The AP must provide
+access to DHCP and a gateway that answers ping. Use a visible WPA2-PSK
+network with WMM, HT20 and CCMP on channel 1, 6 or 11. The sender needs
+the Python dependencies and ICMP permission from the [Linux AP
+test](#linux-ap-burst-test). The test leaves the AP configuration alone.
+
+Build the [Classic station and stock control](integration.md#classic-bluetooth)
+in fresh build directories with `-D CEDARMAC_PAIR_EXTERNAL=ON` in both
+projects. For CedarMAC, append `tests/sdkconfig.coex.defaults` and
+[tests/sdkconfig.external.defaults](../tests/sdkconfig.external.defaults)
+to the defaults in that order. The latter disables directed probes and
+enables the station recorder. Flash one image at a time on the same board.
+Omit `--classic-ssh` to leave the Bluetooth controller uninitialized.
+
+```sh
+python3 tests/linux_burst.py --cedar /dev/ttyUSB0 --external-ap --history \
+    --channel 1 --listen-interval 8 --count 1200 --classic-ssh user@host
+python3 tests/linux_burst.py --idf /dev/ttyUSB0 --external-ap \
+    --channel 1 --listen-interval 8 --count 1200 --classic-ssh user@host
+```
+
+Enter the SSID, AP MAC (BSSID) and WPA2 passphrase or 64-digit hex key
+at the hidden prompts. The runner checks the image and driver before
+sending the profile. USB framing uses hex without encryption. Disable
+serial recording and use only a board and network you control. The test
+image keeps Wi-Fi settings in RAM and accepts only station test commands.
+The regular pair image still accepts only generated profiles.
+
+The test checks the pinned BSSID, channel, HT20 negotiation, WPA2 and
+one DHCP lease. It uses a directly connected private IPv4 address for
+the bursts and checks five gateway replies before and after the four
+trials. Each Classic run also checks numbered L2CAP echoes through Wi-Fi
+shutdown. The runner resets the station on exit, including after a failure.
+
 ### Retest with WMM and DFS
 
 On `e29e60c` the same M5StickC Plus2 ran both fixtures with ESP-IDF

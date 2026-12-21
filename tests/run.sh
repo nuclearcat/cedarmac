@@ -21,6 +21,8 @@ flags=(-std=gnu17 -g -ffunction-sections -fdata-sections -fno-strict-aliasing
        -DCONFIG_ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP=1 "${extra[@]}"
        -I"$base/include" -I"$hardware/include" -I"$PWD/main" -I"$driver" -I"$driver/include")
 upstream=(-include "$base/config.h" -I"$src" -I"$src/utils")
+"$cc" "${flags[@]}" -Wall -Wextra tests/external_profile_test.c -o "$tmp/external_profile"
+"$tmp/external_profile"
 station=("$driver"/station.c "$driver"/candidates.c "$driver"/channel_switch.c "$driver"/roam.c "$driver"/dot11.c "$driver"/join.c
          "$driver"/rrm.c "$driver"/mbo.c "$driver"/reports.c "$driver"/measurement.c "$driver"/transition.c "$driver"/ht.c "$driver"/tx_control.c "$driver"/rx_window.c "$driver"/rx_ba.c "$driver"/tx_ba.c
          "$driver"/wds.c "$driver"/fragment.c)
