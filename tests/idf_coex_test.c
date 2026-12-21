@@ -39,6 +39,12 @@ void coex_disable(void)
     enabled = false;
 }
 
+uint32_t coex_status_get(uint8_t bitmap)
+{
+    assert(enabled && bitmap == COEX_STATUS_GET_BT_BITMAP);
+    return bt;
+}
+
 int coex_wifi_request(uint32_t event, uint32_t latency, uint32_t duration)
 {
     assert(enabled && event < 42 && !latency && duration && duration <= 1000000);
@@ -108,22 +114,47 @@ void idf_coex_test(void)
     idf_coex_tx();
     assert(!requests[9]);
     idf_coex_scan(1);
-    assert(flags == 1 && primary == 1 && !secondary);
+    assert(flags == 1 && primary == 1 && !secondary && requests[0] == 25000);
+    idf_coex_tx();
+    assert(requests[9] == 20000 && !idf_coex_wait(900000, 0));
     idf_coex_join(6);
     assert(flags == 2 && primary == 6);
     unsigned before = restarts;
-    idf_coex_connected(6, WIFI_SECOND_CHAN_BELOW, 100, 10);
+    idf_coex_connected(6, WIFI_SECOND_CHAN_BELOW, 100, 10, 1000000);
     assert(flags == 4 && scheme_ms == 1024 && primary == 6 && secondary == WIFI_SECOND_CHAN_BELOW);
     assert(requests[1] == 102400 && restarts == before + 1);
+    // A Classic link may be opened after Wi-Fi. A pending ESP-NOW
+    // receive window always wins when it starts sooner.
+    bt = false;
+    assert(!idf_coex_wait(1005000, 0));
+    bt = true;
+    assert(idf_coex_wait(1010000, 1015000) == 1015000);
+    assert(idf_coex_wait(1010000, 0) == 1025000);
+    int64_t searching = idf_coex_wait(1025000, 0);
+    assert(searching > 1025000 && searching < 1025000 + 102400);
     idf_coex_wake();
     assert(requests[0] == 25000);
-    idf_coex_beacon();
+    idf_coex_beacon(1060000);
     assert(!requests[0] && requests[1] == 50000 && restarts == before + 2);
+    int64_t next = 1060000 + 102400 - 6000;
+    assert(idf_coex_wait(1060000, next + 1) == next);
+    assert(idf_coex_wait(next + 3000, 0) == next + 102400 && requests[0] == 22000);
+    // A long modem nap must not accumulate drift or trigger expired
+    // requests. Even a missed beacon leaves the next one scheduled.
+    coex_wifi_release(0);
+    assert(idf_coex_wait(next + 9 * 102400 + 30000, 0) == next + 10 * 102400);
+    assert(!requests[0]);
+    assert(idf_coex_wait(next + 10 * 102400, 0) == next + 11 * 102400 && requests[0] == 25000);
     idf_coex_tx();
-    assert(requests[9] == 5000);
-    idf_coex_connected(11, 0, UINT16_MAX, UINT16_MAX);
+    assert(requests[9] == 12000);
+    idf_coex_scan(11);
+    assert(!idf_coex_wait(3000000, 0));
+    idf_coex_connected(11, 0, 1, 1, 3000000);
+    assert(idf_coex_wait(4000000, 4010000) == 4010000);
+    idf_coex_connected(11, 0, UINT16_MAX, UINT16_MAX, 5000000);
     assert(scheme_ms == 5000 && requests[1] <= 150000);
     assert(call(IDF_STOP) == ESP_OK && !enabled);
+    assert(!idf_coex_wait(6000000, 0));
     assert(call(IDF_START) == ESP_OK && enabled && !requests[41]);
     assert(call(IDF_STOP) == ESP_OK && call(IDF_DEINIT) == ESP_OK && !initialized);
     puts("PASS  Classic scheduler lifecycle, association, beacon windows and TX requests");

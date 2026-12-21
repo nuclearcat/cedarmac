@@ -13,7 +13,10 @@ void idf_coex_stop(void);
 void idf_coex_idle(void);
 void idf_coex_scan(uint8_t channel);
 void idf_coex_join(uint8_t channel);
-void idf_coex_connected(uint8_t channel, uint8_t second, uint16_t interval_tu, uint16_t listen);
-void idf_coex_beacon(void);
+void idf_coex_connected(uint8_t channel, uint8_t second, uint16_t interval_tu, uint16_t listen,
+                        int64_t now);
+void idf_coex_beacon(int64_t now);
+// While the PHY is on, service due requests and keep the earlier wake deadline.
+int64_t idf_coex_wait(int64_t now, int64_t edge);
 void idf_coex_wake(void);
 void idf_coex_tx(void);

@@ -59,7 +59,7 @@ list(APPEND role "esp32_radio.c" "radio_phy.c" "ht.c" "rx_dma.c")
 if(CONFIG_CEDARMAC_MODEM_SLEEP)
     list(APPEND role "power_save.c")
 endif()
-if(CONFIG_CEDARMAC_MODEM_SLEEP OR CONFIG_CEDARMAC_ESPNOW)
+if(CONFIG_CEDARMAC_MODEM_SLEEP OR CONFIG_CEDARMAC_ESPNOW OR CONFIG_CEDARMAC_BT_COEX)
     list(APPEND role "radio_wait.c")
 endif()
 

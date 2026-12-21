@@ -38,6 +38,9 @@
 #ifdef CONFIG_CEDARMAC_MODEM_SLEEP
 #include "power_save.h"
 #include "radio_phy.h"
+#endif
+#if defined(CONFIG_CEDARMAC_MODEM_SLEEP) || defined(CONFIG_CEDARMAC_ESPNOW) || defined(CONFIG_CEDARMAC_BT_COEX)
+#define WITH_WAKE_TIMER
 #include "radio_wait.h"
 #endif
 #include "esp32_radio.h"
@@ -152,7 +155,7 @@ static intr_handle_t mac_interrupt;
 #define DEFAULT_SLEEP_POLICY CEDARMAC_PS_MIN_MODEM
 #endif
 
-#if defined(CONFIG_CEDARMAC_MODEM_SLEEP) || defined(CONFIG_CEDARMAC_ESPNOW)
+#ifdef WITH_WAKE_TIMER
 static esp_timer_handle_t wake_timer;
 
 static void wake_radio(void *arg)
@@ -1536,8 +1539,15 @@ static uint32_t wait_for_work(void)
         wait = pdMS_TO_TICKS(20);
     }
 #endif
+#if defined(CONFIG_CEDARMAC_ESPNOW) || defined(CONFIG_CEDARMAC_BT_COEX)
+    int64_t edge = 0;
 #ifdef CONFIG_CEDARMAC_ESPNOW
-    radio_wait_on(wake_timer, plan.edge, wait, &cause);
+    edge = plan.edge;
+#endif
+#ifdef CONFIG_CEDARMAC_BT_COEX
+    edge = idf_coex_wait(esp_timer_get_time(), edge);
+#endif
+    radio_wait_on(wake_timer, edge, wait, &cause);
 #else
     xTaskNotifyWait(0, UINT32_MAX, &cause, wait);
 #endif
@@ -1887,7 +1897,7 @@ esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
         sta_deinit(&sta);
         return err;
     }
-#if defined(CONFIG_CEDARMAC_MODEM_SLEEP) || defined(CONFIG_CEDARMAC_ESPNOW)
+#ifdef WITH_WAKE_TIMER
     const esp_timer_create_args_t alarm = {.callback = wake_radio, .name = "cedarmac"};
     ESP_RETURN_ON_ERROR(esp_timer_create(&alarm, &wake_timer), CLIENT_TAG, "Create wake timer");
 #endif
@@ -2244,7 +2254,7 @@ static void release_roles(void)
         softap_radio_stop();
     }
 #endif
-#if defined(CONFIG_CEDARMAC_MODEM_SLEEP) || defined(CONFIG_CEDARMAC_ESPNOW)
+#ifdef WITH_WAKE_TIMER
     if (wake_timer) {
         esp_timer_stop_blocking(wake_timer, portMAX_DELAY);
         esp_timer_delete(wake_timer);
@@ -2261,7 +2271,7 @@ static esp_err_t prepare_roles(void)
     if (idf_station()) {
         ESP_RETURN_ON_ERROR(idf_open_port(NET_PORT_STA), CLIENT_TAG, "Station interface");
     }
-#if defined(CONFIG_CEDARMAC_MODEM_SLEEP) || defined(CONFIG_CEDARMAC_ESPNOW)
+#ifdef WITH_WAKE_TIMER
     if (idf_station() || idf_ap()) {
         const esp_timer_create_args_t alarm = {
             .callback = wake_radio, .arg = xTaskGetCurrentTaskHandle(), .name = "cedarmac"

@@ -11,15 +11,20 @@
 // values here. Request durations are in us, scheme intervals in ms.
 enum { IDLE = 0, SCAN = 1, JOIN = 2, CONNECTED = 4 };
 enum { BEACON = 0, WINDOW = 1, TX = 9, START = 41 };
-static uint32_t period_us;
-static bool active;
+enum { BEACON_US = 25000, LEAD_US = 6000, SEARCH_STEP_US = 8500 };
+static uint32_t period_us, spacing_us;
+static int64_t next_us;
+static unsigned active;
 
 static void state(unsigned bits, uint32_t ms)
 {
     coex_schm_status_bit_clear(COEX_SCHM_ST_TYPE_WIFI, SCAN | JOIN | CONNECTED);
     coex_schm_status_bit_set(COEX_SCHM_ST_TYPE_WIFI, bits);
     coex_schm_interval_set(ms);
-    active = bits != IDLE;
+    active = bits;
+    if (bits != CONNECTED) {
+        next_us = 0;
+    }
 }
 
 esp_err_t idf_coex_init(void)
@@ -62,7 +67,9 @@ void idf_coex_scan(uint8_t channel)
 {
     state(SCAN, 100);
     coex_wifi_channel_set(channel, 0);
+    coex_schm_process_restart();
     coex_wifi_request(WINDOW, 0, 150000);
+    coex_wifi_request(BEACON, 0, BEACON_US);
 }
 
 void idf_coex_join(uint8_t channel)
@@ -72,7 +79,8 @@ void idf_coex_join(uint8_t channel)
     coex_wifi_request(WINDOW, 0, 1000000);
 }
 
-void idf_coex_connected(uint8_t channel, uint8_t second, uint16_t interval_tu, uint16_t listen)
+void idf_coex_connected(uint8_t channel, uint8_t second, uint16_t interval_tu, uint16_t listen,
+                        int64_t now)
 {
     coex_wifi_channel_set(channel, second);
     period_us = (interval_tu ? interval_tu : 100u) * 1024u;
@@ -83,18 +91,43 @@ void idf_coex_connected(uint8_t channel, uint8_t second, uint16_t interval_tu, u
     // no associated beacon has synchronized the schedule yet.
     coex_schm_process_restart();
     coex_wifi_request(WINDOW, 0, period_us > 150000 ? 150000 : period_us);
+    // A probe response may have led to the join. Until the first real
+    // beacon, shift each receive window to cover a different phase.
+    next_us = now + BEACON_US;
+    spacing_us = period_us > SEARCH_STEP_US ? period_us - SEARCH_STEP_US : period_us;
 }
 
-void idf_coex_beacon(void)
+void idf_coex_beacon(int64_t now)
 {
+    spacing_us = period_us;
+    next_us = now + period_us - LEAD_US;
     coex_schm_process_restart();
     coex_wifi_request(WINDOW, 0, period_us > 100000 ? 50000 : period_us / 2);
     coex_wifi_release(BEACON);
 }
 
+int64_t idf_coex_wait(int64_t now, int64_t edge)
+{
+    // Avoid extra wakes without Classic or on APs with intervals too
+    // short for a separate receive request and a Bluetooth time slice.
+    if (!next_us || period_us < 2 * BEACON_US || !coex_status_get(COEX_STATUS_GET_BT_BITMAP)) {
+        return edge;
+    }
+    if (now >= next_us) {
+        // Skip expired slots after a nap. Keep the same phase across
+        // missed beacons, without accumulating timer or worker latency.
+        uint32_t late = (now - next_us) % spacing_us;
+        next_us = now + spacing_us - late;
+        if (late < 2 * LEAD_US) {
+            coex_wifi_request(BEACON, 0, BEACON_US - late);
+        }
+    }
+    return !edge || next_us < edge ? next_us : edge;
+}
+
 void idf_coex_wake(void)
 {
-    coex_wifi_request(BEACON, 0, 25000);
+    coex_wifi_request(BEACON, 0, BEACON_US);
 }
 
 void idf_coex_tx(void)
@@ -102,6 +135,6 @@ void idf_coex_tx(void)
     if (active) {
         // Let this bounded grant expire. Releasing it at DMA completion
         // can preempt the peer's immediate response or Block ACK.
-        coex_wifi_request(TX, 0, 5000);
+        coex_wifi_request(TX, 0, active == CONNECTED ? 12000 : 20000);
     }
 }

@@ -632,7 +632,8 @@ void idf_connected(const station_t *sta)
         return;
     }
 #ifdef CONFIG_CEDARMAC_BT_COEX
-    idf_coex_connected(sta->channel, association.ap.second, sta->beacon_interval_tu, sta->listen_interval);
+    idf_coex_connected(sta->channel, association.ap.second, sta->beacon_interval_tu,
+                       sta->listen_interval, idf_clock_us());
 #endif
     announce_home(idf.home, association.ap.second);
     wifi_event_sta_connected_t event = {
@@ -660,7 +661,8 @@ void idf_switched(const station_t *sta)
     }
     association.synchronized = false;
 #ifdef CONFIG_CEDARMAC_BT_COEX
-    idf_coex_connected(sta->channel, association.ap.second, sta->beacon_interval_tu, sta->listen_interval);
+    idf_coex_connected(sta->channel, association.ap.second, sta->beacon_interval_tu,
+                       sta->listen_interval, idf_clock_us());
 #endif
     announce_home(idf.home, WIFI_SECOND_CHAN_NONE);
 }
@@ -691,7 +693,7 @@ void idf_beacon(uint64_t timestamp, int8_t rssi)
         association.received_us = idf_clock_us();
         association.synchronized = true;
 #ifdef CONFIG_CEDARMAC_BT_COEX
-        idf_coex_beacon();
+        idf_coex_beacon(association.received_us);
 #endif
         carrier_beacon(rssi, association.received_us);
     }

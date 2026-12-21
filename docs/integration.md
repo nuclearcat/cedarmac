@@ -496,16 +496,24 @@ The stock Wi-Fi MAC, ESP-NOW and supplicant archives remain excluded.
 The option is off by default. The Wi-Fi request IDs are private to the
 ESP32 scheduler in ESP-IDF v6.1.1. Retest after SDK changes.
 
-The Wi-Fi worker tells the scheduler when it scans for its AP, joins,
-and receives a verified beacon. On association it requests one beacon
-interval, capped at 150 ms, so the first beacon can synchronize the
-schedule even if Classic started first. It requests a short window at
-modem wake and lets each 5 ms transmit request expire after sending.
-Stopping Wi-Fi releases the outstanding requests and the Wi-Fi
-reference to the scheduler. Bluetooth keeps its own reference.
+The Wi-Fi worker requests 20 ms for probe and join exchanges and
+12 ms for connected transmissions. Each request can cover the peer's
+immediate reply. On association the worker requests one beacon period
+(up to 150 ms). Until it hears a verified beacon it shifts the receive
+window by 8.5 ms per period to find the AP's timing.
+
+With Classic active and an AP beacon interval of at least 50 ms, the
+worker requests reception 6 ms before each expected beacon while the
+PHY is on. A missed beacon leaves the next deadline in place. This
+uses the existing wake timer, preserves earlier ESP-NOW deadlines and
+skips periods spent in modem sleep. Waking the modem makes a separate
+25 ms request. Wi-Fi shutdown releases the outstanding requests and
+its scheduler reference. Bluetooth keeps its own reference.
+
+#### Initial scheduler results
 
 On two M5StickC Plus2 boards with a Wi-Fi-only ESP-IDF AP and a Linux
-Classic client, the station passed two runs in each startup order
+Classic client, the first scheduler revision (`8c8c7a7`) passed two runs in each startup order
 (120/120 pings across eight Wi-Fi cycles). Three bursts with established
 links returned 1,440/1,440 replies. The laptop verified 227, 227 and 228
 L2CAP echoes during those runs. All six maximum-sleep trials recorded
@@ -525,6 +533,15 @@ In an instrumented run both ping cycles passed even though the station
 heard only one beacon per cycle. With Wi-Fi idle it missed the AP's
 beacons for six seconds and disconnected (reason 200). The stock
 station passed `classic-idle-idf` with 132 Linux echoes.
+
+#### Scheduled beacon reception
+
+With the receive deadlines above, the station passed `classic-idle`
+and both `classic-first` cycles with 130 and 322 verified Linux echoes
+respectively. With a Wi-Fi-only AP logging reply times, it returned
+480/480 replies with Classic (218 L2CAP echoes) and 480/480 with
+Bluetooth off. The scheduler increased the image with the recorder
+from 920,320 to 934,080 bytes.
 
 The measurements cover one numbered L2CAP echo stream and an HT20
 station on channel 6. Audio, multiple links, dual-mode Bluetooth,
