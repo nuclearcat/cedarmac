@@ -107,7 +107,7 @@ for fragments in on off; do
         "$driver"/softap.c "$driver"/wmm.c "$driver"/rx_dma.c "$driver"/link_quality.c "${station[@]}" \
         "$tmp"/{ap_auth_mac,ap_owe,ieee802_11}.o "${authenticator[@]}" \
         "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections,--wrap=os_get_reltime,--wrap=clock_gettime \
-        -Wl,--wrap=ap_auth_start,--wrap=wmac_set_ap_key -o "$tmp/softap_test"
+        -Wl,--wrap=ap_auth_start,--wrap=wmac_set_ap_key,--wrap=bip_install -o "$tmp/softap_test"
     "$tmp/softap_test"
 done
 "$cc" "${flags[@]}" -Wall -Wextra tests/virtual_ap_test.c "$driver"/virtual_ap.c -o "$tmp/virtual_ap"

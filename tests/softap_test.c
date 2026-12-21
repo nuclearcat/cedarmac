@@ -26,6 +26,25 @@ static sta_tim_t tim;
 // this test uses software crypto. Only the AP writes the register bank.
 wmac_t test_mac;
 static unsigned auth_starts, pairwise_programs, group_programs;
+static struct {
+    struct integrity_key *recipient[2];
+    int slot[2];
+    unsigned count;
+} integrity;
+
+bool __real_bip_install(struct integrity_key *, int, const uint8_t *, size_t, const uint8_t *, size_t);
+bool __wrap_bip_install(struct integrity_key *slots, int id, const uint8_t *key, size_t len,
+                        const uint8_t *sequence, size_t size)
+{
+    bool installed = __real_bip_install(slots, id, key, len, sequence, size);
+    if (installed) {
+        unsigned i = integrity.count++ % 2;
+        integrity.recipient[i] = slots;
+        integrity.slot[i] = id;
+    }
+    return installed;
+}
+
 bool __real_wmac_set_ap_key(wmac_t *, unsigned, unsigned, const uint8_t *, const uint8_t *);
 bool __wrap_wmac_set_ap_key(wmac_t *mac, unsigned iface, unsigned slot,
                             const uint8_t *peer, const uint8_t *key)
@@ -2193,16 +2212,23 @@ int __wrap_clock_gettime(clockid_t id, struct timespec *ts)
     return result;
 }
 
-static void periodic_rotation(void)
+static void periodic_rotation(cedar_pmf_t pmf)
 {
     softap_config_t cfg = lab;
+    cfg.pmf = pmf;
     cfg.pmk = (uint8_t[32]){71};
     for (unsigned test = 0; test < 2; ++test) {
         cfg.gtk_rekey_interval = test ? 60 : 0;
+        integrity.count = 0;
         softap_t *ap = softap_create(&cfg);
         assert(ap);
+        assert(integrity.count == !!pmf);
+        // The empty BSS has its own initial generation. Measure the
+        // generation selected for the first client separately.
+        integrity.count = 0;
         station_t s;
         join(ap, &s, phone, 1000, cfg.pmk);
+        assert(integrity.count == !!pmf);
         personal_t *security = s.security;
         softap_client_t client;
         unsigned aid = s.aid;
@@ -2219,9 +2245,16 @@ static void periodic_rotation(void)
         assert(pairwise_programs == ptks + 1 && wmac_ap_key_enabled(&test_mac, WMAC_AP_INTERFACE, pairwise));
         assert(s.security == security && personal_ready(security) && personal_has_ptk(security));
         assert(softap_client(ap, aid, &client) && client.online);
+        assert(client.pmf == !!pmf && personal_uses_pmf(security) == !!pmf);
+        assert(integrity.count == (pmf ? 2 : 0));
+        if (pmf) {
+            assert(integrity.recipient[0] != integrity.recipient[1] && integrity.slot[0] == integrity.slot[1]);
+        }
         exchange(ap, &s, 6000);
         for (unsigned period = 1; period <= 2; ++period) {
             unsigned slot = meta.key_slot;
+            int previous_id = pmf ? integrity.slot[0] : 0;
+            integrity.count = 0;
 #ifdef CONFIG_CEDARMAC_AP_STATS
             cedarmac_ap_stats_t before, after;
             assert(softap_peer_stats(ap, s.aid, &before) && before.group_generation);
@@ -2248,6 +2281,13 @@ static void periodic_rotation(void)
             exchange(ap, &s, us + 3000);
             assert((meta.key_slot != slot) == (test != 0));
             assert(pairwise_programs == ptks + 1 && group_programs == gtks + period * test);
+            // Both endpoints install the new management key on a PMF rekey.
+            assert(personal_uses_pmf(security) == !!pmf);
+            assert(integrity.count == (pmf && test ? 2 : 0));
+            if (pmf && test) {
+                assert(integrity.recipient[0] != integrity.recipient[1]);
+                assert(integrity.slot[0] == integrity.slot[1] && integrity.slot[0] != previous_id);
+            }
 #ifdef CONFIG_CEDARMAC_AP_STATS
             assert(softap_peer_stats(ap, s.aid, &after));
             assert(after.group_generation == before.group_generation + test);
@@ -2257,13 +2297,62 @@ static void periodic_rotation(void)
         assert(!wmac_ap_key_enabled(&test_mac, WMAC_AP_INTERFACE, pairwise));
         assert(sta_link_lost(&s, 20) == STA_DISCONNECTED);
         assert(s.security == security && !personal_ready(security) && !personal_has_ptk(security));
+        assert(!personal_uses_pmf(security));
         assert(!sta_encapsulate(&s, ip, sizeof(ip), uplink));
         softap_destroy(ap);
         sta_deinit(&s);
         timer_seconds = 0;
     }
-    puts("PASS  Configured AP group rotation repeats at 60 seconds and stays off at zero");
-    puts("PASS  WPA2 data ports open after authorization, stay protected through renewal and close on link loss");
+    if (pmf) {
+        puts("PASS  WPA2 management protection follows each group key renewal and clears on link loss");
+    } else {
+        puts("PASS  Configured AP group rotation repeats at 60 seconds and stays off at zero");
+        puts("PASS  WPA2 data ports open after authorization, stay protected through renewal and close on link loss");
+    }
+}
+
+// Restart our local AP with a different configuration, keeping the
+// channel, network name and MAC. The station must renegotiate security.
+static void security_change(void)
+{
+    const uint8_t pmk[32] = {72};
+    for (unsigned secured = 0; secured < 2; ++secured) {
+        softap_config_t cfg = lab;
+        cfg.pmk = secured ? pmk : NULL;
+        softap_t *ap = softap_create(&cfg);
+        station_t s;
+        assert(ap);
+        join(ap, &s, phone, 1000, cfg.pmk);
+        if (secured) {
+            handshake(ap, &s, true);
+        }
+        personal_t *profile = s.security;
+        assert(!!profile == secured && sta_share_channel(&s, cfg.channel));
+        int64_t now = softap_next_beacon(ap);
+        size_t len = next(ap, now);
+        assert(len && downlink[0] == FC_BEACON && sta_receive(&s, downlink, len, now / 1000) == STA_IDLE);
+        assert(s.phase == STA_ASSOCIATED && s.security == profile);
+        exchange(ap, &s, now + 1000);
+        now = softap_next_beacon(ap);
+        softap_destroy(ap);
+
+        cfg.pmk = secured ? NULL : pmk;
+        ap = softap_create(&cfg);
+        assert(ap);
+        len = next(ap, now);
+        assert(len && downlink[0] == FC_BEACON);
+        assert(sta_receive(&s, downlink, len, now / 1000) == STA_DISCONNECTED);
+        assert(s.security == profile && (!profile || !personal_has_ptk(profile)));
+        assert(sta_tick(&s, s.retry_after_ms) == STA_TUNE && s.channel == cfg.channel);
+        now = softap_next_beacon(ap);
+        len = next(ap, now);
+        assert(len && downlink[0] == FC_BEACON);
+        assert(sta_receive(&s, downlink, len, now / 1000) == (secured ? STA_INCOMPATIBLE : STA_PROTECTED));
+        assert(s.phase == STA_SCANNING && s.security == profile && !up);
+        sta_deinit(&s);
+        softap_destroy(ap);
+    }
+    puts("PASS  An AP security mode change ends the old association and preserves the configured station policy");
 }
 
 static unsigned advance_sec;
@@ -3832,7 +3921,9 @@ int main(void)
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
     dual_networks();
 #endif
-    periodic_rotation();
+    periodic_rotation(CEDAR_PMF_OFF);
+    periodic_rotation(CEDAR_PMF_REQUIRED);
+    security_change();
     rate_selection();
     ofdm();
     downlink_burst();
