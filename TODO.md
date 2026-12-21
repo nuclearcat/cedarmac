@@ -319,6 +319,9 @@ application checks separately.
 - [x] Support [fast-scan retries](docs/scan.md#candidate-retries). Preserve
   the count in NVS and [compare failed joins](docs/idf-behavior.md#connection-retries)
   with ESP-IDF in both scan modes.
+- [ ] Run the [fast-scan retry test on two boards](docs/scan.md#fast-scan-retries-on-two-boards).
+  Record authentication starts, disconnect reasons and elapsed times
+  with both drivers as the station. Check DHCP and pings on success.
 - [ ] Address SAE options, Transition Disable and AP BSS Max Idle
   separately. Keep the [profile expectations](tests/idf_profiles/esp32.csv)
   aligned with each verified change.

@@ -1600,6 +1600,7 @@ python tests/wifi_pair.py --case offchannel
 python tests/wifi_pair.py --case offchannel-repeat
 python tests/wifi_pair.py --case disconnect
 python tests/wifi_pair.py --case strongest
+python tests/wifi_pair.py --case fast-retry
 python tests/wifi_pair.py --case csa
 python tests/wifi_pair.py --case rrm-idf
 python tests/wifi_pair.py --case btm-idf
