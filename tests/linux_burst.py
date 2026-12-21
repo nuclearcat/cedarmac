@@ -85,7 +85,8 @@ def gateway(station, external):
     return True
 
 
-def trial(station, sock, policy, count, history, link=None, channel=6, *, spaced=False, burst_size=6):
+def trial(station, sock, policy, count, history, link=None, channel=6, *,
+          spaced=False, burst_size=6, wake_check=False):
     stock = station.name == "idf"
     station.command("M" if policy else "M0")
     time.sleep(1.25)
@@ -94,6 +95,8 @@ def trial(station, sock, policy, count, history, link=None, channel=6, *, spaced
     before = None if stock else burst_snapshot(station)
     if link:
         last = link.progress(station, None)
+    if wake_check and policy:
+        station.command("TWK")
     # Space single probes beyond a ten-beacon nap at 100 TU. They need
     # buffered delivery during sleep but need not form aggregates.
     # Any loss fails the comparison. Collect the counters even when a
@@ -101,6 +104,14 @@ def trial(station, sock, policy, count, history, link=None, channel=6, *, spaced
     lost = echo(sock, 1 if spaced else burst_size, count, interval=MIN_PROBE_GAP if spaced else None,
                 extra_wait=1.024 if policy else 0, require_all_sizes=False)
     after = None if stock else burst_snapshot(station)
+    retry_ok = True
+    if wake_check and policy:
+        delay = station.measure(b"TWD", b"WAKE")
+        station.result("TWD")
+        retry_ok = 0 < delay < 100_000
+        print(f"Buffered wake retry after {delay} us" if delay else "No buffered wake retry observed", flush=True)
+        if not retry_ok:
+            print("FAIL  Expected one buffered wake retry within 100 ms", flush=True)
     if link:
         link.check_burst(station, None, last)
     if stock:
@@ -115,13 +126,15 @@ def trial(station, sock, policy, count, history, link=None, channel=6, *, spaced
     delta = burst_delta(before, after)
     print(f"HT20 {'max' if policy else 'off'} {count - lost}/{count}, RX window {after['rx_ba_window']}, "
           + burst_report(before, after, delta), flush=True)
-    return (not lost and (spaced or (delta["rx_ampdu"] > 0 and delta["tx_ba_acked"] > 0)) and
+    return (not lost and retry_ok and (spaced or (delta["rx_ampdu"] > 0 and delta["tx_ba_acked"] > 0)) and
             not delta["netif_drops"] and not delta["sta_drops"] and not delta["rx_nomem"] and
             (delta["naps"] > 0 and delta["buffered"] > 0 if policy else not delta["naps"]))
 
 
 def run(station, interface, count, history=False, listen_interval=10, classic_ssh=None, channel=6, *,
-        spaced=False, burst_size=6):
+        spaced=False, burst_size=6, wake_check=False):
+    if wake_check and (station.name != "cedar" or interface is not None):
+        raise RuntimeError("--wake-check requires --cedar and --external-ap")
     if spaced:
         count = PROBE_COUNT
     else:
@@ -154,7 +167,7 @@ def run(station, interface, count, history=False, listen_interval=10, classic_ss
             sock.connect((str(target), 0))
             # Complete the full comparison even when some replies go missing.
             results = [trial(station, sock, policy, count, history, link, channel,
-                             spaced=spaced, burst_size=burst_size)
+                             spaced=spaced, burst_size=burst_size, wake_check=wake_check)
                        for policy in (0, 2, 2, 0)]
         final = gateway(station, interface is None)
         station.command("TK")
@@ -165,6 +178,8 @@ def run(station, interface, count, history=False, listen_interval=10, classic_ss
     if not initial or not final or not all(results):
         if station.name == "idf":
             raise RuntimeError("Missing traffic on ESP-IDF")
+        if wake_check:
+            raise RuntimeError("Missing traffic, sleep evidence or timely wake retry")
         if spaced:
             raise RuntimeError("Missing traffic or sleep evidence")
         raise RuntimeError("Missing traffic, aggregation or sleep evidence")
@@ -195,6 +210,8 @@ def main():
     parser.add_argument("--classic-ssh", type=classic_ssh_host,
                         help="also check a Classic Bluetooth link to a separate Linux host")
     parser.add_argument("--history", action="store_true", help="freeze the station recorder on burst failures")
+    parser.add_argument("--wake-check", action="store_true",
+                        help="simulate one failed buffered wake per maximum sleep trial on the CedarMAC external image")
     args = parser.parse_args()
     if args.spaced and args.burst_size is not None:
         parser.error("--spaced and --burst-size cannot be combined")
@@ -207,11 +224,13 @@ def main():
         parser.error("--wifi-device supports listen intervals of 8 and 10 beacons")
     if args.idf and args.history:
         parser.error("--history requires the CedarMAC station recorder")
+    if args.wake_check and (args.idf or not args.external_ap):
+        parser.error("--wake-check requires --cedar and --external-ap")
     with serial.Serial(args.idf or args.cedar, 115200, timeout=0.25, write_timeout=2, exclusive=True) as port:
         station = Board(port, "idf" if args.idf else "cedar")
         try:
             run(station, args.wifi_device, count, args.history, args.listen_interval,
-                args.classic_ssh, args.channel, spaced=args.spaced, burst_size=size)
+                args.classic_ssh, args.channel, spaced=args.spaced, burst_size=size, wake_check=args.wake_check)
         finally:
             if station.ready:
                 port.rts = True

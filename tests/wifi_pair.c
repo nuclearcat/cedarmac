@@ -67,6 +67,35 @@ static bool expect_sae, expect_owe;
 enum { FULL_SAE = 1, CACHED_SAE = 2, PSK_AUTH = 4, OWE_AUTH = 8, FT_SAE_AUTH = 16 };
 static atomic_uint auth_path, ap_auth_path;
 
+#if defined(CEDARMAC_PAIR_EXTERNAL) && defined(CONFIG_CEDARMAC_MODEM_SLEEP)
+#include "../components/cedarmac/power_save.h"
+// Test one failed local PM=0 submission when the AP reports waiting
+// unicast. No frame is transmitted for this attempt. The radio task
+// owns the policy and timestamps, the UART task arms and reads the test.
+static atomic_bool withhold_wake;
+static atomic_uint wake_retry_us;
+extern ps_action_t __real_ps_poll(power_save_t *, int64_t, int64_t *);
+ps_action_t __wrap_ps_poll(power_save_t *ps, int64_t now, int64_t *wake_at)
+{
+    static unsigned previous;
+    static int64_t withheld_at;
+    ps_action_t action = __real_ps_poll(ps, now, wake_at);
+    bool indication = ps->buffered != previous;
+    previous = ps->buffered;
+    if (action == PS_SEND_WAKE) {
+        if (withheld_at) {
+            wake_retry_us = (unsigned)(now - withheld_at);
+            withheld_at = 0;
+        } else if (indication && atomic_exchange(&withhold_wake, false)) {
+            withheld_at = now;
+            ps_complete(ps, false, now);
+            return PS_WAIT;
+        }
+    }
+    return action;
+}
+#endif
+
 #ifdef CONFIG_CEDARMAC_SCAN_CONNECT
 // The normal station join calls sta_probe on every scan dwell, even a
 // passive one. A join from a selected scan result must not visit it.
@@ -2314,6 +2343,18 @@ static esp_err_t command(char *line)
     if (line[0] == '!') {
         return start(line);
     }
+#if defined(CONFIG_CEDARMAC_IDF_API) && defined(CONFIG_CEDARMAC_MODEM_SLEEP)
+    if (running && !strcmp(line, "TWK")) {
+        wake_retry_us = 0;
+        withhold_wake = true;
+        return ESP_OK;
+    }
+    if (running && !strcmp(line, "TWD")) {
+        withhold_wake = false;
+        printf("WIRE WAKE %u\n", (unsigned)wake_retry_us);
+        return ESP_OK;
+    }
+#endif
     if (running && !strcmp(line, "HI")) {
         wifi_ap_record_t record;
         esp_netif_ip_info_t ip;

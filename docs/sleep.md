@@ -897,6 +897,25 @@ For a low-rate control, use `--spaced` in place of `--count` and
 longer than a ten-beacon nap at 100 TU. CedarMAC checks for naps and
 buffered unicast indications at maximum sleep without requiring aggregation.
 
+#### Check recovery after a failed wake
+
+On the CedarMAC external test image, add `--wake-check` to simulate
+one failed wake notification during each maximum-sleep trial. Use
+eight beacons so a normal nap leaves room in the AP's queue.
+
+```sh
+python3 tests/linux_burst.py --cedar /dev/ttyUSB0 --external-ap --history \
+    --channel 1 --listen-interval 8 --count 360 --wake-check
+```
+
+When the AP indicates waiting unicast, the [test application](../tests/wifi_pair.c)
+reports one local submission failure to the power-save policy before
+the station transmits its wake frame. It measures the time to the next
+wake request. The check requires a retry within 100 ms, one burst
+interval at the default size. The usual delivery and sleep checks
+still apply. The test leaves both sleep-off trials unchanged. Without
+`--wake-check` the test never withholds a notification.
+
 ### Retest with WMM and DFS
 
 On `e29e60c` the same M5StickC Plus2 ran both fixtures with ESP-IDF

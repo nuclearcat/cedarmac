@@ -926,6 +926,39 @@ def check_burst_size():
 check_burst_size()
 
 
+def check_wake_retry():
+    for ap in (["--external-ap", "--idf", "port"], ["--wifi-device", "wlan0"]):
+        with patch("sys.argv", ["linux_burst.py", "--wake-check"] + ap), redirect_stderr(StringIO()) as errors:
+            try:
+                linux_burst.main()
+                raise AssertionError("wake check on an incompatible station")
+            except SystemExit as error:
+                assert error.code == 2 and "--wake-check requires" in errors.getvalue()
+    for delay in (0, 12_000, 100_000, 1_000_000):
+        station = Mock()
+        station.name = "cedar"
+        station.measure.side_effect = [delay, 15_000]
+        with patch.object(linux_burst, "private_profile", return_value=()), \
+                patch.object(linux_burst, "start_external"), patch.object(linux_burst, "lease"), \
+                patch.object(linux_burst.socket, "socket"), patch.object(linux_burst, "echo", return_value=0), \
+                patch.object(linux_burst, "burst_snapshot", side_effect=burst_samples()), patch("time.sleep"), \
+                redirect_stdout(StringIO()) as output:
+            try:
+                linux_burst.run(station, None, 120, wake_check=True)
+                assert delay == 12_000
+            except RuntimeError as error:
+                assert delay != 12_000 and "timely wake retry" in str(error)
+        commands = [c.args[0] for c in station.command.call_args_list]
+        assert commands == ["s", "C", "U", "M0", "M", "TWK", "M", "TWK", "M0", "U", "TK", "D", "Q"]
+        assert [c.args for c in station.measure.call_args_list] == [(b"TWD", b"WAKE")] * 2
+        assert [c.args for c in station.result.call_args_list] == [("TWD",)] * 2
+        assert ("FAIL  Expected one buffered wake retry" in output.getvalue()) == (delay != 12_000)
+    print("PASS  Buffered wake checks distinguish missing, slow and timely retries on both sleep trials")
+
+
+check_wake_retry()
+
+
 def check_spaced():
     station = Mock()
     station.name = "cedar"
