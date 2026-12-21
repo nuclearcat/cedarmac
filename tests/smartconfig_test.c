@@ -84,11 +84,15 @@ static void tick(int64_t ms, const uint8_t *ap)
     sc_tick(now, ap);
 }
 
-static void receive(const uint16_t *p, size_t count, uint8_t channel, uint8_t error)
+static void frames(const uint16_t *p, size_t count, uint8_t channel, uint8_t error, bool from_ap)
 {
     uint8_t b[RX_PREFIX + 1200] = {0};
     uint8_t *word = b + RX_PREFIX;
-    memcpy(word + 4, (uint8_t[24]){8,1,0,0, 2,0,0,0,0,1, 2,0,0,0,0,2, 255,255,255,255,255,255}, 24);
+    if (from_ap) {
+        memcpy(word + 4, (uint8_t[24]){8,2,0,0, 255,255,255,255,255,255, 2,0,0,0,0,1, 2,0,0,0,0,2}, 24);
+    } else {
+        memcpy(word + 4, (uint8_t[24]){8,1,0,0, 2,0,0,0,0,1, 2,0,0,0,0,2, 255,255,255,255,255,255}, 24);
+    }
     word[3] = error;
     for (size_t i = 0; i < count; ++i) {
         unsigned wire = p[i] + 64;
@@ -96,6 +100,100 @@ static void receive(const uint16_t *p, size_t count, uint8_t channel, uint8_t er
         word[1] = wire >> 8;
         sc_receive(b, RX_PREFIX + ((wire + 3) & ~3u), channel);
     }
+}
+
+static void receive(const uint16_t *p, size_t count, uint8_t channel, uint8_t error)
+{
+    frames(p, count, channel, error, false);
+}
+
+static void announcement(uint8_t ap, uint8_t ds, uint8_t ht)
+{
+    uint8_t b[RX_PREFIX + 68] = {0};
+    uint8_t *word = b + RX_PREFIX;
+    uint8_t *f = word + 4;
+    f[0] = 0x80;
+    memset(f + 4, 255, 6);
+    f[10] = f[16] = 2;
+    f[15] = f[21] = ap;
+    unsigned n = 36;
+    if (ds) {
+        memcpy(f + n, (uint8_t[]){3, 1, ds}, 3);
+        n += 3;
+    }
+    if (ht) {
+        memcpy(f + n, (uint8_t[]){61, 22, ht}, 3);
+        n += 24;
+    }
+    word[0] = n + 4;
+    sc_receive(b, RX_PREFIX + ((word[0] + 3) & ~3u), idf.current);
+}
+
+static void adjacent_channel(void)
+{
+    smartconfig_start_config_t cfg = SMARTCONFIG_START_CONFIG_DEFAULT();
+    cfg.esp_touch_v2_enable_crypt = true;
+    cfg.esp_touch_v2_key = "example-test-key";
+    assert(call(IDF_SC_TYPE, .value = SC_TYPE_ESPTOUCH_V2) == ESP_OK);
+    idf.channels = (1 << 5) | (1 << 6);
+    assert(call(IDF_SC_START, .input = &cfg) == ESP_OK);
+    tick(0, NULL);
+    assert(idf.current == 5);
+    announcement(1, 6, 6);
+    tick(120, NULL);
+    tick(240, NULL);
+    assert(idf.current == 6 && sc_stop() == ESP_OK);
+
+    for (int down = 0; down < 2; down++) {
+        memset(posts, 0, sizeof(posts));
+        assert(call(IDF_SC_START, .input = &cfg) == ESP_OK);
+        tick(0, NULL);
+        tick(120, NULL);
+        tick(240, NULL);
+        assert(idf.current == 5);
+        // The guide and header arrived on channel 5, but the AP uses 6.
+        frames(v2_random, 12, 5, 0, down);
+        tick(250, NULL);
+        announcement(9, 6, 6); // Different BSSID.
+        announcement(1, 5, 6); // Disagreeing primary channels.
+        announcement(1, 11, 0); // Outside the active channel mask.
+        tick(260, NULL);
+        assert(idf.current == 5);
+        announcement(1, down ? 0 : 6, down ? 6 : 0);
+        assert(sc_wait(260) == 0 && idf.current == 5);
+        tick(261, NULL);
+        assert(idf.current == 6 && sc_wait(261) > 0);
+        frames(v2_random + 12, sizeof(v2_random) / sizeof(*v2_random) - 12, 6, 0, down);
+        tick(270, NULL);
+        assert(posts[SC_EVENT_FOUND_CHANNEL] == 1 && posts[SC_EVENT_GOT_SSID_PSWD] == 1);
+        assert(!strcmp((char *)settings.password, "only-a-test"));
+        assert(sc_stop() == ESP_OK);
+    }
+    // A complete profile needs no further retune, even if the channel
+    // event must wait for queue space.
+    assert(call(IDF_SC_START, .input = &cfg) == ESP_OK);
+    tick(0, NULL);
+    tick(120, NULL);
+    tick(240, NULL);
+    receive(v2_random, 4, 5, 0);
+    announcement(1, 6, 0);
+    receive(v2_random + 4, sizeof(v2_random) / sizeof(*v2_random) - 4, 5, 0);
+    queue_full = true;
+    tick(250, NULL);
+    assert(idf.current == 5 && sc_wait(250) > 0);
+    queue_full = false;
+    tick(260, NULL);
+    assert(idf.current == 6 && sc_stop() == ESP_OK);
+
+    idf.mode = WIFI_MODE_APSTA;
+    assert(call(IDF_SC_START, .input = &cfg) == ESP_OK);
+    tick(0, NULL);
+    tick(120, NULL);
+    receive(v2_random, 4, 6, 0);
+    announcement(1, 5, 5);
+    tick(121, NULL);
+    assert(idf.current == 6 && sc_stop() == ESP_OK);
+    puts("PASS SmartConfig follows the locked AP primary channel and keeps APSTA at home");
 }
 
 int main(void)
@@ -330,4 +428,5 @@ int main(void)
     assert(sc_stop() == ESP_OK && !monitor && !idf.scanning);
     puts("PASS SmartConfig combined mode unlocks on timeout and discards partial settings");
 #endif
+    adjacent_channel();
 }

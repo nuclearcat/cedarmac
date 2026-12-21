@@ -4,6 +4,7 @@
 #include "smartconfig.h"
 #include "esptouch.h"
 #include "esptouch_ack.h"
+#include "ie.h"
 #include "rx_dma.h"
 #include "rx_info.h"
 #include <stdatomic.h>
@@ -17,7 +18,7 @@ typedef struct {
     esptouch_t touch;
     int64_t deadline, expires;
     uint16_t allowed, remaining, seen;
-    uint8_t phase, sent, bssid[6];
+    uint8_t phase, sent, primary, bssid[6];
     bool fast, log, preferred, extended, found, complete, encrypted;
     uint8_t key[16];
     union {
@@ -227,6 +228,37 @@ esp_err_t sc_command(const idf_command_t *cmd)
     }
 }
 
+// A strong AP can be audible one channel away. Use only an unambiguous
+// DS Parameter Set or HT Operation from an infrastructure announcement.
+static uint8_t primary_channel(const uint8_t *f, unsigned wire)
+{
+    // The caller checked wire >= 40 (24-byte header, 12 fixed bytes, FCS).
+    ie_reader_t ies = {f + 36, wire - 40};
+    const uint8_t *ie;
+    uint8_t primary = 0;
+    bool ds = false, ht = false;
+    while ((ie = ie_next(&ies))) {
+        if (ie[0] == 3) {
+            if (ds || ie[1] != 1) {
+                return 0;
+            }
+            ds = true;
+        } else if (ie[0] == 61) {
+            if (ht || ie[1] != 22) {
+                return 0;
+            }
+            ht = true;
+        } else {
+            continue;
+        }
+        if (!ie[2] || (primary && primary != ie[2])) {
+            return 0;
+        }
+        primary = ie[2];
+    }
+    return ies.left ? 0 : primary;
+}
+
 void sc_receive(const uint8_t *bytes, size_t len, uint8_t channel)
 {
     session_t *s = session;
@@ -242,10 +274,20 @@ void sc_receive(const uint8_t *bytes, size_t len, uint8_t channel)
             continue;
         }
         const uint8_t *f = status + 4;
-        if (s->phase == SURVEY) {
-            if (f[0] == 0x80 || f[0] == 0x50) {
-                s->seen |= 1u << channel;
+        if ((f[0] == 0x80 || f[0] == 0x50) && !(f[1] & 0xc7) &&
+            !memcmp(f + 10, f + 16, 6)) {
+            if (s->phase == SURVEY) {
+                uint8_t primary = primary_channel(f, wire);
+                s->seen |= 1u << (sta_in_channels(s->allowed, primary) ? primary : channel);
+            } else if (s->phase == LOCKED && !s->primary && !memcmp(f + 16, s->bssid, 6)) {
+                uint8_t primary = primary_channel(f, wire);
+                if (sta_in_channels(s->allowed, primary)) {
+                    s->primary = primary;
+                }
             }
+            continue;
+        }
+        if (s->phase == SURVEY) {
             continue;
         }
         touch_result_t result = esptouch_rx(&s->touch, f, wire);
@@ -255,6 +297,10 @@ void sc_receive(const uint8_t *bytes, size_t len, uint8_t channel)
             s->extended = true;
             s->deadline = idf_clock_us() / 1000 + 400;
         } else if (result == TOUCH_LOCK || result == TOUCH_PROGRESS) {
+            if (result == TOUCH_LOCK) {
+                memcpy(s->bssid, f + (s->touch.direction == 1 ? 4 : 10), 6);
+                s->primary = 0;
+            }
             s->phase = LOCKED;
             s->deadline = idf_clock_us() / 1000 + LOCK_MS;
         } else if (result == TOUCH_COMPLETE) {
@@ -264,8 +310,16 @@ void sc_receive(const uint8_t *bytes, size_t len, uint8_t channel)
     }
 }
 
+static bool retune_pending(const session_t *s)
+{
+    return s->phase == LOCKED && !s->complete && s->primary && s->primary != idf.current;
+}
+
 unsigned sc_wait(int64_t now)
 {
+    if (retune_pending(session)) {
+        return 0;
+    }
     int64_t left = session->deadline - now;
     return left > 0 ? (unsigned)left : 0;
 }
@@ -359,6 +413,12 @@ void sc_tick(int64_t now, const uint8_t *connected_ap)
     }
     if (s->phase == ACK) {
         acknowledge(s, now, connected_ap);
+        return;
+    }
+    // Retune outside the DMA loop. Keep the locked sender, decoded blocks
+    // and original deadline. APSTA's allowed mask contains only its home.
+    if (retune_pending(s) && tune(s->primary) != ESP_OK) {
+        sc_stop();
         return;
     }
     if (s->phase == LOCKED && !s->found) {
