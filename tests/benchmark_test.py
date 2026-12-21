@@ -83,8 +83,11 @@ def check_echo():
                 clock[0] += 0.001
                 return super().recv(size)
 
+        times = []
         with patch("ht_echo.time.monotonic", side_effect=lambda: clock[0]), redirect_stdout(StringIO()) as report:
-            assert echo(Timed(), burst_size=20, count=40) == 0
+            assert echo(Timed(), burst_size=20, count=40, timings=times) == 0
+        assert times[0] == (0, 0, 1472, 0, 39000) and times[19] == (19, 19, 1469, 19000, 20000)
+        assert times[20] == (20, 0, 128, 40000, 79000) and len(times) == 40
         assert "median 20.00, p95 37.00, max 39.00" in report.getvalue()
         polls = []
         assert echo(Replies(), 24, 7200, lambda: polls.append(1)) == 0

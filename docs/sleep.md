@@ -879,6 +879,14 @@ and have no latency sample. For burst traffic the sender also groups
 all missing replies by position within a burst. Position 0 is the
 first request, regardless of which payload size it used.
 
+Use `--timings run.csv` on either AP fixture to record every request.
+Choose a new filename for each boot. Rows include the trial number,
+sleep policy, zero-based sequence and burst position, payload size
+and send and receive times in microseconds relative to the first
+send in that trial. A missing reply leaves `received_us` blank.
+The sender writes the rows after each trial, including trials with
+loss. The file contains no addresses, credentials or packet contents.
+
 The test checks the pinned BSSID, channel, HT20 negotiation, WPA2 and
 one DHCP lease. It uses a directly connected private IPv4 address for
 the bursts and checks five gateway replies before and after the four
@@ -921,10 +929,10 @@ reports one local submission failure to the power-save policy before
 the station transmits its wake frame. It measures the time to the next
 wake request. The check requires a delay of at least 10 ms and less
 than 100 ms, one burst interval at the default size. It also checks
-the [retry counters](api.md#diagnostics) when available.
-The usual delivery and sleep checks
-still apply. The test leaves both sleep-off trials unchanged. Without
-`--wake-check` the test never withholds a notification.
+the [retry counters](api.md#diagnostics) when available. The usual
+delivery and sleep checks still apply. The test leaves both sleep-off
+trials unchanged. Without `--wake-check` the test never withholds a
+notification.
 
 ### Retest with WMM and DFS
 

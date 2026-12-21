@@ -6,6 +6,8 @@ import argparse
 import csv
 import errno
 from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, Mock, patch
 
 from serial_test import monitor
@@ -924,6 +926,51 @@ def check_burst_size():
 
 
 check_burst_size()
+
+
+def check_timing_csv():
+    station = Mock(name="stock")
+    station.name = "idf"
+    sock = MagicMock()
+    replies = []
+
+    def send(packet):
+        if int.from_bytes(packet[6:8], "big") != 0:
+            replies.append(b"\0" + packet[1:])
+
+    sock.send.side_effect = send
+    sock.recv.side_effect = lambda _: replies.pop()
+    with TemporaryDirectory() as folder, patch.object(linux_burst, "private_profile", return_value=()), \
+            patch.object(linux_burst, "start_external") as start, patch.object(linux_burst, "lease"), \
+            patch.object(linux_burst.socket, "socket") as open_socket, patch("time.sleep"), \
+            patch("select.select", side_effect=lambda *_: (bool(replies), [], [])), redirect_stdout(StringIO()):
+        path = Path(folder) / "timings.csv"
+        open_socket.return_value.__enter__.return_value = sock
+        try:
+            linux_burst.run(station, None, 12, burst_size=3, timing_path=path)
+            raise AssertionError("missing replies passed")
+        except RuntimeError as error:
+            assert "Missing traffic" in str(error)
+        with path.open(newline="") as file:
+            rows = list(csv.reader(file))
+        assert rows[0] == ["trial", "sleep", "sequence", "position", "payload_bytes", "sent_us", "received_us"]
+        assert len(rows) == 49
+        for i, row in enumerate(rows[1:]):
+            trial, seq = divmod(i, 12)
+            assert row[:4] == [str(trial + 1), ("off", "max", "max", "off")[trial], str(seq), str(seq % 3)]
+            if seq:
+                assert int(row[6]) >= int(row[5]) >= 0
+            else:
+                assert row[4:] == ["1472", "0", ""]
+        try:
+            linux_burst.run(station, None, 12, timing_path=path)
+            raise AssertionError("overwrote existing timing results")
+        except FileExistsError:
+            assert start.call_count == 1 and len(path.read_text().splitlines()) == 49
+    print("PASS  HT20 timing CSV records each trial and lost replies without replacing earlier results")
+
+
+check_timing_csv()
 
 
 def check_wake_retry():

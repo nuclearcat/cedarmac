@@ -34,10 +34,11 @@ def sleep_budget(radio):
     return periods * beacon_us / 1_000_000
 
 
-def echo(sock, burst_size=6, count=TOTAL, poll=None, interval=None, extra_wait=0, *, require_all_sizes=True):
+def echo(sock, burst_size=6, count=TOTAL, poll=None, interval=None, extra_wait=0, *,
+         require_all_sizes=True, timings=None):
     sent = {}
     sent_at = {}
-    received = set()
+    received = {}
     delays = []
     bursts = count // burst_size
     # The sleep check spaces individual requests over multiple DTIMs.
@@ -80,11 +81,18 @@ def echo(sock, burst_size=6, count=TOTAL, poll=None, interval=None, extra_wait=0
                 raise RuntimeError(f"Unexpected or damaged reply {seq}")
             if seq in received:
                 raise RuntimeError(f"Duplicate reply {seq}")
-            received.add(seq)
+            received[seq] = arrived
             delays.append((arrived - sent_at[seq]) * 1000)
             if burst > bursts:
                 late += 1
-    missing_sequences = sorted(sent.keys() - received)
+    if timings is not None:
+        # No file I/O during the burst. Use one clock origin per trial,
+        # including when the first request never received a reply.
+        origin = sent_at[0]
+        for seq, at in sent_at.items():
+            reply = round((received[seq] - origin) * 1e6) if seq in received else None
+            timings.append((seq, seq % burst_size, len(sent[seq]), round((at - origin) * 1e6), reply))
+    missing_sequences = sorted(sent.keys() - received.keys())
     missing = Counter(len(sent[i]) for i in missing_sequences)
     if late:
         noun = "reply" if late == 1 else "replies"

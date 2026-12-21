@@ -2,6 +2,7 @@
 """Compare HT20 bursts on a temporary Linux AP or an existing private WPA2 AP."""
 import argparse
 from contextlib import ExitStack
+import csv
 import getpass
 from ipaddress import IPv4Address, IPv4Network
 import re
@@ -86,7 +87,7 @@ def gateway(station, external):
 
 
 def trial(station, sock, policy, count, history, link=None, channel=6, *,
-          spaced=False, burst_size=6, wake_check=False):
+          spaced=False, burst_size=6, wake_check=False, timings=None):
     stock = station.name == "idf"
     station.command("M" if policy else "M0")
     time.sleep(1.25)
@@ -102,7 +103,7 @@ def trial(station, sock, policy, count, history, link=None, channel=6, *,
     # Any loss fails the comparison. Collect the counters even when a
     # missing packet was the only sample of its size in this trial.
     lost = echo(sock, 1 if spaced else burst_size, count, interval=MIN_PROBE_GAP if spaced else None,
-                extra_wait=1.024 if policy else 0, require_all_sizes=False)
+                extra_wait=1.024 if policy else 0, require_all_sizes=False, timings=timings)
     after = None if stock else burst_snapshot(station)
     if wake_check and policy:
         delay = station.measure(b"TWD", b"WAKE")
@@ -135,7 +136,7 @@ def trial(station, sock, policy, count, history, link=None, channel=6, *,
 
 
 def run(station, interface, count, history=False, listen_interval=10, classic_ssh=None, channel=6, *,
-        spaced=False, burst_size=6, wake_check=False):
+        spaced=False, burst_size=6, wake_check=False, timing_path=None):
     if wake_check and (station.name != "cedar" or interface is not None):
         raise RuntimeError("--wake-check requires --cedar and --external-ap")
     if spaced:
@@ -143,6 +144,10 @@ def run(station, interface, count, history=False, listen_interval=10, classic_ss
     else:
         print(f"HT20 bursts of {burst_size} at 60 requests per second", flush=True)
     with ExitStack() as stack:
+        if timing_path is not None:
+            output = stack.enter_context(open(timing_path, "x", newline="", encoding="ascii"))
+            writer = csv.writer(output, lineterminator="\n")
+            writer.writerow(("trial", "sleep", "sequence", "position", "payload_bytes", "sent_us", "received_us"))
         if interface is None:
             start_external(station, *private_profile(), channel, listen_interval)
         else:
@@ -169,9 +174,14 @@ def run(station, interface, count, history=False, listen_interval=10, classic_ss
                 sock.bind((str(STATION_LAN[1]), 0))
             sock.connect((str(target), 0))
             # Complete the full comparison even when some replies go missing.
-            results = [trial(station, sock, policy, count, history, link, channel,
-                             spaced=spaced, burst_size=burst_size, wake_check=wake_check)
-                       for policy in (0, 2, 2, 0)]
+            results = []
+            for number, policy in enumerate((0, 2, 2, 0), 1):
+                timings = [] if timing_path is not None else None
+                results.append(trial(station, sock, policy, count, history, link, channel,
+                                     spaced=spaced, burst_size=burst_size, wake_check=wake_check, timings=timings))
+                if timings is not None:
+                    writer.writerows((number, "max" if policy else "off", *row) for row in timings)
+                    output.flush()
         final = gateway(station, interface is None)
         station.command("TK")
         station.command("D")
@@ -213,6 +223,7 @@ def main():
     parser.add_argument("--classic-ssh", type=classic_ssh_host,
                         help="also check a Classic Bluetooth link to a separate Linux host")
     parser.add_argument("--history", action="store_true", help="freeze the station recorder on burst failures")
+    parser.add_argument("--timings", metavar="CSV", help="save per-request send and reply times to a new file")
     parser.add_argument("--wake-check", action="store_true",
                         help="simulate one failed buffered wake per maximum sleep trial on the CedarMAC external image")
     args = parser.parse_args()
@@ -233,7 +244,8 @@ def main():
         station = Board(port, "idf" if args.idf else "cedar")
         try:
             run(station, args.wifi_device, count, args.history, args.listen_interval,
-                args.classic_ssh, args.channel, spaced=args.spaced, burst_size=size, wake_check=args.wake_check)
+                args.classic_ssh, args.channel, spaced=args.spaced, burst_size=size, wake_check=args.wake_check,
+                timing_path=args.timings)
         finally:
             if station.ready:
                 port.rts = True
