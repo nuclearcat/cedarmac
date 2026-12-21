@@ -26,6 +26,8 @@ def profiles(optimization):
         yield ("station-4-rx", True, False, 4, (True, False))
     elif optimization == "perf":
         yield ("station-4-flash", True, False, 4, (False, False))
+        yield ("station-4-rx", True, False, 4, (True, False))
+        yield ("station-4-tx", True, False, 4, (False, True))
 
 
 def measure(build, cedar, ap, buffers, optimization, iram=None):

@@ -6,8 +6,8 @@ ESP32 · ESP-IDF v6.1.1 · 2.4 GHz
 
 | Question | Measured result |
 | --- | --- |
-| How much flash can a station save? | The four-buffer station saved **218,096 bytes (32.7%)** versus stock in the ESP-IDF station example at `-Os`. |
-| What changes in RAM? | The four-buffer station used **28,104 fewer bytes of IRAM** and **9,476 more bytes of static DRAM** than stock. |
+| How much flash can a station save? | The four-buffer station saved **217,744 bytes (32.7%)** versus stock in the ESP-IDF station example at `-Os`. |
+| What changes in RAM? | The four-buffer station used **28,104 fewer bytes of IRAM** and **9,484 more bytes of static DRAM** than stock. |
 | How fast was the downlink? | **20.02 Mbit/s** median TCP on the four-buffer station and **19.39 Mbit/s** on stock in a five-run hardware test. The ranges overlapped. |
 | How much heap did station-only mode free? | **31,596 bytes** after DHCP versus full CedarMAC, with four receive buffers and `-Os`. |
 
@@ -19,16 +19,16 @@ All memory figures are in bytes.
 
 All six builds use the [ESP-IDF station example](https://github.com/espressif/esp-idf/tree/v6.1.1/examples/wifi/getting_started/station),
 `-Os` and 4 MB DIO flash. Stock uses Espressif’s Wi-Fi driver with SoftAP
-disabled by default. The other four builds use [CedarMAC `ffad530`](https://github.com/nuclearcat/cedarmac/commit/ffad53061dc8119bc1c416f3b87e38e98c8f1839).
+disabled by default. The other four builds use CedarMAC `d8d06fe`.
 
 | Driver and configuration | App image | Static DRAM | IRAM |
 | --- | ---: | ---: | ---: |
 | Stock ESP-IDF | 666,464 | 36,906 | 81,231 |
 | Stock ESP-IDF with SoftAP | 720,400 | 37,090 | 81,319 |
-| Full CedarMAC | 524,480 | 78,216 | 53,179 |
-| CedarMAC station, 10 buffers | 448,352 | 65,270 | 53,127 |
-| CedarMAC station, 4 buffers | 448,368 | 46,382 | 53,127 |
-| CedarMAC station, 4 buffers, RX in IRAM | 449,152 | 46,382 | 61,011 |
+| Full CedarMAC | 524,880 | 74,120 | 53,179 |
+| CedarMAC station, 10 buffers | 448,720 | 65,278 | 53,127 |
+| CedarMAC station, 4 buffers | 448,720 | 46,390 | 53,127 |
+| CedarMAC station, 4 buffers, RX in IRAM | 449,536 | 46,390 | 61,011 |
 
 The image includes padding and excludes the bootloader and partition table.
 DRAM and IRAM come from the link map. Static DRAM includes the receive ring.
@@ -39,23 +39,16 @@ APSTA, ESP-NOW and several diagnostic APIs.
   to four saved 18,888 bytes of static DRAM. The smaller ring can hold
   one maximum-size receive completion before it needs draining, down from three.
 - Moving the [receive path into IRAM](docs/integration.md#instruction-ram)
-  cost 7,884 bytes of IRAM and 784 bytes in the app image. RX and TX
+  cost 7,884 bytes of IRAM and 816 bytes in the app image. RX and TX
   placement are independently configurable.
 
-<details>
-<summary>Earlier station example and compiler comparisons</summary>
-
-At [`0d35414`](docs/integration.md#compare-build-sizes), the four-buffer
-station used 443,472 bytes of flash versus 666,464 for stock at `-Os`.
-It saved 28,144 bytes of IRAM and used 9,356 more bytes of static DRAM.
-The same report covers `-Og` and `-O2` builds, including the cost of
-running both RX and TX from IRAM.
-
-</details>
+See [the compiler comparison](docs/integration.md#compare-build-sizes)
+for `-Og`, `-O2` and commands to reproduce the results.
 
 ## Throughput and heap
 
-Two M5StickCs ran the [paired station test](tests/footprint/README.md).
+Two M5StickCs ran the [paired station test](tests/footprint/README.md)
+before `d8d06fe` moved the full driver's callback buffer to the heap.
 A stock WPA2 AP sent data to a 160 MHz station on channel 1 at HT20.
 Power saving was off. The socket reader ran on CPU 1.
 
@@ -126,7 +119,9 @@ the device needs to join.
 
 | Option enabled | App image change | Static DRAM change | IRAM change | Test application |
 | --- | ---: | ---: | ---: | --- |
-| [NVS profile storage](docs/integration.md#compare-build-sizes) | +2,032 | +8 | 0 | Full driver, ESP-IDF station example at `-Og` with NVS already linked |
+| [NVS profile storage](docs/integration.md#compare-build-sizes) | +2,176 | 0 | 0 | Full driver, ESP-IDF station example at `-Og` with NVS already linked |
+| [Classic scheduler](docs/integration.md#optional-classic-scheduler) | +13,776 | +768 | +3,888 | Full paired Classic test with station recorder |
+| [Station recorder](docs/api.md#station-incident-recorder) | +1,728 | +2,808 | 0 | Full paired Classic test with scheduler, 32 entries and serial commands |
 | [Automatic light sleep](docs/sleep.md#automatic-sleep-results-on-the-m5stickc) | +688 | +16 | 0 | Power management and tickless idle already enabled |
 | [AirKiss](docs/smartconfig.md#use-in-your-application) | +1,408 | 0 | 0 | ESP-IDF SmartConfig example at `-O2` with ESPTouch enabled |
 

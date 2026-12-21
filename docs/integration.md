@@ -138,38 +138,27 @@ ring with your expected traffic and worst-case CPU load.
 
 ## Compare build sizes
 
-In a separate full-driver build of the unchanged ESP-IDF v6.1.1 station
-example at `-Og`, [NVS persistence](api.md#flash-storage) increased the
-application image from 591,152 to 593,184 bytes (+2,032). Static DRAM
-grew by 8 bytes and IRAM usage was unchanged. The example already
-initializes NVS. Applications adding the NVS library for the first time
-can see different costs.
+These comparisons use the [unchanged ESP-IDF v6.1.1 station example](https://github.com/espressif/esp-idf/tree/v6.1.1/examples/wifi/getting_started/station)
+on the original ESP32, 4 MB DIO flash and CedarMAC `d8d06fe`. The
+stock example disables SoftAP by default. All sizes are in bytes.
 
-With `-Os`, [ESP-IDF's unchanged station example](https://github.com/espressif/esp-idf/tree/v6.1.1/examples/wifi/getting_started/station)
-saved **72,224 bytes of flash** by switching from full CedarMAC to
-station-only. Removing roles saved 12,772 bytes of static DRAM.
-Reducing the DMA ring from ten buffers to four freed another 18,888
-bytes. The compiler placed the same amount of code in IRAM.
+With `-Os`, switching from the full driver to the ten-buffer
+station saved **76,160 bytes of flash** and **8,842 bytes of static
+DRAM**. Reducing the DMA ring to four buffers freed another 18,888
+bytes without changing the image size or IRAM use. The
+[six size-optimized builds](../BENCHMARKS.md#firmware-size-and-ram)
+include both stock configurations and the cost of running RX from IRAM.
 
-All sizes are in bytes, using [CedarMAC 0d35414](https://github.com/nuclearcat/cedarmac/commit/0d35414a5a191502e3626efb19ee58fe6d4e17b7)
-and ESP-IDF v6.1.1 on the original ESP32
-with 4 MB DIO flash. Stock uses the example's default of SoftAP disabled.
-The second row shows the cost of enabling SoftAP in that same application.
+Enabling [NVS persistence](api.md#flash-storage) in the full `-Og`
+build grew the app image from 601,408 to 603,584 bytes (+2,176).
+Static DRAM and IRAM usage stayed the same. The example already
+initializes NVS. Applications adding NVS for the first time can see
+different costs.
 
-| Build at `-Os` | App image | Static DRAM | IRAM |
-| --- | ---: | ---: | ---: |
-| Stock ESP-IDF | 666,464 | 36,906 | 81,231 |
-| Stock ESP-IDF with SoftAP | 720,400 | 37,090 | 81,319 |
-| Full CedarMAC | 515,696 | 77,922 | 53,087 |
-| CedarMAC station, 10 buffers | 443,472 | 65,150 | 53,087 |
-| CedarMAC station, 4 buffers | 443,472 | 46,262 | 53,087 |
-| CedarMAC station, 4 buffers, RX in IRAM | 444,192 | 46,262 | 61,063 |
-
-Compared with stock, the four-buffer station used **33.5% less flash**
-and **34.6% less IRAM**, with **9,356 bytes more static DRAM**. Static DRAM
-includes DMA buffers reserved at link time. The drivers also allocate
-memory at startup and while connected. Use the
-[two-board heap and throughput test](../tests/footprint/README.md)
+Static DRAM includes the DMA buffers. The drivers also allocate
+memory at startup and while connected. The full driver now allocates
+its [callback buffer](monitor.md#application-interface) only when requested.
+Use the [two-board heap and throughput test](../tests/footprint/README.md)
 to measure free heap under load.
 
 <details>
@@ -179,19 +168,21 @@ to measure free heap under load.
 | --- | --- | ---: | ---: | ---: |
 | `-Og` | Stock ESP-IDF | 717,824 | 37,431 | 87,647 |
 | `-Og` | Stock ESP-IDF with SoftAP | 776,064 | 37,615 | 87,735 |
-| `-Og` | Full CedarMAC | 590,608 | 78,443 | 59,411 |
-| `-Og` | CedarMAC station, 10 buffers | 506,672 | 65,671 | 59,411 |
-| `-Og` | CedarMAC station, 4 buffers | 506,656 | 46,783 | 59,411 |
+| `-Og` | Full CedarMAC | 601,408 | 74,627 | 59,503 |
+| `-Og` | CedarMAC station, 10 buffers | 513,664 | 65,799 | 59,451 |
+| `-Og` | CedarMAC station, 4 buffers | 513,648 | 46,911 | 59,451 |
 | `-O2` | Stock ESP-IDF | 699,648 | 37,067 | 84,591 |
 | `-O2` | Stock ESP-IDF with SoftAP | 756,144 | 37,251 | 84,679 |
-| `-O2` | Full CedarMAC | 575,216 | 78,071 | 70,883 |
-| `-O2` | CedarMAC station, 10 buffers | 487,232 | 65,299 | 70,023 |
-| `-O2` | CedarMAC station, 4 buffers | 487,248 | 46,411 | 70,047 |
-| `-O2` | CedarMAC station, 4 buffers, RX and TX in flash | 486,272 | 46,411 | 56,243 |
+| `-O2` | Full CedarMAC | 586,080 | 74,255 | 70,643 |
+| `-O2` | CedarMAC station, 10 buffers | 493,056 | 65,427 | 69,735 |
+| `-O2` | CedarMAC station, 4 buffers | 493,072 | 46,539 | 69,759 |
+| `-O2` | CedarMAC station, 4 buffers, RX and TX in flash | 492,176 | 46,539 | 56,299 |
+| `-O2` | CedarMAC station, 4 buffers, only RX in IRAM | 492,784 | 46,539 | 65,731 |
+| `-O2` | CedarMAC station, 4 buffers, only TX in IRAM | 492,544 | 46,539 | 60,391 |
 
 At `-O2`, [both IRAM options](#instruction-ram) default to on.
-The four-buffer build saved 836 bytes of IRAM over full CedarMAC.
-Switching both options off saved a further 13,804 bytes of IRAM.
+The four-buffer build saved 884 bytes of IRAM over full CedarMAC.
+Switching both options off saved a further 13,460 bytes of IRAM.
 The smaller ring can change code generation slightly.
 
 </details>
@@ -222,14 +213,14 @@ source builds and prebuilt libraries.
 
 | Switch | Functions moved from flash | Extra IRAM |
 | --- | --- | ---: |
-| **Run station receive functions from IRAM**<br>`CONFIG_CEDARMAC_RX_IRAM_OPT` | Reception, reordering and decryption | 9.4 KiB |
-| **Run station transmit functions from IRAM**<br>`CONFIG_CEDARMAC_TX_IRAM_OPT` | Transmission, aggregation and encryption | 4.9 KiB |
+| **Run station receive functions from IRAM**<br>`CONFIG_CEDARMAC_RX_IRAM_OPT` | Reception, reordering and decryption | 9,432 bytes |
+| **Run station transmit functions from IRAM**<br>`CONFIG_CEDARMAC_TX_IRAM_OPT` | Transmission, aggregation and encryption | 4,092 bytes |
 
-These are rounded costs for the ESP-IDF v6.1.1 station example at `-O2`.
-Both together used 14.2 KiB. Turn both off to keep these functions in
-flash, or disable one if your application needs more IRAM. With four
-buffers and `-Os`, moving just the RX functions to IRAM added 7,976
-bytes of IRAM and 720 bytes to the image. Static DRAM stayed the same.
+Each row compares one switch with both off in the four-buffer station
+example at `-O2`. Enabling both added 13,460 bytes. The costs depend
+on what else the compiler puts in IRAM. With `-Os`, moving just the
+RX functions to IRAM added 7,884 bytes of IRAM and 816 bytes to the
+image. Static DRAM stayed the same in both comparisons.
 Check your link map for the exact cost. The radio task still needs the
 flash cache.
 
@@ -240,7 +231,8 @@ DHCP** compared with full CedarMAC. Stock still had 7,448 more bytes
 free. The largest contiguous free block was 110,592 bytes in all
 seven builds.
 
-The [paired test](../tests/footprint/README.md) used the same two
+The [paired test](../tests/footprint/README.md) predates the change to
+allocate the callback buffer on demand. It used the same two
 M5StickCs with ESP-IDF v6.1.1. The stock WPA2 AP sent to a 160 MHz
 station on channel 1 with HT20 and power saving off. All stations ran
 the socket reader on CPU 1. The application includes
