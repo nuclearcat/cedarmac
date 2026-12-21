@@ -223,11 +223,16 @@ bool tx_dma_room(tx_packing_t *p, const tx_frame_t *last, const ht_link_t *link,
     return true;
 }
 
+// Only AP aggregates need a receiver bank and a per-client key slot.
+typedef struct {
+    unsigned iface, key_slot;
+} ap_selector_t;
+
 static bool aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_frame_t *frames,
                       unsigned count, const ht_link_t *link, bool retry, uint32_t random,
-                      tx_queue_t queue, unsigned iface, unsigned key_slot)
+                      const ap_selector_t *ap)
 {
-    bool ap = queue == TXQ_AP;
+    tx_queue_t queue = ap ? TXQ_AP : TXQ_DATA;
     if (!tail || !frames || !link || tx->busy[queue] || count < 2 || count > TX_BA_LIMIT) {
         return false;
     }
@@ -237,7 +242,7 @@ static bool aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_fram
     unsigned length = 0;
     for (unsigned i = 0; i < count; ++i) {
         const tx_frame_t *f = &frames[i];
-        if (!(ap ? ap_valid(mac, f, iface, key_slot) : valid(f)) || f->rate != frames[0].rate ||
+        if (!(ap ? ap_valid(mac, f, ap->iface, ap->key_slot) : valid(f)) || f->rate != frames[0].rate ||
             f->payload[0] != 0x88 || ((f->payload[1] ^ frames[0].payload[1]) & 0x40)) {
             return false;
         }
@@ -279,21 +284,22 @@ static bool aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_fram
     uint32_t access = ap ? wmm_access(tid, retry, random)
                          : tx_ac_access(link, wmm_class(tid), retry, random);
     launch(mac, tx, queue, frames, access, link->secondary != 0, length,
-           ap ? wmac_ap_index(iface, key_slot) : WMAC_PAIRWISE_SLOT, iface, false);
+           ap ? wmac_ap_index(ap->iface, ap->key_slot) : WMAC_PAIRWISE_SLOT, ap ? ap->iface : 0, false);
     return true;
 }
 
 bool tx_dma_aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_frame_t *frames,
                       unsigned count, const ht_link_t *link, bool retry, uint32_t random)
 {
-    return aggregate(mac, tx, tail, frames, count, link, retry, random, TXQ_DATA, 0, 0);
+    return aggregate(mac, tx, tail, frames, count, link, retry, random, NULL);
 }
 
 bool tx_dma_ap_aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_frame_t *frames,
                          unsigned count, const ht_link_t *link, unsigned iface,
                          unsigned key_slot, uint32_t random)
 {
-    return aggregate(mac, tx, tail, frames, count, link, false, random, TXQ_AP, iface, key_slot);
+    const ap_selector_t ap = {.iface = iface, .key_slot = key_slot};
+    return aggregate(mac, tx, tail, frames, count, link, false, random, &ap);
 }
 
 static tx_events_t events(wmac_t *mac, uint32_t mask)

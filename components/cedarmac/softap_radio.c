@@ -60,9 +60,9 @@ esp_err_t softap_page_start(void);
 
 static const char *TAG = "cedarmac-ap";
 static net_port_t port;
-static softap_t *ap, *sender;
+static softap_t *ap;
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
-static softap_t *second;
+static softap_t *second, *sender;
 static net_port_t second_port;
 static esp_netif_ip_info_t primary_ip, second_ip;
 static bool second_started;
@@ -322,14 +322,20 @@ static void drain_net(softap_t *bss, net_port_t *net)
     }
 }
 
-static unsigned sender_interface(void)
+// Keep the owner of an in-flight frame through retries and completion.
+// Single-AP builds have only one possible owner.
+static softap_t *tx_owner(void)
 {
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
-    if (sender != ap) {
-        return 0;
-    }
+    return sender;
+#else
+    return ap;
 #endif
-    return WMAC_AP_INTERFACE;
+}
+
+static unsigned sender_interface(void)
+{
+    return tx_owner() == ap ? WMAC_AP_INTERFACE : 0;
 }
 
 static bool launch(void)
@@ -338,7 +344,7 @@ static bool launch(void)
     bool started = tx_dma_ap(ESP32_WMAC, &tx, &current, sender_interface(), meta.key_slot,
                              meta.wide, retries, esp_random());
 #ifdef CONFIG_CEDARMAC_AP_STATS
-    softap_tx_submission(sender, &meta, retries, started);
+    softap_tx_submission(tx_owner(), &meta, retries, started);
 #endif
     return started;
 }
@@ -349,7 +355,7 @@ static bool launch(void)
 static void retry_members(void)
 {
     unsigned next;
-    while ((next = tx_ampdu_retry(&pair.state, pair.meta[0].epoch, softap_epoch(sender)))) {
+    while ((next = tx_ampdu_retry(&pair.state, pair.meta[0].epoch, softap_epoch(tx_owner())))) {
         meta = pair.meta[next - 1];
         current = pair.frames[next - 1];
         retries = pair.submitted ? 1 : 0;
@@ -364,7 +370,7 @@ static bool send_pair(int64_t now)
 {
     ht_link_t link;
     uint8_t *member = buffers[1] + TX_DELIMITER;
-    size_t n = softap_next_member(sender, &meta, now, member, &pair.meta[1], &link);
+    size_t n = softap_next_member(tx_owner(), &meta, now, member, &pair.meta[1], &link);
     if (!n) {
         return false;
     }
@@ -381,7 +387,7 @@ static bool send_pair(int64_t now)
     tx_member_t first = tx_member_layout(current.len, pair.state.first_seq, current.rate, &link, false);
     meta.wire_len = first.span + TX_DELIMITER + n;
 #endif
-    softap_tx_submission(sender, &meta, 0, pair.submitted);
+    softap_tx_submission(tx_owner(), &meta, 0, pair.submitted);
 #endif
     if (!pair.submitted) {
         // The full chain was rejected before DMA took ownership. Use
@@ -394,19 +400,19 @@ static bool send_pair(int64_t now)
 
 static void finish_pair(tx_result_t result, const tx_completion_t *status)
 {
-    if (meta.epoch != softap_epoch(sender)) {
+    if (meta.epoch != softap_epoch(tx_owner())) {
         result = TX_FAILED;
     }
     unsigned acked = tx_ampdu_complete(&pair.state, result, status->ba_info, status->ba_low,
                                        status->ba_high);
 #ifdef CONFIG_CEDARMAC_LINK_QUALITY
-    cedarmac_link_quality_t *q = softap_quality(sender, meta.aid);
+    cedarmac_link_quality_t *q = softap_quality(tx_owner(), meta.aid);
     if (q && q->association == meta.association) {
         link_tx(q, current.rate, meta.wide, 0, acked, result == TX_FAILED ? 2 : 0, esp_timer_get_time());
     }
 #endif
-    softap_block_ack_result(sender, &meta, acked);
-    softap_tx_complete(sender, &meta, 0, acked == 2);
+    softap_block_ack_result(tx_owner(), &meta, acked);
+    softap_tx_complete(tx_owner(), &meta, 0, acked == 2);
     if (result == TX_FAILED) {
         failures += 2;
     }
@@ -426,7 +432,7 @@ static void complete(void)
     const uint8_t *sent = current.payload;
     unsigned limit = sent[RA] & 1 ? 0 : tx_retry_limit(meta.rates);
     tx_result_t outcome = tx_result(status.pmd, status.collision || status.timeout, retries,
-                                    limit, meta.epoch, softap_epoch(sender));
+                                    limit, meta.epoch, softap_epoch(tx_owner()));
 #ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
     if (pair.state.in_flight) {
         finish_pair(outcome, &status);
@@ -442,18 +448,18 @@ static void complete(void)
     failures += outcome != TX_ACKED;
 #ifdef CONFIG_CEDARMAC_LINK_QUALITY
     // A failed retry launch has no completion and used no airtime.
-    softap_quality_tx(sender, &meta, current.rate, retries - (outcome == TX_RETRY),
+    softap_quality_tx(tx_owner(), &meta, current.rate, retries - (outcome == TX_RETRY),
                       outcome == TX_ACKED, esp_timer_get_time());
 #endif
-    softap_tx_complete(sender, &meta, retries, outcome == TX_ACKED);
+    softap_tx_complete(tx_owner(), &meta, retries, outcome == TX_ACKED);
 #ifdef CONFIG_CEDARMAC_FRAGMENT_TX
-    size_t n = softap_next_fragment(sender, &meta, frame, outcome == TX_ACKED);
+    size_t n = softap_next_fragment(tx_owner(), &meta, frame, outcome == TX_ACKED);
     if (n) {
         current.len = n;
         retries = 0;
         if (!launch()) {
             ++failures;
-            softap_next_fragment(sender, &meta, frame, false);
+            softap_next_fragment(tx_owner(), &meta, frame, false);
         }
         return;
     }
@@ -464,8 +470,8 @@ static void complete(void)
         return;
     }
 #endif
-    if (sender != ap || outcome != TX_ACKED || sent[0] != FC_QOS_DATA || !meta.aid ||
-        meta.epoch != softap_epoch(sender)) {
+    if (tx_owner() != ap || outcome != TX_ACKED || sent[0] != FC_QOS_DATA || !meta.aid ||
+        meta.epoch != softap_epoch(tx_owner())) {
         return;
     }
     if (!reported[meta.aid].qos) {
@@ -496,7 +502,7 @@ static void pump(int64_t now)
         len = softap_next_tx(ap, now, frame, &meta);
     }
 #ifdef CONFIG_CEDARMAC_IDF_API
-    if (sender == ap) {
+    if (tx_owner() == ap) {
         len = idf_vendor_append(frame, len, STA_MAX_TX);
     }
 #endif
@@ -513,7 +519,7 @@ static void pump(int64_t now)
     if (!launch()) {
         ++failures;
 #ifdef CONFIG_CEDARMAC_FRAGMENT_TX
-        softap_next_fragment(sender, &meta, frame, false);
+        softap_next_fragment(tx_owner(), &meta, frame, false);
 #endif
         return;
     }
@@ -764,8 +770,8 @@ void softap_radio_stop(void)
     }
     second_port.worker = NULL;
     net_port_close(&second_port);
-#endif
     sender = NULL;
+#endif
     if (ap) {
         if (netif_started) {
             esp_netif_action_stop(port.iface, NULL, 0, NULL);
@@ -988,8 +994,8 @@ esp_err_t softap_radio_start(uint8_t channel)
     if (!ap) {
         return ESP_FAIL;
     }
-    sender = ap;
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+    sender = ap;
     if (idf_dual_ap()) {
         ESP_RETURN_ON_ERROR(start_second(), TAG, "Start second AP");
         wmac_filter(ESP32_WMAC, idf.mac[WIFI_IF_STA], idf.mac[WIFI_IF_STA]);
