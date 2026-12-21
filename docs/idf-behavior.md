@@ -268,6 +268,34 @@ retries in a separate experiment still left two missing confirmations
 and 56 extra copies in 432 channel 6 submissions. We kept the original
 timing. The frequency of the problem varies between runs and boards.
 
+**Same sender and receiver.** Two M5StickC Plus2 boards stayed in
+place. The first ran CedarMAC at `5cb26cf`, stock ESP-IDF v6.1.1
+twice and CedarMAC again. The second always ran stock. Each pass
+covered channels 1, 6 and 11, reversing the order between passes.
+Use [the radio test](api.md#two-board-radio-test) at `e979377` with
+`--report` and the default power limits. Use `--case confirmations`
+for the mixed pair and `--case confirmations-idf` for two stock images.
+
+The table combines the two passes per driver on the first board.
+The same stock receiver verified every original.
+
+| Sender in report | Channel | TX confirmed | Repeated frames | Extra copies | Median callback |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| cedar | 1 | 288/288 | 0 | 0 | 590.5 µs |
+| cedar | 6 | 286/288 | 35 | 49 | 2,357.5 µs |
+| cedar | 11 | 288/288 | 1 | 1 | 602.5 µs |
+| idf-first | 1 | 288/288 | 0 | 0 | 1,311.5 µs |
+| idf-first | 6 | 288/288 | 0 | 0 | 2,075 µs |
+| idf-first | 11 | 288/288 | 1 | 1 | 1,316 µs |
+
+On channel 6, 33 of CedarMAC's 35 repeated frames were at most
+128 bytes. Both unconfirmed frames were 96 bytes. The second CedarMAC
+pass confirmed all 144 and still produced 26 extra copies. Median peer
+RSSI was −23 dBm and the noise floor was −96 dBm for both senders
+on that channel. In the reverse direction the second board confirmed
+all 1,728 submissions across the three channels. The receivers saw
+two extra copies, both with stock on the first board.
+
 **Possible causes.** The noise floor does not measure channel occupancy.
 Congestion and local interference remain open questions. The test cannot
 distinguish an ACK the peer never sent from one the sender missed. Given

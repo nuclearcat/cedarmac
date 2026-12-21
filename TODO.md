@@ -207,9 +207,10 @@ which ones to add to the numbered roadmap.
     Count peer receipt, duplicate copies and TX confirmations separately
     by frame length and direction. Record noise floor and callback time.
   - [x] Swap the two firmware images and check both directions on all three channels.
-  - [ ] Measure channel occupancy during each run. Alternate the driver on
-    one sender with the same receiver, positions and rates. Repeat with a
-    second pair of boards.
+  - [x] Alternate the driver on one sender with the same stock receiver,
+    positions and rates. Run `--case confirmations-idf` for the control.
+  - [ ] Measure channel occupancy during each run with an independent
+    instrument. Repeat on a second pair of boards.
   - [ ] If short frames still stand out under light load, check ACK timing,
     receive recovery and automatic gain control on the sender.
 - [ ] [SmartConfig](docs/smartconfig.md#verification) with a real phone and ESP32. Check AirKiss, ESPTouch v1, both combined-mode senders and encrypted v2 on a disposable WPA2 network. Verify DHCP, phone confirmation, cancellation, retry and APSTA on the AP’s channel.
