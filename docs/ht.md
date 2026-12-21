@@ -279,6 +279,11 @@ numbered UDP packets on TID 5. The ESP-IDF AP checks the payload IDs
 in each burst. The host also requires a positive change in
 `tx_amsdu`, HT acknowledgements and no handoff drops.
 
+To test the CedarMAC receiver, flash the same paired CedarMAC build on
+both boards and run `python tests/wifi_pair.py --case amsdu-cedar`.
+The CedarMAC SoftAP checks the same 32 datagrams. Swap `--cedar` and
+`--reference` to reverse the station and AP roles.
+
 With the driver in `ad84c9d`, two M5StickC Plus2 boards, ESP-IDF
 v6.1.1, DFS on the station and burst defaults on the reference AP,
 two runs with TX A-MPDU disabled returned 64/64 datagrams. The station

@@ -1787,14 +1787,15 @@ def fragments(ap, station, stock=None):
 def priorities(ap, station, case):
     auth = profiles()
     stock = case.endswith("-idf")
+    amsdu = case in ("amsdu", "amsdu-cedar")
     wide = case.startswith("ap-ht40")
-    cedar_ap = wide or case.startswith("ap-ampdu")
+    ap_ba = wide or case.startswith("ap-ampdu")
     if wide:
         ap.command("W4")
         if case != "ap-ht40-mixed":
             station.command("W4")
     ap.command("A", auth)
-    profile = "8" if cedar_ap else "T"
+    profile = "8" if ap.name == "cedar" else "T"
     if stock:
         profile = "S"
     station.command(profile, auth)
@@ -1809,14 +1810,14 @@ def priorities(ap, station, case):
     # Start with best effort, video and voice on the same association.
     # Interleave a fourth priority after the first round. An AP can
     # decline it without disturbing the other three.
-    multi = cedar_ap or case in ("multi-ba", "multi-ba-both")
+    multi = ap_ba or case in ("multi-ba", "multi-ba-both")
     both = wide or case in ("multi-ba-both", "ap-ampdu-both", "ap-ampdu-both-idf")
-    operations = ["TB0", "TB5", "TB6", "TB1"] if multi else ["TD" if case == "amsdu" else "TW"]
+    operations = ["TB0", "TB5", "TB6", "TB1"] if multi else ["TD" if amsdu else "TW"]
     if both:
         operations.extend(["TR0", "TR5", "TR6", "TR1"])
     # Exercise both short members and complete 1,500-byte IPv4 packets.
     train = operations * 4
-    if both and cedar_ap:
+    if both and ap_ba:
         train = operations * 2 + [op + "L" for op in operations] * 2
     if case == "ap-ht40-narrow":
         priority_train(ap, station, train[:16])
@@ -1835,10 +1836,10 @@ def priorities(ap, station, case):
             raise RuntimeError("Priority traffic needs HT confirmations and no handoff or reorder drops")
         if multi:
             summary = check_agreements(after, both)
-            if cedar_ap:
+            if ap_ba:
                 summary += ", " + ap_agreements(ap, 0x61)
         station.command("TK")
-    if cedar_ap and both:
+    if ap_ba and both:
         summary += ", " + ap_tx_agreements(ap, 0x21)
     station.command("D")
     ap.command("E")
@@ -1846,11 +1847,12 @@ def priorities(ap, station, case):
     ap.command("Q")
     if multi:
         print(f"PASS  {32 * len(operations)} datagrams with concurrent Block ACKs, {summary}", flush=True)
-    elif case == "amsdu":
+    elif amsdu:
         pairs = after["tx_amsdu"] - before["tx_amsdu"]
         if not 0 < pairs <= 16:
             raise RuntimeError(f"Expected paired station traffic, saw {pairs} A-MSDUs")
-        print(f"PASS  32 datagrams on TID 5, {pairs} A-MSDUs delivered to the ESP-IDF AP", flush=True)
+        receiver = "CedarMAC" if ap.name == "cedar" else "ESP-IDF"
+        print(f"PASS  32 datagrams on TID 5, {pairs} A-MSDUs submitted to the {receiver} AP", flush=True)
     else:
         print("PASS  32 station datagrams on eight QoS TIDs delivered to the ESP-IDF AP", flush=True)
 
@@ -2106,7 +2108,7 @@ def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=N
         if case == "fragments-idf":
             fragments(reference, cedar, reference)
             fragments(cedar, reference, reference)
-        if case in ("wmm", "amsdu", "multi-ba", "multi-ba-both", "ap-ampdu", "ap-ampdu-both",
+        if case in ("wmm", "amsdu", "amsdu-cedar", "multi-ba", "multi-ba-both", "ap-ampdu", "ap-ampdu-both",
                     "ap-ht40", "ap-ht40-mixed", "ap-ht40-narrow"):
             priorities(reference, cedar, case)
         if case in ("ap-ampdu-idf", "ap-ampdu-both-idf", "ap-ht40-idf"):
@@ -2158,7 +2160,7 @@ def main():
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor", "live-roles",
                                            "ap-start-events", "stats", "netif", "quality", "peer-stats",
-                                           "ht-burst", "ht-burst-idf", "recorder", "wmm", "amsdu",
+                                           "ht-burst", "ht-burst-idf", "recorder", "wmm", "amsdu", "amsdu-cedar",
                                            "uapsd", "uapsd-legacy", "fragments", "fragments-idf",
                                            "multi-ba", "multi-ba-both", "ap-ampdu", "ap-ampdu-idf",
                                            "ap-ampdu-both", "ap-ampdu-both-idf",
@@ -2213,7 +2215,8 @@ def main():
         def board(port, name):
             return Board(stack.enter_context(serial.Serial(port, 115200, timeout=0.25,
                                                             exclusive=True)), name)
-        paired = ("fragments", "uapsd", "uapsd-legacy", "ap-ampdu", "ap-ampdu-both", "ap-ht40", "ap-ht40-mixed", "ap-ht40-narrow",
+        paired = ("fragments", "amsdu-cedar", "uapsd", "uapsd-legacy", "ap-ampdu", "ap-ampdu-both",
+                  "ap-ht40", "ap-ht40-mixed", "ap-ht40-narrow",
                   "csa-cedar", "roam", "roam-busy", "roam-repeat", "mbo", "measurements", "rrm", "btm", "ft", "ft-sae", "ft-btm", "ibss")
         peer = "cedar" if args.case in paired else "idf"
         stock_pair = ("light-sleep-idf", "timer-idf", "ht-burst-idf", "classic-idf", "classic-first-idf",
