@@ -13,14 +13,13 @@ resources. Use the station IP event to begin IPv4 traffic.
 
 ## Priorities
 
-Three checks remain in [roadmap item 4](../TODO.md#progress-checklist),
+Two checks remain in [roadmap item 4](../TODO.md#progress-checklist),
 ranked by their impact on application code.
 
 | Rank | Check | Current result |
 | ---: | --- | --- |
-| 1 | [Verify 20 MHz SoftAP startup and restart on hardware](#board-check). | The [optional notifications](#softap-startup-notifications) match stock in the emulator. Use `WIFI_EVENT_AP_START` to detect startup. |
-| 2 | Measure the received rate after `esp_wifi_config_80211_tx()` on a running station. | Stock returns success with no change in the reported completion rate. CedarMAC returns `ESP_ERR_WIFI_NOT_STOPPED`. Both support live rate-only changes. |
-| 3 | Recheck the same setter before start on the next SDK update. | Stock returns `ESP_FAIL` in three cases that CedarMAC accepts. Use the rate-only setter for portable code. |
+| 1 | Measure the received rate after `esp_wifi_config_80211_tx()` on a running station. | Stock returns success with no change in the reported completion rate. CedarMAC returns `ESP_ERR_WIFI_NOT_STOPPED`. Both support live rate-only changes. |
+| 2 | Recheck the same setter before start on the next SDK update. | Stock returns `ESP_FAIL` in three cases that CedarMAC accepts. Use the rate-only setter for portable code. |
 
 **Configurable differences.** CedarMAC defaults to STA and 20 MHz.
 Applications that rely on stock defaults can select the
@@ -30,7 +29,8 @@ independently. APSTA stays at 20 MHz.
 **Fixed and tested** — both bandwidth setters now return `ESP_ERR_INVALID_ARG`
 for an inactive interface. Home-channel events retain the last reported
 channel across Wi-Fi deinit and restore within one boot. By default, a
-same-channel restart emits no redundant change.
+same-channel restart emits no redundant change. The optional SoftAP startup
+events [matched ESP-IDF on two M5StickCs](#board-check).
 
 ## Results
 
@@ -147,10 +147,15 @@ python tests/wifi_pair.py --case ap-start-events
 Each driver starts and stops an idle station on channel 1, then starts
 a temporary WPA2 AP on channel 6 twice. The test checks both transitions
 before each `AP_START`, including the previous channel, and reads the
-final 20 MHz home channel. No client needs to join. Both images passed
-on five fresh emulator boots each. With the option disabled the test
-caught a single change before the first start. Physical-board verification
-is pending.
+final 20 MHz home channel. No client needs to join.
+
+**Hardware result.** Both images passed on five fresh boots each with two
+M5StickCs (ESP32-PICO-D4). On all ten starts per driver, the first change
+reported channel 6 with a secondary above, the second cleared the secondary
+and `AP_START` followed. The first event's old primary was 1 on the initial
+start and 6 on restart. The final home channel was 6 with no secondary.
+Both images also passed five emulator boots each. With the option disabled
+the emulator test caught a single change before the first start.
 
 ## Return codes and settings
 
