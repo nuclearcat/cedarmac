@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Build and run the SmartConfig tests on ESP Emulator 1.6.0, without USB."""
+"""Run software regression tests in ESP Emulator 1.6.0. For over-the-air setup use tools/esptouch_v2.py."""
 import argparse
 import os
 import shutil

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Client-only tests. All simulated AP traffic stays in memory.
+// Host tests. The test supplies AP frames in memory.
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -459,7 +459,7 @@ static void ping_gateway(struct netif *n)
     deliver(n, reply, sizeof(reply));
     assert(received);
     raw_remove(pcb);
-    puts("PASS  ICMP echo round trip to the simulated gateway");
+    puts("PASS  ICMP echo round trip to the in-memory test gateway");
 }
 
 static void test_network(void)

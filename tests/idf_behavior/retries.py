@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Compare failed ESP32 joins with 0, 1 and 2 extra attempts in each scan mode."""
+"""Compare retries in ESP Emulator with a virtual AP and 0, 1 or 2 extra attempts per scan mode."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import os

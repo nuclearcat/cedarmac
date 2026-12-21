@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Compare an ESP32 application linked separately with ESP-IDF and CedarMAC."""
+"""Compare ESP-IDF and CedarMAC API traces in ESP Emulator. For board tests see tests/wifi_pair.py."""
 import argparse
 import difflib
 import json

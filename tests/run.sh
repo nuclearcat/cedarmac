@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+printf '%s\n' 'CedarMAC host tests run on this computer. For over-the-air tests on ESP32 boards, see TESTING.md.'
 python3 tests/profile_test.py
 python3 tests/patch_idf_test.py
 python3 tests/package_test.py

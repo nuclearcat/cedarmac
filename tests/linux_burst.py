@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare HT20 bursts on a temporary Linux AP or an existing private WPA2 AP."""
+"""Measure HT20 traffic on an ESP32 board with a temporary Linux AP or an existing private WPA2 AP."""
 import argparse
 from contextlib import ExitStack
 import csv
@@ -225,7 +225,7 @@ def main():
     parser.add_argument("--history", action="store_true", help="freeze the station recorder on burst failures")
     parser.add_argument("--timings", metavar="CSV", help="save per-request send and reply times to a new file")
     parser.add_argument("--wake-check", action="store_true",
-                        help="simulate one failed buffered wake per maximum sleep trial on the CedarMAC external image")
+                        help="have the ESP32 withhold one wake notification per maximum sleep trial with the external AP")
     args = parser.parse_args()
     if args.spaced and args.burst_size is not None:
         parser.error("--spaced and --burst-size cannot be combined")

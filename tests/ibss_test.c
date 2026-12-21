@@ -239,7 +239,7 @@ static void radio(void)
     assert(!(WMAC_REG(&registers, 0xd10) & (1u << 24)));
     assert(ibss_tx_complete(&s, f, s.generation, 0, 0x5000, false) == TX_FAILED);
     assert(s.status.unicast_failed == 1 && s.status.unicast_acked == 1);
-    puts("PASS  IBSS simulated BSSID filter, DMA ACK selection, bounded retries and stale completions");
+    puts("PASS  IBSS host register test for BSSID filtering, DMA ACK selection, retries and stale completions");
 }
 
 static void data(void)

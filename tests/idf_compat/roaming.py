@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Boot both ESP-IDF roaming examples with stock defaults and an MBO-off control."""
+"""Check startup of both roaming examples in ESP Emulator with stock defaults and with MBO off."""
 import argparse
 import json
 import os
