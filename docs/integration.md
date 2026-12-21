@@ -623,6 +623,26 @@ run L2CAP verified 23 echoes per trial even as Wi-Fi returned 84,
 29, 0 and 0 replies. The CedarMAC runs ended early. The AP hit its
 submission limit in both directions and a repeat lost Classic traffic.
 
+**Channel comparison.** A separate series used `--listen-interval 8`,
+`--count 120` and both L2CAP initiators on each channel. Each cell
+shows replies out of 480 on one association. Incomplete means the
+reference AP could not submit all 120 requests within the pacing
+limit in at least one trial. Unsent requests do not count as losses.
+
+| Channel | CedarMAC, AP initiates | CedarMAC, station initiates | Stock, AP initiates | Stock, station initiates |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 399 | Incomplete | 480 | Incomplete |
+| 6 | Incomplete | Incomplete | 480 | Incomplete |
+| 11 | 424 | Incomplete | 480 | Incomplete |
+
+On channels 1 and 11 with the AP initiating, CedarMAC closed its TX
+Block ACK agreement and recorded 85 and 58 failed transmissions
+respectively. Neither run had a receive allocation failure. Stock
+returned every reply with the AP initiating, but also hit the AP
+submission limit on all three channels with the station initiating.
+Keep the Bluetooth initiator fixed when comparing drivers. These
+results do not establish which radio missed an acknowledgement.
+
 #### Initial scheduler results
 
 On two M5StickC Plus2 boards with a Wi-Fi-only ESP-IDF AP and a Linux
