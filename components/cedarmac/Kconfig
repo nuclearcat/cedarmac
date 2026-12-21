@@ -201,6 +201,16 @@ menu "CedarMAC Wi-Fi"
             Select station, AP, both or null mode before esp_wifi_start.
             This build excludes the private profiles and AP test page.
 
+    config CEDARMAC_BT_COEX
+        bool "Experimental Wi-Fi station coexistence with Classic Bluetooth"
+        depends on CEDARMAC_IDF_API && IDF_TARGET_ESP32 && BT_CLASSIC_ENABLED && BTDM_CTRL_MODE_BR_EDR_ONLY
+        default n
+        help
+            Share the ESP32 radio with the BR/EDR controller using the
+            proprietary ESP-IDF coexistence scheduler (libcoexist.a).
+            Tested with one Bluedroid L2CAP link on ESP-IDF v6.1.1.
+            Leave disabled to use the normal hardware arbitration path.
+
     config CEDARMAC_STA_RECORDER
         bool "Record recent Wi-Fi station activity and failures in RAM"
         depends on CEDARMAC_IDF_API

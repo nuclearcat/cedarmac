@@ -50,12 +50,11 @@ Keep the numbers stable so discussions can refer to this list. The
   Test visible and hidden networks, one-pass discovery and reconnects.
 - [ ] **7.** Resolve [Classic Bluetooth coexistence](docs/integration.md#classic-bluetooth).
   [One BLE link](docs/integration.md#bluetooth-le) passed Wi-Fi restarts and
-  1,440/1,440 burst echoes. Starting Classic first can prevent Wi-Fi from
-  joining. Starting Wi-Fi first can lead to lost replies once L2CAP is active.
-  The [Linux client](docs/integration.md#linux-classic-client) verified
-  both stock startup orders. Established Classic links now survive
-  isolated Wi-Fi shutdown. Check intermittent link setup, both full
-  restart cycles and the 480-echo Wi-Fi burst (96/480 with Classic).
+  1,440/1,440 burst echoes. With Classic, hardware arbitration returned
+  96/480 Wi-Fi echoes. The [optional ESP-IDF scheduler](docs/integration.md#optional-classic-scheduler)
+  passed both startup orders twice, Wi-Fi shutdown and 1,440/1,440
+  replies across three established Linux links. Resolve intermittent
+  initial connection failures and check the two-board Classic peer.
 - [x] **8.** [Deep sleep with fast reconnection](docs/sleep.md#timer-sleep-and-reconnection) and a fallback scan after channel changes.
 - [x] **9.** [Manual light sleep with station restart](docs/sleep.md#timer-sleep-and-reconnection) on wake.
 - [ ] **10.** Add WPA2/WPA3-Enterprise station authentication with 802.1X/EAP.
@@ -597,7 +596,7 @@ For links that need smaller MPDUs, the station and SoftAP can
 [fragment and reassemble unicast data](docs/ht.md#fragmentation-and-reassembly).
 Enabling transmit fragmentation turns off transmit aggregation.
 
-- Resolve [Wi-Fi transmission failures during a Classic Bluetooth link](docs/integration.md#classic-bluetooth).
+- Recheck [Classic Bluetooth setup and traffic](docs/integration.md#optional-classic-scheduler) with both peers.
 
 See [HT negotiation and aggregation](docs/ht.md) and
 [radio behavior and measurements](docs/radio.md).

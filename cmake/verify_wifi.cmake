@@ -9,6 +9,9 @@ foreach(input IN LISTS inputs)
         message(FATAL_ERROR "Unexpected Wi-Fi library in CedarMAC build: ${input}")
     endif()
 endforeach()
+if(inputs MATCHES "[ /]libcoexist\\.a")
+    message(STATUS "CedarMAC link includes ESP-IDF's proprietary coexistence scheduler (libcoexist.a).")
+endif()
 if(STA_ONLY)
     # Check linked code, including a consumer that uses a prebuilt archive.
     set(unused softap_create softap_receive_phy ap_auth_create wpa_init wpa_receive

@@ -299,6 +299,9 @@ country=("$driver"/idf_country.c "$tmp/domains.o")
     tests/recorder_test.c "$driver"/idf_recorder.c -o "$tmp/recorder"
 "$tmp/recorder"
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_HT=1 -DCONFIG_CEDARMAC_MODEM_SLEEP=1 \
+    -DCONFIG_CEDARMAC_BT_COEX=1 -DCONFIG_ESP_COEX_SW_COEXIST_ENABLE=1 -I"$idf/esp_coex/include" \
+    -I"$idf/esp_hal_gpio/include" -I"$idf/esp_hal_gpio/esp32/include" -I"$idf/soc/esp32/include" \
+    tests/idf_coex_test.c "$driver"/idf_coex.c \
     -DCONFIG_CEDARMAC_STA_RECORDER=1 -DCONFIG_CEDARMAC_STA_RECORDS=8 "$driver"/idf_recorder.c \
     -DCONFIG_CEDARMAC_AP_AIRTIME=1 -DCONFIG_CEDARMAC_HT40=1 -DCONFIG_CEDARMAC_IDF_API=1 -DCONFIG_CEDARMAC_AP_STATS=1 \
     -DCONFIG_CEDARMAC_AP_RELAY=1 -DCONFIG_CEDARMAC_KEY_SPLIT=1 -DCONFIG_CEDARMAC_LINK_QUALITY=1 \

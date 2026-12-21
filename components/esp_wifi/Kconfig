@@ -38,3 +38,10 @@ config ESP_WIFI_STA_DISCONNECTED_PM_ENABLE
         with scheduled ESP-NOW reception may turn off its PHY between
         windows. Active scanning, joining and force-wake locks take
         precedence. Normal continuous reception is unchanged.
+
+# The SDK's other definition depends on its stock Wi-Fi driver. Supply an
+# alternative dependency for the ESP32 controller without enabling that driver.
+config ESP_COEX_SW_COEXIST_ENABLE # ignore: multiple-definition
+    bool
+    depends on CEDARMAC_BT_COEX
+    default y

@@ -297,8 +297,9 @@ the [receive ring](#receive-buffers).
 ## Bluetooth LE
 
 On the original ESP32, Wi-Fi and Bluetooth share the radio. CedarMAC
-uses the ESP-IDF PHY and the hardware arbitration path. It does not
-implement the stock driver's [software coexistence scheduler](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/coexist.html).
+uses the ESP-IDF PHY and hardware arbitration by default. The
+[optional Classic scheduler](#optional-classic-scheduler) is separate
+from this BLE test.
 With a single active NimBLE connection, stopping Wi-Fi previously
 stalled GATT traffic and led to a supervision timeout. From `ba6f6a3`,
 the driver releases its Wi-Fi clock reference without leaving the
@@ -398,7 +399,7 @@ echoes starting Bluetooth first. Starting Wi-Fi first, the second
 join failed once with reason 4. The repeat completed both cycles and
 241 echoes. Each complete run returned all 30 pings.
 
-**Open issue.** With the CedarMAC station and AP relay compiled in,
+**Hardware arbitration.** With the CedarMAC station and AP relay compiled in,
 starting Classic first led to failed Wi-Fi authentication or association
 (reason 205). With Wi-Fi first, replies dropped as soon as the Classic
 link became active. With DFS disabled the station received 3 of 5 ping replies.
@@ -459,7 +460,7 @@ AP to report departure. The isolated shutdown test now leaves that
 last check to the full cycle test. A two-board Classic link also
 passed the isolated check.
 
-Simultaneous traffic still fails. The CedarMAC station returned
+With hardware arbitration, simultaneous traffic still fails. The CedarMAC station returned
 480/480 replies without Bluetooth. With Classic active, it returned
 79/480 before the shutdown change and 96/480 after it. In the first
 120-request burst before the change, the station delivered 120
@@ -467,6 +468,47 @@ packets to ESP-NETIF, recorded 617 TX retries and 101 failed
 transmissions, and the AP received 24 replies. The station recorded
 no interface or TX queue drops in that interval. With Classic first,
 the station could still fail to join with reason 201.
+
+### Optional Classic scheduler
+
+For an ESP32 station with the built-in Bluedroid BR/EDR-only controller,
+enable `CONFIG_CEDARMAC_BT_COEX=y` under **CedarMAC Wi-Fi**. To reproduce
+the test, append [this defaults file](../tests/sdkconfig.coex.defaults)
+after `tests/sdkconfig.classic.defaults` on the CedarMAC station. Keep
+the reference build unchanged. Run `classic-first`, `classic`,
+`classic-burst` and `classic-stop` with the Linux client above.
+
+This experimental option links ESP-IDF's proprietary `libcoexist.a`
+for [radio arbitration](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/coexist.html).
+The stock Wi-Fi MAC, ESP-NOW and supplicant archives remain excluded.
+The option is off by default. The Wi-Fi request IDs are private to the
+ESP32 scheduler in ESP-IDF v6.1.1. Retest after SDK changes.
+
+The Wi-Fi worker tells the scheduler when it scans for its AP, joins,
+and receives a verified beacon. On association it requests one beacon
+interval, capped at 150 ms, so the first beacon can synchronize the
+schedule even if Classic started first. It requests a short window at
+modem wake and lets each 5 ms transmit request expire after sending.
+Stopping Wi-Fi releases the outstanding requests and the Wi-Fi
+reference to the scheduler. Bluetooth keeps its own reference.
+
+On two M5StickC Plus2 boards with a Wi-Fi-only ESP-IDF AP and a Linux
+Classic client, the station passed two runs in each startup order
+(120/120 pings across eight Wi-Fi cycles). Three bursts with established
+links returned 1,440/1,440 replies. The laptop verified 227, 227 and 228
+L2CAP echoes during those runs. All six maximum-sleep trials recorded
+both naps and buffered delivery. The recorder counted 295 TX retries
+and zero failed transmissions across the twelve trials.
+
+One more burst attempt failed to open the Classic link, including its
+retry. The isolated shutdown test passed after one initial page retry.
+These setup failures are tracked separately from data delivery. Enabling
+the scheduler grew the test image with the recorder from 920,320 bytes
+to 933,616 bytes.
+
+The measurements cover one numbered L2CAP echo stream and an HT20
+station on channel 6. Audio, multiple links, dual-mode Bluetooth,
+SoftAP and simultaneous ESP-NOW traffic have not been validated.
 
 ## Use a prebuilt library
 

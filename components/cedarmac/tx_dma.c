@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "tx_dma.h"
+#ifdef CONFIG_CEDARMAC_BT_COEX
+#include "idf_coex.h"
+#endif
 #include "data_header.h"
 #include "wmm.h"
 
@@ -99,6 +102,11 @@ static void launch(wmac_t *r, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *f,
         WMAC_REG(r, phy + HT_SIG) = sig;
         WMAC_REG(r, phy + HT_LENGTH) = 0x50000u | length;
     }
+#ifdef CONFIG_CEDARMAC_BT_COEX
+    if (q == TXQ_CTRL || q == TXQ_DATA) {
+        idf_coex_tx();
+    }
+#endif
     tx->busy[q] = true;
     atomic_thread_fence(memory_order_release);
     WMAC_REG(r, command) = pointer | ack | start_bits;

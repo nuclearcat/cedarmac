@@ -1,0 +1,3 @@
+# Append on the CedarMAC station after tests/sdkconfig.classic.defaults.
+# Uses ESP-IDF's separate proprietary radio scheduler.
+CONFIG_CEDARMAC_BT_COEX=y

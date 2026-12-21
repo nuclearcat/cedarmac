@@ -1,6 +1,6 @@
 # The driver is independent of app_main. Only the standalone examples can
 # opt into private profiles, a benchmark or a restricted set of roles.
-set(deps cedarmac_hw cedarmac_wpa esp_event esp_hal_clock esp_netif esp_phy esp_pm esp_timer esp_wifi lwip nvs_flash)
+set(deps cedarmac_hw cedarmac_wpa esp_coex esp_event esp_hal_clock esp_netif esp_phy esp_pm esp_timer esp_wifi lwip nvs_flash)
 if(CMAKE_BUILD_EARLY_EXPANSION)
     idf_component_register(PRIV_REQUIRES ${deps})
     return()
@@ -64,6 +64,9 @@ if(CONFIG_CEDARMAC_MODEM_SLEEP OR CONFIG_CEDARMAC_ESPNOW)
 endif()
 
 if(CONFIG_CEDARMAC_IDF_API)
+    if(CONFIG_CEDARMAC_BT_COEX)
+        list(APPEND role idf_coex.c)
+    endif()
     if(CONFIG_CEDARMAC_STA_RECORDER)
         list(APPEND role idf_recorder.c)
     endif()

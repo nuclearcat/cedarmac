@@ -50,6 +50,9 @@ static uint8_t tuned_secondary;
 
 #ifdef CONFIG_CEDARMAC_IDF_API
 #include "idf_driver.h"
+#ifdef CONFIG_CEDARMAC_BT_COEX
+#include "idf_coex.h"
+#endif
 #ifdef CONFIG_CEDARMAC_AIRKISS
 #include "smartconfig.h"
 #endif
@@ -922,6 +925,9 @@ static void handle_event(sta_event_t event)
         if (!tune(0)) {
             break;
         }
+#ifdef CONFIG_CEDARMAC_BT_COEX
+        idf_coex_scan(sta.channel);
+#endif
 #ifdef CONFIG_CEDARMAC_IDF_API
         bool active = sta_probe(&sta, now_ms());
         idf_join_dwell(&sta, now_ms(), active);
@@ -956,6 +962,9 @@ static void handle_event(sta_event_t event)
         }
         break;
     case STA_FOUND:
+#ifdef CONFIG_CEDARMAC_BT_COEX
+        idf_coex_join(sta.channel);
+#endif
         wmac_filter(ESP32_WMAC, sta.mac, sta.bssid);
         ESP_LOGI(CLIENT_TAG, "Found AP on channel %u via %s, probes %u, scan %" PRId64
                  " ms, beacons %u",
@@ -1412,6 +1421,9 @@ static void modem_wait(uint32_t *cause)
     int64_t elapsed = phy_wait(sleep_until, scheduled, cause);
     sleep_until = 0;
     if (elapsed) {
+#ifdef CONFIG_CEDARMAC_BT_COEX
+        idf_coex_wake();
+#endif
         off_us += elapsed;
         if (elapsed > longest_us) {
             longest_us = elapsed;

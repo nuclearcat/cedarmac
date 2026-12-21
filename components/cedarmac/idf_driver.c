@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 // The radio task owns the command state. Callers can read the profile generation.
 #include "idf_driver.h"
+#ifdef CONFIG_CEDARMAC_BT_COEX
+#include "idf_coex.h"
+#endif
 #ifdef CONFIG_CEDARMAC_SMARTCONFIG
 #include "smartconfig.h"
 #endif
@@ -628,6 +631,9 @@ void idf_connected(const station_t *sta)
         idf_disconnected(WIFI_REASON_CONNECTION_FAIL);
         return;
     }
+#ifdef CONFIG_CEDARMAC_BT_COEX
+    idf_coex_connected(sta->channel, association.ap.second, sta->beacon_interval_tu, sta->listen_interval);
+#endif
     announce_home(idf.home, association.ap.second);
     wifi_event_sta_connected_t event = {
         .ssid_len = sta->ssid_len, .channel = sta->channel, .aid = sta->aid,
@@ -653,6 +659,9 @@ void idf_switched(const station_t *sta)
         association.phy = WIFI_PHY_MODE_HT20;
     }
     association.synchronized = false;
+#ifdef CONFIG_CEDARMAC_BT_COEX
+    idf_coex_connected(sta->channel, association.ap.second, sta->beacon_interval_tu, sta->listen_interval);
+#endif
     announce_home(idf.home, WIFI_SECOND_CHAN_NONE);
 }
 
@@ -681,6 +690,9 @@ void idf_beacon(uint64_t timestamp, int8_t rssi)
         association.timestamp = (int64_t)timestamp;
         association.received_us = idf_clock_us();
         association.synchronized = true;
+#ifdef CONFIG_CEDARMAC_BT_COEX
+        idf_coex_beacon();
+#endif
         carrier_beacon(rssi, association.received_us);
     }
 }
@@ -729,6 +741,9 @@ void idf_reassociating(const station_t *sta, const uint8_t *f, size_t len, int8_
 #endif
     idf.connected = false;
     idf.connecting = idf.roaming = true;
+#ifdef CONFIG_CEDARMAC_BT_COEX
+    idf_coex_join(sta->channel);
+#endif
     memset(&association, 0, sizeof(association));
     idf_scan_record(sta, f, len, rssi, &association.ap);
     idf_event(WIFI_EVENT_STA_DISCONNECTED, &event, sizeof(event));
@@ -754,6 +769,9 @@ static void leave_station(unsigned reason, bool stopping)
     }
     if (leave) {
         idf_radio_leave();
+#ifdef CONFIG_CEDARMAC_BT_COEX
+        idf_coex_idle();
+#endif
         memset(&association, 0, sizeof(association));
         apply_country(&idf.configured, false);
         if (!stopping) {
@@ -906,12 +924,26 @@ static esp_err_t start(void)
     // then moves to the AP profile. Finish both tunes before publishing
     // either start so a failed AP preparation cannot leak a partial start.
     uint8_t first = idf_station() && idf_ap() ? idf.country.schan : idf.home;
-    esp_err_t err = idf_radio_start(first);
+    esp_err_t err;
+#ifdef CONFIG_CEDARMAC_BT_COEX
+    err = idf_coex_start();
     if (err != ESP_OK) {
         idf.ap_secondary = 0;
         return err;
     }
+#endif
+    err = idf_radio_start(first);
+    if (err != ESP_OK) {
+#ifdef CONFIG_CEDARMAC_BT_COEX
+        idf_coex_stop();
+#endif
+        idf.ap_secondary = 0;
+        return err;
+    }
     idf.started = true;
+#ifdef CONFIG_CEDARMAC_BT_COEX
+    idf_coex_idle();
+#endif
     announce_home(first, start_event_secondary());
     if (idf_station()) {
         idf_event(WIFI_EVENT_STA_START, NULL, 0);
@@ -1007,6 +1039,9 @@ static esp_err_t stop(void)
     leave_station(WIFI_REASON_ASSOC_LEAVE, true);
     cedar_pmksa_clear(&idf.profiles[WIFI_IF_STA].session);
     idf.dynamic_cs = false;
+#ifdef CONFIG_CEDARMAC_BT_COEX
+    idf_coex_stop();
+#endif
     esp_err_t result = idf_radio_stop();
 #ifdef CONFIG_CEDARMAC_IBSS
     release_ibss();
@@ -1570,6 +1605,9 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         }
 #endif
         if (cmd->op == IDF_DEINIT) {
+#ifdef CONFIG_CEDARMAC_BT_COEX
+            idf_coex_deinit();
+#endif
             clear();
 #ifdef CONFIG_CEDARMAC_KEY_SPLIT
             wmac_partition_keys(WMAC_DEFAULT_NOW);
@@ -1603,6 +1641,15 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
             }
             idf.nvs_enabled = enabled;
             idf.store_flash = flash;
+#endif
+#ifdef CONFIG_CEDARMAC_BT_COEX
+            if (!restore) {
+                err = idf_coex_init();
+                if (err != ESP_OK) {
+                    clear();
+                    return err;
+                }
+            }
 #endif
 #ifdef CONFIG_CEDARMAC_KEY_SPLIT
             wmac_partition_keys(count);

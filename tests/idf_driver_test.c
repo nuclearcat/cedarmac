@@ -2605,4 +2605,8 @@ int main(void)
     extern void idf_nvs_test(void);
     idf_nvs_test();
 #endif
+#ifdef CONFIG_CEDARMAC_BT_COEX
+    extern void idf_coex_test(void);
+    idf_coex_test();
+#endif
 }
