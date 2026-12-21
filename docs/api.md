@@ -1356,6 +1356,10 @@ all 22 functions in `esp_now.h` and the [neighbor report](#neighbor-reports)
 and [BSS transition](#bss-transition-management) functions in `esp_rrm.h`
 and `esp_wnm.h` independently.
 
+For optional settings and other headers, [run the expanded link check](idf-compatibility.md#how-the-checks-were-run).
+The [CSV](../tests/idf_compat/esp32.csv) lists the declaration and link
+results for each driver across 18 headers.
+
 | Area | Implemented functions |
 | --- | --- |
 | Driver and storage | `esp_wifi_init`, `esp_wifi_deinit`, `esp_wifi_start`, `esp_wifi_stop`, `esp_wifi_restore`, `esp_wifi_set_mode`, `esp_wifi_get_mode`, `esp_wifi_set_storage` |

@@ -40,6 +40,13 @@ option. The SmartConfig check ended at link time. The
 
 ## Link coverage
 
+Search the [function-by-function CSV](../tests/idf_compat/esp32.csv)
+by header or name. Each driver has one of three results. `linked` means
+the final ELF retained the function. `declared only` means the header
+exposed it but the linker found no definition. `absent` means that
+configuration exposed no declaration. The [expanded check](#how-the-checks-were-run)
+tests these results without calling the functions.
+
 Across 18 installed Wi-Fi and supplicant headers, the expanded builds
 exposed **301 distinct functions**. Stock linked 286 and CedarMAC linked
 133. They shared 132. Of the **154 stock-only functions**, 136 were
@@ -205,19 +212,30 @@ The [runtime comparison](idf-behavior.md#reproduce-without-boards)
 has its own defaults, including CedarMAC NVS and CSI. Five fresh boots
 per driver reproduced the baseline and combined AP/HT40 results.
 
-The expanded inventory was a separate audit. Both builds used the
-[Classic Bluetooth defaults](../tests/sdkconfig.classic.defaults), SoftAP,
-OWE for both roles, static IPv6 neighbors and coexistence power management.
-Stock enabled experimental features, both NAN modes, the WPS registrar,
-DPP, Enterprise, WAPI, roaming, CSI and beacon sampling. CedarMAC used the
-full API with NVS, SmartConfig, AirKiss, RRM measurements, MBO, virtual
-SoftAP and Bluetooth coexistence enabled.
+Run the [expanded link check](../tests/idf_compat/run.py) from the same
+directory with an unmodified ESP-IDF checkout. It builds both drivers in
+temporary directories without flashing a board. `--missing` lists stock
+functions missing from CedarMAC. `--report` saves the observed inventory
+for review. Either option can be omitted.
 
-The audit used the Xtensa compiler's
-`-aux-info` output with each project's flags to identify external functions,
-then `xtensa-esp32-elf-nm` on the archives listed in each link map.
-Nine diagnostic links retained function addresses to check the predicted
-successes and failures. The shared set of 132 linked on both drivers.
-Requesting all 286 stock functions from CedarMAC left 154 unresolved.
-The [stock archive exclusion check](../cmake/verify_wifi.cmake) remained
-in force. The repository's baseline check covers a smaller set of headers.
+```sh
+python tests/idf_compat/run.py --missing --report /tmp/cedar-esp32.csv
+```
+
+Both builds use the [Classic Bluetooth defaults](../tests/sdkconfig.classic.defaults)
+and [shared options](../tests/idf_compat/sdkconfig.defaults) for SoftAP,
+OWE for both roles, static IPv6 neighbors and coexistence power management.
+The [stock settings](../tests/idf_compat/stock.defaults) enable experimental
+features, both NAN modes, the WPS registrar, DPP, Enterprise, WAPI, roaming,
+CSI and beacon sampling. The [CedarMAC settings](../tests/idf_compat/cedar.defaults)
+enable NVS, SmartConfig, AirKiss, RRM measurements, MBO, virtual SoftAP
+and Bluetooth coexistence.
+
+For each build, GCC's `-aux-info` output identifies external functions in
+the [18 headers](../tests/idf_compat/main/probe.c). A diagnostic link
+requests every declaration. A second link must retain all the resolved
+functions together. The test checks the final ELF with `xtensa-esp32-elf-nm`,
+verifies which driver each link map used and compares every row with the
+[saved CSV](../tests/idf_compat/esp32.csv). Any change fails the check.
+The [stock archive exclusion check](../cmake/verify_wifi.cmake) also runs
+on the CedarMAC build.

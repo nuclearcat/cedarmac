@@ -285,10 +285,10 @@ application checks separately.
   with MBO off and on, SmartConfig with its own option, and stock NVS
   profiles with CedarMAC persistence off and on. Preserve the separate
   storage namespaces.
-- [ ] Extend the [API check](tests/idf_api_check.py) with a separate
-  feature-enabled build. Retain references through the final link. Check
-  [coexistence power management and beacon sampling](docs/idf-compatibility.md#conditional-wi-fi-calls)
-  and distinguish missing declarations from missing definitions.
+- [x] Supplement the [baseline archive check](tests/idf_api_check.py)
+  with [stock and CedarMAC links](tests/idf_compat/run.py) across 18
+  headers. Check the final ELF and distinguish missing declarations from
+  missing definitions in the [301-function inventory](tests/idf_compat/esp32.csv).
 - [ ] Compare the [remaining interface and supplicant helpers](docs/idf-compatibility.md#link-coverage)
   with stock. Record which applications need the low-level ESP-NETIF,
   SmartConfig ACK and supplicant entry points.

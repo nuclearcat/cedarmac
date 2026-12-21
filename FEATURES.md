@@ -38,8 +38,9 @@ for the `esp32` target in ESP-IDF v6.1.1. Notes under each feature describe Ceda
 | [Wi-Fi API](docs/api.md#api-inventory)<br>*89 of 89 baseline `esp_wifi.h` functions, [custom ESP-NETIF interfaces](docs/api.md#custom-wi-fi-interfaces) and [default AP client IPv4 lookup](docs/idf-compatibility.md#softap-client-addresses). [Two optional calls](docs/idf-compatibility.md#conditional-wi-fi-calls) remain missing.* | 🟡 | ✅ |
 | [Flash-backed profiles](docs/api.md#flash-storage)<br>*Opt in with `CONFIG_CEDARMAC_NVS=y`. [Stock profiles need migration](docs/idf-compatibility.md#stored-profiles). Restart and reset verified in QEMU and on [two M5StickC Plus2 boards](docs/api.md#test-with-a-disposable-partition).* | ✅ | ✅ |
 
-The [ESP-IDF compatibility audit](docs/idf-compatibility.md) covers 18
-headers, 18 SDK examples and 23 configuration checks. The [porting guide](docs/integration.md#porting-an-existing-project)
+The [ESP-IDF compatibility audit](docs/idf-compatibility.md) covers
+[301 functions in 18 headers](tests/idf_compat/esp32.csv), 18 SDK examples
+and 23 configuration checks. The [porting guide](docs/integration.md#porting-an-existing-project)
 lists settings to review when switching drivers.
 
 CedarMAC also offers [two virtual SoftAP networks](docs/softap.md#two-virtual-softap-networks)

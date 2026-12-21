@@ -1,0 +1,302 @@
+header,function,stock,cedarmac
+esp_wifi.h,esp_wifi_80211_tx,linked,linked
+esp_wifi.h,esp_wifi_action_tx_req,linked,linked
+esp_wifi.h,esp_wifi_ap_get_sta_aid,linked,linked
+esp_wifi.h,esp_wifi_ap_get_sta_list,linked,linked
+esp_wifi.h,esp_wifi_beacon_offset_sample_beacon,linked,absent
+esp_wifi.h,esp_wifi_clear_ap_list,linked,linked
+esp_wifi.h,esp_wifi_clear_fast_connect,linked,linked
+esp_wifi.h,esp_wifi_coex_pwr_configure,linked,declared only
+esp_wifi.h,esp_wifi_config_11b_rate,linked,linked
+esp_wifi.h,esp_wifi_config_80211_tx,linked,linked
+esp_wifi.h,esp_wifi_config_80211_tx_rate,linked,linked
+esp_wifi.h,esp_wifi_connect,linked,linked
+esp_wifi.h,esp_wifi_connectionless_module_set_wake_interval,linked,linked
+esp_wifi.h,esp_wifi_deauth_sta,linked,linked
+esp_wifi.h,esp_wifi_deinit,linked,linked
+esp_wifi.h,esp_wifi_disable_pmf_config,linked,linked
+esp_wifi.h,esp_wifi_disconnect,linked,linked
+esp_wifi.h,esp_wifi_force_wakeup_acquire,linked,linked
+esp_wifi.h,esp_wifi_force_wakeup_release,linked,linked
+esp_wifi.h,esp_wifi_ftm_end_session,linked,linked
+esp_wifi.h,esp_wifi_ftm_get_report,linked,linked
+esp_wifi.h,esp_wifi_ftm_initiate_session,linked,linked
+esp_wifi.h,esp_wifi_ftm_resp_set_offset,linked,linked
+esp_wifi.h,esp_wifi_get_band,linked,linked
+esp_wifi.h,esp_wifi_get_band_mode,linked,linked
+esp_wifi.h,esp_wifi_get_bandwidth,linked,linked
+esp_wifi.h,esp_wifi_get_bandwidths,linked,linked
+esp_wifi.h,esp_wifi_get_channel,linked,linked
+esp_wifi.h,esp_wifi_get_config,linked,linked
+esp_wifi.h,esp_wifi_get_country,linked,linked
+esp_wifi.h,esp_wifi_get_country_code,linked,linked
+esp_wifi.h,esp_wifi_get_csi_config,declared only,linked
+esp_wifi.h,esp_wifi_get_event_mask,linked,linked
+esp_wifi.h,esp_wifi_get_home_channel,linked,linked
+esp_wifi.h,esp_wifi_get_inactive_time,linked,linked
+esp_wifi.h,esp_wifi_get_mac,linked,linked
+esp_wifi.h,esp_wifi_get_max_tx_power,linked,linked
+esp_wifi.h,esp_wifi_get_mode,linked,linked
+esp_wifi.h,esp_wifi_get_promiscuous,linked,linked
+esp_wifi.h,esp_wifi_get_promiscuous_ctrl_filter,linked,linked
+esp_wifi.h,esp_wifi_get_promiscuous_filter,linked,linked
+esp_wifi.h,esp_wifi_get_protocol,linked,linked
+esp_wifi.h,esp_wifi_get_protocols,linked,linked
+esp_wifi.h,esp_wifi_get_ps,linked,linked
+esp_wifi.h,esp_wifi_get_scan_parameters,linked,linked
+esp_wifi.h,esp_wifi_get_tsf_time,linked,linked
+esp_wifi.h,esp_wifi_init,linked,linked
+esp_wifi.h,esp_wifi_register_80211_tx_cb,linked,linked
+esp_wifi.h,esp_wifi_remain_on_channel,linked,linked
+esp_wifi.h,esp_wifi_restore,linked,linked
+esp_wifi.h,esp_wifi_scan_get_ap_num,linked,linked
+esp_wifi.h,esp_wifi_scan_get_ap_record,linked,linked
+esp_wifi.h,esp_wifi_scan_get_ap_records,linked,linked
+esp_wifi.h,esp_wifi_scan_start,linked,linked
+esp_wifi.h,esp_wifi_scan_stop,linked,linked
+esp_wifi.h,esp_wifi_set_band,linked,linked
+esp_wifi.h,esp_wifi_set_band_mode,linked,linked
+esp_wifi.h,esp_wifi_set_bandwidth,linked,linked
+esp_wifi.h,esp_wifi_set_bandwidths,linked,linked
+esp_wifi.h,esp_wifi_set_channel,linked,linked
+esp_wifi.h,esp_wifi_set_config,linked,linked
+esp_wifi.h,esp_wifi_set_country,linked,linked
+esp_wifi.h,esp_wifi_set_country_code,linked,linked
+esp_wifi.h,esp_wifi_set_csi,linked,linked
+esp_wifi.h,esp_wifi_set_csi_config,linked,linked
+esp_wifi.h,esp_wifi_set_csi_rx_cb,linked,linked
+esp_wifi.h,esp_wifi_set_dynamic_cs,linked,linked
+esp_wifi.h,esp_wifi_set_event_mask,linked,linked
+esp_wifi.h,esp_wifi_set_inactive_time,linked,linked
+esp_wifi.h,esp_wifi_set_mac,linked,linked
+esp_wifi.h,esp_wifi_set_max_tx_power,linked,linked
+esp_wifi.h,esp_wifi_set_mode,linked,linked
+esp_wifi.h,esp_wifi_set_promiscuous,linked,linked
+esp_wifi.h,esp_wifi_set_promiscuous_ctrl_filter,linked,linked
+esp_wifi.h,esp_wifi_set_promiscuous_filter,linked,linked
+esp_wifi.h,esp_wifi_set_promiscuous_rx_cb,linked,linked
+esp_wifi.h,esp_wifi_set_protocol,linked,linked
+esp_wifi.h,esp_wifi_set_protocols,linked,linked
+esp_wifi.h,esp_wifi_set_ps,linked,linked
+esp_wifi.h,esp_wifi_set_rssi_threshold,linked,linked
+esp_wifi.h,esp_wifi_set_scan_parameters,linked,linked
+esp_wifi.h,esp_wifi_set_storage,linked,linked
+esp_wifi.h,esp_wifi_set_vendor_ie,linked,linked
+esp_wifi.h,esp_wifi_set_vendor_ie_cb,linked,linked
+esp_wifi.h,esp_wifi_sta_get_aid,linked,linked
+esp_wifi.h,esp_wifi_sta_get_ap_info,linked,linked
+esp_wifi.h,esp_wifi_sta_get_negotiated_phymode,linked,linked
+esp_wifi.h,esp_wifi_sta_get_rssi,linked,linked
+esp_wifi.h,esp_wifi_start,linked,linked
+esp_wifi.h,esp_wifi_statis_dump,linked,linked
+esp_wifi.h,esp_wifi_stop,linked,linked
+esp_wifi_default.h,esp_netif_attach_wifi_ap,linked,linked
+esp_wifi_default.h,esp_netif_attach_wifi_station,linked,linked
+esp_wifi_default.h,esp_netif_create_default_wifi_ap,linked,linked
+esp_wifi_default.h,esp_netif_create_default_wifi_mesh_netifs,linked,declared only
+esp_wifi_default.h,esp_netif_create_default_wifi_nan,linked,declared only
+esp_wifi_default.h,esp_netif_create_default_wifi_sta,linked,linked
+esp_wifi_default.h,esp_netif_create_wifi,linked,linked
+esp_wifi_default.h,esp_netif_destroy_default_wifi,linked,linked
+esp_wifi_default.h,esp_wifi_clear_default_wifi_driver_and_handlers,linked,linked
+esp_wifi_default.h,esp_wifi_set_default_wifi_ap_handlers,linked,linked
+esp_wifi_default.h,esp_wifi_set_default_wifi_nan_handlers,linked,declared only
+esp_wifi_default.h,esp_wifi_set_default_wifi_sta_handlers,linked,linked
+esp_wifi_ap_get_sta_list.h,esp_wifi_ap_get_sta_list_with_ip,linked,linked
+esp_wifi_netif.h,esp_wifi_create_if_driver,linked,declared only
+esp_wifi_netif.h,esp_wifi_destroy_if_driver,linked,declared only
+esp_wifi_netif.h,esp_wifi_get_if_mac,linked,declared only
+esp_wifi_netif.h,esp_wifi_is_if_ready_when_started,linked,declared only
+esp_wifi_netif.h,esp_wifi_netif_get_ip6_linklocal_from_mac,linked,declared only
+esp_wifi_netif.h,esp_wifi_netif_set_static_neighbor,linked,declared only
+esp_wifi_netif.h,esp_wifi_register_if_rxcb,linked,declared only
+esp_now.h,esp_now_add_peer,linked,linked
+esp_now.h,esp_now_deinit,linked,linked
+esp_now.h,esp_now_del_peer,linked,linked
+esp_now.h,esp_now_fetch_peer,linked,linked
+esp_now.h,esp_now_get_peer,linked,linked
+esp_now.h,esp_now_get_peer_num,linked,linked
+esp_now.h,esp_now_get_user_oui,linked,linked
+esp_now.h,esp_now_get_version,linked,linked
+esp_now.h,esp_now_init,linked,linked
+esp_now.h,esp_now_is_peer_exist,linked,linked
+esp_now.h,esp_now_mod_peer,linked,linked
+esp_now.h,esp_now_register_recv_cb,linked,linked
+esp_now.h,esp_now_register_send_cb,linked,linked
+esp_now.h,esp_now_remain_on_channel,linked,linked
+esp_now.h,esp_now_send,linked,linked
+esp_now.h,esp_now_set_peer_rate_config,linked,linked
+esp_now.h,esp_now_set_pmk,linked,linked
+esp_now.h,esp_now_set_user_oui,linked,linked
+esp_now.h,esp_now_set_wake_window,linked,linked
+esp_now.h,esp_now_switch_channel_tx,linked,linked
+esp_now.h,esp_now_unregister_recv_cb,linked,linked
+esp_now.h,esp_now_unregister_send_cb,linked,linked
+esp_smartconfig.h,esp_esptouch_set_timeout,linked,linked
+esp_smartconfig.h,esp_smartconfig_fast_mode,linked,linked
+esp_smartconfig.h,esp_smartconfig_get_rvd_data,linked,linked
+esp_smartconfig.h,esp_smartconfig_get_version,linked,linked
+esp_smartconfig.h,esp_smartconfig_set_type,linked,linked
+esp_smartconfig.h,esp_smartconfig_start,linked,linked
+esp_smartconfig.h,esp_smartconfig_stop,linked,linked
+smartconfig_ack.h,sc_send_ack_start,linked,declared only
+smartconfig_ack.h,sc_send_ack_stop,linked,declared only
+esp_rrm.h,esp_rrm_is_rrm_supported_connection,linked,linked
+esp_rrm.h,esp_rrm_send_neighbor_report_request,linked,linked
+esp_wnm.h,esp_wnm_is_btm_supported_connection,linked,linked
+esp_wnm.h,esp_wnm_send_bss_transition_mgmt_query,linked,linked
+esp_mbo.h,esp_mbo_update_non_pref_chan,linked,linked
+esp_supplicant_utils.h,esp_supplicant_str_to_mac,linked,declared only
+esp_wpa.h,esp_supplicant_deinit,linked,declared only
+esp_wpa.h,esp_supplicant_disable_pmk_caching,linked,declared only
+esp_wpa.h,esp_supplicant_init,linked,declared only
+esp_wps.h,esp_wifi_ap_wps_disable,linked,declared only
+esp_wps.h,esp_wifi_ap_wps_enable,linked,declared only
+esp_wps.h,esp_wifi_ap_wps_start,linked,declared only
+esp_wps.h,esp_wifi_wps_disable,linked,declared only
+esp_wps.h,esp_wifi_wps_enable,linked,declared only
+esp_wps.h,esp_wifi_wps_start,linked,declared only
+esp_dpp.h,esp_supp_dpp_bootstrap_gen,linked,declared only
+esp_dpp.h,esp_supp_dpp_deinit,linked,declared only
+esp_dpp.h,esp_supp_dpp_init,linked,declared only
+esp_dpp.h,esp_supp_dpp_set_config,linked,declared only
+esp_dpp.h,esp_supp_dpp_start_listen,linked,declared only
+esp_dpp.h,esp_supp_dpp_stop_listen,linked,declared only
+esp_eap_client.h,esp_eap_client_clear_ca_cert,linked,declared only
+esp_eap_client.h,esp_eap_client_clear_certificate_and_key,linked,declared only
+esp_eap_client.h,esp_eap_client_clear_identity,linked,declared only
+esp_eap_client.h,esp_eap_client_clear_new_password,linked,declared only
+esp_eap_client.h,esp_eap_client_clear_password,linked,declared only
+esp_eap_client.h,esp_eap_client_clear_username,linked,declared only
+esp_eap_client.h,esp_eap_client_get_disable_time_check,linked,declared only
+esp_eap_client.h,esp_eap_client_set_ca_cert,linked,declared only
+esp_eap_client.h,esp_eap_client_set_certificate_and_key,linked,declared only
+esp_eap_client.h,esp_eap_client_set_disable_time_check,linked,declared only
+esp_eap_client.h,esp_eap_client_set_domain_name,linked,declared only
+esp_eap_client.h,esp_eap_client_set_eap_methods,linked,declared only
+esp_eap_client.h,esp_eap_client_set_fast_params,linked,declared only
+esp_eap_client.h,esp_eap_client_set_identity,linked,declared only
+esp_eap_client.h,esp_eap_client_set_new_password,linked,declared only
+esp_eap_client.h,esp_eap_client_set_pac_file,linked,declared only
+esp_eap_client.h,esp_eap_client_set_password,linked,declared only
+esp_eap_client.h,esp_eap_client_set_suiteb_192bit_certification,linked,declared only
+esp_eap_client.h,esp_eap_client_set_ttls_phase2_method,linked,declared only
+esp_eap_client.h,esp_eap_client_set_username,linked,declared only
+esp_eap_client.h,esp_eap_client_use_default_cert_bundle,linked,declared only
+esp_eap_client.h,esp_wifi_set_okc_support,linked,declared only
+esp_eap_client.h,esp_wifi_sta_enterprise_disable,linked,declared only
+esp_eap_client.h,esp_wifi_sta_enterprise_enable,linked,declared only
+esp_nan.h,esp_wifi_nan_cancel_service,linked,absent
+esp_nan.h,esp_wifi_nan_datapath_end,linked,absent
+esp_nan.h,esp_wifi_nan_datapath_req,linked,absent
+esp_nan.h,esp_wifi_nan_datapath_resp,linked,absent
+esp_nan.h,esp_wifi_nan_get_ipv6_linklocal_from_mac,linked,absent
+esp_nan.h,esp_wifi_nan_get_own_svc_info,linked,absent
+esp_nan.h,esp_wifi_nan_get_peer_info,linked,absent
+esp_nan.h,esp_wifi_nan_get_peer_records,linked,absent
+esp_nan.h,esp_wifi_nan_publish_service,linked,absent
+esp_nan.h,esp_wifi_nan_send_message,linked,absent
+esp_nan.h,esp_wifi_nan_subscribe_service,linked,absent
+esp_nan.h,esp_wifi_nan_sync_start,linked,absent
+esp_nan.h,esp_wifi_nan_sync_stop,linked,absent
+esp_nan.h,esp_wifi_nan_usd_start,linked,absent
+esp_nan.h,esp_wifi_nan_usd_stop,linked,absent
+esp_nan.h,esp_wifi_usd_get_default_publish_cfg,linked,absent
+esp_nan.h,esp_wifi_usd_get_default_subscribe_cfg,linked,absent
+esp_mesh.h,esp_mesh_allow_root_conflicts,linked,declared only
+esp_mesh.h,esp_mesh_available_txupQ_num,linked,declared only
+esp_mesh.h,esp_mesh_connect,linked,declared only
+esp_mesh.h,esp_mesh_deinit,linked,declared only
+esp_mesh.h,esp_mesh_delete_group_id,linked,declared only
+esp_mesh.h,esp_mesh_disable_ps,linked,declared only
+esp_mesh.h,esp_mesh_disconnect,linked,declared only
+esp_mesh.h,esp_mesh_enable_ps,linked,declared only
+esp_mesh.h,esp_mesh_fix_root,linked,declared only
+esp_mesh.h,esp_mesh_flush_scan_result,linked,declared only
+esp_mesh.h,esp_mesh_flush_upstream_packets,linked,declared only
+esp_mesh.h,esp_mesh_get_active_duty_cycle,linked,declared only
+esp_mesh.h,esp_mesh_get_ap_assoc_expire,linked,declared only
+esp_mesh.h,esp_mesh_get_ap_authmode,linked,declared only
+esp_mesh.h,esp_mesh_get_ap_connections,linked,declared only
+esp_mesh.h,esp_mesh_get_capacity_num,linked,declared only
+esp_mesh.h,esp_mesh_get_config,linked,declared only
+esp_mesh.h,esp_mesh_get_group_list,linked,declared only
+esp_mesh.h,esp_mesh_get_group_num,linked,declared only
+esp_mesh.h,esp_mesh_get_id,linked,declared only
+esp_mesh.h,esp_mesh_get_ie_crypto_key,linked,declared only
+esp_mesh.h,esp_mesh_get_layer,linked,declared only
+esp_mesh.h,esp_mesh_get_max_layer,linked,declared only
+esp_mesh.h,esp_mesh_get_network_duty_cycle,linked,declared only
+esp_mesh.h,esp_mesh_get_non_mesh_connections,linked,declared only
+esp_mesh.h,esp_mesh_get_parent_bssid,linked,declared only
+esp_mesh.h,esp_mesh_get_root_healing_delay,linked,declared only
+esp_mesh.h,esp_mesh_get_router,linked,declared only
+esp_mesh.h,esp_mesh_get_router_bssid,linked,declared only
+esp_mesh.h,esp_mesh_get_routing_table,linked,declared only
+esp_mesh.h,esp_mesh_get_routing_table_size,linked,declared only
+esp_mesh.h,esp_mesh_get_running_active_duty_cycle,linked,declared only
+esp_mesh.h,esp_mesh_get_rx_pending,linked,declared only
+esp_mesh.h,esp_mesh_get_self_organized,linked,declared only
+esp_mesh.h,esp_mesh_get_subnet_nodes_list,linked,declared only
+esp_mesh.h,esp_mesh_get_subnet_nodes_num,linked,declared only
+esp_mesh.h,esp_mesh_get_topology,linked,declared only
+esp_mesh.h,esp_mesh_get_total_node_num,linked,declared only
+esp_mesh.h,esp_mesh_get_tsf_time,linked,declared only
+esp_mesh.h,esp_mesh_get_tx_pending,linked,declared only
+esp_mesh.h,esp_mesh_get_type,linked,declared only
+esp_mesh.h,esp_mesh_get_vote_percentage,linked,declared only
+esp_mesh.h,esp_mesh_get_xon_qsize,linked,declared only
+esp_mesh.h,esp_mesh_init,linked,declared only
+esp_mesh.h,esp_mesh_is_device_active,linked,declared only
+esp_mesh.h,esp_mesh_is_my_group,linked,declared only
+esp_mesh.h,esp_mesh_is_ps_enabled,linked,declared only
+esp_mesh.h,esp_mesh_is_root,linked,declared only
+esp_mesh.h,esp_mesh_is_root_conflicts_allowed,linked,declared only
+esp_mesh.h,esp_mesh_is_root_fixed,linked,declared only
+esp_mesh.h,esp_mesh_post_toDS_state,linked,declared only
+esp_mesh.h,esp_mesh_ps_duty_signaling,linked,declared only
+esp_mesh.h,esp_mesh_recv,linked,declared only
+esp_mesh.h,esp_mesh_recv_toDS,linked,declared only
+esp_mesh.h,esp_mesh_scan_get_ap_ie_len,linked,declared only
+esp_mesh.h,esp_mesh_scan_get_ap_record,linked,declared only
+esp_mesh.h,esp_mesh_send,linked,declared only
+esp_mesh.h,esp_mesh_send_block_time,linked,declared only
+esp_mesh.h,esp_mesh_set_active_duty_cycle,linked,declared only
+esp_mesh.h,esp_mesh_set_ap_assoc_expire,linked,declared only
+esp_mesh.h,esp_mesh_set_ap_authmode,linked,declared only
+esp_mesh.h,esp_mesh_set_ap_connections,linked,declared only
+esp_mesh.h,esp_mesh_set_ap_password,linked,declared only
+esp_mesh.h,esp_mesh_set_capacity_num,linked,declared only
+esp_mesh.h,esp_mesh_set_config,linked,declared only
+esp_mesh.h,esp_mesh_set_group_id,linked,declared only
+esp_mesh.h,esp_mesh_set_id,linked,declared only
+esp_mesh.h,esp_mesh_set_ie_crypto_funcs,linked,declared only
+esp_mesh.h,esp_mesh_set_ie_crypto_key,linked,declared only
+esp_mesh.h,esp_mesh_set_max_layer,linked,declared only
+esp_mesh.h,esp_mesh_set_network_duty_cycle,linked,declared only
+esp_mesh.h,esp_mesh_set_parent,linked,declared only
+esp_mesh.h,esp_mesh_set_root_healing_delay,linked,declared only
+esp_mesh.h,esp_mesh_set_router,linked,declared only
+esp_mesh.h,esp_mesh_set_self_organized,linked,declared only
+esp_mesh.h,esp_mesh_set_topology,linked,declared only
+esp_mesh.h,esp_mesh_set_type,linked,declared only
+esp_mesh.h,esp_mesh_set_vote_percentage,linked,declared only
+esp_mesh.h,esp_mesh_set_xon_qsize,linked,declared only
+esp_mesh.h,esp_mesh_start,linked,declared only
+esp_mesh.h,esp_mesh_stop,linked,declared only
+esp_mesh.h,esp_mesh_switch_channel,linked,declared only
+esp_mesh.h,esp_mesh_waive_root,linked,declared only
+esp_wifi_he.h,esp_wifi_enable_bsscolor_collision_detection,declared only,declared only
+esp_wifi_he.h,esp_wifi_enable_rx_statistics,declared only,declared only
+esp_wifi_he.h,esp_wifi_enable_tx_statistics,declared only,declared only
+esp_wifi_he.h,esp_wifi_sta_btwt_get_info,declared only,declared only
+esp_wifi_he.h,esp_wifi_sta_btwt_setup,declared only,declared only
+esp_wifi_he.h,esp_wifi_sta_btwt_teardown,declared only,declared only
+esp_wifi_he.h,esp_wifi_sta_get_btwt_num,declared only,declared only
+esp_wifi_he.h,esp_wifi_sta_itwt_get_flow_id_status,declared only,declared only
+esp_wifi_he.h,esp_wifi_sta_itwt_send_probe_req,declared only,declared only
+esp_wifi_he.h,esp_wifi_sta_itwt_set_target_wake_time_offset,declared only,declared only
+esp_wifi_he.h,esp_wifi_sta_itwt_setup,declared only,declared only
+esp_wifi_he.h,esp_wifi_sta_itwt_suspend,declared only,declared only
+esp_wifi_he.h,esp_wifi_sta_itwt_teardown,declared only,declared only
+esp_wifi_he.h,esp_wifi_sta_twt_config,declared only,declared only
