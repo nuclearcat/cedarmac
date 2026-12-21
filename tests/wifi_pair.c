@@ -128,6 +128,7 @@ static atomic_uint reason, joined, left, probes, replies, client_ip;
 static atomic_uint switches, old_channel, new_channel;
 static atomic_uint associations, leases;
 static uint8_t wake_channel;
+static uint8_t profile_channel = CHANNEL;
 static atomic_uint associated_auth;
 static wifi_auth_mode_t expected_auth, expected_record;
 static atomic_uint neighbor_channel;
@@ -464,7 +465,7 @@ static esp_err_t set_profiles(const char *line)
             cfg.ap.sae_pwe_h2e = WPA3_SAE_PWE_UNSPECIFIED;
         }
         cfg.ap.pairwise_cipher = WIFI_CIPHER_TYPE_CCMP;
-        cfg.ap.channel = line[0] == 'o' ? 1 : CHANNEL;
+        cfg.ap.channel = line[0] == 'o' ? 1 : profile_channel;
         cfg.ap.csa_count = 5;
         cfg.ap.ssid_hidden = line[0] == 'H';
         bool multiple = line[0] == 'a' || line[0] == 'r';
@@ -535,7 +536,7 @@ static esp_err_t set_profiles(const char *line)
         cfg.sta.scan_method = line[0] == 'O' || ranked ? WIFI_ALL_CHANNEL_SCAN : WIFI_FAST_SCAN;
         cfg.sta.sort_method = ranked ? WIFI_CONNECT_AP_BY_SECURITY : WIFI_CONNECT_AP_BY_SIGNAL;
         cfg.sta.failure_retry_cnt = ranked ? 2 : 0;
-        cfg.sta.channel = line[0] == 'p' ? wake_channel : CHANNEL;
+        cfg.sta.channel = line[0] == 'p' && profile_channel == CHANNEL ? wake_channel : profile_channel;
         cfg.sta.listen_interval = line[0] == 'T' ? 10 : line[0] == 'm' ? 3 : 8;
         cfg.sta.ft_enabled = line[0] == 't' || line[0] == 'i' || ft_sae;
         cfg.sta.rm_enabled = line[0] == '8' || line[0] == 'K' || line[0] == 't';
@@ -1014,7 +1015,7 @@ static esp_err_t connect_on(const uint8_t *selected, uint8_t channel, bool dhcp)
 
 static esp_err_t connect_station(const uint8_t *selected)
 {
-    return connect_on(selected, CHANNEL, true);
+    return connect_on(selected, profile_channel, true);
 }
 
 static esp_err_t timed_join(uint8_t channel)
@@ -2325,7 +2326,7 @@ static esp_err_t command(const char *line)
         if (esp_wifi_get_ps(&policy) != ESP_OK ||
             policy != (line[2] == '2' ? WIFI_PS_MAX_MODEM : WIFI_PS_NONE) ||
             esp_wifi_get_channel(&channel, &secondary) != ESP_OK ||
-            channel != CHANNEL || secondary != WIFI_SECOND_CHAN_NONE) {
+            channel != profile_channel || secondary != WIFI_SECOND_CHAN_NONE) {
             return ESP_ERR_INVALID_STATE;
         }
         return ESP_OK;
@@ -2464,6 +2465,12 @@ static esp_err_t command(const char *line)
         return esp_wifi_get_country_code(code) == ESP_OK && esp_wifi_get_country(&info) == ESP_OK &&
                !memcmp(code, line + 1, 2) && !memcmp(info.cc, code, 3) && info.schan <= CHANNEL &&
                info.schan + info.nchan > CHANNEL ? ESP_OK : ESP_FAIL;
+    }
+    // The HT20 burst runner sets both endpoints before starting Wi-Fi.
+    // Other tests boot with the original channel and sleep hints.
+    if (!running && (!strcmp(line, "HC1") || !strcmp(line, "HC6") || !strcmp(line, "HC11"))) {
+        profile_channel = line[3] ? 11 : line[2] - '0';
+        return ESP_OK;
     }
     if (!running && (!strcmp(line, "W4") || !strcmp(line, "W2"))) {
         wide = line[1] == '4';

@@ -12,11 +12,11 @@ import serial
 
 from ht_echo import echo
 from wifi_lab import STATION_LAN, wireless_ap
-from wifi_pair import (Board, bluetooth_link, burst_delta, burst_profile, burst_snapshot,
-                       classic_ssh_host, profiles, report_incident)
+from wifi_pair import (Board, bluetooth_link, burst_delta, burst_snapshot, classic_ssh_host,
+                       profiles, report_incident, start_burst_station)
 
 
-def trial(station, sock, policy, count, history, link=None):
+def trial(station, sock, policy, count, history, link=None, channel=6):
     stock = station.name == "idf"
     station.command("M" if policy else "M0")
     time.sleep(1.25)
@@ -36,7 +36,7 @@ def trial(station, sock, policy, count, history, link=None):
     if history:
         report_incident(station)
     if (after["policy"] != policy or after["effective"] != policy or
-            after["channel"] != 6 or after["secondary"]):
+            after["channel"] != channel or after["secondary"]):
         raise RuntimeError("Policy or HT20 channel changed during a trial")
     delta = burst_delta(before, after)
     print(f"HT20 {'max' if policy else 'off'} {count - lost}/{count}, RX window {after['rx_ba_window']}, "
@@ -47,13 +47,13 @@ def trial(station, sock, policy, count, history, link=None):
             (delta["naps"] > 0 and delta["buffered"] > 0 if policy else not delta["naps"]))
 
 
-def run(station, interface, count, history=False, listen_interval=10, classic_ssh=None):
+def run(station, interface, count, history=False, listen_interval=10, classic_ssh=None, channel=6):
     auth = profiles()
     station.boot()
     with ExitStack() as stack:
-        stack.enter_context(wireless_ap(interface, b"link-5-" + auth[:8], auth[32:], sae=False, local_ip=True))
-        print(f"HT20 station listen interval {listen_interval} beacons", flush=True)
-        station.command(burst_profile(station, listen_interval), auth)
+        stack.enter_context(wireless_ap(interface, b"link-5-" + auth[:8], auth[32:], sae=False,
+                                        local_ip=True, channel=channel))
+        start_burst_station(station, auth, listen_interval, channel)
         station.command("TL")
         station.command("s")
         station.command("C")
@@ -68,7 +68,7 @@ def run(station, interface, count, history=False, listen_interval=10, classic_ss
             sock.bind((str(STATION_LAN[1]), 0))
             sock.connect((str(STATION_LAN[2]), 0))
             # Complete the full comparison even when some replies go missing.
-            results = [trial(station, sock, policy, count, history, link) for policy in (0, 2, 2, 0)]
+            results = [trial(station, sock, policy, count, history, link, channel) for policy in (0, 2, 2, 0)]
         station.command("U")
         station.command("TK")
         station.command("D")
@@ -92,6 +92,8 @@ def main():
     parser.add_argument("--count", default=120, type=int, help="requests per trial in six-request bursts")
     parser.add_argument("--listen-interval", type=int, choices=(8, 10), default=10,
                         help="station listen interval in beacons (default 10)")
+    parser.add_argument("--channel", type=int, choices=(1, 6, 11), default=6,
+                        help="Linux HT20 AP channel (default 6)")
     parser.add_argument("--classic-ssh", type=classic_ssh_host,
                         help="also check a Classic Bluetooth link to a separate Linux host")
     parser.add_argument("--history", action="store_true", help="freeze the station recorder on burst failures")
@@ -103,7 +105,8 @@ def main():
     with serial.Serial(args.idf or args.cedar, 115200, timeout=0.25, exclusive=True) as port:
         station = Board(port, "idf" if args.idf else "cedar")
         try:
-            run(station, args.wifi_device, args.count, args.history, args.listen_interval, args.classic_ssh)
+            run(station, args.wifi_device, args.count, args.history, args.listen_interval,
+                args.classic_ssh, args.channel)
         finally:
             if station.ready:
                 port.rts = True

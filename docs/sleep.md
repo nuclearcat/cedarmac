@@ -690,8 +690,11 @@ fresh build directories. Append `sdkconfig.dfs.defaults` to the station
 defaults and `tests/espnow_peer/sdkconfig.burst.defaults` to the ESP-IDF
 reference defaults, using absolute paths separated by semicolons. Run
 `python tests/wifi_pair.py --case ht-burst` with the two serial ports.
-The test uses a temporary WPA2 network on channel 6 and four
-120-request trials per association. Use `--listen-interval 10` (the
+The test uses a temporary WPA2 network and four 120-request trials per
+association. Channel 6 is the default. Rebuild both images to run
+the same comparison on `--channel 1` or `--channel 11`. Both endpoints
+start on the selected channel and the station verifies it at association
+and after each trial. Use `--listen-interval 10` (the
 default) or `--listen-interval 8` to compare how much traffic the AP
 must buffer. The station checks the configured interval before starting
 Wi-Fi. This setting also applies to the BLE and Classic burst tests. Sleep is
@@ -763,7 +766,8 @@ the test checks L2CAP progress every second for four more seconds.
 
 The temporary WPA2 AP and station use static addresses .1 and .2,
 without DHCP or a new default route. The test sends six laptop echo
-requests every 100 ms on channel 6. It keeps one association across
+requests every 100 ms. As with the paired test, use `--channel` to
+select 1, 6 (default) or 11. It keeps one association across
 four trials and requires every reply. Both drivers check the selected
 policy and channel. CedarMAC also checks for aggregation in both
 directions, queue and interface drops, and the expected naps and

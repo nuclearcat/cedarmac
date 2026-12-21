@@ -688,43 +688,47 @@ for invalid in (b"1 " + receipt, b"121 " + receipt, b"66 " + receipt[1:], b"66 "
 print("PASS  Paired burst sequence map agrees with reply count and peak unanswered requests")
 
 
-def burst_samples():
+def burst_samples(channel=6):
     samples = []
     for policy in (0, 2, 2, 0):
-        samples += [Counter(), Counter(policy=policy, effective=policy, channel=6, rx_ba_window=8,
+        samples += [Counter(), Counter(policy=policy, effective=policy, channel=channel, rx_ba_window=8,
                                        rx_ampdu=120, tx_ba_acked=80, naps=policy, buffered=policy)]
     return samples
 
 
 for driver, short in (("cedar", "S"), ("idf", "p")):
-    for interval, profile in ((10, "T"), (8, short)):
+    for interval, profile, channel in ((10, "T", 6), (8, short, 1), (10, "T", 11)):
         station, ap = Mock(), Mock()
         station.name = driver
         ap.result.return_value = (1, 0, 0, 120)
         ap.wait.return_value = b"BURST 120 0 54 " + b"1" * 120
-        with patch("wifi_pair.time.sleep"), patch("wifi_pair.burst_snapshot", side_effect=burst_samples()), \
+        with patch("wifi_pair.time.sleep"), patch("wifi_pair.burst_snapshot", side_effect=burst_samples(channel)), \
                 redirect_stdout(StringIO()):
-            ht_bursts(ap, station, listen_interval=interval)
-        assert station.command.call_args_list[0].args[0] == profile
+            ht_bursts(ap, station, listen_interval=interval, channel=channel)
+        prefix = [] if channel == 6 else [f"HC{channel}"]
+        for board, op in ((station, profile), (ap, "A")):
+            assert [c.args[0] for c in board.command.call_args_list[:len(prefix) + 1]] == prefix + [op]
         checks = [c.args[0] for c in station.command.call_args_list if c.args[0].startswith("TV")]
         assert checks == (["TV0", "TV2", "TV2", "TV0"] if driver == "idf" else [])
         assert ap.port.write.call_count == 4
-print("PASS  Both station drivers request the same listen interval across four HT20 trials")
+print("PASS  Paired HT20 trials use the requested channel and listen interval on both drivers")
 
 with patch.dict("sys.modules", {"serial": Mock(), "dbus": Mock()}):
     import linux_burst
 
-    for driver, host, interval, profile in (("cedar", None, 10, "T"), ("cedar", "peer", 8, "S"),
-                                            ("idf", None, 8, "p"), ("idf", "peer", 10, "T")):
+    for driver, host, interval, profile, channel in (("cedar", None, 10, "T", 6), ("cedar", "peer", 8, "S", 11),
+                                                     ("idf", None, 8, "p", 1), ("idf", "peer", 10, "T", 6)):
         station = Mock()
         station.name = driver
-        with patch.object(linux_burst, "wireless_ap"), patch.object(linux_burst.socket, "socket"), \
+        with patch.object(linux_burst, "wireless_ap") as ap, patch.object(linux_burst.socket, "socket"), \
                 patch.object(linux_burst, "bluetooth_link") as client, \
                 patch.object(linux_burst, "echo", return_value=0), patch("time.sleep"), \
-                patch.object(linux_burst, "burst_snapshot", side_effect=burst_samples()) as samples, \
+                patch.object(linux_burst, "burst_snapshot", side_effect=burst_samples(channel)) as samples, \
                 redirect_stdout(StringIO()):
-            linux_burst.run(station, "wlan0", 120, listen_interval=interval, classic_ssh=host)
-        assert station.command.call_args_list[0].args[0] == profile
+            linux_burst.run(station, "wlan0", 120, listen_interval=interval, classic_ssh=host, channel=channel)
+        assert ap.call_args.kwargs["channel"] == channel
+        prefix = [] if channel == 6 else [f"HC{channel}"]
+        assert [c.args[0] for c in station.command.call_args_list[:len(prefix) + 1]] == prefix + [profile]
         assert samples.call_count == (0 if driver == "idf" else 8)
         checks = [c.args[0] for c in station.command.call_args_list if c.args[0].startswith("TV")]
         assert checks == (["TV0", "TV2", "TV2", "TV0"] if driver == "idf" else [])
@@ -737,6 +741,16 @@ with patch.dict("sys.modules", {"serial": Mock(), "dbus": Mock()}):
             client.return_value.__exit__.assert_called_once()
         else:
             client.assert_not_called()
+    with patch.object(linux_burst, "burst_snapshot", side_effect=burst_samples(6)), \
+            patch.object(linux_burst, "echo", return_value=0), patch("time.sleep"):
+        station = Mock()
+        station.name = "cedar"
+        try:
+            linux_burst.trial(station, Mock(), 0, 120, False, channel=11)
+        except RuntimeError as error:
+            assert "channel changed" in str(error)
+        else:
+            raise AssertionError("Linux burst accepted the wrong HT20 channel")
     with patch.object(linux_burst, "wireless_ap"), patch.object(linux_burst.socket, "socket"), \
             patch.object(linux_burst, "echo", side_effect=[0, 1, 0, 0]) as send, \
             patch("time.sleep"), redirect_stdout(StringIO()):

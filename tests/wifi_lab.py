@@ -38,16 +38,16 @@ def wireless_client(interface, ssid, password):
     return _wireless(interface, ssid, password, None, NETWORK)
 
 
-def wireless_ap(interface, ssid, password, *, sae, local_ip=False):
+def wireless_ap(interface, ssid, password, *, sae, local_ip=False, channel=6):
     """Advertise a test AP without bridging, DHCP or connection sharing."""
     if local_ip:
         check_routes(STATION_LAN)
     return _wireless(interface, ssid, password, "sae" if sae else "wpa-psk",
-                     STATION_LAN if local_ip else None)
+                     STATION_LAN if local_ip else None, channel)
 
 
 @contextmanager
-def _wireless(interface, ssid, password, ap, network):
+def _wireless(interface, ssid, password, ap, network, channel=6):
     bus = dbus.SystemBus(private=True)
     manager = dbus.Interface(bus.get_object(NM, "/org/freedesktop/NetworkManager"), NM)
     device = manager.GetDeviceByIpIface(interface)
@@ -60,9 +60,8 @@ def _wireless(interface, ssid, password, ap, network):
     try:
         if props.Get(NM + ".Device", "DeviceType") != 2 or state() != 30:
             raise RuntimeError("Choose an idle, disconnected NetworkManager Wi-Fi interface")
-        # Both fixtures run on channel 6. Keep the client on the same
-        # channel even if NetworkManager has a stale entry for this radio.
-        wifi = {"ssid": dbus.ByteArray(ssid), "band": "bg", "channel": dbus.UInt32(6),
+        # Pin the channel even if NetworkManager has a stale entry for this radio.
+        wifi = {"ssid": dbus.ByteArray(ssid), "band": "bg", "channel": dbus.UInt32(channel),
                 "security": "802-11-wireless-security"}
         auth = {"key-mgmt": "wpa-psk", "psk": password.decode("ascii")}
         if ap:
