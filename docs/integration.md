@@ -452,6 +452,9 @@ resetting the station's six-second inactivity timer.
 and four seconds after stopping the station. It isolates shutdown
 from the simultaneous ping checks in `classic` and `classic-first`.
 `classic-burst` records Wi-Fi delivery and L2CAP progress independently.
+Rebuild both images and use the same `--listen-interval` (8 or 10
+beacons, default 10) for `classic-burst-idf` and `classic-burst`.
+Earlier stock control runs used eight beacons and CedarMAC used ten.
 The stock control checks the same 480 replies and association.
 CedarMAC also checks the negotiated RX window, Block ACK, buffer
 drops and modem naps.

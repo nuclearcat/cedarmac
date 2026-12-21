@@ -690,8 +690,11 @@ fresh build directories. Append `sdkconfig.dfs.defaults` to the station
 defaults and `tests/espnow_peer/sdkconfig.burst.defaults` to the ESP-IDF
 reference defaults, using absolute paths separated by semicolons. Run
 `python tests/wifi_pair.py --case ht-burst` with the two serial ports.
-The test uses a temporary WPA2 network on channel 6, a listen interval
-of ten beacons and four 120-request trials per association. Sleep is
+The test uses a temporary WPA2 network on channel 6 and four
+120-request trials per association. Use `--listen-interval 10` (the
+default) or `--listen-interval 8` to compare how much traffic the AP
+must buffer. The station checks the configured interval before starting
+Wi-Fi. This setting also applies to the BLE and Classic burst tests. Sleep is
 off, maximum, maximum and off in that order. Each trial requires all
 120 unique replies, evidence of aggregation in both directions and the
 expected sleep behavior.

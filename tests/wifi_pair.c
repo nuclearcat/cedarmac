@@ -492,7 +492,11 @@ static esp_err_t set_profiles(const char *line)
             peer = LOCAL;
         }
 #endif
-        if (line[0] == 'p') {
+        if (line[0] == 'T') {
+            // Both station drivers use the stock AP for HT20 bursts
+            // with a ten-beacon listen interval.
+            peer = 5;
+        } else if (line[0] == 'p') {
             // Compare both station drivers on the same physical board
             // against the same stock AP. Only a channel crosses resets.
             peer = 5;
@@ -541,6 +545,14 @@ static esp_err_t set_profiles(const char *line)
             expected_record = expected_auth = WIFI_AUTH_OWE;
         }
         err = esp_wifi_set_config(WIFI_IF_STA, &cfg);
+        if (err == ESP_OK && strchr("TSp", line[0])) {
+            uint16_t interval = cfg.sta.listen_interval;
+            cfg.sta.listen_interval = 0;
+            err = esp_wifi_get_config(WIFI_IF_STA, &cfg);
+            if (err == ESP_OK && cfg.sta.listen_interval != interval) {
+                err = ESP_ERR_INVALID_RESPONSE;
+            }
+        }
         // Model an older WPA2 station on the same mixed SoftAP. The
         // test checks the selected AKM at both ends of the link.
         if (err == ESP_OK && line[0] == 'd') {
@@ -829,7 +841,7 @@ static esp_err_t start(const char *line)
 #ifdef PAIR_LIGHT_SLEEP
     bool narrow = mode == WIFI_MODE_STA;
 #else
-    bool narrow = line[0] == 'p';
+    bool narrow = line[0] == 'p' || line[0] == 'T';
 #endif
     if (err == ESP_OK && (wide || narrow) && mode == WIFI_MODE_STA) {
         err = esp_wifi_set_bandwidth(WIFI_IF_STA, wide ? WIFI_BW40 : WIFI_BW20);

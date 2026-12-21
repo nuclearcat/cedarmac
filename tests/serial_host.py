@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the serial milestones without a board or pyserial."""
+from collections import Counter
 from contextlib import redirect_stderr, redirect_stdout
 import csv
 import errno
@@ -15,8 +16,8 @@ from espnow_pair import Board, SIZES, pair
 from espnow_checks import delivery as now_delivery, schedule as now_schedule, search as now_search
 from footprint.run import summary as footprint_summary, trial as footprint_trial
 from wifi_pair import (Board as WifiBoard, BLE, CLASSIC, LinuxClassic, ap_agreements, ap_burst_report,
-                       ap_tx_agreements, check_agreements,
-                       check_sleep_steps, coexist, roam, scan_join, sleep_snapshot, station_history, window_timing)
+                       ap_tx_agreements, check_agreements, check_sleep_steps, coexist, ht_bursts, roam,
+                       scan_join, sleep_snapshot, station_history, window_timing)
 from wpa3_station import results as sae_results, send_profile
 from radio_pair import Radio, rates as check_radio_rates, run as run_radio
 
@@ -685,6 +686,23 @@ for invalid in (b"1 " + receipt, b"121 " + receipt, b"66 " + receipt[1:], b"66 "
     else:
         raise AssertionError("invalid AP burst report accepted")
 print("PASS  Paired burst sequence map agrees with reply count and peak unanswered requests")
+
+for driver, short in (("cedar", "S"), ("idf", "p")):
+    for interval, profile in ((10, "T"), (8, short)):
+        station, ap = Mock(), Mock()
+        station.name = driver
+        ap.result.return_value = (1, 0, 0, 120)
+        ap.wait.return_value = b"BURST 120 0 54 " + b"1" * 120
+        stats = []
+        for policy in (0, 2, 2, 0):
+            stats += [Counter(), Counter(policy=policy, effective=policy, channel=6, rx_ba_window=8,
+                                         rx_ampdu=120, tx_ba_acked=80, naps=policy, buffered=policy)]
+        with patch("wifi_pair.time.sleep"), patch("wifi_pair.burst_snapshot", side_effect=stats), \
+                redirect_stdout(StringIO()):
+            ht_bursts(ap, station, listen_interval=interval)
+        assert station.command.call_args_list[0].args[0] == profile
+        assert ap.port.write.call_count == 4
+print("PASS  Both station drivers request the same listen interval across four HT20 trials")
 
 for link in (BLE, CLASSIC):
     with patch("wifi_pair.time.sleep"):

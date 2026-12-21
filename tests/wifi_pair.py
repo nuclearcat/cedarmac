@@ -1823,11 +1823,15 @@ def ap_burst_report(ap):
     return count, summary
 
 
-def ht_bursts(ap, station, rx_window=None, link=None, history=False):
+def ht_bursts(ap, station, rx_window=None, link=None, history=False, listen_interval=10):
     auth = profiles()
     ap.command("A", auth)
     stock = station.name == "idf"
-    station.command("p" if stock else "T", auth)
+    # T targets the stock AP on both drivers. The eight-beacon station
+    # profiles use different names for stock-to-stock and mixed pairs.
+    profile = "T" if listen_interval == 10 else ("p" if stock else "S")
+    print(f"HT20 station listen interval {listen_interval} beacons", flush=True)
+    station.command(profile, auth)
     station.command("M0")
     station.command("s")
     station.command("C")
@@ -1910,7 +1914,7 @@ def diagnostics(cedar, reference):
 
 
 def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=None, classic_ssh=None,
-        history=False):
+        history=False, listen_interval=10):
     try:
         cedar.boot()
         reference.boot()
@@ -2036,10 +2040,10 @@ def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=N
         if case in ("ap-ampdu-idf", "ap-ampdu-both-idf", "ap-ht40-idf"):
             priorities(cedar, reference, case)
         if case == "ht-burst":
-            ht_bursts(reference, cedar, rx_window, history=history)
+            ht_bursts(reference, cedar, rx_window, history=history, listen_interval=listen_interval)
         if case in ("ble-burst", "classic-burst", "classic-burst-idf"):
             with bluetooth_link(case, cedar, classic_ssh) as link:
-                ht_bursts(reference, cedar, link=link, history=history)
+                ht_bursts(reference, cedar, link=link, history=history, listen_interval=listen_interval)
         if case == "recorder":
             recorder(reference, cedar)
         if case == "stats":
@@ -2103,10 +2107,15 @@ def main():
     parser.add_argument("--wifi-device", help="idle Linux NetworkManager Wi-Fi adapter for --case security-sort")
     parser.add_argument("--classic-ssh", help="use a Linux Classic client over SSH instead of Bluetooth on the AP")
     parser.add_argument("--rx-window", type=int, help="require this negotiated RX window in --case ht-burst")
+    parser.add_argument("--listen-interval", type=int, choices=(8, 10),
+                        help="station listen interval in beacons for a paired HT20 burst (default 10)")
     parser.add_argument("--history", action="store_true", help="freeze the station recorder on burst failures")
     args = parser.parse_args()
-    if args.history and args.case not in ("ht-burst", "ble-burst", "classic-burst"):
+    bursts = ("ht-burst", "ble-burst", "classic-burst")
+    if args.history and args.case not in bursts:
         parser.error("--history needs a burst test with a CedarMAC station")
+    if args.listen_interval is not None and args.case not in (*bursts, "classic-burst-idf"):
+        parser.error("--listen-interval needs a paired HT20 burst test")
     if args.classic_ssh is not None and (not args.case.startswith("classic") or
                                          not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.@-]*", args.classic_ssh)):
         parser.error("--classic-ssh needs a Classic case and an SSH host or user@host")
@@ -2129,7 +2138,7 @@ def main():
                       "classic-burst-idf", "classic-stop-idf", "classic-idle-idf")
         first = "idf" if args.case in stock_pair else "cedar"
         run(board(args.cedar, first), board(args.reference, peer), args.case, args.country_code,
-            args.wifi_device, args.rx_window, args.classic_ssh, args.history)
+            args.wifi_device, args.rx_window, args.classic_ssh, args.history, args.listen_interval or 10)
 
 
 if __name__ == "__main__":
