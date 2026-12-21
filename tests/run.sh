@@ -101,7 +101,7 @@ for window in 8 16 32; do
         -DCONFIG_CEDARMAC_STA_WMM=1 -DCONFIG_CEDARMAC_TX_AMSDU=1 "$driver"/wmm.c \
         -DCONFIG_CEDARMAC_RX_BA_${window}=1 -I"$base" tests/aggregation_test.c \
         "$driver"/rx_dma.c "${station[@]}" "$tmp/cedarmac_wpa.a" -lcrypto \
-        -Wl,--gc-sections -o "$tmp/aggregation_test"
+        -Wl,--gc-sections,--wrap=malloc -o "$tmp/aggregation_test"
     "$tmp/aggregation_test"
 done
 

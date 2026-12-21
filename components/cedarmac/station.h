@@ -179,6 +179,7 @@ typedef struct {
     uint32_t inactive_ms;
     uint16_t beacon_interval_tu, aid;
     uint32_t tx_epoch; // Invalidate pending retries across EAPOL and link loss
+    unsigned ethernet_nomem; // Received MSDUs lost before the ESP-NETIF handoff
 #ifdef CONFIG_CEDARMAC_FRAGMENT
     fragment_rx_t *fragment;
     unsigned reassembled;

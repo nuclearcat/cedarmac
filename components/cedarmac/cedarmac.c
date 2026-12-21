@@ -692,7 +692,7 @@ typedef struct {
 
 static rx_summary_t rx_summary(void)
 {
-    rx_summary_t total = {0};
+    rx_summary_t total = {.no_memory = sta.ethernet_nomem};
     for (unsigned slot = 0; slot < STA_RX_AGREEMENTS; ++slot) {
         const rx_ba_t *ba = &sta.ba[slot];
         const rx_window_t *w = &ba->window;

@@ -277,6 +277,7 @@ static bool station_msdu(void *ctx, const dot11_msdu_t *m, bool commit)
     }
     sta_ethernet_t packet = dot11_ethernet(m);
     if (!packet.bytes) {
+        ++s->ethernet_nomem;
         return false;
     }
 #ifdef CONFIG_CEDARMAC_WDS

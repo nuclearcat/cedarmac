@@ -227,7 +227,10 @@ one array per agreement in the station and another in the scan receiver.
 Each active agreement can hold heap copies of up to `window - 1`
 out-of-order frames. For example, 31 frames of 1,536 bytes occupy 47,616 bytes before
 allocator overhead. Larger frames cost more. Watch `rx_nomem` and
-`rx_skipped` on a busy channel. Host tests fill all the out-of-order
+`rx_skipped` on a busy channel. The former counts allocations that
+failed while buffering out-of-order frames or converting received
+MSDUs to Ethernet frames before handing them to ESP-NETIF.
+Host tests fill all the out-of-order
 slots across sequence wrap, then check ordered delivery, gap expiry,
 Block ACK Request advancement and shutdown.
 

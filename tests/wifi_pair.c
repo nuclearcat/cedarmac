@@ -2255,7 +2255,8 @@ static esp_err_t command(const char *line)
     }
     if (!strcmp(line, "TRF")) {
         return cedarmac_sta_recorder_arm(CEDARMAC_RECORD_UNCONFIRMED | CEDARMAC_RECORD_QUEUE_DROP |
-                                         CEDARMAC_RECORD_NETIF_DROP | CEDARMAC_RECORD_RX_SKIP);
+                                         CEDARMAC_RECORD_NETIF_DROP | CEDARMAC_RECORD_NO_MEMORY |
+                                         CEDARMAC_RECORD_RX_SKIP);
     }
     if (!strcmp(line, "TR0")) {
         return cedarmac_sta_recorder_arm(0);

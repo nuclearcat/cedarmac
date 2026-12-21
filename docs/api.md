@@ -1134,9 +1134,10 @@ The [record layout and event masks](../components/cedarmac/include/cedarmac_reco
 distinguish a queue wait from an expired wait, a missing TX confirmation
 from an ESP-NETIF drop, and a receive gap from a missed beacon. Activity
 counters are changes over a sampling interval. `no_memory` combines
-station TX allocation failures, receive window allocation failures and
-ESP-NETIF memory errors. Queue depth, channel and effective power policy
-are instantaneous. Peak wait covers the current station port lifetime.
+station TX allocation failures, receive window and Ethernet frame
+allocation failures, and ESP-NETIF memory errors. Queue depth, channel
+and effective power policy are instantaneous. Peak wait covers the
+current station port lifetime.
 A failed TX count alone cannot establish that the peer missed the frame.
 
 The radio task samples on its first ordinary wake after 100 ms and on
@@ -1151,9 +1152,9 @@ Run the [paired application](#two-board-wi-fi-test) with `--case recorder`
 to check two joins, retention through stop and rearming. Add `--history`
 to `--case ht-burst`, `ble-burst`, `classic-burst` or the
 [Linux AP runner](sleep.md#linux-ap-burst-test) to freeze on the first
-unconfirmed TX, queue drop, ESP-NETIF drop or skipped receive position
-in each trial. The runner prints up to four samples ending with the
-trigger. All delivery checks still apply.
+unconfirmed TX, queue drop, ESP-NETIF drop, allocation failure or skipped
+receive position in each trial. The runner prints up to four samples
+ending with the trigger. All delivery checks still apply.
 
 On two M5StickC Plus2 boards, both disconnects retained 13 entries and
 the paired burst delivered all 480 replies. A Linux AP run returned

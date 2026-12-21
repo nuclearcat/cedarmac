@@ -17,6 +17,17 @@ static const uint8_t mac[] = {2, 1, 2, 3, 4, 5};
 static const uint8_t snap[] = {0xaa, 0xaa, 3, 0, 0, 0, 8, 0};
 static const unsigned sizes[] = {1500, 1499, 769};
 static unsigned count;
+static bool fail_ethernet;
+
+void *__real_malloc(size_t size);
+void *__wrap_malloc(size_t size)
+{
+    if (fail_ethernet && size == 1514) {
+        fail_ethernet = false;
+        return NULL;
+    }
+    return __real_malloc(size);
+}
 
 static void check_subframe(sta_ethernet_t packet)
 {
@@ -164,12 +175,19 @@ static void amsdu(void)
         end += sizes[i] + 22;
     }
     assert(end == LEN);
+    // A valid first MSDU can still fail before the netif sees a packet.
+    // Account for it once and leave the next allocation usable.
+    count = 0;
+    fail_ethernet = true;
+    assert(sta_receive(&sta, frame, HDR + 1522 + STA_FCS, 1) == STA_IDLE);
+    assert(!count && !fail_ethernet && sta.ethernet_nomem == 1);
     for (size_t i = 0; i <= LEN + 1; ++i) {
         count = 0;
         sta_event_t event = sta_receive(&sta, frame, HDR + i + STA_FCS, 1);
         unsigned complete = i == 1522 ? 1 : i == 3045 ? 2 : i == LEN ? 3 : 0;
         assert(count == complete && event == (complete ? STA_DATA : STA_IDLE));
     }
+    assert(sta.ethernet_nomem == 1);
     // Corrupt only the last subframe. No earlier packet may escape.
     uint8_t *last = body + 3048;
     const unsigned invalid[] = {1, 6, 12, 14};
