@@ -180,7 +180,14 @@ which ones to add to the numbered roadmap.
 
 ### 🧪 Hardware validation
 
-- [ ] Investigate [unconfirmed short frames](docs/idf-behavior.md#short-frame-confirmations) on one M5StickC. Compare `--case confirmations` on channels 1, 6 and 11 with another pair of boards. Keep receiver verification separate from TX status.
+- [ ] Investigate [unconfirmed short frames](docs/idf-behavior.md#short-frame-confirmations) on one M5StickC.
+  - [ ] Run `--case confirmations` on channels 1, 6 and 11. Record channel
+    occupancy and noise floor during each run. Count peer receipt and TX
+    confirmation separately by frame length and direction.
+  - [ ] Alternate CedarMAC and stock on the same sender. Keep the peer,
+    board positions and rates fixed. Repeat with a second pair of boards.
+  - [ ] If short frames still stand out under light load, check ACK timing,
+    receive recovery and automatic gain control on the sender.
 - [ ] [SmartConfig](docs/smartconfig.md#verification) with a real phone and ESP32. Check AirKiss, ESPTouch v1, both combined-mode senders and encrypted v2 on a disposable WPA2 network. Verify DHCP, phone confirmation, cancellation, retry and APSTA on the AP’s channel.
 - [x] [NVS restart and reset](docs/api.md#test-with-a-disposable-partition) on two M5StickC Plus2 boards, with full and station-only firmware.
 - [x] Filled both SoftAP slots in a two-slot key split, including a sleeping client and group rekey (item 5).

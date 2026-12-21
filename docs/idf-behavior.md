@@ -234,13 +234,25 @@ frames in every round. We repeated channel 6 after testing 1 and 11.
 | 11 | 144/144 | 144/144 |
 | 6 again | 120/144 | 144/144 |
 
-All 40 unconfirmed frames were 128 bytes or shorter. The 32-byte
-action in `--case raw` also failed intermittently. In a separate check
-on channel 6, the stock peer received four copies of each of eight
-unconfirmed frames. In another round with the firmware swapped between
-boards, both senders confirmed all 144 frames. The cause remains open.
-Applications that retry after a failed callback should account for
-possible duplicates.
+**Clues from channel 6**
+
+- The stock peer verified all 288 CedarMAC frames. CedarMAC reported
+  failure for 40 of 192 frames up to 128 bytes (20.8%) and none of the
+  96 larger frames. The 32-byte action in `--case raw` also failed
+  intermittently.
+- In a separate check the stock peer received four copies of each of
+  eight unconfirmed frames. Applications that retry after a failed
+  callback should account for possible duplicates.
+- Stock confirmed all 288 transmissions in the reverse direction.
+  After swapping firmware between boards, both senders confirmed
+  all 144 frames in one more round.
+
+**Possible causes.** We did not measure channel occupancy or noise floor
+during these rounds, so congestion and local interference remain open
+questions. The test cannot distinguish an ACK the peer never sent from
+one the sender missed. Given the pattern by frame length and board,
+check how quickly the sender returns to receive mode, how its automatic
+gain control settles and when it expects the ACK.
 
 ### Bandwidth preference
 
