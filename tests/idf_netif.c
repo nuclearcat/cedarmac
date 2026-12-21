@@ -92,6 +92,15 @@ static void access_point(void)
     ESP_ERROR_CHECK(esp_wifi_start());
     CHECK(!esp_netif_is_netif_up(ap));
     CHECK(esp_wifi_set_default_wifi_ap_handlers() == ESP_ERR_INVALID_STATE);
+    CHECK(esp_wifi_set_default_wifi_sta_handlers() == ESP_ERR_INVALID_STATE);
+    // Both constructors enable the shared handlers too. A failed attempt
+    // must leave the other role manual across the next restart.
+    CHECK(!esp_netif_create_default_wifi_sta());
+    esp_netif_inherent_config_t sta = ESP_NETIF_INHERENT_DEFAULT_WIFI_STA();
+    CHECK(!esp_netif_get_handle_from_ifkey(sta.if_key));
+    ESP_ERROR_CHECK(esp_wifi_stop());
+    ESP_ERROR_CHECK(esp_wifi_start());
+    CHECK(!esp_netif_is_netif_up(ap));
     ESP_ERROR_CHECK(esp_wifi_stop());
     ESP_ERROR_CHECK(esp_wifi_set_default_wifi_ap_handlers());
     ESP_ERROR_CHECK(esp_wifi_start());

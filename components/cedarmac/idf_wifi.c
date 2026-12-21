@@ -256,6 +256,20 @@ static esp_err_t lock_ports(SemaphoreHandle_t *lock)
     return ESP_OK;
 }
 
+// Called with the API mutex held. Either default constructor or handler
+// setter would affect both roles. A live manual interface has already
+// skipped its start action, so wait until it stops to change the policy.
+static bool manual_port_active(void)
+{
+    for (unsigned i = 0; i < 2; ++i) {
+        net_port_t *port = port_for(i);
+        if (port && port->worker && port->manual) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static esp_netif_t *create_default(net_role_t role)
 {
     net_port_t *port = port_for(role);
@@ -263,11 +277,15 @@ static esp_netif_t *create_default(net_role_t role)
     if (!port || lock_ports(&lock) != ESP_OK) {
         return NULL;
     }
+    if (ownership[role] == PORT_CUSTOM || manual_port_active()) {
+        xSemaphoreGive(lock);
+        return NULL;
+    }
     uint8_t mac[6];
     if (!port->iface && idf_read_mac(role == NET_PORT_STA ? WIFI_IF_STA : WIFI_IF_AP, mac) == ESP_OK) {
         open_port(role, mac);
     }
-    esp_netif_t *iface = ownership[role] == PORT_CUSTOM ? NULL : port->iface;
+    esp_netif_t *iface = port->iface;
     if (iface) {
         ownership[role] = PORT_DEFAULT;
         default_handlers = true;
@@ -344,14 +362,9 @@ static esp_err_t set_default_handlers(net_role_t role)
     if (err != ESP_OK) {
         return err;
     }
-    for (unsigned i = 0; i < 2; ++i) {
-        net_port_t *port = port_for(i);
-        if (port && port->worker && port->manual) {
-            // A live manual interface has already skipped its start action.
-            err = ESP_ERR_INVALID_STATE;
-        }
-    }
-    if (err == ESP_OK) {
+    if (manual_port_active()) {
+        err = ESP_ERR_INVALID_STATE;
+    } else {
         default_handlers = true;
     }
     xSemaphoreGive(lock);

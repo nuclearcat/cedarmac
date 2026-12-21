@@ -127,8 +127,9 @@ Choose how to handle Wi-Fi events before starting the role.
   calls do not register extra event handlers.
 - If only custom interfaces are attached, omit both setters to handle
   the ESP-NETIF actions yourself. Stop the interface before detaching.
-  Enabling automatic actions while a manual role runs returns
-  `ESP_ERR_INVALID_STATE`.
+  While either role runs with manual actions, both handler setters return
+  `ESP_ERR_INVALID_STATE` and both default constructors return `NULL`.
+  Stop the manual role before enabling automatic actions.
 
 Attached interfaces survive Wi-Fi stop, restart and deinitialization.
 After stopping the role, detach the driver and then reuse or release
