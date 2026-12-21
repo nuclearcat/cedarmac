@@ -33,6 +33,7 @@ FILES = (
     "cmake/integration.cmake",
     "cmake/verify_wifi.cmake",
     "tools/patch_idf.py",
+    "tools/check_wifi_config.py",
     "LICENSE",
     "NOTICE.md",
     "ESP-IDF-LICENSE.txt",

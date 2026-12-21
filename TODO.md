@@ -280,8 +280,11 @@ application checks separately.
 - [ ] Run the [two-board test](docs/api.md#two-board-wi-fi-test) with
   client IPv4 lookup on hardware. Verify the DHCP event address, then
   use a static-IP client to check ARP fallback and repeat with two SSIDs.
+- [x] [Compare stock Wi-Fi settings](tools/check_wifi_config.py) with a
+  configured CedarMAC build. Report ignored booleans and mismatches in
+  both directions without logging application strings.
 - [ ] Add [SDK example](docs/idf-compatibility.md#sdk-examples) build
-  and startup tests. Report ignored settings. Check both roaming examples
+  and startup tests. Check both roaming examples
   with MBO off and on, SmartConfig with its own option, and stock NVS
   profiles with CedarMAC persistence off and on. Preserve the separate
   storage namespaces.

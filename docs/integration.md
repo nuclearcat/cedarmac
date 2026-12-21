@@ -42,6 +42,21 @@ The build prints `CedarMAC link check passed` after checking the linker map.
 
 ## Porting an existing project
 
+Compare the original project settings with CedarMAC's generated header
+after configuration. You can run this even if the application fails to
+link. Replace `sdkconfig.defaults` with the original stock `sdkconfig`
+to check a saved configuration. For layered defaults, pass the files
+in application order.
+
+```sh
+python "$CEDAR/tools/check_wifi_config.py" build-cedar sdkconfig.defaults
+```
+
+The checker prints differences for `CONFIG_ESP_WIFI_*` boolean settings
+and exits with status 1 when it finds any. It follows the SDK's generated
+aliases and treats an absent switch as off. It skips strings, including
+SSIDs and passwords. A matching switch alone cannot verify runtime behavior.
+
 Review warnings about unknown settings and check the resulting
 `sdkconfig.cedar`. Copying a stock `sdkconfig` can leave a feature off
 even when the project builds. In the [ESP-IDF v6.1.1 examples](idf-compatibility.md#sdk-examples),
