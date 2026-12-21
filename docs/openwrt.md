@@ -32,7 +32,7 @@ Bluetooth controller uninitialized in the same binaries.
 Each run used a new boot and one DHCP lease. The four trials ran
 with sleep off, maximum, maximum and off, in that order. Both
 drivers checked the policy and channel. CedarMAC also counted naps
-and buffered delivery. Stock only reports the requested policy.
+and buffered unicast indications. Stock only reports the requested policy.
 No external power measurements were taken.
 
 One Wi-Fi-only CedarMAC boot with eight beacons timed out during
@@ -101,7 +101,7 @@ cannot tell us how much power either driver saved.
 
 With `--spaced`, each trial sent ten individual echo requests 1.15 s
 apart. Each policy column counts replies out of 20. These tests
-require evidence of naps and buffered delivery on CedarMAC. They
+require evidence of naps and buffered unicast indications on CedarMAC. They
 have no aggregation requirement.
 
 | Station | Beacons | Classic | Off | p95 ms | Maximum | p95 ms | Gateway / 10 | L2CAP |
@@ -114,7 +114,7 @@ have no aggregation requirement.
 Both missing CedarMAC replies came from trials with Classic active
 and Wi-Fi sleep off. Each trial had one AP transmission failure and
 one skipped receive position. At maximum sleep the same link returned
-20/20 Wi-Fi replies and CedarMAC recorded 20 buffered deliveries.
+20/20 Wi-Fi replies and CedarMAC recorded 20 buffered unicast indications.
 The stock Classic run failed its first gateway check before the
 Bluetooth link started. The wired sender received all 40 replies.
 
@@ -206,6 +206,7 @@ over SSH. The standard runner reports the trial results on the console.
   traffic window on CedarMAC. The peak wait and longest PHY-off time
   are maxima since station start. Other fields are trial differences.
   `sta_unconfirmed` counts transmissions without confirmation.
+  `buffered` counts [TIM indications](api.md#diagnostics) for the station.
   `off_us` measures recorded PHY-off time in microseconds. Blank
   fields indicate an unavailable or inapplicable measurement.
 
