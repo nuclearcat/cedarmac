@@ -453,10 +453,16 @@ exchanged pings in both startup orders. Linux interoperability is pending.
 
 ### Four-address station
 
-The [experimental Ethernet bridge](wds.md) lets registered wired clients
-keep their MAC addresses behind a single station. Enable
-`CONFIG_CEDARMAC_WDS` and call `cedarmac_wds_configure()` before start.
-This requires a compatible AP. Hardware verification is pending.
+The [Ethernet bridge](wds.md) lets registered wired clients keep their
+MAC addresses behind one station. Enable `CONFIG_CEDARMAC_WDS` and call
+`cedarmac_wds_configure()` before start in `WIFI_MODE_STA`. The station
+retains its own IP stack for management.
+
+On a [CedarMAC SoftAP](wds.md#configure-the-cedarmac-softap), also enable
+`CONFIG_CEDARMAC_AP_WDS`. Call `cedarmac_ap_wds_configure()` after setting
+the AP profile and before starting Wi-Fi. Two ESP32s passed [over-the-air
+tests](wds.md#two-board-radio-test) with two lwIP clients. A physical
+Ethernet adapter and third-party AP interoperability remain unverified.
 
 ### Sharing pairwise keys
 

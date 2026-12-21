@@ -120,8 +120,8 @@ Keep the numbers stable so discussions can refer to this list. See the
 
 - [ ] **23.** Validate the [four-address Ethernet bridge (WDS)](docs/wds.md#volunteer-hardware-check)
   on an ESP32 with Ethernet, a compatible AP and two wired clients.
-  The in-memory host test passes. Confirm simultaneous upstream DHCP leases,
-  acknowledgments and gateway traffic before and after reconnecting.
+  [Two boards](docs/wds.md#two-board-radio-test) passed WPA2 radio tests with
+  three separate leases. Repeat with a physical switch and wired devices.
 - [x] **24.** [Optional APSTA IPv4 routing and NAT](docs/softap.md#ipv4-routing-and-nat) through lwIP. A stock ESP32 client passed DHCP, DNS and upstream gateway checks through NAT before and after reconnect.
 - [ ] **25.** Verify [IBSS interoperability with Linux](docs/ibss.md#volunteer-hardware-check).
   [Two ESP32s](docs/ibss.md#two-esp32-boards) passed both startup orders
@@ -508,14 +508,15 @@ the original requests and credit the people who raised them.
     Wi-Fi traffic and encrypted echoes with six, ten and nine ESP-NOW
     entries, including a slot transferred from SoftAP to ESP-NOW and back.
 
-- [x] **[Four-address station bridge prototype](docs/wds.md).**
-  In the host test only, two in-memory clients retain separate upstream
-  DHCP leases and exchange full-size WPA2 traffic across key renewal.
+- [x] **[Four-address station and SoftAP](docs/wds.md).**
+  Two ESP32s exchanged traffic over WPA2 using one station address and
+  two downstream lwIP addresses before and after a station reboot.
+  Host tests also cover full-size frames, isolation and key renewal.
   [CedarMAC #7](https://github.com/nuclearcat/cedarmac/issues/7) ·
   [esp-iot-bridge #16](https://github.com/espressif/esp-iot-bridge/issues/16) ·
   [ESP-IDF #16094](https://github.com/espressif/esp-idf/issues/16094)
   - [ ] Follow the [two-client procedure](docs/wds.md#volunteer-hardware-check)
-    to verify radio reception, ACKs and wired DHCP with a compatible AP.
+    to verify DHCP and gateway traffic with a physical Ethernet adapter.
 
 - [x] **[Open ad-hoc networking prototype (IBSS)](docs/ibss.md).**
   Two ESP32 boards exchanged traffic directly. Separate host tests

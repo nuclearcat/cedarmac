@@ -52,13 +52,14 @@ receiver, so an upstream Wi-Fi connection is unavailable.
 
 **ESP-MESH and WAPI** are under [feasibility review](TODO.md#feasibility-studies).
 
-Two M5StickCs verified the [station incident recorder](docs/api.md#station-incident-recorder),
+Two M5StickCs verified [four-address Wi-Fi with a CedarMAC station and SoftAP](docs/wds.md#two-board-radio-test),
+the [station incident recorder](docs/api.md#station-incident-recorder),
 [live link quality](docs/api.md#live-link-quality),
 [multi-SSID scans](docs/api.md#multi-ssid-scans) and
 [joining from scan results](docs/api.md#connect-from-a-scan-result).
 The [community checklist](TODO.md#implementing-community-wishes) tracks testing for
 [ESP-NOW deadlines](docs/espnow.md#retry-limits-and-packet-deadlines),
 [independent retries](docs/espnow.md#independent-retries),
-[four-address bridging](docs/wds.md) and [ad-hoc Wi-Fi](docs/ibss.md).
+[wired Ethernet bridging](docs/wds.md#volunteer-hardware-check) and [ad-hoc Wi-Fi](docs/ibss.md).
 
 [Hardware tests](TESTING.md) · [Driver internals](docs/guide.md#what-runs-on-the-board)
