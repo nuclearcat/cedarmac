@@ -103,13 +103,13 @@ esp_wifi_default.h,esp_wifi_set_default_wifi_ap_handlers,linked,linked
 esp_wifi_default.h,esp_wifi_set_default_wifi_nan_handlers,linked,declared only
 esp_wifi_default.h,esp_wifi_set_default_wifi_sta_handlers,linked,linked
 esp_wifi_ap_get_sta_list.h,esp_wifi_ap_get_sta_list_with_ip,linked,linked
-esp_wifi_netif.h,esp_wifi_create_if_driver,linked,declared only
-esp_wifi_netif.h,esp_wifi_destroy_if_driver,linked,declared only
-esp_wifi_netif.h,esp_wifi_get_if_mac,linked,declared only
-esp_wifi_netif.h,esp_wifi_is_if_ready_when_started,linked,declared only
-esp_wifi_netif.h,esp_wifi_netif_get_ip6_linklocal_from_mac,linked,declared only
-esp_wifi_netif.h,esp_wifi_netif_set_static_neighbor,linked,declared only
-esp_wifi_netif.h,esp_wifi_register_if_rxcb,linked,declared only
+esp_wifi_netif.h,esp_wifi_create_if_driver,linked,linked
+esp_wifi_netif.h,esp_wifi_destroy_if_driver,linked,linked
+esp_wifi_netif.h,esp_wifi_get_if_mac,linked,linked
+esp_wifi_netif.h,esp_wifi_is_if_ready_when_started,linked,linked
+esp_wifi_netif.h,esp_wifi_netif_get_ip6_linklocal_from_mac,linked,linked
+esp_wifi_netif.h,esp_wifi_netif_set_static_neighbor,linked,linked
+esp_wifi_netif.h,esp_wifi_register_if_rxcb,linked,linked
 esp_now.h,esp_now_add_peer,linked,linked
 esp_now.h,esp_now_deinit,linked,linked
 esp_now.h,esp_now_del_peer,linked,linked

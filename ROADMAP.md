@@ -12,15 +12,16 @@ open and the Arduino package is deferred. The numbers below match the
 | **P3** Networking | [#24 APSTA routing and NAT](docs/softap.md#ipv4-routing-and-nat) · [#26 Two virtual SoftAP SSIDs](docs/softap.md#two-virtual-softap-networks) · [#27 Client limits and airtime scheduling](docs/softap.md#per-client-downlink-limits-and-airtime) · [#28 Multicast to unicast](docs/softap.md#multicast-to-unicast) · [#29 Optional station protocols](docs/integration.md#station-protocol-costs) | [#23 WDS with two wired clients](docs/wds.md#volunteer-hardware-check) · [#25 Linux IBSS interoperability](docs/ibss.md#volunteer-hardware-check) |
 
 **ESP-IDF behavior.** In the [v6.1.1 comparison](docs/idf-behavior.md#results),
-the baseline test matched 354 of 371 calls and 30 of 32 event sequences.
+the baseline test matched 400 of 417 calls and 30 of 32 event sequences.
 With [AP compatibility](tests/idf_behavior/ap-compat.defaults) and the
-[40 MHz preference](tests/idf_behavior/ht40.defaults), 367 calls and all
+[40 MHz preference](tests/idf_behavior/ht40.defaults), 413 calls and all
 32 sequences matched. Four stages differed in secondary-channel fields.
 All four different return codes involved the [full transmit-rate setter](docs/idf-behavior.md#transmit-rate-on-hardware).
 
 **Application compatibility.** The [broader audit](docs/idf-compatibility.md)
-now counts 152 stock-only functions across 18 headers, including 103 for
-ESP-MESH and Wi-Fi Aware. [Default AP client IPv4 lookup](docs/idf-compatibility.md#softap-client-addresses)
+now counts 145 stock-only functions across 18 headers, including 103 for
+ESP-MESH and Wi-Fi Aware. All seven [low-level interface helpers](docs/api.md#low-level-wi-fi-drivers)
+link with static IPv6 neighbors enabled. [Default AP client IPv4 lookup](docs/idf-compatibility.md#softap-client-addresses)
 passed the DHCP and ARP checks in the emulator. Ten of 18 SDK examples
 built with their own defaults, including [both roaming examples](docs/idf-compatibility.md#sdk-examples)
 that now start with the SDK's MBO setting. Enabling SmartConfig added

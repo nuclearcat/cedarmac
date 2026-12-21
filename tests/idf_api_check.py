@@ -21,7 +21,7 @@ def declared(build, sdk, wifi):
     flags = [a for a in args if a.startswith(("-D", "-I"))]
     # Retain line markers to count each SDK header independently.
     headers = {h: sdk / "components/esp_wifi/include" / h
-               for h in ("esp_wifi.h", "esp_wifi_default.h", "esp_wifi_ap_get_sta_list.h",
+               for h in ("esp_wifi.h", "esp_wifi_default.h", "esp_wifi_ap_get_sta_list.h", "esp_wifi_netif.h",
                          "esp_now.h", "esp_smartconfig.h", "smartconfig_ack.h")}
     for name in ("esp_rrm.h", "esp_wnm.h"):
         headers[name] = sdk / "components/wpa_supplicant/esp_supplicant/include" / name

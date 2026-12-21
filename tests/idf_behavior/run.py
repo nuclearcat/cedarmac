@@ -168,6 +168,7 @@ def build(driver, directory, ap_compat=False, prefer_ht40=False):
             (inputs & stock) != (set() if is_cedar else stock)):
         raise RuntimeError(f"Wrong Wi-Fi libraries for {driver}. Use an unmodified ESP-IDF tree.")
     if not (cfg["ESP_WIFI_NVS_ENABLED"] and cfg["ESP_WIFI_SOFTAP_SUPPORT"] and
+            cfg.get("LWIP_ND6_SUPPORT_STATIC_ENTRIES") and
             (cfg["CEDARMAC_NVS"] and cfg["CEDARMAC_CSI"] if is_cedar else cfg["ESP_WIFI_CSI_ENABLED"])):
         raise RuntimeError(f"Unexpected {driver} settings. Use a clean build directory.")
     if is_cedar and any(bool(cfg.get(name)) != ap_compat for name in

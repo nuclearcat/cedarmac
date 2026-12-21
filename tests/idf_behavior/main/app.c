@@ -7,6 +7,7 @@
 #include "esp_netif.h"
 #include "esp_wifi.h"
 #include "esp_wifi_ap_get_sta_list.h"
+#include "esp_wifi_netif.h"
 #include "nvs_flash.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
@@ -464,6 +465,8 @@ static void client_addresses(esp_netif_t *ap)
          ips.sta[1].ip.addr == ESP_IP4TOADDR(192, 168, 4, 223), ips.sta[2].ip.addr == 0);
 }
 
+static const uint8_t neighbor[6] = {2, 1, 2, 3, 4, 5};
+
 static void radio(void)
 {
     stage("addresses");
@@ -471,6 +474,7 @@ static void radio(void)
     esp_netif_t *sta = esp_netif_create_default_wifi_sta();
     esp_netif_t *ap = esp_netif_create_default_wifi_ap();
     ESP_ERROR_CHECK(sta && ap ? ESP_OK : ESP_ERR_NO_MEM);
+    TRY(no_rx, esp_wifi_netif_set_static_neighbor(WIFI_IF_AP, neighbor, true));
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     cfg.nvs_enable = 0;
     stage("radio");
@@ -496,11 +500,16 @@ static void radio(void)
     TRY(start, esp_wifi_start());
     stage("softap_running");
     client_addresses(ap);
+    TRY(nd_add, esp_wifi_netif_set_static_neighbor(WIFI_IF_AP, neighbor, true));
+    TRY(nd_remove, esp_wifi_netif_set_static_neighbor(WIFI_IF_AP, neighbor, false));
+    TRY(nd_missing, esp_wifi_netif_set_static_neighbor(WIFI_IF_AP, neighbor, false));
     TRY(again, esp_wifi_start());
     TRY(connect, esp_wifi_connect());
     TRY(scan, esp_wifi_scan_start(NULL, false));
     stage("softap_stop");
     TRY(stop, esp_wifi_stop());
+    TRY(nd_add, esp_wifi_netif_set_static_neighbor(WIFI_IF_AP, neighbor, true));
+    TRY(nd_remove, esp_wifi_netif_set_static_neighbor(WIFI_IF_AP, neighbor, false));
     stage("dual");
     TRY(mode, esp_wifi_set_mode(WIFI_MODE_APSTA));
     TRY(start, esp_wifi_start());
@@ -625,6 +634,73 @@ static void explicit_settings(void)
     esp_netif_destroy_default_wifi(ap);
 }
 
+static void interface_driver(wifi_interface_t role)
+{
+    stage(role == WIFI_IF_STA ? "driver_sta" : "driver_ap");
+    wifi_netif_driver_t driver = esp_wifi_create_if_driver(role);
+    printf("VALUE %s.create esp_wifi_create_if_driver %d\n", phase, driver != NULL);
+    ESP_ERROR_CHECK(driver ? ESP_OK : ESP_ERR_NO_MEM);
+    printf("VALUE %s.ready esp_wifi_is_if_ready_when_started %d\n", phase,
+           esp_wifi_is_if_ready_when_started(driver));
+    uint8_t mac[6], expected[6];
+    TRY(cold, esp_wifi_get_if_mac(driver, mac));
+    TRY(no_driver, esp_wifi_get_if_mac(NULL, mac));
+    TRY(no_mac, esp_wifi_get_if_mac(driver, NULL));
+    esp_netif_config_t config = ESP_NETIF_DEFAULT_WIFI_STA();
+    if (role == WIFI_IF_AP) {
+        config = (esp_netif_config_t)ESP_NETIF_DEFAULT_WIFI_AP();
+    }
+    esp_netif_t *iface = esp_netif_new(&config);
+    ESP_ERROR_CHECK(iface ? ESP_OK : ESP_ERR_NO_MEM);
+    TRY(unattached, esp_wifi_register_if_rxcb(driver, esp_netif_receive, iface));
+    ESP_ERROR_CHECK(esp_netif_attach(iface, driver));
+    ESP_ERROR_CHECK(esp_netif_get_io_driver(iface) == driver ? ESP_OK : ESP_FAIL);
+    TRY(attached, esp_wifi_register_if_rxcb(driver, esp_netif_receive, iface));
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    cfg.nvs_enable = 0;
+    TRY(init, esp_wifi_init(&cfg));
+    TRY(mode, esp_wifi_set_mode(role == WIFI_IF_STA ? WIFI_MODE_STA : WIFI_MODE_AP));
+    ESP_ERROR_CHECK(esp_wifi_get_mac(role, expected));
+    READ(mac, esp_wifi_get_if_mac(driver, mac), "%d", !memcmp(mac, expected, sizeof(mac)));
+    TRY(no_callback, esp_wifi_register_if_rxcb(driver, NULL, iface));
+    TRY(wrong_arg, esp_wifi_register_if_rxcb(driver, esp_netif_receive, driver));
+    TRY(register, esp_wifi_register_if_rxcb(driver, esp_netif_receive, iface));
+    TRY(replace, esp_wifi_register_if_rxcb(driver, esp_netif_receive, iface));
+    TRY(nd_add, esp_wifi_netif_set_static_neighbor(role, neighbor, true));
+    TRY(nd_remove, esp_wifi_netif_set_static_neighbor(role, neighbor, false));
+    TRY(deinit, esp_wifi_deinit());
+    esp_wifi_destroy_if_driver(driver);
+    esp_netif_destroy(iface);
+    TRY(destroyed, esp_wifi_netif_set_static_neighbor(role, neighbor, true));
+
+    // Match the SDK's create_custom_wifi_interfaces test. The interface
+    // retains its initial MAC before start and owns the driver handle.
+    esp_netif_inherent_config_t base = *config.base;
+    memcpy(base.mac, neighbor, sizeof(base.mac));
+    iface = esp_netif_create_wifi(role, &base);
+    ESP_ERROR_CHECK(iface ? ESP_OK : ESP_ERR_NO_MEM);
+    ESP_ERROR_CHECK(esp_netif_get_mac(iface, mac));
+    ESP_ERROR_CHECK(!memcmp(mac, neighbor, sizeof(mac)) ? ESP_OK : ESP_FAIL);
+    esp_wifi_destroy_if_driver(esp_netif_get_io_driver(iface));
+    esp_netif_destroy(iface);
+}
+
+static void interfaces(void)
+{
+    stage("neighbors");
+    const uint8_t expected[16] = {0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 1, 2, 0xff, 0xfe, 3, 4, 5};
+    esp_ip6_addr_t address;
+    memset(&address, 0xff, sizeof(address));
+    esp_wifi_netif_get_ip6_linklocal_from_mac(&address, neighbor);
+    printf("VALUE %s.linklocal esp_wifi_netif_get_ip6_linklocal_from_mac %d\n", phase,
+           !memcmp(address.addr, expected, sizeof(expected)) && !address.zone);
+    TRY(no_mac, esp_wifi_netif_set_static_neighbor(WIFI_IF_STA, NULL, true));
+    TRY(no_role, esp_wifi_netif_set_static_neighbor(WIFI_IF_MAX, neighbor, true));
+    TRY(unbound, esp_wifi_netif_set_static_neighbor(WIFI_IF_STA, neighbor, true));
+    interface_driver(WIFI_IF_STA);
+    interface_driver(WIFI_IF_AP);
+}
+
 void app_main(void)
 {
     ESP_ERROR_CHECK(esp_netif_init());
@@ -705,6 +781,7 @@ void app_main(void)
     state();
     radio();
     explicit_settings();
+    interfaces();
     stage("done");
     puts("COMPARE END");
 }

@@ -608,6 +608,11 @@ esp_err_t idf_clients(wifi_sta_list_t *list, const uint8_t *mac, uint16_t *aid)
 }
 
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+net_port_t *idf_virtual_port(void)
+{
+    return second ? &second->port : NULL;
+}
+
 esp_err_t idf_virtual_clients(wifi_sta_list_t *list, const uint8_t *disconnect)
 {
     if (list) {
@@ -899,7 +904,7 @@ esp_err_t softap_radio_prepare(void)
 
 static esp_err_t start_netif(void)
 {
-    esp_netif_action_start(port.iface, NULL, 0, NULL);
+    net_port_action(&port, esp_netif_action_start);
     esp_netif_dhcp_status_t status;
     ESP_RETURN_ON_ERROR(esp_netif_dhcps_get_status(port.iface, &status), TAG, "Check DHCP server");
 #ifndef CONFIG_CEDARMAC_IDF_API

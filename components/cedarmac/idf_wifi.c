@@ -7,6 +7,7 @@
 #include "esp_event.h"
 #include "esp_wifi_ap_get_sta_list.h"
 #include "esp_wifi_default.h"
+#include "esp_wifi_netif.h"
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_rrm.h"
@@ -31,6 +32,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include <stdatomic.h>
+#include <stdlib.h>
 #include <string.h>
 
 ESP_EVENT_DEFINE_BASE(WIFI_EVENT);
@@ -301,7 +303,24 @@ static esp_netif_t *create_default(net_role_t role)
 esp_netif_t *esp_netif_create_default_wifi_sta(void) { return create_default(NET_PORT_STA); }
 esp_netif_t *esp_netif_create_default_wifi_ap(void) { return create_default(NET_PORT_AP); }
 
-static esp_err_t attach_port(net_role_t role, esp_netif_t *iface)
+static net_port_t *attached_port(esp_netif_t *iface)
+{
+    for (unsigned i = 0; i < 2; ++i) {
+        net_port_t *port = port_for(i);
+        if (port && port->iface == iface) {
+            return port;
+        }
+    }
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+    net_port_t *guest = idf_virtual_port();
+    if (guest && guest->iface == iface) {
+        return guest;
+    }
+#endif
+    return NULL;
+}
+
+static esp_err_t attach_port(net_role_t role, esp_netif_t *iface, wifi_netif_driver_t driver)
 {
     net_port_t *port = port_for(role);
     if (!port) {
@@ -313,22 +332,139 @@ static esp_err_t attach_port(net_role_t role, esp_netif_t *iface)
     SemaphoreHandle_t lock;
     esp_err_t err = lock_ports(&lock);
     if (err != ESP_OK) {
+        if (driver) {
+            net_port_restore_driver(iface, err == ESP_ERR_WIFI_WOULD_BLOCK ? attached_port(iface) : NULL);
+        }
         return err;
     }
-    uint8_t mac[6];
-    err = idf_read_mac(role == NET_PORT_STA ? WIFI_IF_STA : WIFI_IF_AP, mac);
-    if (err == ESP_OK) {
-        err = net_port_attach(port, role, iface, mac);
+    net_port_t *existing = attached_port(iface);
+    if (existing || (driver && driver->base.netif)) {
+        err = ESP_ERR_INVALID_STATE;
+    } else {
+        err = net_port_attach(port, role, iface, driver);
     }
     if (err == ESP_OK) {
         ownership[role] = PORT_CUSTOM;
+    } else if (driver) {
+        net_port_restore_driver(iface, existing);
     }
     xSemaphoreGive(lock);
     return err;
 }
 
-esp_err_t esp_netif_attach_wifi_station(esp_netif_t *iface) { return attach_port(NET_PORT_STA, iface); }
-esp_err_t esp_netif_attach_wifi_ap(esp_netif_t *iface) { return attach_port(NET_PORT_AP, iface); }
+esp_err_t esp_netif_attach_wifi_station(esp_netif_t *iface) { return attach_port(NET_PORT_STA, iface, NULL); }
+esp_err_t esp_netif_attach_wifi_ap(esp_netif_t *iface) { return attach_port(NET_PORT_AP, iface, NULL); }
+
+static esp_err_t attach_driver(esp_netif_t *iface, esp_netif_iodriver_handle handle)
+{
+    wifi_netif_driver_t driver = handle;
+    return attach_port(driver->role, iface, driver);
+}
+
+wifi_netif_driver_t esp_wifi_create_if_driver(wifi_interface_t role)
+{
+    if (role != WIFI_IF_STA && role != WIFI_IF_AP) {
+        return NULL;
+    }
+    net_role_t net_role = role == WIFI_IF_STA ? NET_PORT_STA : NET_PORT_AP;
+    net_port_t *port = port_for(net_role);
+    if (!port) {
+        return NULL;
+    }
+    wifi_netif_driver_t driver = calloc(1, sizeof(*driver));
+    if (driver) {
+        driver->base.post_attach = attach_driver;
+        driver->role = net_role;
+        driver->port = port;
+    }
+    return driver;
+}
+
+esp_err_t esp_wifi_get_if_mac(wifi_netif_driver_t driver, uint8_t mac[6])
+{
+    if (!driver || !mac) {
+        return ESP_ERR_INVALID_ARG;
+    }
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+    if (driver->port != port_for(driver->role)) {
+        return esp_netif_get_mac(driver->base.netif, mac);
+    }
+#endif
+    return esp_wifi_get_mac(driver->role == NET_PORT_STA ? WIFI_IF_STA : WIFI_IF_AP, mac);
+}
+
+bool esp_wifi_is_if_ready_when_started(wifi_netif_driver_t driver)
+{
+    return driver && driver->role == NET_PORT_AP;
+}
+
+esp_err_t esp_wifi_register_if_rxcb(wifi_netif_driver_t driver, esp_netif_receive_t fn, void *arg)
+{
+    if (!driver || !fn || !arg) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    SemaphoreHandle_t lock;
+    esp_err_t err = lock_ports(&lock);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (driver->base.netif != arg || driver->port->driver != driver) {
+        err = ESP_ERR_INVALID_ARG;
+    } else if (!atomic_load(&worker)) {
+        err = ESP_ERR_INVALID_STATE;
+    } else {
+        // arg must be the attached interface, so only the callback can change.
+        atomic_store(&driver->port->receive, fn);
+#if CONFIG_LWIP_ND6_SUPPORT_STATIC_ENTRIES
+        atomic_store(&driver->port->nd6_registered, true);
+#endif
+    }
+    xSemaphoreGive(lock);
+    return err;
+}
+
+void esp_wifi_netif_get_ip6_linklocal_from_mac(esp_ip6_addr_t *ip6, const uint8_t mac[6])
+{
+    if (!ip6 || !mac) {
+        return;
+    }
+    esp_ip6_addr_t address = {0};
+    uint8_t *bytes = (uint8_t *)address.addr;
+    bytes[0] = 0xfe;
+    bytes[1] = 0x80;
+    memcpy(bytes + 8, mac, 3);
+    bytes[8] ^= 0x02;
+    bytes[11] = 0xff;
+    bytes[12] = 0xfe;
+    memcpy(bytes + 13, mac + 3, 3);
+    *ip6 = address;
+}
+
+#if CONFIG_LWIP_ND6_SUPPORT_STATIC_ENTRIES
+esp_err_t esp_wifi_netif_set_static_neighbor(wifi_interface_t role, const uint8_t mac[6], bool add)
+{
+    if (!mac || (unsigned)role >= MAX_WIFI_IFS) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    SemaphoreHandle_t lock;
+    esp_err_t err = lock_ports(&lock);
+    if (err != ESP_OK) {
+        return err;
+    }
+    net_port_t *port = role == WIFI_IF_STA ? idf_sta_port() :
+                       role == WIFI_IF_AP ? port_for(NET_PORT_AP) : NULL;
+    if (!port || !port->iface || !atomic_load(&port->nd6_registered)) {
+        err = ESP_ERR_INVALID_STATE;
+    } else {
+        esp_ip6_addr_t address;
+        esp_wifi_netif_get_ip6_linklocal_from_mac(&address, mac);
+        err = add ? esp_netif_add_static_neighbor(port->iface, &address, mac)
+                  : esp_netif_remove_static_neighbor(port->iface, &address);
+    }
+    xSemaphoreGive(lock);
+    return err;
+}
+#endif
 
 esp_netif_t *esp_netif_create_wifi(wifi_interface_t role, const esp_netif_inherent_config_t *base)
 {
@@ -346,7 +482,7 @@ esp_netif_t *esp_netif_create_wifi(wifi_interface_t role, const esp_netif_inhere
         return NULL;
     }
     esp_netif_t *iface = esp_netif_new(&config);
-    if (iface && attach_port(role == WIFI_IF_STA ? NET_PORT_STA : NET_PORT_AP, iface) != ESP_OK) {
+    if (iface && attach_port(role == WIFI_IF_STA ? NET_PORT_STA : NET_PORT_AP, iface, NULL) != ESP_OK) {
         esp_netif_destroy(iface);
         return NULL;
     }
@@ -378,6 +514,43 @@ static esp_err_t set_default_handlers(net_role_t role)
 esp_err_t esp_wifi_set_default_wifi_sta_handlers(void) { return set_default_handlers(NET_PORT_STA); }
 esp_err_t esp_wifi_set_default_wifi_ap_handlers(void) { return set_default_handlers(NET_PORT_AP); }
 
+static esp_err_t destroy_driver(wifi_netif_driver_t driver)
+{
+    net_port_t *port = driver->port;
+    net_role_t role = driver->role;
+    if (driver->base.netif) {
+        if (port != port_for(role) || port->worker || esp_netif_is_netif_up(port->iface)) {
+            return ESP_ERR_INVALID_STATE;
+        }
+        esp_err_t err = net_port_detach(port);
+        if (err != ESP_OK) {
+            return err;
+        }
+        ownership[role] = PORT_IMPLICIT;
+        if (ownership[NET_PORT_STA] == PORT_IMPLICIT && ownership[NET_PORT_AP] == PORT_IMPLICIT) {
+            default_handlers = false;
+        }
+    }
+    // esp_netif_get_io_driver() can also return an embedded handle.
+    if (driver != &port->local) {
+        free(driver);
+    }
+    return ESP_OK;
+}
+
+void esp_wifi_destroy_if_driver(wifi_netif_driver_t driver)
+{
+    if (!driver) {
+        return;
+    }
+    SemaphoreHandle_t lock;
+    if (lock_ports(&lock) != ESP_OK) {
+        return;
+    }
+    destroy_driver(driver);
+    xSemaphoreGive(lock);
+}
+
 static esp_err_t clear_port(void *iface, bool destroy)
 {
     if (!iface) {
@@ -388,27 +561,10 @@ static esp_err_t clear_port(void *iface, bool destroy)
     if (err != ESP_OK) {
         return err;
     }
-    err = ESP_ERR_INVALID_ARG;
-    for (unsigned i = 0; i < 2; ++i) {
-        net_port_t *port = port_for(i);
-        if (!port || port->iface != iface) {
-            continue;
-        }
-        if (port->worker || esp_netif_is_netif_up(iface)) {
-            err = ESP_ERR_INVALID_STATE;
-            break;
-        }
-        err = net_port_detach(port);
-        if (err == ESP_OK) {
-            ownership[i] = PORT_IMPLICIT;
-            if (ownership[NET_PORT_STA] == PORT_IMPLICIT && ownership[NET_PORT_AP] == PORT_IMPLICIT) {
-                default_handlers = false;
-            }
-            if (destroy) {
-                esp_netif_destroy(iface);
-            }
-        }
-        break;
+    net_port_t *port = attached_port(iface);
+    err = port ? destroy_driver(port->driver) : ESP_ERR_INVALID_ARG;
+    if (err == ESP_OK && destroy) {
+        esp_netif_destroy(iface);
     }
     xSemaphoreGive(lock);
     return err;

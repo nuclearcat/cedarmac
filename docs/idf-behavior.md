@@ -42,8 +42,8 @@ and the [40 MHz preference](../tests/idf_behavior/ht40.defaults).
 
 | Observation | Default | AP options | Prefer HT40 | Both |
 | --- | ---: | ---: | ---: | ---: |
-| Calls made on both drivers | 371 | 371 | 371 | 371 |
-| Same return and selected outputs | 354 | 357 | 364 | 367 |
+| Calls made on both drivers | 417 | 417 | 417 | 417 |
+| Same return and selected outputs | 400 | 403 | 410 | 413 |
 | Different return codes | 4 | 4 | 4 | 4 |
 | Same return code, different outputs | 13 | 10 | 3 | 0 |
 | Stages with events on either driver | 32 | 32 | 32 | 32 |
@@ -53,22 +53,27 @@ and the [40 MHz preference](../tests/idf_behavior/ht40.defaults).
 
 The probe retains the original 319 paired calls and 22 event stages.
 Seven more calls and one event stage check [SoftAP client addresses](idf-compatibility.md#softap-client-addresses).
-Starting at `save20`, 45 calls and nine event stages check saved settings,
-restarts and rate setters. Both event-count differences occur after `save20`.
+From `save20` through `restored_sta`, 45 calls and nine event stages check
+saved settings, restarts and rate setters. Both event-count differences
+occur in this group. Another 46 calls check [interface drivers and IPv6
+neighbors](idf-compatibility.md#interface-and-supplicant-helpers). Six run
+before, during and after SoftAP operation. The remaining 40 run after
+`restored_sta`.
 
 With both sets of options, all 32 event sequences matched. The four
 field differences concern the secondary channel in or after APSTA.
 All four return-code differences came from `esp_wifi_config_80211_tx()`.
 
-The application exercised 90 Wi-Fi functions on CedarMAC and 89 on stock,
-including the address helper declared separately from `esp_wifi.h`.
-Of the 89 shared functions, 4 differed in the default build. Several
+The recorded calls cover 96 Wi-Fi functions on CedarMAC and 95 on stock.
+They include the AP address helper and six functions in `esp_wifi_netif.h`.
+The test also destroys each driver during cleanup. Of the 95 shared
+functions with recorded results, 4 differed in the default build. Several
 calls exercise the same function in different states. Matching an error
 code alone says little about a feature's working behavior.
 
 The ESP32 reference libraries lack a definition for `esp_wifi_get_csi_config()`
 despite its declaration. Two calls to this getter, stopped and started,
-are marked `SKIP` on stock and excluded from the 371 paired calls.
+are marked `SKIP` on stock and excluded from the 417 paired calls.
 The [API inventory](api.md#api-inventory) checks definitions separately.
 The default comparison enables [CedarMAC NVS and CSI](../tests/idf_behavior/cedar.defaults).
 For applications using their own defaults, see the [SDK example builds](idf-compatibility.md#sdk-examples)

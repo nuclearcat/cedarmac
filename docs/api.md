@@ -9,7 +9,8 @@ the SDK's types, function signatures and events. Check the
 [coverage of optional calls and other headers](idf-compatibility.md#link-coverage)
 before relying on this count.
 The [interface helpers](#custom-wi-fi-interfaces) also cover the nine
-station and AP functions in `esp_wifi_default.h` and the separate
+station and AP functions in `esp_wifi_default.h`, the [driver and IPv6
+helpers](#low-level-wi-fi-drivers) in `esp_wifi_netif.h` and the
 [client IPv4 lookup](#softap-client-addresses) in `esp_wifi_ap_get_sta_list.h`.
 For applications that only join a network, the
 [station-only build](integration.md#station-only-build) keeps the
@@ -149,6 +150,54 @@ The station-only build retains the AP symbols but AP creation returns
 `NULL` and the AP attach and handler calls return `ESP_ERR_NOT_SUPPORTED`.
 Mesh and NAN constructors are outside this coverage.
 
+### Low-level Wi-Fi drivers
+
+Include [`esp_wifi_netif.h`](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/include/esp_wifi_netif.h)
+when an application needs its own receive callback. The higher-level
+constructors already connect Wi-Fi to ESP-NETIF. For a custom station,
+start with an unbound `esp_netif_t *sta` created with `esp_netif_new()`.
+After Wi-Fi initialization, attach the driver and register the callback.
+
+```c
+wifi_netif_driver_t driver = esp_wifi_create_if_driver(WIFI_IF_STA);
+ESP_ERROR_CHECK(driver ? ESP_OK : ESP_ERR_NO_MEM);
+ESP_ERROR_CHECK(esp_netif_attach(sta, driver));
+ESP_ERROR_CHECK(esp_wifi_register_if_rxcb(driver, esp_netif_receive, sta));
+```
+
+The callback argument must be the attached interface. Before attachment,
+registration returns `ESP_ERR_INVALID_ARG`. After attachment but before
+Wi-Fi initialization, it returns `ESP_ERR_INVALID_STATE`. Registering
+again replaces the callback. A custom callback runs on the radio task
+and owns the input buffer. Forward all four arguments to `esp_netif_receive()`
+once to hand the buffer to lwIP, including its release on error.
+See [`count_input()`](../tests/idf_netif.c) for a working example.
+
+`esp_wifi_is_if_ready_when_started()` returns true for SoftAP. A station
+can receive data after connection. `esp_wifi_get_if_mac()` reads the
+Wi-Fi role's MAC after initialization. Attaching a driver preserves the
+initial ESP-NETIF MAC until the role starts. Then CedarMAC installs the
+radio MAC. Select automatic or manual ESP-NETIF actions as described
+[above](#custom-wi-fi-interfaces).
+
+Stop Wi-Fi and bring down any manually started interface before calling
+`esp_wifi_destroy_if_driver(driver)`. CedarMAC leaves a live driver in
+place. After a successful detach, reuse the interface or call
+`esp_netif_destroy(sta)`. For a driver obtained from a high-level
+constructor, use the [normal cleanup sequence](#custom-wi-fi-interfaces)
+or detach its `esp_netif_get_io_driver()` handle before releasing the
+interface. `esp_wifi_clear_default_wifi_driver_and_handlers()` also
+releases an explicitly created driver. Destroy each handle only once.
+
+`esp_wifi_netif_get_ip6_linklocal_from_mac()` derives the IPv6 link-local
+address using modified EUI-64 with zone zero. With
+`CONFIG_LWIP_ND6_SUPPORT_STATIC_ENTRIES=y`, use
+`esp_wifi_netif_set_static_neighbor(role, mac, true)` to add that peer
+and `false` to remove it. `WIFI_IF_AP` selects the primary AP. The
+[mapping becomes available](idf-compatibility.md#interface-and-supplicant-helpers)
+when the receive callback is registered. With automatic handling this
+happens on AP startup or station connection.
+
 ### Interface checks
 
 The unmodified ESP-IDF v6.1.1 `simple_ota_example`, `mqtt` and
@@ -159,12 +208,16 @@ cloud services or install firmware.
 
 Run the [lifecycle test](../tests/idf_netif.c) only in ESP Emulator
 1.6.0. It uses the [virtual receive adapter](idf-behavior.md#reproduce-without-boards)
-for the open test AP. Expect two DHCP leases, interface reuse and
-`NETIF PASS`. The full build also checks manual and automatic AP startup,
+for the open test AP. Expect two leases on the high-level interface,
+`NETIF custom driver lease` on the third connection and `NETIF PASS`.
+The test rejects a duplicate driver and verifies that the old binding
+still works. The full build also checks manual and automatic AP startup,
 custom AP keys and invalid station list lengths. Append
 `;sdkconfig.virtual-ap.defaults` to the defaults list in a fresh build
 to check that a synthetic DHCP lease and ARP entry on the second AP stay
 out of the primary AP's results. Look for `NETIF second AP lease and ARP isolated`.
+With `CONFIG_LWIP_ND6_SUPPORT_STATIC_ENTRIES=y` the test also adds and
+removes a static IPv6 neighbor after each station lease.
 
 ```sh
 idf.py -B build-netif -D SDKCONFIG="$PWD/sdkconfig.netif" \

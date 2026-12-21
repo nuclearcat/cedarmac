@@ -75,15 +75,19 @@ esp_err_t net_port_send(net_port_t *port, const void *data, size_t length)
     return ESP_ERR_NO_MEM;
 }
 
+static esp_err_t send_raw(void *driver, void *data, size_t length)
+{
+#ifdef CONFIG_CEDARMAC_IDF_API
+    return net_port_send(((struct wifi_netif_driver *)driver)->port, data, length);
+#else
+    return net_port_send(driver, data, length);
+#endif
+}
+
 static esp_err_t send_frame(void *driver, void *data, size_t length, void *pbuf)
 {
     (void)pbuf;
-    return net_port_send(driver, data, length);
-}
-
-static esp_err_t send_raw(void *driver, void *data, size_t length)
-{
-    return net_port_send(driver, data, length);
+    return send_raw(driver, data, length);
 }
 
 static void release_input(void *driver, void *allocation)
@@ -96,7 +100,16 @@ bool net_port_input(net_port_t *port, uint8_t *buffer, size_t length)
 {
     // wlanif_input returns the final argument to release_input even if the
     // interface is down, the pbuf allocation fails or lwIP rejects the frame.
-    esp_err_t err = esp_netif_receive(port->iface, buffer, length, buffer);
+    esp_netif_receive_t receive = esp_netif_receive;
+#ifdef CONFIG_CEDARMAC_IDF_API
+    receive = atomic_load(&port->receive);
+    if (!receive) {
+        // A low-level driver has been attached without an RX callback.
+        free(buffer);
+        return false;
+    }
+#endif
+    esp_err_t err = receive(port->iface, buffer, length, buffer);
     if (err == ESP_ERR_NO_MEM) {
         atomic_fetch_add_explicit(&port->input_no_memory, 1, memory_order_relaxed);
     }
@@ -164,6 +177,13 @@ void net_port_close(net_port_t *port)
         esp_netif_destroy(port->iface);
         port->iface = NULL;
     }
+#ifdef CONFIG_CEDARMAC_IDF_API
+    if (port->driver) {
+        port->driver->base.netif = NULL;
+        port->driver = NULL;
+        atomic_store(&port->receive, NULL);
+    }
+#endif
     if (port->queue) {
         net_port_flush(port);
         vQueueDelete(port->queue);
@@ -190,12 +210,39 @@ esp_err_t net_port_detach(net_port_t *port)
     return err;
 }
 
-esp_err_t net_port_attach(net_port_t *port, net_role_t role, esp_netif_t *iface, const uint8_t mac[6])
+static esp_err_t bind_driver(esp_netif_t *iface, void *handle)
 {
-    if (!port || !iface || !mac || (role != NET_PORT_STA && role != NET_PORT_AP)) {
+    const esp_netif_driver_ifconfig_t ops = {
+        .handle = handle,
+        .driver_free_rx_buffer = release_input,
+        .transmit_wrap = send_frame,
+        .transmit = send_raw,
+    };
+    return esp_netif_set_driver_config(iface, &ops);
+}
+
+#ifdef CONFIG_CEDARMAC_IDF_API
+// ESP-NETIF assigns the new handle before calling post_attach and leaves
+// it in place on failure. Restore any existing CedarMAC binding.
+void net_port_restore_driver(esp_netif_t *iface, net_port_t *port)
+{
+    if (port) {
+        bind_driver(iface, port->driver);
+    } else {
+        const esp_netif_driver_ifconfig_t empty = {0};
+        esp_netif_set_driver_config(iface, &empty);
+    }
+}
+#endif
+
+esp_err_t net_port_attach(net_port_t *port, net_role_t role, esp_netif_t *iface,
+                          struct wifi_netif_driver *driver)
+{
+    if (!port || !iface || (role != NET_PORT_STA && role != NET_PORT_AP)) {
         return ESP_ERR_INVALID_ARG;
     }
-    if (port->iface || port->queue || esp_netif_get_io_driver(iface) || esp_netif_is_netif_up(iface)) {
+    if (port->iface || port->queue || esp_netif_get_io_driver(iface) != driver ||
+        esp_netif_is_netif_up(iface)) {
         return ESP_ERR_INVALID_STATE;
     }
     esp_netif_flags_t flags = esp_netif_get_flags(iface);
@@ -217,17 +264,18 @@ esp_err_t net_port_attach(net_port_t *port, net_role_t role, esp_netif_t *iface,
     }
 #endif
     port->max_wait = role == NET_PORT_STA ? pdMS_TO_TICKS(NET_PORT_STA_WAIT_MS) : 0;
-    const esp_netif_driver_ifconfig_t ops = {
-        .handle = port,
-        .driver_free_rx_buffer = release_input,
-        .transmit_wrap = send_frame,
-        .transmit = send_raw,
-    };
-    // The setter fills lwIP's hwaddr before DHCP builds its first packet.
-    esp_err_t err = esp_netif_set_mac(iface, (uint8_t *)mac);
-    if (err == ESP_OK) {
-        err = esp_netif_set_driver_config(iface, &ops);
-    }
+#ifdef CONFIG_CEDARMAC_IDF_API
+    port->local = (struct wifi_netif_driver){.port = port, .role = role};
+    port->driver = driver ? driver : &port->local;
+    port->driver->base.netif = iface;
+    atomic_store(&port->receive, driver ? NULL : esp_netif_receive);
+#if CONFIG_LWIP_ND6_SUPPORT_STATIC_ENTRIES
+    atomic_store(&port->nd6_registered, false);
+#endif
+    esp_err_t err = bind_driver(iface, port->driver);
+#else
+    esp_err_t err = bind_driver(iface, port);
+#endif
     if (err != ESP_OK) {
         net_port_close(port);
         return err;
@@ -245,7 +293,12 @@ static esp_err_t create_netif(net_port_t *port, net_role_t role, const uint8_t m
     if (!iface) {
         return ESP_ERR_NO_MEM;
     }
-    esp_err_t err = net_port_attach(port, role, iface, mac);
+    // Fill lwIP's hwaddr before DHCP. Externally created interfaces keep
+    // their initial MAC until open_port() selects the radio address.
+    esp_err_t err = esp_netif_set_mac(iface, settings->mac);
+    if (err == ESP_OK) {
+        err = net_port_attach(port, role, iface, NULL);
+    }
     if (err != ESP_OK) {
         esp_netif_destroy(iface);
         return err;

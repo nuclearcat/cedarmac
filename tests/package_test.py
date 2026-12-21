@@ -30,6 +30,7 @@ while pending:
 
 # Standalone examples are mutually exclusive with the packaged IDF API.
 features -= {"CEDARMAC_MONITOR", "CEDARMAC_NOW_ONLY", "CEDARMAC_SOFTAP", "CEDARMAC_APSTA"}
-abi = set(re.findall(r'\bCEDARMAC_[A-Z0-9_]+\b', (root / "cmake/abi.cmake").read_text()))
+abi = set(re.findall(r'\b(?:CEDARMAC|LWIP)_[A-Z0-9_]+\b', (root / "cmake/abi.cmake").read_text()))
+assert "LWIP_ND6_SUPPORT_STATIC_ENTRIES" in abi, "Missing optional Wi-Fi static neighbor API switch"
 assert not features - abi, f"Missing public API switches in archive checks: {sorted(features - abi)}"
 print(f"PASS  Prebuilt header dependencies and {len(features)} public feature switches")

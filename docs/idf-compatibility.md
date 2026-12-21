@@ -7,8 +7,9 @@ using the examples' defaults. Both roaming examples now start with their
 [stock MBO and RRM settings](integration.md#porting-an-existing-project).
 
 The initial audit used CedarMAC `6384df7` and ESP-IDF v6.1.1 (`051e4c4`)
-on `esp32`. Follow-up tests cover the SoftAP address helper and the
-roaming settings. Runtime checks used ESP Emulator 1.6.0. For a port, check
+on `esp32`. Follow-up tests cover the SoftAP address helper, roaming
+settings, SmartConfig and interface drivers. Runtime checks used ESP
+Emulator 1.6.0. For a port, check
 [project settings](integration.md#porting-an-existing-project), then
 [link coverage](#link-coverage), [profile acceptance](#configuration-checks)
 and [event behavior](idf-behavior.md#results) separately.
@@ -58,7 +59,7 @@ tests these results without calling the functions.
 
 Across 18 installed Wi-Fi and supplicant headers, the expanded builds
 exposed **301 distinct functions**. Stock linked 286 and CedarMAC linked
-135. They shared 134. Of the **152 stock-only functions**, 134 were
+142. They shared 141. Of the **145 stock-only functions**, 127 were
 still declared in the CedarMAC build, so a source file could compile and
 then fail to link. The other 18 declarations were the 17 NAN functions
 and the beacon sampling call.
@@ -68,21 +69,48 @@ and the beacon sampling call.
 | [ESP-MESH](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp-wifi-mesh.html) | 84 | 83 in `esp_mesh.h` and `esp_netif_create_default_wifi_mesh_netifs()` |
 | [Enterprise](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-security.html) | 24 | `esp_eap_client.h`, including station Enterprise enable and disable |
 | [Wi-Fi Aware](https://github.com/espressif/esp-idf/tree/v6.1.1/examples/wifi/wifi_aware) | 19 | 17 in `esp_nan.h` including experimental unsynchronized discovery, plus `esp_netif_create_default_wifi_nan()` and `esp_wifi_set_default_wifi_nan_handlers()` |
-| [Interface helpers](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/include/esp_wifi_netif.h) | 7 | Six driver and IPv6 helpers in `esp_wifi_netif.h` plus `esp_wifi_netif_set_static_neighbor()` with `CONFIG_LWIP_ND6_SUPPORT_STATIC_ENTRIES=y` |
 | WPS | 6 | `esp_wps.h` has enable, disable and start for the [station enrollee](https://github.com/espressif/esp-idf/tree/v6.1.1/examples/wifi/wps) and [SoftAP registrar](https://github.com/espressif/esp-idf/tree/v6.1.1/examples/wifi/wps_softap_registrar). |
 | [Wi-Fi Easy Connect](#wi-fi-easy-connect) | 6 | All six `esp_supp_dpp_*` functions in `esp_dpp.h` |
-| Supplicant utilities | 4 | `esp_supplicant_init()`, `esp_supplicant_deinit()` and `esp_supplicant_disable_pmk_caching()` in `esp_wpa.h`, plus `esp_supplicant_str_to_mac()` in `esp_supplicant_utils.h` |
+| [Supplicant utilities](#interface-and-supplicant-helpers) | 4 | `esp_supplicant_init()`, `esp_supplicant_deinit()` and `esp_supplicant_disable_pmk_caching()` in `esp_wpa.h`, plus `esp_supplicant_str_to_mac()` in `esp_supplicant_utils.h` |
 | [Conditional Wi-Fi calls](#conditional-wi-fi-calls) | 2 | Coexistence power management and beacon sampling in `esp_wifi.h` |
 
 With the relevant options enabled, both drivers linked the nine station
 and AP helpers in `esp_wifi_default.h`, the [client IPv4 lookup](#softap-client-addresses)
-in `esp_wifi_ap_get_sta_list.h`, all 22 functions in `esp_now.h`,
+in `esp_wifi_ap_get_sta_list.h`, the seven [interface helpers](#interface-and-supplicant-helpers)
+in `esp_wifi_netif.h`, all 22 functions in `esp_now.h`,
 seven in `esp_smartconfig.h`, both [SmartConfig ACK helpers](smartconfig.md#controlling-replies)
 in `smartconfig_ack.h`, two each in `esp_rrm.h` and `esp_wnm.h`,
 and one in `esp_mbo.h`. Neither driver linked the 14 functions in
 `esp_wifi_he.h` on this chip. The totals include low-level helpers and
 exclude event bases, data objects, private headers and remote Wi-Fi.
 Counting functions gives extra weight to large interfaces such as mesh.
+
+### Interface and supplicant helpers
+
+Six [interface functions](api.md#low-level-wi-fi-drivers) are available
+by default. The seventh, `esp_wifi_netif_set_static_neighbor()`, requires
+`CONFIG_LWIP_ND6_SUPPORT_STATIC_ENTRIES=y`. All 46 [comparison
+rows](../tests/idf_behavior/esp32.txt) matched stock. These include the
+STA and AP readiness flags, initial MAC reads, callback registration
+before and after initialization, IPv6 address derivation and adding and
+removing an AP neighbor. Removing it again returned `ESP_FAIL` on both.
+The [header](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/include/esp_wifi_netif.h#L95-L117)
+describes a down interface as an invalid state. In the emulator both
+drivers accepted neighbor changes after explicit callback registration
+before start and on the default AP after stop. Both rejected changes
+before registration and after driver destruction.
+The [CedarMAC lifecycle test](api.md#interface-checks) received DHCP
+traffic through a custom callback on full, station-only and dual-SSID builds.
+
+ESP-IDF's [default event handlers](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/src/wifi_default.c)
+and [mesh network example](https://github.com/espressif/esp-idf/blob/v6.1.1/examples/mesh/ip_internal_network/main/mesh_netif.c#L310)
+register receive callbacks. The SDK's [NAN component](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/wifi_apps/nan_app/src/nan_app.c)
+also uses the IPv6 helpers. ESP-MESH and NAN still need their own APIs.
+
+Among the SDK example C sources, the [NAN console](https://github.com/espressif/esp-idf/blob/v6.1.1/examples/wifi/wifi_aware/nan_console/main/nan_main.c#L557)
+calls `esp_supplicant_str_to_mac()`. No example directly calls the other
+three missing supplicant functions. The [stock Wi-Fi component](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/src/wifi_init.c)
+calls the init and deinit functions internally.
 
 ### Conditional Wi-Fi calls
 
@@ -107,7 +135,7 @@ the increase on stock.
 
 Only CedarMAC defines `esp_wifi_get_csi_config()` on this target. The
 SDK declares it, so the [behavior test](idf-behavior.md#results) skips
-two stock getter calls and compares 371 other calls.
+two stock getter calls and compares 417 other calls.
 
 ## Configuration checks
 

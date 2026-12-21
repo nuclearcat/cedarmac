@@ -217,6 +217,7 @@ after.monitor esp_wifi_get_promiscuous ESP_ERR_WIFI_NOT_INIT(12289)
 addresses.no_clients esp_wifi_ap_get_sta_list_with_ip ESP_ERR_ESP_NETIF_INVALID_PARAMS(20481)
 addresses.no_output esp_wifi_ap_get_sta_list_with_ip ESP_ERR_ESP_NETIF_INVALID_PARAMS(20481)
 addresses.no_ap esp_wifi_ap_get_sta_list_with_ip ESP_ERR_ESP_NETIF_IF_NOT_READY(20482)
+addresses.no_rx esp_wifi_netif_set_static_neighbor ESP_ERR_INVALID_STATE(259)
 radio.init esp_wifi_init ESP_OK(0)
 radio.ram esp_wifi_set_storage ESP_OK(0)
 radio.mode esp_wifi_set_mode ESP_OK(0)
@@ -316,11 +317,16 @@ softap_running.clients esp_wifi_ap_get_sta_list ESP_OK(0) 0
 softap_running.addresses esp_wifi_ap_get_sta_list_with_ip ESP_OK(0) 0
 softap_running.unknown esp_wifi_ap_get_sta_list_with_ip ESP_OK(0) 15,15,15
 softap_running.resolved esp_wifi_ap_get_sta_list_with_ip ESP_OK(0) 3,1,1,1
+softap_running.nd_add esp_wifi_netif_set_static_neighbor ESP_OK(0)
+softap_running.nd_remove esp_wifi_netif_set_static_neighbor ESP_OK(0)
+softap_running.nd_missing esp_wifi_netif_set_static_neighbor ESP_FAIL(-1)
 softap_running.again esp_wifi_start ESP_OK(0)
 softap_running.connect esp_wifi_connect ESP_ERR_WIFI_MODE(12293)
 softap_running.scan esp_wifi_scan_start ESP_FAIL(-1)
 EVENT softap_running AP_LEASE 1
 softap_stop.stop esp_wifi_stop ESP_OK(0)
+softap_stop.nd_add esp_wifi_netif_set_static_neighbor ESP_OK(0)
+softap_stop.nd_remove esp_wifi_netif_set_static_neighbor ESP_OK(0)
 EVENT softap_stop AP_STOP
 dual.mode esp_wifi_set_mode ESP_OK(0)
 dual.start esp_wifi_start ESP_OK(0)
@@ -406,3 +412,43 @@ restored_sta.home esp_wifi_get_home_channel ESP_OK(0) 1,0
 restored_sta.stop esp_wifi_stop ESP_OK(0)
 restored_sta.close esp_wifi_deinit ESP_OK(0)
 EVENT restored_sta HOME 6,0,1,0 > STA_START > STA_STOP
+neighbors.linklocal esp_wifi_netif_get_ip6_linklocal_from_mac VALUE 1
+neighbors.no_mac esp_wifi_netif_set_static_neighbor ESP_ERR_INVALID_ARG(258)
+neighbors.no_role esp_wifi_netif_set_static_neighbor ESP_ERR_INVALID_ARG(258)
+neighbors.unbound esp_wifi_netif_set_static_neighbor ESP_ERR_INVALID_STATE(259)
+driver_sta.create esp_wifi_create_if_driver VALUE 1
+driver_sta.ready esp_wifi_is_if_ready_when_started VALUE 0
+driver_sta.cold esp_wifi_get_if_mac ESP_ERR_WIFI_NOT_INIT(12289)
+driver_sta.no_driver esp_wifi_get_if_mac ESP_ERR_INVALID_ARG(258)
+driver_sta.no_mac esp_wifi_get_if_mac ESP_ERR_INVALID_ARG(258)
+driver_sta.unattached esp_wifi_register_if_rxcb ESP_ERR_INVALID_ARG(258)
+driver_sta.attached esp_wifi_register_if_rxcb ESP_ERR_INVALID_STATE(259)
+driver_sta.init esp_wifi_init ESP_OK(0)
+driver_sta.mode esp_wifi_set_mode ESP_OK(0)
+driver_sta.mac esp_wifi_get_if_mac ESP_OK(0) 1
+driver_sta.no_callback esp_wifi_register_if_rxcb ESP_ERR_INVALID_ARG(258)
+driver_sta.wrong_arg esp_wifi_register_if_rxcb ESP_ERR_INVALID_ARG(258)
+driver_sta.register esp_wifi_register_if_rxcb ESP_OK(0)
+driver_sta.replace esp_wifi_register_if_rxcb ESP_OK(0)
+driver_sta.nd_add esp_wifi_netif_set_static_neighbor ESP_OK(0)
+driver_sta.nd_remove esp_wifi_netif_set_static_neighbor ESP_OK(0)
+driver_sta.deinit esp_wifi_deinit ESP_OK(0)
+driver_sta.destroyed esp_wifi_netif_set_static_neighbor ESP_ERR_INVALID_STATE(259)
+driver_ap.create esp_wifi_create_if_driver VALUE 1
+driver_ap.ready esp_wifi_is_if_ready_when_started VALUE 1
+driver_ap.cold esp_wifi_get_if_mac ESP_ERR_WIFI_NOT_INIT(12289)
+driver_ap.no_driver esp_wifi_get_if_mac ESP_ERR_INVALID_ARG(258)
+driver_ap.no_mac esp_wifi_get_if_mac ESP_ERR_INVALID_ARG(258)
+driver_ap.unattached esp_wifi_register_if_rxcb ESP_ERR_INVALID_ARG(258)
+driver_ap.attached esp_wifi_register_if_rxcb ESP_ERR_INVALID_STATE(259)
+driver_ap.init esp_wifi_init ESP_OK(0)
+driver_ap.mode esp_wifi_set_mode ESP_OK(0)
+driver_ap.mac esp_wifi_get_if_mac ESP_OK(0) 1
+driver_ap.no_callback esp_wifi_register_if_rxcb ESP_ERR_INVALID_ARG(258)
+driver_ap.wrong_arg esp_wifi_register_if_rxcb ESP_ERR_INVALID_ARG(258)
+driver_ap.register esp_wifi_register_if_rxcb ESP_OK(0)
+driver_ap.replace esp_wifi_register_if_rxcb ESP_OK(0)
+driver_ap.nd_add esp_wifi_netif_set_static_neighbor ESP_OK(0)
+driver_ap.nd_remove esp_wifi_netif_set_static_neighbor ESP_OK(0)
+driver_ap.deinit esp_wifi_deinit ESP_OK(0)
+driver_ap.destroyed esp_wifi_netif_set_static_neighbor ESP_ERR_INVALID_STATE(259)

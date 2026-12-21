@@ -807,7 +807,10 @@ of the package.
 
 Use the [same target and compatible configuration](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/build-system.html#using-prebuilt-libraries-with-components).
 The package checks the SDK and compiler versions, driver features and selected
-FreeRTOS, PHY, lwIP and crypto settings. You can use one package across
+FreeRTOS, PHY, lwIP and crypto settings. Match
+`CONFIG_LWIP_ND6_SUPPORT_STATIC_ENTRIES` in the archive and application
+because it controls the [Wi-Fi static neighbor API](api.md#low-level-wi-fi-drivers).
+You can use one package across
 [IPv4 forwarding and NAT settings](softap.md#ipv4-routing-and-nat). If the
 package reports a configuration mismatch, build your application from source
 and run `idf.py -B build-cedar cedarmac_package` in that same build directory.

@@ -269,7 +269,7 @@ which ones to add to the numbered roadmap.
 
 ## ESP-IDF compatibility follow-ups
 
-The [v6.1.1 comparison](docs/idf-compatibility.md) has 152 functions that
+The [v6.1.1 comparison](docs/idf-compatibility.md) has 145 functions that
 link only on stock, including six DPP functions. Item 4 covers the
 [runtime comparison](docs/idf-behavior.md#results). Track the wider
 application checks separately.
@@ -298,9 +298,13 @@ application checks separately.
   missing definitions in the [301-function inventory](tests/idf_compat/esp32.csv).
 - [x] Expose [SmartConfig ACK start and stop](docs/smartconfig.md#controlling-replies).
   Check cancellation, restart and repeated starts in the same session.
-- [ ] Compare the [remaining interface and supplicant helpers](docs/idf-compatibility.md#link-coverage)
-  with stock. Record which applications need the low-level ESP-NETIF
-  and supplicant entry points.
+- [x] Implement the seven [Wi-Fi interface helpers](docs/api.md#low-level-wi-fi-drivers).
+  Compare STA and AP handles, callback registration and IPv6 neighbors
+  with stock. Verify a DHCP lease through a custom receive callback.
+- [x] Identify [users of the low-level helpers](docs/idf-compatibility.md#interface-and-supplicant-helpers)
+  in ESP-IDF. Four supplicant functions still link only on stock.
+- [ ] Compare the remaining supplicant functions with stock, including
+  MAC parsing and PMK cache controls, before exposing them to applications.
 - [x] Check [23 configuration cases](docs/idf-compatibility.md#configuration-checks)
   in [four builds](tests/idf_profiles/run.py). Compare each return code
   and the fields read back after successful profile changes.
