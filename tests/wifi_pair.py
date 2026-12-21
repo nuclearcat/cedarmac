@@ -1391,10 +1391,16 @@ def report_incident(station):
 
 
 class BluetoothProbe:
-    def __init__(self, protocol, activity):
+    def __init__(self, protocol, activity, initiator=None):
         self.status_line = re.compile(protocol.encode() + rb" (\d+) (\d+) (\d+)")
         self.protocol = protocol
         self.activity = activity
+        self.initiator = initiator
+
+    def endpoints(self, server, client):
+        # Regular cycles and HT bursts have opposite defaults. A requested
+        # client must initiate the link and supply the verified echo count.
+        return (client, server) if self.initiator is server else (server, client)
 
     def status(self, board):
         board.port.write(b"@R\n")
@@ -1406,11 +1412,13 @@ class BluetoothProbe:
 
     def start(self, server, client):
         suffix = secrets.token_hex(5).encode()
-        server.command("@P", suffix)
-        client.command("@C", suffix)
+        listener, initiator = self.endpoints(server, client)
+        listener.command("@P", suffix)
+        initiator.command("@C", suffix)
         return self.progress(server, client)
 
     def progress(self, server, client):
+        server, client = self.endpoints(server, client)
         self.status(server)
         return self.status(client)
 
@@ -1475,9 +1483,12 @@ def classic_ssh_host(value):
 
 
 @contextmanager
-def bluetooth_link(case, station, ssh):
+def bluetooth_link(case, station, ssh, initiator=None):
     if not ssh:
-        yield CLASSIC if case.startswith("classic") else BLE
+        if initiator is not None:
+            yield BluetoothProbe(CLASSIC.protocol, CLASSIC.activity, initiator)
+        else:
+            yield CLASSIC if case.startswith("classic") else BLE
         return
 
     import shlex
@@ -1962,7 +1973,8 @@ def diagnostics(cedar, reference):
 
 
 def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=None, classic_ssh=None,
-        history=False, listen_interval=10, channel=6, requests=120):
+        history=False, listen_interval=10, channel=6, requests=120, classic_client=None):
+    initiator = {"station": cedar, "ap": reference, None: None}[classic_client]
     try:
         cedar.boot()
         reference.boot()
@@ -2075,7 +2087,7 @@ def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=N
             ap_timing(cedar, reference)
         if case in ("ble", "ble-first", "classic", "classic-first", "classic-idf", "classic-first-idf",
                     "classic-stop", "classic-stop-idf", "classic-idle", "classic-idle-idf"):
-            with bluetooth_link(case, cedar, classic_ssh) as link:
+            with bluetooth_link(case, cedar, classic_ssh, initiator) as link:
                 coexist(reference, cedar, link, case)
         if case == "fragments":
             fragments(reference, cedar)
@@ -2091,7 +2103,7 @@ def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=N
             ht_bursts(reference, cedar, rx_window, history=history, listen_interval=listen_interval,
                       channel=channel, requests=requests)
         if case in ("ble-burst", "classic-burst", "classic-burst-idf"):
-            with bluetooth_link(case, cedar, classic_ssh) as link:
+            with bluetooth_link(case, cedar, classic_ssh, initiator) as link:
                 ht_bursts(reference, cedar, link=link, history=history, listen_interval=listen_interval,
                           channel=channel, requests=requests)
         if case == "recorder":
@@ -2156,8 +2168,11 @@ def main():
                         default="all")
     parser.add_argument("--country-code", help="local two-letter country for --case country")
     parser.add_argument("--wifi-device", help="idle Linux NetworkManager Wi-Fi adapter for --case security-sort")
-    parser.add_argument("--classic-ssh", type=classic_ssh_host,
-                        help="use a Linux Classic client over SSH instead of Bluetooth on the AP")
+    classic = parser.add_mutually_exclusive_group()
+    classic.add_argument("--classic-ssh", type=classic_ssh_host,
+                         help="use a Linux Classic client over SSH instead of Bluetooth on the AP")
+    classic.add_argument("--classic-client", choices=("station", "ap"),
+                         help="board initiating L2CAP (default AP for bursts, station for other Classic tests)")
     parser.add_argument("--rx-window", type=int, help="require this negotiated RX window in --case ht-burst")
     parser.add_argument("--listen-interval", type=int, choices=(8, 10),
                         help="station listen interval in beacons for a paired HT20 burst (default 10)")
@@ -2172,8 +2187,8 @@ def main():
     if args.case not in (*bursts, "classic-burst-idf", "ht-burst-idf"):
         if any(v is not None for v in (args.listen_interval, args.channel, args.count)):
             parser.error("--listen-interval, --channel and --count require a paired HT20 burst test")
-    if args.classic_ssh is not None and not args.case.startswith("classic"):
-        parser.error("--classic-ssh needs a Classic case")
+    if (args.classic_ssh or args.classic_client) and not args.case.startswith("classic"):
+        parser.error("--classic-ssh and --classic-client require a Classic case")
     if args.rx_window is not None and (args.case != "ht-burst" or not 1 <= args.rx_window <= 32):
         parser.error("--rx-window needs --case ht-burst and a value between 1 and 32")
     if args.case == "security-sort" and not args.wifi_device:
@@ -2194,7 +2209,7 @@ def main():
         first = "idf" if args.case in stock_pair else "cedar"
         run(board(args.cedar, first), board(args.reference, peer), args.case, args.country_code,
             args.wifi_device, args.rx_window, args.classic_ssh, args.history, args.listen_interval or 10,
-            args.channel or 6, args.count or 120)
+            args.channel or 6, args.count or 120, args.classic_client)
 
 
 if __name__ == "__main__":

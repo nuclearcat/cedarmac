@@ -399,6 +399,14 @@ post-shutdown checks as BLE. The station starts the L2CAP connection.
 The burst test reverses the Bluetooth roles and checks 480 Wi-Fi echo
 requests by default while the station changes sleep policy.
 
+To keep the Bluetooth roles fixed across tests, pass `--classic-client ap`
+or `--classic-client station` to each two-board Classic case. The chosen
+board opens the link, sends numbered requests and counts verified
+echoes. Wi-Fi roles and startup order stay unchanged. For example,
+`--case classic-first --classic-client ap` makes the AP board connect
+to the station over Bluetooth before either starts Wi-Fi. Omit this
+option when using the [Linux client](#linux-classic-client).
+
 On two M5StickC Plus2 boards with ESP-IDF v6.1.1 and the harness in
 `b1d8a09`, two stock images completed both Wi-Fi cycles and 326 L2CAP
 echoes starting Bluetooth first. Starting Wi-Fi first, the second

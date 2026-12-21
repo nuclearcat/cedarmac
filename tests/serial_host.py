@@ -847,6 +847,41 @@ for name, profile, suffix in (("cedar", "T", ""), ("idf", "p", "-idf")):
 print("PASS  Classic idle case leaves Wi-Fi quiet before checking lease and pings on both drivers")
 
 
+def check_classic_roles():
+    import wifi_pair
+
+    for case in ("classic-first", "classic-burst-idf"):
+        for requested in (None, "station", "ap"):
+            station, ap = Mock(ready=False), Mock(ready=False)
+            burst = "burst" in case
+            order = (station, ap) if burst else (ap, station)
+            with patch("wifi_pair.time.sleep"), patch("wifi_pair.coexist") as cycles, \
+                    patch("wifi_pair.ht_bursts") as bursts, redirect_stdout(StringIO()):
+                wifi_pair.run(station, ap, case, classic_client=requested)
+            link = bursts.call_args.kwargs["link"] if burst else cycles.call_args.args[2]
+            client = {"station": station, "ap": ap, None: order[1]}[requested]
+            server = station if client is ap else ap
+            server.wait.return_value = b"CLASSIC 1 19 0"
+            client.wait.side_effect = [b"CLASSIC 1 17 0", b"CLASSIC 1 18 0"]
+            assert link.start(*order) == 17 and link.progress(*order) == 18
+            server.command.assert_called_once_with("@P", client.command.call_args.args[1])
+            client.command.assert_called_once_with("@C", server.command.call_args.args[1])
+
+    for flags in (["--case", "ble"], ["--case", "classic", "--classic-ssh", "laptop"]):
+        with patch.dict("sys.modules", {"serial": Mock()}), redirect_stderr(StringIO()) as errors, \
+                patch("sys.argv", ["wifi_pair.py", "--classic-client", "ap", *flags]):
+            try:
+                wifi_pair.main()
+            except SystemExit as error:
+                assert error.code == 2 and "--classic-client" in errors.getvalue()
+            else:
+                raise AssertionError("Invalid Classic initiator accepted")
+
+
+check_classic_roles()
+print("PASS  Paired Classic checks count the selected L2CAP client's echoes in both directions")
+
+
 station, ap, peer = Mock(), Mock(), Mock()
 peer.stdout.readline.side_effect = ["CONTROLLER 001122334455\n", "CONNECTED\n"]
 peer.poll.return_value = None
