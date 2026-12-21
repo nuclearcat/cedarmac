@@ -1173,9 +1173,21 @@ def check_confirmations():
     assert rows[0]["sender"] == "cedar" and rows[-1]["sender"] == "idf"
     assert all(row["callback_us"] == "2500" and row["copies"] == "2" for row in rows)
 
+    report = StringIO()
+    cedar.name = "idf"
+    for radio in (cedar, stock):
+        radio.power.side_effect = lambda limit: limit
+    with patch("radio_pair.pair"), patch("radio_pair.time.sleep"), redirect_stdout(output), \
+            patch("radio_pair.frame_result", return_value=(17, 0)):
+        run_radio(cedar, stock, "confirmations-idf", 1, csv.writer(report), (8, 32))
+    rows = list(csv.DictReader(StringIO(report.getvalue())))
+    assert Counter((r["sender"], r["sender_limit"], r["peer_limit"]) for r in rows) == {
+        ("idf-first", "8", "32"): 144, ("idf-reference", "32", "8"): 144}
+
 
 check_confirmations()
 print("PASS  Short-frame check distinguishes receipt from TX confirmation in both directions")
+print("PASS  Matched ESP-IDF control keeps direction and requested power tied to serial ports")
 
 
 def check_copy_counts():

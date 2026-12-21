@@ -14,6 +14,7 @@ from wifi_pair import Board
 RATES = (0, 11, 18, 27)
 ESP_FAIL = -1
 ESP_ERR_WIFI_NOT_STOPPED = 0x3003
+CONFIRMATION_CASES = ("confirmations", "confirmations-idf")
 
 
 class Radio(Board):
@@ -145,8 +146,9 @@ def rates(sender, receiver):
     print(f"PASS  {sender.name} {token} peer rate checks across both setters and restart", flush=True)
 
 
-def confirmations(sender, receiver, channel, report=None, limits=None):
+def confirmations(sender, receiver, channel, report=None, limits=(0, 0), label=None):
     """Count unconfirmed unicast frames only after validating each reception."""
+    label = label or sender.name
     receiver.request(b"S 0")
     sender.request(b"S 2")
     sender.request(b"I")
@@ -154,8 +156,8 @@ def confirmations(sender, receiver, channel, report=None, limits=None):
         for board in (receiver, sender):
             board.request(f"C {channel}".encode())
     if report:
-        tx_power = sender.power(limits[sender.name] if limits else 0)
-        rx_power = receiver.power(limits[receiver.name] if limits else 0)
+        tx_power = sender.power(limits[0])
+        rx_power = receiver.power(limits[1])
         duplicates = recovered = 0
     time.sleep(0.15)
     lengths = (32, 60, 96, 128, 256, 512)
@@ -175,15 +177,15 @@ def confirmations(sender, receiver, channel, report=None, limits=None):
                         timing = sender.measurement(receiver, token)
                         duplicates += timing[1] - 1
                         recovered += int(timing[1] > 1 and not status)
-                        report.writerow((sender.name, channel, token, seq, "action" if not kind else "data",
+                        report.writerow((label, channel, token, seq, "action" if not kind else "data",
                                          length, RATES[index], status, tx_power, rx_power, *timing))
     sender.request(b"Q")
     receiver.request(b"Q")
     failures = sum(missed.values())
-    print(f"{sender.name} channel {channel}, peer received {token}, confirmed {token - failures}, "
+    print(f"{label} channel {channel}, peer received {token}, confirmed {token - failures}, "
           f"unconfirmed by frame length {missed}", flush=True)
     if report:
-        print(f"{sender.name} peer saw {duplicates} extra copies, "
+        print(f"{label} peer saw {duplicates} extra copies, "
               f"{recovered} repeated frames ended with TX success", flush=True)
     return failures
 
@@ -238,16 +240,19 @@ def visit(visitor, peer):
     peer.request(b"Q")
 
 
-def run(cedar, stock, case, channel=6, report=None, limits=None):
+def run(cedar, stock, case, channel=6, report=None, limits=(0, 0)):
     try:
         pair(cedar, stock)
-        if case == "confirmations":
+        if case in CONFIRMATION_CASES:
             if report:
                 report.writerow(("sender", "channel", "token", "sequence", "kind", "length", "rate",
                                  "tx_failed", "sender_limit", "peer_limit", "callback_us", "copies",
                                  "retry_flags", "rssi_dbm", "noise_dbm"))
-            missed = confirmations(cedar, stock, channel, report, limits)
-            missed += confirmations(stock, cedar, channel, report, limits)
+            # Both boards identify as "idf" in the control. Keep the CSV
+            # labels and the power requests tied to physical ports.
+            names = ("idf-first", "idf-reference") if case == "confirmations-idf" else (cedar.name, stock.name)
+            missed = confirmations(cedar, stock, channel, report, limits, names[0])
+            missed += confirmations(stock, cedar, channel, report, limits[::-1], names[1])
             if missed:
                 raise RuntimeError(f"{missed} peer-verified frames lacked TX confirmation")
             print("PASS  Both senders confirmed every peer-verified frame", flush=True)
@@ -272,7 +277,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
-    parser.add_argument("--case", choices=("all", "raw", "rates", "visit", "confirmations"),
+    parser.add_argument("--case", choices=("all", "raw", "rates", "visit", *CONFIRMATION_CASES),
                         default="all", help="all runs raw, rates and visit")
     parser.add_argument("--channel", type=int, choices=(1, 6, 11),
                         help="fixed channel for the optional confirmations test (default 6)")
@@ -281,12 +286,12 @@ def main():
         parser.add_argument(f"--{driver}-power", type=int, choices=(8, 32, 48),
                             help=f"limit {driver} power in quarter dBm for --report")
     args = parser.parse_args()
-    if args.report and args.case != "confirmations":
-        parser.error("--report needs --case confirmations")
+    if args.report and args.case not in CONFIRMATION_CASES:
+        parser.error("--report needs --case confirmations or confirmations-idf")
     if (args.cedar_power or args.reference_power) and not args.report:
         parser.error("power limits need --report")
-    if args.channel is not None and args.case != "confirmations":
-        parser.error("--channel is only for --case confirmations")
+    if args.channel is not None and args.case not in CONFIRMATION_CASES:
+        parser.error("--channel is only for --case confirmations or confirmations-idf")
     if Path(args.cedar).resolve() == Path(args.reference).resolve():
         parser.error("choose two distinct ports")
     with ExitStack() as stack:
@@ -294,9 +299,9 @@ def main():
             return Radio(stack.enter_context(serial.Serial(port, 115200, timeout=0.25,
                                                             exclusive=True)), name)
         report = csv.writer(stack.enter_context(args.report.open("x", newline=""))) if args.report else None
-        limits = {"cedar": args.cedar_power or 0, "idf": args.reference_power or 0}
-        run(board(args.cedar, "cedar"), board(args.reference, "idf"), args.case, args.channel or 6,
-            report, limits)
+        first = "idf" if args.case == "confirmations-idf" else "cedar"
+        limits = (args.cedar_power or 0, args.reference_power or 0)
+        run(board(args.cedar, first), board(args.reference, "idf"), args.case, args.channel or 6, report, limits)
 
 
 if __name__ == "__main__":

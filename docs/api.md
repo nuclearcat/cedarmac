@@ -1376,6 +1376,13 @@ payload and radio metadata before counting unconfirmed transmissions
 by length. Missing confirmations fail the test after both directions
 have run. The default run includes only `raw`, `rates` and `visit`.
 
+To compare senders on the same physical board, flash the stock radio
+image on both ports and run `--case confirmations-idf`. Keep the other
+options and board positions fixed. The first port is still `--cedar`.
+The report calls it `idf-first` and the second port `idf-reference`.
+Compare the `cedar` rows of the mixed pair with `idf-first` in the
+control. Both use the same stock receiver on the reference port.
+
 Add `--report run.csv` to create a new file with one row per submission
 in both directions. It records the time from the TX call to its final
 callback, the first copy's RSSI and noise floor, and how many verified
