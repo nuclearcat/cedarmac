@@ -40,7 +40,7 @@ for the `esp32` target in ESP-IDF v6.1.1. Notes under each feature describe Ceda
 
 The [ESP-IDF compatibility audit](docs/idf-compatibility.md) covers
 [301 functions in 18 headers](tests/idf_compat/esp32.csv), 18 SDK examples
-and 23 configuration checks. The [porting guide](docs/integration.md#porting-an-existing-project)
+and [23 configuration checks](tests/idf_profiles/esp32.csv). The [porting guide](docs/integration.md#porting-an-existing-project)
 lists settings to review when switching drivers.
 
 CedarMAC also offers [two virtual SoftAP networks](docs/softap.md#two-virtual-softap-networks)

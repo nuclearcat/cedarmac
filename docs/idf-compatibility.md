@@ -111,12 +111,15 @@ two stock getter calls and compares 371 other calls.
 
 ## Configuration checks
 
-The probe tried flash storage, switched to RAM and tested 22 profiles
-in APSTA before starting Wi-Fi. It checked the return codes of
-`esp_wifi_set_config()` and `esp_wifi_get_config()` and recorded selected
-fields. Each build repeated its results over three fresh boots. The cases
-deliberately exercise differences. Acceptance alone says nothing about
-authentication, traffic or how many clients can connect.
+The [profile test](../tests/idf_profiles/main/app.c) tried flash storage,
+switched to RAM and tested 22 profiles in APSTA without starting Wi-Fi.
+It checked each `esp_wifi_set_config()` result and called `esp_wifi_get_config()`
+after every success. All selected fields matched stock on the profiles
+CedarMAC accepted. The [expected results](../tests/idf_profiles/esp32.csv)
+list the four return codes and the common readback for each accepted case.
+Each build repeated its results over three fresh boots. The cases deliberately
+exercise differences. Acceptance alone says nothing about authentication,
+traffic or how many clients can connect.
 
 | Build | Accepted out of 23 | Cases accepted |
 | --- | ---: | --- |
@@ -143,10 +146,13 @@ The AP's `wpa3_compatible_mode` flag is separate from ordinary
 
 ### Stored profiles
 
-With a synthetic `nvs.net80211` station record, stock returned the saved
+With a [synthetic `nvs.net80211` station record](../tests/idf_profiles/station.csv),
+stock returned the saved
 profile on three clean boots. CedarMAC returned its defaults on all three
 boots with storage off and again with `CONFIG_CEDARMAC_NVS=y`. Both
-drivers returned `ESP_OK` from the getter. Check the actual profile.
+drivers returned `ESP_OK` from the getter. The test checked the SSID and
+password without printing them. The stock SSID and password records
+retained their original bytes in every build.
 CedarMAC uses [its own record](api.md#flash-storage) in namespace
 `cedarmac` under key `wifi`. Plan for reprovisioning or an explicit
 application migration when changing drivers.
@@ -220,6 +226,16 @@ python tests/idf_api_check.py build-api --missing
 The [runtime comparison](idf-behavior.md#reproduce-without-boards)
 has its own defaults, including CedarMAC NVS and CSI. Five fresh boots
 per driver reproduced the baseline and combined AP/HT40 results.
+
+The [profile runner](../tests/idf_profiles/run.py) builds stock, CedarMAC
+defaults, [optional features](../tests/idf_profiles/cedar.defaults) and
+the same options with [key sharing](../tests/idf_profiles/split.defaults).
+It adds the test NVS partition only to private emulator images. Each
+boot starts from a fresh copy.
+
+```sh
+python tests/idf_profiles/run.py --repeat 3
+```
 
 With ESP Emulator on `PATH`, verify the two roaming examples, the
 copied settings and the MBO-off controls. Use `--emu` to pass another

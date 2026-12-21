@@ -1,0 +1,24 @@
+case,stock,default,options,split,readback
+flash,ESP_OK,ESP_ERR_NOT_SUPPORTED,ESP_OK,ESP_OK,
+sta.wpa2,ESP_OK,ESP_OK,ESP_OK,ESP_OK,auth=3 mbo=0 ft=0 td=0 sae_id=0 pk=0 retry=0 owe=0 rm=0 btm=0 scan=0
+sta.11kvr,ESP_OK,ESP_OK,ESP_OK,ESP_OK,auth=3 mbo=0 ft=1 td=0 sae_id=0 pk=0 retry=0 owe=0 rm=1 btm=1 scan=0
+sta.11kvr_mbo,ESP_OK,ESP_ERR_NOT_SUPPORTED,ESP_OK,ESP_OK,auth=3 mbo=1 ft=1 td=0 sae_id=0 pk=0 retry=0 owe=0 rm=1 btm=1 scan=0
+sta.fast_scan_retry,ESP_OK,ESP_ERR_NOT_SUPPORTED,ESP_ERR_NOT_SUPPORTED,ESP_ERR_NOT_SUPPORTED,auth=3 mbo=0 ft=0 td=0 sae_id=0 pk=0 retry=2 owe=0 rm=0 btm=0 scan=0
+sta.all_scan_retry,ESP_OK,ESP_OK,ESP_OK,ESP_OK,auth=3 mbo=0 ft=0 td=0 sae_id=0 pk=0 retry=2 owe=0 rm=0 btm=0 scan=1
+sta.wpa3,ESP_OK,ESP_OK,ESP_OK,ESP_OK,auth=6 mbo=0 ft=0 td=0 sae_id=0 pk=0 retry=0 owe=0 rm=0 btm=0 scan=0
+sta.transition_disable,ESP_OK,ESP_ERR_NOT_SUPPORTED,ESP_ERR_NOT_SUPPORTED,ESP_ERR_NOT_SUPPORTED,auth=6 mbo=0 ft=0 td=1 sae_id=0 pk=0 retry=0 owe=0 rm=0 btm=0 scan=0
+sta.h2e_identifier,ESP_OK,ESP_ERR_NOT_SUPPORTED,ESP_ERR_NOT_SUPPORTED,ESP_ERR_NOT_SUPPORTED,auth=6 mbo=0 ft=0 td=0 sae_id=1 pk=0 retry=0 owe=0 rm=0 btm=0 scan=0
+sta.sae_pk_only,ESP_OK,ESP_ERR_NOT_SUPPORTED,ESP_ERR_NOT_SUPPORTED,ESP_ERR_NOT_SUPPORTED,auth=6 mbo=0 ft=0 td=0 sae_id=0 pk=1 retry=0 owe=0 rm=0 btm=0 scan=0
+sta.wapi,ESP_OK,ESP_ERR_NOT_SUPPORTED,ESP_ERR_NOT_SUPPORTED,ESP_ERR_NOT_SUPPORTED,auth=8 mbo=0 ft=0 td=0 sae_id=0 pk=0 retry=0 owe=0 rm=0 btm=0 scan=0
+sta.enterprise,ESP_OK,ESP_ERR_NOT_SUPPORTED,ESP_ERR_NOT_SUPPORTED,ESP_ERR_NOT_SUPPORTED,auth=5 mbo=0 ft=0 td=0 sae_id=0 pk=0 retry=0 owe=0 rm=0 btm=0 scan=0
+sta.dpp,ESP_OK,ESP_ERR_NOT_SUPPORTED,ESP_ERR_NOT_SUPPORTED,ESP_ERR_NOT_SUPPORTED,auth=13 mbo=0 ft=0 td=0 sae_id=0 pk=0 retry=0 owe=0 rm=0 btm=0 scan=0
+sta.owe,ESP_OK,ESP_ERR_NOT_SUPPORTED,ESP_OK,ESP_OK,auth=9 mbo=0 ft=0 td=0 sae_id=0 pk=0 retry=0 owe=1 rm=0 btm=0 scan=0
+ap.wpa2,ESP_OK,ESP_OK,ESP_OK,ESP_OK,auth=3 cipher=4 max=4 idle=0 compat=0 td=0
+ap.eight_clients,ESP_OK,ESP_ERR_INVALID_ARG,ESP_ERR_INVALID_ARG,ESP_OK,auth=3 cipher=4 max=8 idle=0 compat=0 td=0
+ap.bss_idle,ESP_OK,ESP_ERR_NOT_SUPPORTED,ESP_ERR_NOT_SUPPORTED,ESP_ERR_NOT_SUPPORTED,auth=3 cipher=4 max=4 idle=60 compat=0 td=0
+ap.wpa3_compatible,ESP_OK,ESP_ERR_NOT_SUPPORTED,ESP_ERR_NOT_SUPPORTED,ESP_ERR_NOT_SUPPORTED,auth=3 cipher=4 max=4 idle=0 compat=1 td=0
+ap.transition,ESP_OK,ESP_OK,ESP_OK,ESP_OK,auth=7 cipher=4 max=4 idle=0 compat=0 td=0
+ap.transition_disable,ESP_OK,ESP_ERR_NOT_SUPPORTED,ESP_ERR_NOT_SUPPORTED,ESP_ERR_NOT_SUPPORTED,auth=7 cipher=4 max=4 idle=0 compat=0 td=1
+ap.wpa_wpa2,ESP_OK,ESP_ERR_NOT_SUPPORTED,ESP_ERR_NOT_SUPPORTED,ESP_ERR_NOT_SUPPORTED,auth=4 cipher=5 max=4 idle=0 compat=0 td=0
+ap.wpa3,ESP_OK,ESP_OK,ESP_OK,ESP_OK,auth=6 cipher=4 max=4 idle=0 compat=0 td=0
+ap.owe,ESP_OK,ESP_ERR_NOT_SUPPORTED,ESP_OK,ESP_OK,auth=9 cipher=4 max=4 idle=0 compat=0 td=0

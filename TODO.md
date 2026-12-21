@@ -289,9 +289,9 @@ application checks separately.
   stock configuration with NVS enabled.
 - [x] Boot the [SDK SmartConfig example](docs/smartconfig.md#verification)
   to the scan event on both drivers with CedarMAC SmartConfig enabled.
-- [ ] Check [stock NVS profiles](docs/idf-compatibility.md#stored-profiles)
-  with CedarMAC persistence off and on. Preserve the separate storage
-  namespaces.
+- [x] Check [stock NVS profiles](docs/idf-compatibility.md#stored-profiles)
+  with CedarMAC persistence off and on. Verify that the original stock
+  SSID and password records keep their contents.
 - [x] Supplement the [baseline archive check](tests/idf_api_check.py)
   with [stock and CedarMAC links](tests/idf_compat/run.py) across 18
   headers. Check the final ELF and distinguish missing declarations from
@@ -301,9 +301,12 @@ application checks separately.
 - [ ] Compare the [remaining interface and supplicant helpers](docs/idf-compatibility.md#link-coverage)
   with stock. Record which applications need the low-level ESP-NETIF
   and supplicant entry points.
-- [ ] Turn the [23 configuration cases](docs/idf-compatibility.md#configuration-checks)
-  into regression tests for return codes and readback. Track station
-  retries, SAE options, Transition Disable and AP BSS Max Idle separately.
+- [x] Check [23 configuration cases](docs/idf-compatibility.md#configuration-checks)
+  in [four builds](tests/idf_profiles/run.py). Compare each return code
+  and the fields read back after successful profile changes.
+- [ ] Address station fast-scan retries, SAE options, Transition Disable
+  and AP BSS Max Idle separately. Keep the [profile expectations](tests/idf_profiles/esp32.csv)
+  aligned with each verified change.
 - [ ] Assess the WPS station enrollee and SoftAP registrar separately
   using both stock examples. Keep [Enterprise under item 10](#-p1--applications-and-compatibility)
   and [DPP under its own milestones](#wi-fi-easy-connect-milestones).
