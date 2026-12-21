@@ -812,21 +812,41 @@ network with WMM, HT20 and CCMP on channel 1, 6 or 11. The sender needs
 the Python dependencies and ICMP permission from the [Linux AP
 test](#linux-ap-burst-test). The test leaves the AP configuration alone.
 
-Build the [Classic station and stock control](integration.md#classic-bluetooth)
-in fresh build directories with `-D CEDARMAC_PAIR_EXTERNAL=ON` in both
-projects. For CedarMAC, append `tests/sdkconfig.coex.defaults` and
-[tests/sdkconfig.external.defaults](../tests/sdkconfig.external.defaults)
-to the defaults in that order. The latter disables directed probes and
-enables the station recorder. For the stock Wi-Fi control, append
-[tests/espnow_peer/sdkconfig.external.defaults](../tests/espnow_peer/sdkconfig.external.defaults)
-after the stock burst defaults. This matches dynamic frequency scaling
-and the [16-packet lwIP ARP queue](api.md#ipv4-startup-traffic) used by
-the CedarMAC example. Flash one image at a time on the same board. Omit
-`--classic-ssh` to leave the Bluetooth controller uninitialized.
+From the repository root in an ESP-IDF shell, build the
+[Classic station and stock control](integration.md#classic-bluetooth)
+in fresh build directories. The [CedarMAC defaults](../tests/sdkconfig.external.defaults)
+disable directed probes and enable the station recorder. The
+[stock defaults](../tests/espnow_peer/sdkconfig.external.defaults)
+match dynamic frequency scaling and the
+[16-packet lwIP ARP queue](api.md#ipv4-startup-traffic).
 
 ```sh
+export IDF_TARGET=esp32
+tests_dir="$PWD/tests"
+peer="$tests_dir/espnow_peer"
+cedar_cfg="$PWD/sdkconfig.defaults;$PWD/sdkconfig.api.defaults;$PWD/sdkconfig.pair.defaults"
+cedar_cfg="$cedar_cfg;$PWD/sdkconfig.dfs.defaults;$tests_dir/sdkconfig.classic.defaults"
+cedar_cfg="$cedar_cfg;$tests_dir/sdkconfig.coex.defaults;$tests_dir/sdkconfig.external.defaults"
+idf.py -B build-external -D SDKCONFIG="$PWD/build-external/sdkconfig" \
+    -D SDKCONFIG_DEFAULTS="$cedar_cfg" -D CEDARMAC_IDF_APP="$tests_dir/wifi_pair.c" \
+    -D CEDARMAC_PAIR_CLASSIC=ON -D CEDARMAC_PAIR_EXTERNAL=ON build
+
+stock_cfg="$peer/sdkconfig.defaults;$tests_dir/sdkconfig.classic.defaults"
+stock_cfg="$stock_cfg;$peer/sdkconfig.classic.defaults;$peer/sdkconfig.burst.defaults"
+idf.py -C "$peer" -B "$PWD/build-external-stock" -D SDKCONFIG="$PWD/build-external-stock/sdkconfig" \
+    -D SDKCONFIG_DEFAULTS="$stock_cfg;$peer/sdkconfig.external.defaults" \
+    -D CEDARMAC_PEER_WIFI_TEST=ON -D CEDARMAC_PAIR_CLASSIC=ON -D CEDARMAC_PAIR_EXTERNAL=ON build
+```
+
+Flash one image at a time on the same test board. Each flash replaces
+the bootloader, partition table and application. Omit `--classic-ssh`
+to leave the Bluetooth controller uninitialized.
+
+```sh
+(cd build-external && esptool --chip esp32 --port /dev/ttyUSB0 write-flash @flash_args)
 python3 tests/linux_burst.py --cedar /dev/ttyUSB0 --external-ap --history \
     --channel 1 --listen-interval 8 --count 1200 --classic-ssh user@host
+(cd build-external-stock && esptool --chip esp32 --port /dev/ttyUSB0 write-flash @flash_args)
 python3 tests/linux_burst.py --idf /dev/ttyUSB0 --external-ap \
     --channel 1 --listen-interval 8 --count 1200 --classic-ssh user@host
 ```

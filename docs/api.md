@@ -1420,6 +1420,9 @@ The [same application](../tests/wifi_pair.c) runs on CedarMAC and the
 separate ESP-IDF reference project. The usual channel is 6. The
 [HT20 burst cases](sleep.md#paired-ht20-burst-test) also support
 channels 1 and 11.
+To use one board with a private router, follow the
+[existing AP test](sleep.md#existing-wpa2-ap-burst-test). It uses a
+separate opt-in build with RAM-only station profiles.
 For [automatic light sleep](sleep.md#two-board-sleep-test), use the
 profiling configuration for the station instead.
 
