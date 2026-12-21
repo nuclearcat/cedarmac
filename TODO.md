@@ -316,8 +316,11 @@ application checks separately.
 - [ ] Implement beacon sampling, the unstable-offset event and resampling.
   Check event thresholds and sleep timing on hardware with controlled
   beacon loss before advertising the SDK options.
-- [ ] Address station fast-scan retries, SAE options, Transition Disable
-  and AP BSS Max Idle separately. Keep the [profile expectations](tests/idf_profiles/esp32.csv)
+- [x] Support [fast-scan retries](docs/scan.md#candidate-retries). Preserve
+  the count in NVS and [compare failed joins](docs/idf-behavior.md#connection-retries)
+  with ESP-IDF in both scan modes.
+- [ ] Address SAE options, Transition Disable and AP BSS Max Idle
+  separately. Keep the [profile expectations](tests/idf_profiles/esp32.csv)
   aligned with each verified change.
 - [ ] Assess the WPS station enrollee and SoftAP registrar separately
   using both stock examples. Keep [Enterprise under item 10](#-p1--applications-and-compatibility)

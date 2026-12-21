@@ -401,7 +401,8 @@ static void station(void)
     TRY(connect, esp_wifi_connect());
     wait_for(OFFLINE);
     stage("join");
-    sta = (wifi_config_t){.sta = {.ssid = "fixture", .channel = 1}};
+    sta = (wifi_config_t){.sta = {.ssid = "fixture", .channel = 1,
+                                 .scan_method = WIFI_FAST_SCAN, .failure_retry_cnt = 2}};
     TRY(config, esp_wifi_set_config(WIFI_IF_STA, &sta));
     TRY(connect, esp_wifi_connect());
     wait_for(ONLINE);

@@ -8,8 +8,8 @@ using the examples' defaults. Both roaming examples now start with their
 
 The initial audit used CedarMAC `6384df7` and ESP-IDF v6.1.1 (`051e4c4`)
 on `esp32`. Follow-up tests cover the SoftAP address helper, roaming
-settings, SmartConfig and interface drivers. Runtime checks used ESP
-Emulator 1.6.0. For a port, check
+settings, SmartConfig, interface drivers and fast-scan retries. Runtime
+checks used ESP Emulator 1.6.0. For a port, check
 [project settings](integration.md#porting-an-existing-project), then
 [link coverage](#link-coverage), [profile acceptance](#configuration-checks)
 and [event behavior](idf-behavior.md#results) separately.
@@ -176,23 +176,25 @@ traffic or how many clients can connect.
 | Build | Accepted out of 23 | Cases accepted |
 | --- | ---: | --- |
 | Stock with optional features | 23 | All cases |
-| CedarMAC application defaults | 7 | Station with WPA2, WPA3, 11k/v/r or all-channel retries. SoftAP with WPA2, WPA3 or mixed WPA2/WPA3. |
-| CedarMAC with NVS, MBO, RRM measurements and OWE for both roles | 11 | Adds flash storage, station MBO and both OWE profiles |
-| Same options plus [key sharing](api.md#sharing-pairwise-keys) | 12 | Adds a WPA2 SoftAP configured for eight clients |
+| CedarMAC application defaults | 8 | Station with WPA2, WPA3, 11k/v/r or retries in either scan mode. SoftAP with WPA2, WPA3 or mixed WPA2/WPA3. |
+| CedarMAC with NVS, MBO, RRM measurements and OWE for both roles | 12 | Adds flash storage, station MBO and both OWE profiles |
+| Same options plus [key sharing](api.md#sharing-pairwise-keys) | 13 | Adds a WPA2 SoftAP configured for eight clients |
 
-To reproduce the 11 accepted cases, use the [porting guide's settings](integration.md#porting-an-existing-project)
+To reproduce the 12 accepted cases, use the [porting guide's settings](integration.md#porting-an-existing-project)
 for NVS, MBO, RRM measurements and OWE.
 The eight-client case returned `ESP_ERR_INVALID_ARG` until the build
 enabled `CONFIG_CEDARMAC_KEY_SPLIT=y` and the application set
 `cfg.espnow_max_encrypt_num = 2` before initialization.
-The remaining eleven cases returned `ESP_ERR_NOT_SUPPORTED`.
+The remaining ten cases returned `ESP_ERR_NOT_SUPPORTED`.
 
 | Role | Rejected settings |
 | --- | --- |
-| Station | Fast scan with `failure_retry_cnt = 2`, Transition Disable, an SAE H2E password identifier, SAE-PK only, WAPI-PSK, WPA2-Enterprise and DPP |
+| Station | Transition Disable, an SAE H2E password identifier, SAE-PK only, WAPI-PSK, WPA2-Enterprise and DPP |
 | SoftAP | Transition Disable, BSS Max Idle, `wpa3_compatible_mode` and mixed WPA/WPA2 with TKIP and CCMP |
 
-Use `WIFI_ALL_CHANNEL_SCAN` for [nonzero retry counts](scan.md#candidate-retries).
+All four builds returned `failure_retry_cnt = 2` with both scan methods.
+The [failed-join comparison](idf-behavior.md#connection-retries) also
+checks how many times each driver starts authentication.
 The AP's `wpa3_compatible_mode` flag is separate from ordinary
 [WPA2/WPA3 transition mode](api.md#wpa3-personal), which passed.
 

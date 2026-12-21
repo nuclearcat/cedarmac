@@ -211,6 +211,39 @@ static void ranked(void)
     puts("PASS  Ranked hidden AP needs two directed responses and honors scan backoff on timeout");
 }
 
+static void fast_retries(void)
+{
+    const uint8_t limits[] = {0, 1, 2, 255};
+    for (unsigned i = 0; i < sizeof(limits); ++i) {
+        station_t s;
+        assert(sta_init(&s, local, "lab", 6));
+        s.scan_fallback = true;
+        s.failure_retry_cnt = limits[i];
+        s.try_candidates = s.failure_retry_cnt != 0;
+        assert(sta_tick(&s, 0) == STA_TUNE && s.channel == 6);
+        assert(sample(&s, 2, -10, true) == STA_PROTECTED && !s.candidates.count);
+        for (unsigned attempt = 0; attempt <= limits[i]; ++attempt) {
+            if (attempt) {
+                assert(s.confirm_pending && !s.channel);
+                assert(sta_tick(&s, s.deadline_ms) == STA_TUNE && s.channel == 6);
+                assert(sample(&s, 2, -10, false) == STA_IDLE);
+                assert(sta_pass_complete(&s, s.deadline_ms)); // No fallback if the AP disappears.
+            }
+            assert(sample(&s, 1, -60, false) == STA_FOUND);
+            assert(s.bssid[5] == 1 && s.retries_left == limits[i] - attempt);
+            assert(sta_tick(&s, s.deadline_ms) == STA_SEND_REQUEST);
+            sta_event_t result;
+            do {
+                result = sta_tick(&s, s.deadline_ms);
+            } while (result == STA_SEND_REQUEST);
+            assert(result == (attempt == limits[i] ? STA_NO_RESPONSE : STA_RETRY_JOIN));
+        }
+        assert(!s.confirm_pending && !s.candidates.count && !s.retries_left);
+        sta_deinit(&s);
+    }
+    puts("PASS  Fast scan joins immediately and retries only the first compatible BSSID up to the configured limit");
+}
+
 static void retry_candidates(void)
 {
     station_t s;
@@ -751,8 +784,11 @@ static void responses(void)
     assert(sta_init(&s, local, "lab", 6) && sta_tick(&s, 0) == STA_TUNE);
     assert(s.listen_interval == 10);
     s.listen_interval = 0x102;
+    s.try_candidates = true;
+    s.failure_retry_cnt = 2;
     beacon(p);
     assert(sta_receive(&s, p, 44 + STA_FCS, 1) == STA_FOUND);
+    assert(s.candidates.count == 1 && s.retries_left == 2);
     header(p, 0xb0, local);
     p[26] = 2;
     ignored(&s, p, 30); // request not sent
@@ -798,6 +834,7 @@ static void responses(void)
     }
     assert(sta_receive(&s, p, 30 + 257 + STA_FCS, 20) == STA_CONNECTED);
     assert(s.aid == 2007 && !s.attempts);
+    assert(!s.candidates.count && !s.retries_left);
     ignored(&s, p, 30);
     header(p, 0xc0, all);
     p[24] = 7;
@@ -1000,6 +1037,7 @@ int main(void)
     scan();
     ranked();
     ranked_wpa2();
+    fast_retries();
     retry_candidates();
     security_order();
     for (int h2e = 0; h2e <= 1; ++h2e) {

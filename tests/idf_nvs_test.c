@@ -222,6 +222,7 @@ void idf_nvs_test(void)
     // The API permits a full-width SSID and a 64-hex PSK without terminators.
     wifi_config_t full = {.sta = {
         .bssid_set = true, .bssid = {2, 0, 1, 2, 3, 4}, .threshold.authmode = WIFI_AUTH_WPA2_PSK,
+        .scan_method = WIFI_FAST_SCAN, .failure_retry_cnt = 255,
     }};
     memset(full.sta.ssid, 's', sizeof(full.sta.ssid));
     memset(full.sta.password, 'b', sizeof(full.sta.password));
@@ -232,8 +233,9 @@ void idf_nvs_test(void)
     assert(idf.mode == WIFI_MODE_NULL && call(IDF_SET_MODE, .value = WIFI_MODE_STA) == ESP_OK);
     assert(!memcmp(s->ssid, full.sta.ssid, 32) && !memcmp(s->password, full.sta.password, 64));
     assert(s->bssid_set && !memcmp(s->bssid, full.sta.bssid, 6) && idf.profiles[0].pmk[31] == 0xbb);
+    assert(s->scan_method == WIFI_FAST_SCAN && s->failure_retry_cnt == 255);
     assert(call(IDF_RESTORE) == ESP_OK && call(IDF_DEINIT) == ESP_OK);
-    puts("PASS  NVS round trip for a pinned BSSID, 32-byte SSID and full-length PSK in an inactive role");
+    puts("PASS  NVS restores fast scan, retry count, pinned BSSID, 32-byte SSID and full-length PSK in an inactive role");
 
     wifi_config_t owe = {.sta = {.ssid = "enhanced", .owe_enabled = true,
                                 .threshold.authmode = WIFI_AUTH_OWE}};

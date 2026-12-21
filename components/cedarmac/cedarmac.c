@@ -2461,8 +2461,8 @@ esp_err_t idf_radio_join(const idf_seen_t *target)
     sta.btm.enabled = c->btm_enabled && !idf_ap();
     sta.ft_enabled = c->ft_enabled;
     sta.strongest = c->scan_method == WIFI_ALL_CHANNEL_SCAN;
-    sta.try_candidates = sta.strongest && !target;
-    sta.sort_security = sta.try_candidates && c->sort_method == WIFI_CONNECT_AP_BY_SECURITY;
+    sta.try_candidates = !target && (sta.strongest || c->failure_retry_cnt);
+    sta.sort_security = !target && sta.strongest && c->sort_method == WIFI_CONNECT_AP_BY_SECURITY;
     sta.failure_retry_cnt = c->failure_retry_cnt;
 #ifdef CONFIG_CEDARMAC_DIRECTED_SCAN
     sta.scan_mode = STA_SCAN_DIRECTED;

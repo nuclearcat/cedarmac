@@ -137,7 +137,7 @@ def expected_report(ap_compat, prefer_ht40=False):
     return "\n".join(lines) + "\n"
 
 
-def build(driver, directory, ap_compat=False, prefer_ht40=False):
+def build(driver, directory, ap_compat=False, prefer_ht40=False, *, retries=False):
     print(f"Building {driver}", flush=True)
     directory.mkdir(parents=True, exist_ok=True)
     defaults = f"{APP / 'sdkconfig.defaults'};{APP / (driver + '.defaults')}"
@@ -146,6 +146,7 @@ def build(driver, directory, ap_compat=False, prefer_ht40=False):
     if prefer_ht40:
         defaults += f";{APP / 'ht40.defaults'}"
     cmd = ["idf.py", "-C", APP, "-B", directory, "-D", "IDF_TARGET=esp32",
+           "-D", f"CEDARMAC_RETRY_TEST={'ON' if retries else 'OFF'}",
            "-D", f"SDKCONFIG={directory / 'sdkconfig'}", "-D", f"SDKCONFIG_DEFAULTS={defaults}"]
     if driver == "cedar":
         cmd.extend(["-D", f"EXTRA_COMPONENT_DIRS={ROOT / 'components'}"])

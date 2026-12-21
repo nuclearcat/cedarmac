@@ -193,6 +193,39 @@ the emulator test caught a single change before the first start.
 | Set the rate on a running, idle station with `esp_wifi_config_80211_tx_rate` | ESP_OK | Same |
 | Set mode and rate on a running, idle station with `esp_wifi_config_80211_tx` | ESP_OK | ESP_ERR_WIFI_NOT_STOPPED |
 
+### Connection retries
+
+The [ESP-IDF v6.1.1 header](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/include/esp_wifi_types_generic.h#L587-L588)
+recommends `WIFI_ALL_CHANNEL_SCAN` for `failure_retry_cnt`. On ESP32 the
+stock driver also honored the count with `WIFI_FAST_SCAN`. The main
+comparison joins the open virtual AP, obtains a DHCP lease and reconnects
+with fast scan and two retries configured.
+
+A [separate probe](../tests/idf_behavior/main/retries.c) calls
+`esp_wifi_connect()` once per fresh boot. The virtual WPA2 AP and the
+station use different fixed test passphrases to cause a failed join.
+The [runner](../tests/idf_behavior/retries.py) counts entries into
+authentication and checks the final `WIFI_EVENT_STA_DISCONNECTED`.
+Both scan modes produced the same results on each driver.
+
+| `failure_retry_cnt` | Authentication starts on each driver | Stock reason | CedarMAC reason |
+| ---: | ---: | --- | --- |
+| 0 | 1 | 204 | 204 |
+| 1 | 2 | 202 | 204 |
+| 2 | 3 | 204 | 204 |
+
+Stock immediately retried after the first handshake timeout (204).
+On this virtual AP the next authentication failed (202). CedarMAC
+waits five seconds after a handshake failure and requires a fresh offer
+from the same BSSID. Each CedarMAC attempt reached the handshake timeout.
+Applications should account for different failure times and disconnect reasons.
+
+With two fast-scan retries configured, both drivers connected on the first
+attempt when the passphrases matched. Both reported `WIFI_REASON_NO_AP_FOUND`
+(201) without starting authentication when the SSID was absent.
+The single-AP test does not establish how stock selects among multiple
+APs. See [CedarMAC's selection rules](scan.md#candidate-retries).
+
 ### Transmit rate on hardware
 
 The [SDK reference](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/include/esp_wifi.h#L1600-L1628)
@@ -400,16 +433,21 @@ incomplete trace fails the check. Add `--strict` to fail on known differences
 too. Use `--report /tmp/observed.txt` to save a new comparison for review.
 The default build directory is `build-idf-behavior/`.
 
-The probe uses disposable NVS, synthetic names, an open [virtual AP](https://github.com/espressif/esp-emulator/blob/v1.6.0/docs/guides/NETWORKING.md)
+The main probe uses disposable NVS, synthetic names, an open [virtual AP](https://github.com/espressif/esp-emulator/blob/v1.6.0/docs/guides/NETWORKING.md)
 and DHCP. It never reads the project's Wi-Fi profile. **Use the probe
 only in the emulator.** It resets Wi-Fi storage and starts a test AP.
 Each boot runs the cases in sequence. Later calls can reflect earlier
 settings, including across a driver restart.
 
+Run the [connection retry check](#connection-retries) separately with
+`python tests/idf_behavior/retries.py --repeat 3`. Each repetition boots
+each driver eight times for six failure cases, a missing AP and a
+successful WPA2 connection.
+
 For station reception, ESP Emulator 1.6.0 supplies four trailing zero
 bytes where CedarMAC expects a word-aligned DMA length after FCS removal.
 Without an adjustment the station found no AP. A [test-only adapter](../tests/idf_behavior/main/esp_emu_rx.c)
-corrects the length for this open, nonaggregated input and passes the
+corrects the length for nonaggregated input in both probes and passes the
 original bytes to the driver. The adapter supplies no API returns, events
 or network responses. It is inactive during the AP and APSTA tests and
 absent from production builds.

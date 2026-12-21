@@ -107,6 +107,13 @@ channel order. On a fixed channel only APs on that channel compete.
 
 ### Candidate retries
 
+For `esp_wifi_connect()`, `failure_retry_cnt` allows 0–255 extra attempts
+per BSSID. `WIFI_FAST_SCAN` starts the first join as soon as a compatible
+AP responds. A retry revisits that AP on its channel, even if another
+AP with the same SSID has a stronger signal. If the selected AP disappears
+or exhausts its retries, the connection attempt ends. Set the count to
+zero for a single attempt.
+
 With the API's all-channel scan, `WIFI_CONNECT_AP_BY_SECURITY` ranks
 compatible offers by the authentication suite the station would use.
 A passphrase can prefer SAE over WPA2-PSK even if the WPA2 AP is louder.
@@ -115,17 +122,19 @@ stays on WPA and an open profile stays on open networks. The best signal
 breaks ties within one rank. An offer that lost its preferred suite at
 confirmation is skipped.
 
-`failure_retry_cnt` counts extra connection attempts on each BSSID. Zero
-still tries the remaining BSSIDs after a failure. Each retry waits out
-the previous rejection or handshake delay and needs fresh confirmation.
-A missing AP costs a confirmation dwell. Once connected, the station
-releases the shortlist. Explicit joins from a saved scan result remain
-pinned to the caller's choice.
+`WIFI_ALL_CHANNEL_SCAN` advances to the next ranked BSSID after exhausting
+the current one, even when the retry count is zero. In both modes, each
+retry waits out the previous rejection or handshake delay and requires a
+fresh matching beacon or probe response. A missing AP costs a confirmation
+dwell. The station discards the list and remaining retries on success.
+Explicit joins from a saved scan result remain pinned to the caller's choice.
 
 The host [join tests](../tests/join_test.c) simulate competing APs,
 security changes, a missing winner, late replies and ties. They check
-zero, one and two extra attempts on each candidate after a rejection
-or timeout. In the [two-board test](api.md#two-board-wi-fi-test)
+zero, one and two extra attempts on ranked candidates after a rejection
+or timeout and up to 255 retries on the first fast-scan match. The
+[emulator comparison](idf-behavior.md#connection-retries) checks the
+attempt counts against stock ESP-IDF. In the [two-board test](api.md#two-board-wi-fi-test)
 with `--case strongest`, CedarMAC joined
 the reference hidden WPA2 AP twice, including DHCP, pings both ways
 and buffered traffic with maximum modem sleep. The ESP-IDF station also

@@ -613,15 +613,16 @@ frames. PMF does not authenticate ordinary discovery beacons.
   `esp_wifi_connect()` the default probe is a wildcard. Enable
   `CONFIG_CEDARMAC_DIRECTED_SCAN` to include the configured name when
   joining a hidden AP. A preferred channel is tried first, then the
-  remaining allowed channels. A failed attempt ends after one pass.
+  remaining allowed channels. A search with no match ends after one pass.
   `WIFI_FAST_SCAN` joins the first compatible AP. For
   [signal selection](scan.md#signal-selection), set `scan_method` to
   `WIFI_ALL_CHANNEL_SCAN` and `sort_method` to `WIFI_CONNECT_AP_BY_SIGNAL`.
   With `WIFI_CONNECT_AP_BY_SECURITY`, a compatible SAE offer ranks
   ahead of WPA2-PSK, then RSSI breaks ties. A BSSID pin and RSSI
-  threshold apply during discovery and confirmation. With all-channel
-  scans, `failure_retry_cnt` allows 0–255 extra attempts per candidate.
-  Fast scans reject nonzero retries. See [candidate retries](scan.md#candidate-retries).
+  threshold apply during discovery and confirmation. Both scan modes
+  accept `failure_retry_cnt` from 0 to 255. Fast scan retries the first
+  compatible BSSID. All-channel scan applies the count to each ranked
+  BSSID. See [candidate retries](scan.md#candidate-retries).
 - `esp_wifi_set_scan_parameters()` sets the defaults for explicit
   scans and connection attempts. The active maximum defaults to 120 ms,
   the passive dwell to 360 ms. A nonzero active minimum lets a quiet

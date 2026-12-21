@@ -87,8 +87,7 @@ static esp_err_t station(idf_profile_t *p, const wifi_sta_config_t *in)
 #endif
         ((in->btm_enabled || in->mbo_enabled) && in->bssid_set) || in->transition_disable ||
         (in->scan_method != WIFI_FAST_SCAN && in->scan_method != WIFI_ALL_CHANNEL_SCAN) ||
-        (in->sort_method != WIFI_CONNECT_AP_BY_SIGNAL && in->sort_method != WIFI_CONNECT_AP_BY_SECURITY) ||
-        (in->failure_retry_cnt && in->scan_method != WIFI_ALL_CHANNEL_SCAN)) {
+        (in->sort_method != WIFI_CONNECT_AP_BY_SIGNAL && in->sort_method != WIFI_CONNECT_AP_BY_SECURITY)) {
         return ESP_ERR_NOT_SUPPORTED;
     }
     wifi_auth_mode_t requested = in->threshold.authmode;

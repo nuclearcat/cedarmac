@@ -206,11 +206,15 @@ static void profiles(void)
     reject(WIFI_IF_STA, &cfg, ESP_ERR_NOT_SUPPORTED);
     cfg.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
     cfg.sta.scan_method = WIFI_FAST_SCAN;
+    assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
+    assert(profile.config.sta.scan_method == WIFI_FAST_SCAN && profile.config.sta.failure_retry_cnt == 255);
+    cfg.sta.scan_method = 99;
     reject(WIFI_IF_STA, &cfg, ESP_ERR_NOT_SUPPORTED);
     cfg.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
     cfg.sta.failure_retry_cnt = 0;
     assert(idf_profile_prepare(WIFI_IF_STA, &cfg, &profile) == ESP_OK);
     assert(profile.config.sta.scan_method == WIFI_ALL_CHANNEL_SCAN);
+    puts("PASS  Both scan methods preserve the full retry count and reject invalid scan settings");
     cfg.sta.pmf_cfg.required = true;
     reject(WIFI_IF_STA, &cfg, ESP_ERR_NOT_SUPPORTED);
     cfg = (wifi_config_t){.ap = {.ssid = "short text", .ssid_len = 5}};

@@ -846,6 +846,12 @@ static sta_event_t select_offer(station_t *s, const join_offer_t *ap, bool probe
         sta_roam_signal(s, rssi);
         if (!s->try_candidates) {
             s->candidates = (sta_candidates_t){0};
+        } else if (!s->strongest && !s->candidates.confirming) {
+            // Fast scan joins immediately. Keep only this BSSID for retries
+            // and never refill the budget when confirming it again.
+            sta_rank(&s->candidates, ap->peer, s->channel, rssi);
+            sta_next_candidate(&s->candidates);
+            s->retries_left = s->failure_retry_cnt;
         }
         s->joined_by_probe = probe;
         s->probe_sent = false;
