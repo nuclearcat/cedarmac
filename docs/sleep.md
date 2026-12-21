@@ -729,6 +729,13 @@ the missing sequences with the station's delivered, skipped and failed
 TX counters. The AP, buffering and traffic source differ from the
 laptop runs above. Their original loss remains unexplained.
 
+Both burst runners print the active TX Block ACK mask before and
+after each CedarMAC trial. Bit 0 indicates an agreement on TID 0.
+`TX Block ACK missing on TID 0` means the station closed it after
+[eight consecutive aggregate attempts without a confirmed member](ht.md#transmit-a-mpdus).
+The test still requires a TX Block ACK in each trial, even if every
+echo arrives as an individual frame.
+
 ### Linux AP burst test
 
 Use the same station image as for the paired test, including DFS.

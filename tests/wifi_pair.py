@@ -16,9 +16,15 @@ class Board:
         self.name = name
         self.ready = False
         self.deferred = 0
+        self.report_ba = False
 
     def read_line(self):
         line = self.port.readline()
+        if self.report_ba and b"TX Block ACK" in line:
+            # Only expose known numeric diagnostics from the serial stream.
+            state = re.search(rb"TX Block ACK (?:missing on TID \d+|requested for TID \d+|TID \d+, window \d+)", line)
+            if state:
+                print(state[0].decode(), flush=True)
         trace = re.search(rb"Pair AP start [0-9]+ changes [0-9]+ before [0-9]+ starts [0-9]+ "
                           rb"moves [0-9,-]+ [0-9,-]+ home [0-9,]+", line)
         if trace:
@@ -1310,6 +1316,14 @@ def burst_delta(before, after):
     return {key: after[key] - before[key] for key in keys}
 
 
+def burst_report(before, after, delta):
+    text = ", ".join(f"{key} {value}" for key, value in delta.items())
+    # Active agreements are a bit mask, not an increasing counter.
+    if "tx_ba_active" in before and "tx_ba_active" in after:
+        text += f", TX BA mask {before['tx_ba_active']:#x} -> {after['tx_ba_active']:#x}"
+    return text + f", peak wait {after['sta_wait_peak_us']} us"
+
+
 def station_history(station):
     fields = ("us", "join", "events", "channel", "ps", "reason", "queue", "tx", "delivered",
               "retries", "unconfirmed", "tx_timeouts", "collisions", "waits", "wait_timeouts",
@@ -1839,6 +1853,7 @@ def ap_burst_report(ap):
 
 
 def start_burst_station(station, auth, listen_interval, channel):
+    station.report_ba = station.name == "cedar"
     if channel != 6:
         station.command(f"HC{channel}")
     # Both AP fixtures use network 5. The eight-beacon profile names
@@ -1891,8 +1906,7 @@ def ht_bursts(ap, station, rx_window=None, link=None, history=False, listen_inte
         delta = burst_delta(before, after)
         window = after["rx_ba_window"]
         print(f"HT20 {'max' if policy else 'off'} {count}/120, RX window {window}, {ap_report}, " +
-              ", ".join(f"{k} {v}" for k, v in delta.items()) +
-              f", peak wait {after['sta_wait_peak_us']} us", flush=True)
+              burst_report(before, after, delta), flush=True)
         if rx_window is not None and window != rx_window:
             raise RuntimeError(f"Negotiated RX window {window}, expected {rx_window}")
         if (count != 120 or not window or delta["rx_ampdu"] <= 0 or delta["tx_ba_acked"] <= 0 or

@@ -16,8 +16,8 @@ from espnow_pair import Board, SIZES, pair
 from espnow_checks import delivery as now_delivery, schedule as now_schedule, search as now_search
 from footprint.run import summary as footprint_summary, trial as footprint_trial
 from wifi_pair import (Board as WifiBoard, BLE, CLASSIC, LinuxClassic, ap_agreements, ap_burst_report,
-                       ap_tx_agreements, bluetooth_link, check_agreements, check_sleep_steps, coexist, ht_bursts, roam,
-                       scan_join, sleep_snapshot, station_history, window_timing)
+                       ap_tx_agreements, bluetooth_link, burst_report, check_agreements, check_sleep_steps, coexist,
+                       ht_bursts, roam, scan_join, sleep_snapshot, station_history, window_timing)
 from wpa3_station import results as sae_results, send_profile
 from radio_pair import Radio, rates as check_radio_rates, run as run_radio
 
@@ -686,6 +686,19 @@ for invalid in (b"1 " + receipt, b"121 " + receipt, b"66 " + receipt[1:], b"66 "
     else:
         raise AssertionError("invalid AP burst report accepted")
 print("PASS  Paired burst sequence map agrees with reply count and peak unanswered requests")
+
+with redirect_stdout(StringIO()) as output:
+    station = WifiBoard(Log(["TX Block ACK requested for TID 0",
+                             "log TX Block ACK TID 0, window 8, spacing code 1",
+                             "TX Block ACK missing on TID 0, reverting to individual frames",
+                             "TX Block ACK unrelated line", "WIRE READY cedar"]), "cedar")
+    station.report_ba = True
+    assert station.wait() == b"READY cedar"
+assert output.getvalue().splitlines() == ["TX Block ACK requested for TID 0",
+                                          "TX Block ACK TID 0, window 8", "TX Block ACK missing on TID 0"]
+assert burst_report({"tx_ba_active": 1}, {"tx_ba_active": 0, "sta_wait_peak_us": 400}, {"sta_tx": 20}) == (
+    "sta_tx 20, TX BA mask 0x1 -> 0x0, peak wait 400 us")
+print("PASS  Burst reports distinguish active Block ACK masks and local fallback from per-trial counts")
 
 
 def burst_samples(channel=6):

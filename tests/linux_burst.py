@@ -12,7 +12,7 @@ import serial
 
 from ht_echo import echo
 from wifi_lab import STATION_LAN, wireless_ap
-from wifi_pair import (Board, bluetooth_link, burst_delta, burst_snapshot, classic_ssh_host,
+from wifi_pair import (Board, bluetooth_link, burst_delta, burst_report, burst_snapshot, classic_ssh_host,
                        profiles, report_incident, start_burst_station)
 
 
@@ -40,8 +40,7 @@ def trial(station, sock, policy, count, history, link=None, channel=6):
         raise RuntimeError("Policy or HT20 channel changed during a trial")
     delta = burst_delta(before, after)
     print(f"HT20 {'max' if policy else 'off'} {count - lost}/{count}, RX window {after['rx_ba_window']}, "
-          + ", ".join(f"{k} {v}" for k, v in delta.items()) +
-          f", peak wait {after['sta_wait_peak_us']} us", flush=True)
+          + burst_report(before, after, delta), flush=True)
     return (not lost and delta["rx_ampdu"] > 0 and delta["tx_ba_acked"] > 0 and
             not delta["netif_drops"] and not delta["sta_drops"] and not delta["rx_nomem"] and
             (delta["naps"] > 0 and delta["buffered"] > 0 if policy else not delta["naps"]))
