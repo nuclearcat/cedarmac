@@ -33,9 +33,9 @@ def wait_until(check, timeout, message):
     raise RuntimeError(message)
 
 
-def wireless_client(interface, ssid, password):
-    check_routes()
-    return _wireless(interface, ssid, password, None, NETWORK)
+def wireless_client(interface, ssid, password, *, network=NETWORK, channel=6, timeout=32):
+    check_routes(network)
+    return _wireless(interface, ssid, password, None, network, channel, timeout)
 
 
 def wireless_ap(interface, ssid, password, *, sae, local_ip=False, channel=6):
@@ -47,7 +47,7 @@ def wireless_ap(interface, ssid, password, *, sae, local_ip=False, channel=6):
 
 
 @contextmanager
-def _wireless(interface, ssid, password, ap, network, channel=6):
+def _wireless(interface, ssid, password, ap, network, channel=6, timeout=32):
     bus = dbus.SystemBus(private=True)
     manager = dbus.Interface(bus.get_object(NM, "/org/freedesktop/NetworkManager"), NM)
     device = manager.GetDeviceByIpIface(interface)
@@ -92,7 +92,7 @@ def _wireless(interface, ssid, password, ap, network, channel=6):
             settings, device, dbus.ObjectPath("/"),
             dbus.Dictionary({"persist": "volatile", "bind-activation": "dbus-client"}, signature="sv"))
         # Report the failing step without including the profile or its SSID.
-        end = time.monotonic() + 32
+        end = time.monotonic() + timeout
         while True:
             status, reason = props.Get(NM + ".Device", "StateReason")
             if status == 100:

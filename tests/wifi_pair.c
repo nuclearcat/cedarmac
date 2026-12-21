@@ -44,6 +44,7 @@
 #include "lwip/sockets.h"
 #ifndef CONFIG_CEDARMAC_IDF_API
 #include "espnow_peer/main/ht_burst.h"
+#include "virtual_ap_beacons.h"
 #endif
 #include <stdatomic.h>
 #include <stdio.h>
@@ -507,7 +508,22 @@ static esp_err_t set_profiles(const char *line)
             cfg.ap.dtim_period = 3;
             cfg.ap.gtk_rekey_interval = 60;
         }
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+        if (line[0] == 'J') {
+            cfg.ap.max_connection = 2;
+            cfg.ap.gtk_rekey_interval = 60;
+        }
+#endif
         err = esp_wifi_set_config(WIFI_IF_AP, &cfg);
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+        if (err == ESP_OK && line[0] == 'J') {
+            cfg.ap.ssid[5] = '5';
+            memcpy(cfg.ap.password, line + 33, 24);
+            cfg.ap.channel = 0;
+            cfg.ap.dtim_period = 3;
+            err = cedarmac_ap_set_virtual(&cfg);
+        }
+#endif
 #ifdef CONFIG_CEDARMAC_IDF_API
         if (err == ESP_OK && multiple) {
             bool isolated;
@@ -2162,8 +2178,18 @@ static esp_err_t group_datagrams(bool sender, char mode)
 {
     enum { COUNT = 8, PORT = 40713 };
     esp_netif_ip_info_t ip;
-    if (esp_netif_get_ip_info(sender ? ap : station, &ip) != ESP_OK ||
-        ip.gw.addr != ESP_IP4TOADDR(192, 168, 4, 1)) {
+    esp_netif_t *iface = sender ? ap : station;
+    unsigned network = mode == '5' ? 5 : 4;
+    if (mode == '5') {
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+        if (sender) {
+            iface = esp_netif_get_handle_from_ifkey(CEDARMAC_VIRTUAL_AP_IFKEY);
+        }
+#endif
+        mode = 0;
+    }
+    if (!iface || esp_netif_get_ip_info(iface, &ip) != ESP_OK ||
+        ip.gw.addr != ESP_IP4TOADDR(192, 168, network, 1)) {
         return ESP_ERR_INVALID_STATE;
     }
     int fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
@@ -2180,7 +2206,7 @@ static esp_err_t group_datagrams(bool sender, char mode)
         if (mode == 'r' || (!mode && setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &enable, sizeof(enable)))) {
             goto done;
         }
-        addr.sin_addr.s_addr = mode ? group : ESP_IP4TOADDR(192, 168, 4, 255);
+        addr.sin_addr.s_addr = mode ? group : ESP_IP4TOADDR(192, 168, network, 255);
         for (uint8_t i = 0; i < COUNT; ++i) {
             uint8_t packet[] = {'c','e','d','a','r', i};
             if (sendto(fd, packet, sizeof(packet), 0, (struct sockaddr *)&addr, sizeof(addr)) != sizeof(packet)) {
@@ -2337,8 +2363,149 @@ static esp_err_t history(void)
 }
 #endif
 
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+// Check the two AP interfaces and client tables without printing addresses.
+static esp_err_t virtual_clients(char op)
+{
+    esp_netif_t *second = esp_netif_get_handle_from_ifkey(CEDARMAC_VIRTUAL_AP_IFKEY);
+    wifi_sta_list_t first, other;
+    esp_netif_dhcp_status_t status;
+    esp_netif_ip_info_t ip;
+    uint8_t primary[6], guest[6];
+    if (!second || second == ap || esp_netif_get_ip_info(second, &ip) != ESP_OK ||
+        ip.ip.addr != ESP_IP4TOADDR(192, 168, 5, 1) ||
+        esp_netif_get_mac(ap, primary) != ESP_OK || esp_netif_get_mac(second, guest) != ESP_OK ||
+        !memcmp(primary, guest, 6) || esp_netif_dhcps_get_status(second, &status) != ESP_OK ||
+        status != ESP_NETIF_DHCP_STARTED || esp_wifi_ap_get_sta_list(&first) != ESP_OK ||
+        cedarmac_ap_get_virtual_sta_list(&other) != ESP_OK) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (op == 'D') {
+        return other.num == 1 ? cedarmac_ap_deauth_virtual_sta(other.sta[0].mac) : ESP_FAIL;
+    }
+    if (op == 'K') {
+#ifdef CONFIG_CEDARMAC_AP_STATS
+        uint16_t aid;
+        cedarmac_ap_stats_t a, b;
+        if (first.num != 1 || other.num != 1 ||
+            esp_wifi_ap_get_sta_aid(first.sta[0].mac, &aid) != ESP_OK ||
+            cedarmac_ap_get_peer_stats(aid, &a) != ESP_OK ||
+            cedarmac_ap_get_virtual_peer_stats(first.sta[0].mac, &b) != ESP_ERR_NOT_FOUND ||
+            cedarmac_ap_get_virtual_peer_stats(other.sta[0].mac, &b) != ESP_OK ||
+            !a.association || !b.association || !a.group_generation || !b.group_generation ||
+            a.no_memory || b.no_memory || a.tx_errors || b.tx_errors) {
+            return ESP_ERR_INVALID_RESPONSE;
+        }
+        printf("WIRE GENERATIONS %u %u %u %u\n", (unsigned)a.association, (unsigned)b.association,
+               (unsigned)a.group_generation, (unsigned)b.group_generation);
+        return ESP_OK;
+#else
+        return ESP_ERR_NOT_SUPPORTED;
+#endif
+    }
+    if (first.num == 1 && other.num == 1 && !memcmp(first.sta[0].mac, other.sta[0].mac, 6)) {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    printf("WIRE BSS %u %u\n", first.num, other.num);
+    return ESP_OK;
+}
+#endif
+
+#ifndef CONFIG_CEDARMAC_IDF_API
+static esp_err_t scan_both(void)
+{
+    wifi_config_t cfg;
+    if (esp_wifi_get_config(WIFI_IF_STA, &cfg) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    wipe(cfg.sta.password, sizeof(cfg.sta.password));
+    wifi_scan_config_t scan = {.channel = profile_channel, .scan_type = WIFI_SCAN_TYPE_PASSIVE,
+                               .scan_time.passive = 650};
+    uint16_t count;
+    if (esp_wifi_scan_start(&scan, true) != ESP_OK || esp_wifi_scan_get_ap_num(&count) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    uint8_t found[2][6] = {0};
+    unsigned seen = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        wifi_ap_record_t item;
+        if (esp_wifi_scan_get_ap_record(&item) != ESP_OK) {
+            esp_wifi_clear_ap_list();
+            return ESP_FAIL;
+        }
+        for (unsigned j = 0; j < 2; ++j) {
+            cfg.sta.ssid[5] = '4' + j;
+            if (!memcmp(item.ssid, cfg.sta.ssid, sizeof(cfg.sta.ssid)) &&
+                item.primary == profile_channel && item.authmode == WIFI_AUTH_WPA2_PSK) {
+                memcpy(found[j], item.bssid, 6);
+                seen |= 1u << j;
+            }
+        }
+    }
+    esp_wifi_clear_ap_list();
+    if (seen != 3 || !memcmp(found[0], found[1], 6)) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    return measure_pair(profile_channel, found);
+}
+
+static esp_err_t verify_subnet(unsigned network)
+{
+    esp_netif_ip_info_t ip;
+    if (associations != 1 || leases != 1 || reason || esp_netif_get_ip_info(station, &ip) != ESP_OK ||
+        ip.gw.addr != ESP_IP4TOADDR(192, 168, network, 1) ||
+        ((ip.gw.addr ^ ip.ip.addr) & ip.netmask.addr)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    // Reach the other gateway only via the current AP. An unfiltered
+    // weak-host IP stack could answer packets for either local address.
+    esp_ping_config_t cfg = ESP_PING_DEFAULT_CONFIG();
+    cfg.interface = esp_netif_get_netif_impl_index(station);
+    cfg.count = 3;
+    cfg.timeout_ms = cfg.interval_ms = 350;
+    ip_addr_set_ip4_u32(&cfg.target_addr, ESP_IP4TOADDR(192, 168, (9 - network), 1));
+    esp_ping_callbacks_t cb = {.on_ping_end = ping_done};
+    esp_ping_handle_t session;
+    if (esp_ping_new_session(&cfg, &cb, &session) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    if (esp_ping_start(session) != ESP_OK) {
+        esp_ping_delete_session(session);
+        return ESP_FAIL;
+    }
+    return wait_for(DONE, 4000) && !replies ? ESP_OK : ESP_ERR_INVALID_RESPONSE;
+}
+#endif
+
 static esp_err_t command(char *line)
 {
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+    if (strlen(line) == 57 && line[0] == 'J') {
+        return start(line);
+    }
+    if (running && (!strcmp(line, "VL") || !strcmp(line, "VD") || !strcmp(line, "VK"))) {
+        return virtual_clients(line[1]);
+    }
+    if (!running && !strcmp(line, "VR")) {
+        if (esp_netif_get_handle_from_ifkey(CEDARMAC_VIRTUAL_AP_IFKEY)) {
+            return ESP_ERR_INVALID_STATE;
+        }
+        esp_err_t err = esp_wifi_start();
+        running = err == ESP_OK;
+        return err;
+    }
+    if (!running && !strcmp(line, "V0")) {
+        return cedarmac_ap_set_virtual(NULL);
+    }
+#endif
+#ifndef CONFIG_CEDARMAC_IDF_API
+    if (running && mode == WIFI_MODE_STA && !strcmp(line, "VS")) {
+        return scan_both();
+    }
+    if (running && mode == WIFI_MODE_STA && (!strcmp(line, "V4") || !strcmp(line, "V5"))) {
+        return verify_subnet(line[1] - '0');
+    }
+#endif
 #ifdef CEDARMAC_PAIR_EXTERNAL
     if (line[0] == '!') {
         return start(line);
@@ -2701,7 +2868,7 @@ static esp_err_t command(char *line)
     if (running && (!strcmp(line, "TL0") || !strcmp(line, "TL1"))) {
         return downlink_limit(mode == WIFI_MODE_AP, line[2] == '1');
     }
-    if (running && (!strcmp(line, "TG") || !strcmp(line, "TGm") || !strcmp(line, "TGr"))) {
+    if (running && (!strcmp(line, "TG") || !strcmp(line, "TG5") || !strcmp(line, "TGm") || !strcmp(line, "TGr"))) {
         return group_datagrams(mode == WIFI_MODE_AP, line[2]);
     }
     if (running && !strcmp(line, "TI") && mode == WIFI_MODE_STA) {
