@@ -724,6 +724,17 @@ assert burst_report({"tx_ba_active": 1}, {"tx_ba_active": 0, "sta_wait_peak_us":
     "sta_tx 20, TX BA mask 0x1 -> 0x0, peak wait 400 us")
 print("PASS  Burst reports distinguish active Block ACK masks and local fallback from per-trial counts")
 
+with redirect_stdout(StringIO()) as output:
+    mismatch = "Pair policy 0 channel 1 secondary 1 PHY 4 expected 0 channel 1"
+    station = WifiBoard(Console(["Pair policy other", mismatch + " private text", "WIRE RESULT 259 0 0 0 0 5"]), "idf")
+    try:
+        station.command("TV0")
+        raise AssertionError("accepted a stock policy or channel mismatch")
+    except RuntimeError as error:
+        assert "TV0 failed with 259" in str(error)
+    assert output.getvalue().splitlines() == [mismatch]
+print("PASS  Stock HT20 policy failures report only the observed and expected numeric settings")
+
 
 def burst_samples(channel=6):
     samples = []

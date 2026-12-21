@@ -327,6 +327,19 @@ a permitted pair. While wide, CedarMAC rejects a country change that
 would exclude the secondary channel. Stock accepted that change in the
 emulator. These checks cover reported channels and return codes only.
 
+### Channel readback on hardware
+
+Initialize `wifi_second_chan_t` before calling `esp_wifi_get_channel()`.
+On an original ESP32 running stock v6.1.1 on channel 1 at HT20, the
+four-byte output changed from `0x12345602` to `0x12345600` on each of
+four reads. The getter returned `ESP_OK` and wrote only the low byte.
+Using an uninitialized enum caused a false secondary-channel mismatch
+in the [burst control](sleep.md#existing-wpa2-ap-burst-test).
+
+The test now starts the output at `WIFI_SECOND_CHAN_ABOVE`, so it requires
+the getter to change the value to `WIFI_SECOND_CHAN_NONE`. CedarMAC
+[assigns the full enum](../components/cedarmac/idf_driver.c).
+
 ### Initial mode
 
 The [mode reference](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html#_CPPv417esp_wifi_set_mode11wifi_mode_t)

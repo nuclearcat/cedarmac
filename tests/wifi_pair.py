@@ -20,6 +20,10 @@ class Board:
 
     def read_line(self):
         line = self.port.readline()
+        mismatch = re.search(rb"Pair policy [0-9]+ channel [0-9]+ secondary [0-9]+ PHY -?[0-9]+ "
+                             rb"expected [02] channel [0-9]+", line)
+        if mismatch:
+            print(mismatch[0].decode(), flush=True)
         if self.report_ba and b"TX Block ACK" in line:
             # Only expose known numeric diagnostics from the serial stream.
             state = re.search(rb"TX Block ACK (?:missing on TID \d+|requested for TID \d+|TID \d+, window \d+)", line)

@@ -1168,7 +1168,7 @@ static esp_err_t move_channel(uint8_t target)
     wifi_ap_record_t info;
     uint8_t ch, home;
     uint16_t aid;
-    wifi_second_chan_t second;
+    wifi_second_chan_t second = WIFI_SECOND_CHAN_ABOVE;
     if (switches != 1 || reason || old_channel != (target == CHANNEL ? 1 : CHANNEL) ||
         new_channel != target || esp_wifi_get_channel(&ch, &second) != ESP_OK || ch != target ||
         second != WIFI_SECOND_CHAN_NONE || esp_wifi_get_home_channel(&home, &second) != ESP_OK ||
@@ -2396,13 +2396,25 @@ static esp_err_t command(char *line)
     // Stock firmware lacks the CedarMAC station counters. Check the
     // requested power policy and the live channel after each trial.
     if (running && mode == WIFI_MODE_STA && (!strcmp(line, "TV0") || !strcmp(line, "TV2"))) {
-        wifi_ps_type_t policy;
-        wifi_second_chan_t secondary;
-        uint8_t channel;
-        if (esp_wifi_get_ps(&policy) != ESP_OK ||
-            policy != (line[2] == '2' ? WIFI_PS_MAX_MODEM : WIFI_PS_NONE) ||
-            esp_wifi_get_channel(&channel, &secondary) != ESP_OK ||
+        wifi_ps_type_t policy = WIFI_PS_MIN_MODEM;
+        // On the original ESP32, stock v6.1.1 writes only the low byte
+        // of this enum. Initialize the high bytes, retaining a non-HT20
+        // value if the getter ever fails to write the low byte.
+        wifi_second_chan_t secondary = WIFI_SECOND_CHAN_ABOVE;
+        uint8_t channel = 0;
+        esp_err_t err = esp_wifi_get_ps(&policy);
+        if (err == ESP_OK) {
+            err = esp_wifi_get_channel(&channel, &secondary);
+        }
+        if (err != ESP_OK) {
+            return err;
+        }
+        if (policy != (line[2] == '2' ? WIFI_PS_MAX_MODEM : WIFI_PS_NONE) ||
             channel != profile_channel || secondary != WIFI_SECOND_CHAN_NONE) {
+            wifi_phy_mode_t phy;
+            esp_err_t status = esp_wifi_sta_get_negotiated_phymode(&phy);
+            printf("Pair policy %d channel %u secondary %d PHY %d expected %c channel %u\n",
+                   policy, channel, secondary, status == ESP_OK ? (int)phy : -1, line[2], profile_channel);
             return ESP_ERR_INVALID_STATE;
         }
         return ESP_OK;
