@@ -25,6 +25,7 @@ Look for `CedarMAC link check passed`. Use `-B build-cedar` for subsequent
 
 ### Integration and diagnostics
 
+- Run [two SoftAP SSIDs](docs/softap.md#two-virtual-softap-networks) on one ESP32 with independent WPA2 or WPA3 settings, DHCP servers and IPv4 subnets. They share one 20 MHz channel and use both receivers, leaving no Wi-Fi uplink.
 - Keep your own [ESP-NETIF interfaces](docs/api.md#custom-wi-fi-interfaces) for station and SoftAP.
 - Enable [independent ESP-NOW retries](docs/espnow.md#independent-retries) so a silent peer does not hold up a ready peer during retry waits.
 - Use the [station recorder](docs/api.md#station-incident-recorder) to keep recent queue, memory and radio events in RAM through a disconnect.

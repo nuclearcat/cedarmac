@@ -73,6 +73,12 @@ key material and packet data.
 - The other differences were the interrupt mask at `0xc40` and timestamp
   control at `0x205c`. CedarMAC starts its timestamp counter during setup
   and enables interrupts only after installing the handler and RX queue.
+- With [two SoftAP SSIDs](softap.md#two-virtual-softap-networks), the
+  hardware supplies each transmitted beacon's timestamp. Before the first
+  beacon, `wmac_pair_tsf()` restarts bank 1 at zero and loads a half-period
+  offset into bank 0 through `0x2024`, `0x2028` and bit 6 of `0x2010`.
+  The order matters. On the Plus2, loading the offset before starting
+  bank 0 left both counters at the same phase on the air.
 
 The [ESP32 register map](https://github.com/esp-rs/esp-pacs/blob/main/esp32/src/wifi.rs)
 identifies the receive filters and queue layout. The observed reset values
@@ -97,6 +103,13 @@ apply to this board and SDK revision.
   [PLCP0 bit 24](../components/cedarmac/tx_control.c)
   for a unicast 802.11 receiver. For station data that receiver is the AP
   even when the encapsulated Ethernet destination is multicast.
+- The two APs share DMA slot 1 and alternate ready queues between
+  beacon deadlines. The second AP uses receiver 0 and its automatic
+  ACKs, group keys 0/1 and pairwise entry 4. The primary uses receiver 1
+  and group keys 2/3. Additional clients draw from opposite ends of
+  the [AP key allocation](api.md#sharing-pairwise-keys). With AP RX
+  aggregation enabled, the primary can use three Block ACK agreements
+  and the second AP can use the station's two.
 - [Protected management frames](api.md#protected-management-frames)
   use a different CCMP nonce and authenticated header. On ESP32-PICO-D4
   the ESP-IDF driver used software CCMP and PLCP1 selector 3 in bits

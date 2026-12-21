@@ -2,7 +2,7 @@
 
 ## Progress checklist
 
-**21 of 29 numbered items are complete.** Seven remain open and the
+**22 of 29 numbered items are complete.** Six remain open and the
 Arduino package (6) is deferred. All nine P2 items are complete.
 The [hardware checks](#-hardware-validation) and
 [power measurements](#power-measurements-to-collect) below track additional
@@ -126,11 +126,10 @@ Keep the numbers stable so discussions can refer to this list. The
   IBSS alongside its active role in `iw phy`. Use a spare
   2.4 GHz radio and check beacon timing, acknowledgments, bidirectional
   pings and peer expiry with each side creating the network.
-- [ ] **26.** Explore multiple virtual SoftAP networks with separate SSIDs.
-  Start with two BSSIDs on one channel. Check receiver filters, beacon
-  scheduling and key slots on the original ESP32. Verify that each network
-  can serve its own clients and keep their traffic isolated. Record which
-  resources remain available for a simultaneous station.
+- [x] **26.** [Two virtual SoftAP SSIDs](docs/softap.md#two-virtual-softap-networks)
+  on one 20 MHz channel. Separate BSSIDs, DHCP networks, key renewal
+  and simultaneous clients verified on the original ESP32. Both receiver
+  filters are occupied, so a simultaneous upstream station is unavailable.
 - [x] **27.** [Per-client downlink limits and airtime scheduling](docs/softap.md#per-client-downlink-limits-and-airtime). Saturated sharing verified on the host, limits on hardware.
 - [x] **28.** [Optional multicast-to-unicast conversion](docs/softap.md#multicast-to-unicast). IPv4 delivery verified on hardware, IPv6 and relaying on the host.
 - [x] **29.** [Optional station protocols](docs/integration.md#station-protocol-costs) with flash, DRAM, IRAM, heap and throughput measured on two ESP32s.
@@ -367,6 +366,11 @@ the original requests and credit the people who raised them.
     reachability, isolation and opt-in unicast forwarding across reconnects.
   - [ ] Verify client-to-client ARP and multicast forwarding on hardware
     before and after reconnecting. Multicast forwarding has host coverage.
+  - [x] [OpenWrt and a stock ESP32](docs/softap.md#use-an-openwrt-ap-as-the-second-client)
+    verified ten consecutive joins on each SSID with the other network active.
+  - [ ] Repeat [broadcast delivery on OpenWrt](docs/softap.md#openwrt-and-the-stock-esp32)
+    on a quiet channel. The shared channel showed losses with both one
+    and two SSIDs.
 
 - [x] **[Shared SoftAP and ESP-NOW key slots](docs/api.md#sharing-pairwise-keys).**
   All eleven partitions of the ten pairwise slots have host coverage,
@@ -653,7 +657,9 @@ Station mode uses ESP-NETIF and lwIP. [SoftAP](docs/softap.md)
 supports WPA2-CCMP, an explicit open test mode, an optional hidden SSID,
 four clients by default, per-client rate selection, WMM, HT20, DHCP and a
 local HTTP page. The API also accepts WPA3-only, WPA2/WPA3 transition
-and OWE-only AP profiles. AP-only mode supports [optional HT40](docs/softap.md#ht40).
+and OWE-only AP profiles. A single AP supports [optional HT40](docs/softap.md#ht40).
+[Two virtual APs](docs/softap.md#two-virtual-softap-networks) can serve
+separate IPv4 networks on one 20 MHz channel in AP-only mode.
 The [combined mode](docs/softap.md#simultaneous-station-and-ap)
 uses one radio and keeps the AP on the same channel
 during station reconnects. The [passive monitor](docs/monitor.md)

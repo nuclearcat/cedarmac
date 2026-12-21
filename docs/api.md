@@ -207,7 +207,7 @@ busy AP and a final station join on the same radio start.
 
 ### Network profiles
 
-- Zero-initialize `wifi_config_t`. Use one SSID of 1–32 bytes per role.
+- Zero-initialize `wifi_config_t`. Use one SSID of 1–32 bytes per profile.
   The station name ends at the first zero or the end of the field.
   The AP also accepts an explicit `ssid_len`. Embedded zeros are unsupported.
 - WPA and WPA2 take an 8–63 byte passphrase or 64 hexadecimal PSK digits.
@@ -231,6 +231,12 @@ busy AP and a final station join on the same radio start.
   Protected networks use CCMP. Use `esp_wifi_ap_get_sta_aid()` to find
   an associated client's ID. An ID of zero in `esp_wifi_deauth_sta()`
   disconnects all clients of this local AP.
+- To host [two SSIDs](softap.md#two-virtual-softap-networks) on the same
+  channel, enable `CONFIG_CEDARMAC_VIRTUAL_AP` and set `WIFI_MODE_AP`.
+  Configure the primary AP with `esp_wifi_set_config()` and the second
+  with `cedarmac_ap_set_virtual()` before starting Wi-Fi. The second
+  profile stays in RAM. The standard AP list and events cover the primary
+  AP. Use `cedarmac_ap_get_virtual_sta_list()` for the second.
 - **Protect profile buffers.** `esp_wifi_get_config()` can return the
   current password. Unused bytes in the stored name and password fields
   are zeroed. Stop preserves the profiles in RAM. Restore, replacement
@@ -388,7 +394,12 @@ ESP_ERROR_CHECK(cedarmac_set_key_split(3));                   // 7 and 3
   four clients. Zero defaults to four, reduced to the available slots
   for a protected AP. An explicit protected limit that exceeds the
   allocation returns `ESP_ERR_INVALID_ARG`. Ten ESP-NOW keys leave no
-  room for a protected AP.
+  room for a protected primary AP.
+- A [second SoftAP](softap.md#two-virtual-softap-networks) uses the
+  station's pairwise entry for its first protected client. Further
+  protected clients count against the shared AP allocation. The second
+  limit defaults to one. Stop and call `cedarmac_ap_set_virtual(NULL)`
+  before changing the split.
 - Finish sends, call `esp_now_deinit()` if active and stop Wi-Fi before
   changing the split. A live change returns `ESP_ERR_WIFI_NOT_STOPPED`.
   Stop/start and `esp_wifi_restore()` preserve the reservation. Deinit

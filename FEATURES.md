@@ -34,6 +34,11 @@ for the `esp32` target in ESP-IDF v6.1.1. Notes under each feature describe Ceda
 | [Wi-Fi API](docs/api.md#api-inventory)<br>*89 of 89 `esp_wifi.h` functions and [custom ESP-NETIF interfaces](docs/api.md#custom-wi-fi-interfaces), [some options differ](docs/api.md#remaining-gaps)* | 🟡 | ✅ |
 | [Flash-backed profiles](docs/api.md#flash-storage)<br>*Opt in with `CONFIG_CEDARMAC_NVS=y`. Restart and reset verified in QEMU and on [two M5StickC Plus2 boards](docs/api.md#test-with-a-disposable-partition).* | ✅ | ✅ |
 
+CedarMAC also offers [two virtual SoftAP networks](docs/softap.md#two-virtual-softap-networks)
+in AP mode. Each has its own SSID, BSSID, keys and IPv4 DHCP server.
+Both use the same 20 MHz channel. The second AP occupies the station
+receiver, so an upstream Wi-Fi connection is unavailable.
+
 **ESP-MESH and WAPI** are under [feasibility review](TODO.md#feasibility-studies).
 
 Two M5StickCs verified the [station incident recorder](docs/api.md#station-incident-recorder),

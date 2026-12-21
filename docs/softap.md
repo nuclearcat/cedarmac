@@ -5,6 +5,7 @@ address and reach the board at [http://192.168.4.1/](http://192.168.4.1/).
 The standalone AP excludes the station profile. A [combined build](#simultaneous-station-and-ap)
 lets the ESP32 use a separate upstream connection. The AP provides local
 access to the board. [Client isolation](#client-isolation) is on by default.
+For two local networks, see [two virtual SoftAP networks](#two-virtual-softap-networks).
 
 For a WPA3-only or mixed WPA2/WPA3 network, use the
 [ESP-IDF SoftAP API](api.md#wpa3-personal) and provide the password in
@@ -72,6 +73,241 @@ With the open option enabled, `CONFIG_CEDARMAC_AP_SSID` and
 The build ignores any private AP profile. With a hidden AP, enter the name
 manually on the client. Directed probes, responses and association traffic
 can reveal the name on the air. Hiding it adds no access control.
+
+## Two virtual SoftAP networks
+
+An original ESP32 can advertise **two SSIDs at once** with
+`CONFIG_CEDARMAC_VIRTUAL_AP=y` in the [ESP-IDF API build](api.md).
+The option defaults to off. Each network has its own BSSID, credentials,
+client table, DHCP leases, power-save queues and group keys. Both share
+the radio, one 20 MHz channel, one beacon interval and the AP transmit
+queue. The second BSSID uses the station MAC address and receiver.
+**Both receivers are occupied.** Use [APSTA](#simultaneous-station-and-ap)
+when you need an upstream Wi-Fi connection.
+
+### Run the WPA2 example
+
+From the repository root with ESP-IDF active, choose a permitted channel
+and enter two different names and two private passphrases at the prompts.
+
+```sh
+umask 077
+python3 tools/configure.py --dual-softap --channel 6
+cedarmac_dual_build() {
+    idf.py -B build-dual -D SDKCONFIG="$PWD/sdkconfig.dual" \
+        -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.api.defaults;sdkconfig.virtual-ap.defaults" \
+        -D CEDARMAC_IDF_APP="$PWD/main/virtual_ap_example.c" "$@"
+}
+cedarmac_dual_build build
+cedarmac_dual_build -p /dev/ttyUSB0 flash monitor
+```
+
+The [example](../main/virtual_ap_example.c) accepts two clients on
+each network. Join either SSID and ping its gateway. The serial monitor
+reports which AP issued a lease. The example runs DHCP and responds to
+ping. It has no web page or Internet uplink.
+
+| Network | Default gateway | ESP-NETIF | DTIM in the example |
+| --- | --- | --- | --- |
+| Primary | `192.168.4.1/24` | Default Wi-Fi AP | Every beacon |
+| Second | `192.168.5.1/24` | `CEDARMAC_VIRTUAL_AP_IFKEY` | Every third beacon |
+
+The configuration tool writes `dual-softap.local.h` with owner-only
+permissions after both profiles validate. Existing station and single-AP
+profiles stay intact. **Keep the header, build directory and firmware
+private.** The derived keys in this example are sufficient to join.
+
+### Configure an application
+
+Initialize ESP-NETIF, the event loop, the primary Wi-Fi AP interface
+and Wi-Fi as in the example. Supply two zero-initialized `wifi_config_t`
+profiles with distinct SSIDs. Set the channel on the primary. Zero
+channel and beacon interval on the second inherit the primary values.
+Explicit values must match. Set the desired DTIM period, hidden flag,
+client limit and group renewal interval separately.
+
+```c
+ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
+ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &first));
+ESP_ERROR_CHECK(cedarmac_ap_set_virtual(&second));
+ESP_ERROR_CHECK(esp_wifi_start());
+esp_netif_t *other = esp_netif_get_handle_from_ifkey(CEDARMAC_VIRTUAL_AP_IFKEY);
+```
+
+- The second interface belongs to CedarMAC and exists only while Wi-Fi
+  runs. Get a fresh handle after each start. Check `esp_netif` in
+  `IP_EVENT_ASSIGNED_IP_TO_CLIENT` to identify the issuing interface.
+  Standard Wi-Fi AP client events, list and deauthentication calls refer
+  to the primary. Use `cedarmac_ap_get_virtual_sta_list(&list)` and
+  `cedarmac_ap_deauth_virtual_sta(mac)` for the second. Pass `NULL` to
+  disconnect all clients on that SSID. With `CONFIG_CEDARMAC_AP_STATS`,
+  `cedarmac_ap_get_virtual_peer_stats(mac, &stats)` reads one client's
+  counters. Association IDs can repeat across networks.
+- The second profile stays in RAM across stop/start. Stop Wi-Fi and
+  call `cedarmac_ap_set_virtual(NULL)` before changing the primary
+  profile, key split or Wi-Fi mode. Deinitialization and restore also
+  clear the second profile. Live channel changes are unavailable.
+- A zero client limit selects one on the second network. With the
+  [default key split](api.md#sharing-pairwise-keys), two protected networks
+  can reserve four clients plus one, three plus two, or two plus two as in
+  the example. The first protected client on the second network takes
+  the station key slot. Additional clients use the shared AP pool.
+  The driver rejects reservations that exceed the available slots.
+- The second subnet is fixed at `192.168.5.0/24`. A custom primary subnet
+  must be disjoint. Configure its address before starting and keep both
+  addresses stable while running. The [frame filter](../components/cedarmac/virtual_ap.c)
+  passes local IPv4 and ARP traffic on each interface. It excludes IPv6,
+  inter-network forwarding and access to the other gateway. A service
+  listening on all local addresses can still serve **both** networks.
+  Bind to a specific address to restrict a service to one.
+
+### Check both SSIDs on hardware
+
+Use two original ESP32 boards. Follow the [two-board setup](api.md#two-board-wi-fi-test)
+for the stock reference and the serial ports. The commands below replace
+the firmware on both boards. Use a fresh configuration for the CedarMAC
+board. The test generates temporary credentials and needs no profile file.
+
+```sh
+idf.py -B build-pair-dual -D SDKCONFIG="$PWD/sdkconfig.pair-dual" \
+    -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.api.defaults;sdkconfig.pair.defaults;sdkconfig.virtual-ap.defaults" \
+    -D CEDARMAC_IDF_APP="$PWD/tests/wifi_pair.c" -p /dev/ttyUSB0 build flash
+cedarmac_reference_build -p /dev/ttyUSB1 build flash
+python3 tests/virtual_ap.py --cedar /dev/ttyUSB0 --reference /dev/ttyUSB1 --channel 6
+```
+
+The stock station finds both BSSIDs by name and checks 32 beacons before
+joining each network in turn. At 100 TU the target gap is 51.2 ms.
+The receiver compares the difference between the two transmitted clocks
+with elapsed time between callbacks. A delay on the air shifts both.
+At least 27 of 31 adjacent samples must alternate and agree within 1 ms.
+A majority of each network's beacons and of the alternating gaps must
+also arrive within 4 ms of target. On a quiet channel add `--strict-timing`
+to require 28/32 timely beacons and 24/31 timely gaps.
+
+### Use an OpenWrt AP as the second client
+
+Use a lab AP reachable over Ethernet with a radio that supports a
+managed station alongside its existing AP. Choose the radio and its
+current channel from `iw dev` on OpenWrt. This example assumes `phy1`
+on channel 1. SSH needs a known host key, noninteractive login and
+permission to create a network interface.
+
+```sh
+python3 tests/virtual_ap.py --cedar /dev/ttyUSB0 --reference /dev/ttyUSB1 \
+    --channel 1 --openwrt-ssh root@lab-ap --openwrt-phy phy1 --joins 10
+```
+
+The [OpenWrt helper](../tests/openwrt_client.sh) uses `iw`,
+`wpa_supplicant`, `udhcpc`, `ip` and BusyBox `ping`. It checks the
+channel and both subnets, creates a temporary station, and limits
+association to the test channel. It applies only the leased address
+and connected subnet. It leaves UCI, bridges, DNS and the default
+route alone. The SSH session owns the station and its temporary files.
+The computer running the serial test needs no Wi-Fi adapter.
+
+The clients swap networks after a dual AP restart. `--joins` repeats
+the second client's DHCP and simultaneous ping checks on each SSID
+while the stock ESP32 stays connected. The ESP32 checks the source and
+sequence of eight UDP broadcasts. OpenWrt reports interface frame and
+byte counts during the test. Those counts alone cannot identify UDP
+payloads.
+
+Alternatively, `--wifi-device wlan0` uses an idle local NetworkManager
+interface and the Python D-Bus bindings. It checks the subnets, creates
+a temporary connection without a default route and checks the eight
+numbered broadcasts on both clients. With either second client, add
+`--rekey` to check the original associations through a 60-second group
+key change and `--second-pair` to join both clients to the second BSSID.
+The rekey check requires `CONFIG_CEDARMAC_AP_STATS=y` on the CedarMAC
+board, as in `sdkconfig.pair.defaults`.
+
+### Results on the original ESP32
+
+Two M5StickC Plus2 boards ran the CedarMAC test and the stock ESP-IDF
+v6.1.1 station. The AP firmware from `2259317` used the settings above with
+`CONFIG_CEDARMAC_AP_RX_AMPDU` and `CONFIG_CEDARMAC_AP_TX_AMPDU` enabled.
+The stock station joined each WPA2 network in turn on channels 1, 6
+and 11. In simultaneous tests, a Linux ath12k client joined the opposite
+SSID. Successful runs on each channel put both clients on the correct
+DHCP subnets and delivered all eight broadcast datagrams to each client.
+The ESP32 received ping replies from its own gateway and zero of three
+from the other gateway in each direction. Disconnecting the second
+AP's client left the primary reachable. Both APs restarted from RAM
+and the primary also started alone after profile removal.
+
+On channel 1 both group key generations advanced with the original
+associations intact. Both clients still received 8/8 broadcasts. The
+same two clients also joined the second SSID together, exercising
+the station key slot and one additional pairwise entry.
+
+| Channel | Clock offsets within 1 ms | Beacons within 4 ms | Gaps within 4 ms |
+| --- | --- | --- | --- |
+| 1 | 62/62 | 64/64 | 62/62 |
+| 6 | 62/62 | 54/64 | 54/62 |
+| 11 | 62/62 | 64/64 | 62/62 |
+
+Each row combines two samples before association. Channels 1 and 11
+passed the strict timing test. Channel 6 showed more jitter and missed
+the quiet-channel threshold on some runs.
+
+The ath12k adapter had no antenna. On some attempts it associated with
+the second SSID but timed out waiting for DHCP, including with AP
+aggregation disabled. In one trace the AP received five DHCP discoveries
+and sent five offers with link-layer acknowledgments. No DHCP request
+followed. The cause is unresolved.
+
+#### OpenWrt and the stock ESP32
+
+The [OpenWrt AP](openwrt.md#test-setup) kept its AP service on channel 1
+and added a temporary station. With CedarMAC AP aggregation disabled,
+the station completed ten consecutive joins on each SSID in one run.
+All 20 DHCP checks and all 120 OpenWrt gateway pings passed. The stock
+ESP32 stayed reachable on the opposite network across those joins.
+In an earlier trial OpenWrt received four of five ping replies on the
+primary while the ESP32 disconnected from the second SSID.
+
+With AP RX and TX aggregation enabled, both networks renewed their
+group keys after 60 seconds. OpenWrt and the stock ESP32 kept their
+original associations and reached their own gateways after renewal.
+Both clients also passed simultaneous pings on the second SSID together.
+
+In a separate test a temporary UDP receiver on OpenWrt bound to the
+station interface and port 40713. It counted distinct sequence numbers
+from the expected gateway in five batches of eight packets, spaced
+225 ms apart. Loss occurred with one and two SSIDs. These short runs
+do not establish its cause.
+
+| Advertised SSIDs | OpenWrt client | Stock ESP32 client | Broadcasts received on OpenWrt |
+| --- | --- | --- | --- |
+| One | Primary | Idle | 36/40 |
+| Two | Primary | Idle | 36/40 |
+| Two | Primary | Second | 35/40 |
+| Two | Second | Primary | 37/40 |
+
+#### Memory use and authentication modes
+
+Building [the same API application](../main/idf_example.c) with only
+`CONFIG_CEDARMAC_VIRTUAL_AP` changed added 3,184 bytes to the firmware
+image, 600 bytes of static DRAM and 52 bytes of IRAM with ESP-IDF
+v6.1.1 and the API defaults. The [WPA2 example](../main/virtual_ap_example.c)
+also ran on the Plus2. The stock station joined each network, received a
+lease and reached only its own gateway.
+
+In a variant of the example, the primary used WPA3-SAE with H2E and
+mandatory PMF while the second used WPA2-PSK. The stock ESP32 alternated
+between the networks twice. It obtained four DHCP leases, received 40/40
+ping replies from its own gateways and 0/12 from the other gateways.
+On channel 1, OpenWrt stayed on WPA2 through two WPA3 joins and
+disconnects by the stock ESP32. Each client received 20/20 replies
+from its own gateway. The ESP32 received 0/6 from the WPA2 gateway.
+
+In a separate build of that example, starting the second network with
+no clients used **13,796 bytes of additional heap**. The test sampled
+`heap_caps_get_free_size(MALLOC_CAP_8BIT)` 350 ms after each start
+and 100 ms after each stop. It ran one single-AP cycle, twelve dual-AP
+cycles and a final single-AP cycle. All fourteen stops returned to
+205,528 free bytes. Queues and connected clients require more memory.
 
 ## Client isolation
 

@@ -1,6 +1,6 @@
 # Roadmap status
 
-**21 of 29 items are complete**, including all nine P2 items. Seven remain
+**22 of 29 items are complete**, including all nine P2 items. Six remain
 open and the Arduino package is deferred. The numbers below match the
 [roadmap checklist](TODO.md#progress-checklist).
 
@@ -9,7 +9,7 @@ open and the Arduino package is deferred. The numbers below match the
 | **P0** Production readiness | #1 NVS profiles · [#4 ESP-IDF behavior comparison](docs/idf-behavior.md#priorities) · [#5 Two-client SoftAP](docs/softap.md#two-client-test) | [#2 HT20 burst loss with maximum modem sleep](docs/sleep.md#packet-loss-after-joining) · [#3 Security verification (14 open checks)](SECURITY.md) |
 | **P1** Applications | #8 Deep sleep with fast reconnect · #9 Manual light sleep · #11 Enhanced Open · [#12 AP timing and rekeying](docs/softap.md#ap-timing) · [#13 Connection retries and AP selection](docs/scan.md#candidate-retries) | [#7 Sustained Wi-Fi traffic with Classic Bluetooth](docs/integration.md#classic-interoperability-results) · #10 WPA2/WPA3-Enterprise · [#6 Arduino and WiFiMulti](https://github.com/nuclearcat/cedarmac/issues/13) (deferred) |
 | **P2** MAC, power saving and roaming | #14 Multiple Block ACK agreements · [#15 Configurable RX windows](docs/ht.md#receive-window-size) · #16 Paired A-MSDU TX<br>[#17 WMM queues](docs/ht.md#station-priorities) · [#18 U-APSD](docs/sleep.md#u-apsd) · #19 SoftAP HT40 and A-MPDU<br>[#20 FT-SAE](docs/scan.md#ft-sae) · #21 802.11k measurements and MBO · [#22 Unicast fragmentation](docs/ht.md#fragmentation-and-reassembly) | None |
-| **P3** Networking | [#24 APSTA routing and NAT](docs/softap.md#ipv4-routing-and-nat) · [#27 Client limits and airtime scheduling](docs/softap.md#per-client-downlink-limits-and-airtime) · [#28 Multicast to unicast](docs/softap.md#multicast-to-unicast) · [#29 Optional station protocols](docs/integration.md#station-protocol-costs) | [#23 WDS with two wired clients](docs/wds.md#volunteer-hardware-check) · [#25 Linux IBSS interoperability](docs/ibss.md#volunteer-hardware-check) · #26 Multiple virtual SoftAP SSIDs |
+| **P3** Networking | [#24 APSTA routing and NAT](docs/softap.md#ipv4-routing-and-nat) · [#26 Two virtual SoftAP SSIDs](docs/softap.md#two-virtual-softap-networks) · [#27 Client limits and airtime scheduling](docs/softap.md#per-client-downlink-limits-and-airtime) · [#28 Multicast to unicast](docs/softap.md#multicast-to-unicast) · [#29 Optional station protocols](docs/integration.md#station-protocol-costs) | [#23 WDS with two wired clients](docs/wds.md#volunteer-hardware-check) · [#25 Linux IBSS interoperability](docs/ibss.md#volunteer-hardware-check) |
 
 **ESP-IDF compatibility.** In the [v6.1.1 comparison](docs/idf-behavior.md#results),
 the default build matched 347 of 364 calls and 29 of 31 event sequences.
