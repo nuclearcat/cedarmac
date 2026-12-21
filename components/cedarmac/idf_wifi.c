@@ -110,6 +110,9 @@ static void radio_task(void *arg)
         }
         if (idf.started) {
             idf_radio_step();
+#ifdef CONFIG_CEDARMAC_STA_RECORDER
+            idf_recorder_poll();
+#endif
         } else {
             uint32_t ignored;
             xTaskNotifyWait(0, UINT32_MAX, &ignored, portMAX_DELAY);
@@ -660,6 +663,23 @@ esp_err_t cedarmac_sta_get_ft_status(cedarmac_ft_status_t *status)
 {
     return get(IDF_STA_FT, status);
 }
+
+#ifdef CONFIG_CEDARMAC_STA_RECORDER
+esp_err_t cedarmac_sta_recorder_arm(uint32_t freeze_on)
+{
+    return set(IDF_RECORDER_ARM, freeze_on);
+}
+
+esp_err_t cedarmac_sta_recorder_read(cedarmac_sta_record_t *out, size_t capacity,
+                                     cedarmac_sta_history_t *status)
+{
+    if (!status || (capacity && !out)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    unsigned n = capacity > CONFIG_CEDARMAC_STA_RECORDS ? CONFIG_CEDARMAC_STA_RECORDS : capacity;
+    return submit((idf_command_t){.op = IDF_RECORDER_READ, .value = n, .out = out, .extra = status});
+}
+#endif
 
 #ifdef CONFIG_CEDARMAC_LINK_QUALITY
 esp_err_t cedarmac_sta_get_link_quality(cedarmac_link_quality_t *out)

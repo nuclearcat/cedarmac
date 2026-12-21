@@ -1090,6 +1090,77 @@ CedarMAC returns success and keeps the active link, configured channel,
 profile and [SAE session](#sae-session-caching). Stop Wi-Fi or replace
 the profile to clear the saved session.
 
+### Station incident recorder
+
+Enable `CONFIG_CEDARMAC_STA_RECORDER` in an ESP-IDF API build. The
+recorder keeps recent station activity in RAM. It saves timestamps,
+join numbers, event flags and counters. It stores no packet contents,
+addresses, network names or keys. It starts in rolling mode. To keep
+the lead-up to a failure, arm it after Wi-Fi initialization.
+
+```c
+#include "cedarmac.h"
+
+esp_err_t arm_diagnostics(void)
+{
+    return cedarmac_sta_recorder_arm(CEDARMAC_RECORD_NETIF_DROP |
+                                      CEDARMAC_RECORD_WAIT_TIMEOUT |
+                                      CEDARMAC_RECORD_DISCONNECTED);
+}
+
+static cedarmac_sta_record_t recent[8];
+static cedarmac_sta_history_t history;
+
+esp_err_t read_diagnostics(void)
+{
+    return cedarmac_sta_recorder_read(recent, 8, &history);
+}
+```
+
+The first sample matching any selected bit freezes the ring **including
+the triggering entry**. Arming again clears the history and establishes
+a new baseline. Use a zero mask for rolling history. A manual disconnect
+also triggers `CEDARMAC_RECORD_DISCONNECTED`. Check `reason` for the
+Wi-Fi disconnect reason. A fresh connection attempt or roam increments
+`join`, even when association fails.
+
+Read from application task context. A read copies the newest entries
+in chronological order and leaves the history intact. `history.copied`
+gives the number written, `available` gives the total still in RAM and
+`overwritten` counts entries replaced since arming. Use `NULL, 0` for
+status alone. Stop retains the records. Restore and deinit clear them.
+
+The [record layout and event masks](../components/cedarmac/include/cedarmac_recorder.h)
+distinguish a queue wait from an expired wait, a missing TX confirmation
+from an ESP-NETIF drop, and a receive gap from a missed beacon. Activity
+counters are changes over a sampling interval. `no_memory` combines
+station TX allocation failures, receive window allocation failures and
+ESP-NETIF memory errors. Queue depth, channel and effective power policy
+are instantaneous. Peak wait covers the current station port lifetime.
+A failed TX count alone cannot establish that the peer missed the frame.
+
+The radio task samples on its first ordinary wake after 100 ms and on
+join, connection and disconnect. Quiet samples consume no slots. A nap
+can extend the interval. The recorder never schedules an extra wake.
+Counters that reset with a receive agreement can lose changes between
+samples. Use `CONFIG_CEDARMAC_STA_RECORDS` to choose 8–128 entries at
+80 bytes each. The default 32-entry ring and its state occupied 2,808
+bytes on the test ESP32.
+
+Run the [paired application](#two-board-wi-fi-test) with `--case recorder`
+to check two joins, retention through stop and rearming. Add `--history`
+to `--case ht-burst`, `ble-burst`, `classic-burst` or the
+[Linux AP runner](sleep.md#linux-ap-burst-test) to freeze on the first
+unconfirmed TX, queue drop, ESP-NETIF drop or skipped receive position
+in each trial. The runner prints up to four samples ending with the
+trigger. All delivery checks still apply.
+
+On two M5StickC Plus2 boards, both disconnects retained 13 entries and
+the paired burst delivered all 480 replies. A Linux AP run returned
+4,800/4,800 replies. During the first trial, the recorder froze on one
+unconfirmed transmission even though all 1,200 echoes came back. In the
+last trial the 32-entry ring replaced 164 older samples without freezing.
+
 ### Live link quality
 
 Enable `CONFIG_CEDARMAC_LINK_QUALITY` in an API build and include

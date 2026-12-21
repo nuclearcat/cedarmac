@@ -14,6 +14,15 @@
 #include "idf_scan.h"
 #include "idf_btm.h"
 #include "idf_stats.h"
+#ifdef CONFIG_CEDARMAC_STA_RECORDER
+#include "cedarmac_recorder.h"
+void idf_recorder_clear(void);
+void idf_recorder_event(unsigned event, uint8_t reason);
+void idf_recorder_poll(void);
+esp_err_t idf_recorder_arm(uint32_t freeze_on);
+esp_err_t idf_recorder_read(cedarmac_sta_record_t *out, unsigned capacity,
+                            cedarmac_sta_history_t *status);
+#endif
 #include "idf_vendor.h"
 #ifdef CONFIG_CEDARMAC_LINK_QUALITY
 #include "link_quality.h"
@@ -74,6 +83,9 @@ typedef enum {
     IDF_CLIENTS, IDF_CLIENT_AID, IDF_DISCONNECT_CLIENT, IDF_SET_INACTIVE, IDF_GET_INACTIVE,
     IDF_WAKE, IDF_RELEASE, IDF_WAKE_INTERVAL, IDF_SET_EVENT_MASK, IDF_GET_EVENT_MASK,
     IDF_SET_VENDOR_IE, IDF_SET_VENDOR_CALLBACK, IDF_GET_STATS,
+#ifdef CONFIG_CEDARMAC_STA_RECORDER
+    IDF_RECORDER_ARM, IDF_RECORDER_READ,
+#endif
     IDF_SET_BAND, IDF_GET_BAND, IDF_SET_BAND_MODE, IDF_GET_BAND_MODE, IDF_GET_TSF,
 } idf_op_t;
 

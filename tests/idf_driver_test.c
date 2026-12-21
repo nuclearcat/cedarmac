@@ -1137,6 +1137,11 @@ static void carrier_checks(void)
 
 static void connection(void)
 {
+#ifdef CONFIG_CEDARMAC_STA_RECORDER
+    cedarmac_sta_record_t records[4];
+    cedarmac_sta_history_t history;
+    assert(call(IDF_RECORDER_ARM, .value = CEDARMAC_RECORD_DISCONNECTED) == ESP_OK);
+#endif
     assert(call(IDF_START) == ESP_OK);
     assert(call(IDF_CONNECT) == ESP_ERR_WIFI_SSID);
     wifi_config_t config = {.sta = {.ssid = "test", .threshold.rssi = -60, .bssid_set = true}};
@@ -1161,6 +1166,13 @@ static void connection(void)
     assert(!beacon(-61) && idf_join_tick(&sta, sta.deadline_ms - 1));
     assert(sta.deadline_ms == 142);
     assert(!idf_join_tick(&sta, sta.deadline_ms) && reason == WIFI_REASON_NO_AP_FOUND);
+#ifdef CONFIG_CEDARMAC_STA_RECORDER
+    assert(call(IDF_RECORDER_READ, .out = records, .value = 4, .extra = &history) == ESP_OK);
+    assert(history.copied == 2 && history.frozen && records[0].events == CEDARMAC_RECORD_JOIN);
+    assert(records[1].reason == WIFI_REASON_NO_AP_FOUND && records[1].join == records[0].join);
+    uint32_t first_join = records[0].join;
+    assert(call(IDF_RECORDER_ARM, .value = CEDARMAC_RECORD_DISCONNECTED) == ESP_OK);
+#endif
     assert(call(IDF_SET_TIMES) == ESP_OK);
     assert(call(IDF_CONNECT) == ESP_OK && sta_tick(&sta, 200) == STA_TUNE);
     idf_join_dwell(&sta, 200, false);
@@ -1231,6 +1243,14 @@ static void connection(void)
     idf_beacon(6500, -55);
     assert(sense_dbm == -70);
     assert(call(IDF_DISCONNECT) == ESP_OK && leaves == 2 && reason == WIFI_REASON_ASSOC_LEAVE);
+#ifdef CONFIG_CEDARMAC_STA_RECORDER
+    assert(call(IDF_RECORDER_READ, .out = records, .value = 4, .extra = &history) == ESP_OK);
+    assert(history.frozen && history.copied == 3 && records[0].join == first_join + 1);
+    assert(records[1].events & CEDARMAC_RECORD_CONNECTED);
+    assert(records[2].events & CEDARMAC_RECORD_DISCONNECTED);
+    assert(records[2].join == records[0].join && records[2].reason == WIFI_REASON_ASSOC_LEAVE);
+    puts("PASS  Recorder captures failed discovery, successful join and explicit disconnect");
+#endif
     assert(sense_dbm == -99);
     assert(call(IDF_GET_TSF, .out = &timestamp) == ESP_OK && !timestamp);
     puts("PASS  ESP-IDF TSF uses accepted beacons, checks overflow and resets after disconnect");

@@ -11,15 +11,19 @@ import serial
 
 from ht_echo import echo
 from wifi_lab import STATION_LAN, wireless_ap
-from wifi_pair import Board, burst_delta, burst_snapshot, profiles
+from wifi_pair import Board, burst_delta, burst_snapshot, profiles, report_incident
 
 
-def trial(station, sock, policy, count):
+def trial(station, sock, policy, count, history):
     station.command("M" if policy else "M0")
     time.sleep(1.25)
+    if history:
+        station.command("TRF")
     before = burst_snapshot(station)
     lost = echo(sock, 6, count, extra_wait=1.024 if policy else 0)
     after = burst_snapshot(station)
+    if history:
+        report_incident(station)
     if (after["policy"] != policy or after["effective"] != policy or
             after["channel"] != 6 or after["secondary"]):
         raise RuntimeError("Policy or HT20 channel changed during a trial")
@@ -32,7 +36,7 @@ def trial(station, sock, policy, count):
             (delta["naps"] > 0 and delta["buffered"] > 0 if policy else not delta["naps"]))
 
 
-def run(station, interface, count):
+def run(station, interface, count, history=False):
     auth = profiles()
     station.boot()
     with wireless_ap(interface, b"link-5-" + auth[:8], auth[32:], sae=False, local_ip=True):
@@ -45,7 +49,7 @@ def run(station, interface, count):
             sock.bind((str(STATION_LAN[1]), 0))
             sock.connect((str(STATION_LAN[2]), 0))
             # Complete the full comparison even when some replies go missing.
-            results = [trial(station, sock, policy, count) for policy in (0, 2, 2, 0)]
+            results = [trial(station, sock, policy, count, history) for policy in (0, 2, 2, 0)]
         station.command("U")
         station.command("TK")
         station.command("D")
@@ -60,13 +64,14 @@ def main():
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--wifi-device", required=True, help="idle Linux NetworkManager Wi-Fi adapter")
     parser.add_argument("--count", default=120, type=int, help="requests per trial in six-request bursts")
+    parser.add_argument("--history", action="store_true", help="freeze the station recorder on burst failures")
     args = parser.parse_args()
     if not 12 <= args.count <= 1200 or args.count % 6:
         parser.error("--count must be a multiple of 6 between 12 and 1200")
     with serial.Serial(args.cedar, 115200, timeout=0.25, exclusive=True) as port:
         station = Board(port, "cedar")
         try:
-            run(station, args.wifi_device, args.count)
+            run(station, args.wifi_device, args.count, args.history)
         finally:
             if station.ready:
                 port.rts = True

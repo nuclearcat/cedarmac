@@ -36,7 +36,8 @@ for the `esp32` target in ESP-IDF v6.1.1. Notes under each feature describe Ceda
 
 **ESP-MESH and WAPI** are under [feasibility review](TODO.md#feasibility-studies).
 
-Two M5StickCs verified [live link quality](docs/api.md#live-link-quality),
+Two M5StickCs verified the [station incident recorder](docs/api.md#station-incident-recorder),
+[live link quality](docs/api.md#live-link-quality),
 [multi-SSID scans](docs/api.md#multi-ssid-scans) and
 [joining from scan results](docs/api.md#connect-from-a-scan-result).
 The [community checklist](TODO.md#implementing-community-wishes) tracks testing for

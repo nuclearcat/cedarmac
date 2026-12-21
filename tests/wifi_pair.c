@@ -2206,8 +2206,52 @@ static esp_err_t custom_interfaces(void)
 }
 #endif
 
+#ifdef CONFIG_CEDARMAC_STA_RECORDER
+static esp_err_t history(void)
+{
+    cedarmac_sta_history_t status;
+    cedarmac_sta_record_t *entries = calloc(CONFIG_CEDARMAC_STA_RECORDS, sizeof(*entries));
+    if (!entries) {
+        return ESP_ERR_NO_MEM;
+    }
+    esp_err_t err = cedarmac_sta_recorder_read(entries, CONFIG_CEDARMAC_STA_RECORDS, &status);
+    if (err == ESP_OK) {
+        printf("WIRE HISTORY %u %u %u %u\n", status.copied, (unsigned)status.overwritten,
+               status.frozen, (unsigned)status.freeze_on);
+        for (unsigned i = 0; i < status.copied; ++i) {
+            const cedarmac_sta_record_t *r = entries + i;
+            printf("WIRE RECORD %lld %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u\n",
+                   (long long)r->time_us, (unsigned)r->join, (unsigned)r->events, r->channel,
+                   r->power_save, r->reason, r->queue, (unsigned)r->tx, (unsigned)r->delivered,
+                   (unsigned)r->retries, (unsigned)r->unconfirmed, (unsigned)r->tx_timeouts,
+                   (unsigned)r->collisions, (unsigned)r->waits, (unsigned)r->wait_timeouts,
+                   (unsigned)r->queue_drops, (unsigned)r->netif_drops, (unsigned)r->no_memory,
+                   (unsigned)r->rx_skipped, (unsigned)r->naps, (unsigned)r->missed,
+                   (unsigned)r->wait_peak_us);
+        }
+    }
+    free(entries);
+    return err;
+}
+#endif
+
 static esp_err_t command(const char *line)
 {
+#ifdef CONFIG_CEDARMAC_STA_RECORDER
+    if (!strcmp(line, "TRD")) {
+        return cedarmac_sta_recorder_arm(CEDARMAC_RECORD_DISCONNECTED);
+    }
+    if (!strcmp(line, "TRF")) {
+        return cedarmac_sta_recorder_arm(CEDARMAC_RECORD_UNCONFIRMED | CEDARMAC_RECORD_QUEUE_DROP |
+                                         CEDARMAC_RECORD_NETIF_DROP | CEDARMAC_RECORD_RX_SKIP);
+    }
+    if (!strcmp(line, "TR0")) {
+        return cedarmac_sta_recorder_arm(0);
+    }
+    if (!strcmp(line, "TR")) {
+        return history();
+    }
+#endif
 #ifdef CONFIG_CEDARMAC_IDF_API
     if (!running && !strcmp(line, "NI")) {
         return custom_interfaces();

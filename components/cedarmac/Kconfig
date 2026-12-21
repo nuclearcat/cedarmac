@@ -201,6 +201,25 @@ menu "CedarMAC Wi-Fi"
             Select station, AP, both or null mode before esp_wifi_start.
             This build excludes the private profiles and AP test page.
 
+    config CEDARMAC_STA_RECORDER
+        bool "Record recent Wi-Fi station activity and failures in RAM"
+        depends on CEDARMAC_IDF_API
+        default n
+        help
+            Save timestamps, link transitions and counter changes on the
+            radio task. Applications can freeze the record on selected
+            events and read it after disconnect. No payloads, addresses
+            or network profiles are recorded.
+
+    config CEDARMAC_STA_RECORDS
+        int "Station history entries"
+        depends on CEDARMAC_STA_RECORDER
+        range 8 128
+        default 32
+        help
+            Each entry costs 80 bytes of static RAM. The recorder samples
+            activity at most once per 100 ms, plus link transitions.
+
     config CEDARMAC_NVS
         bool "Persist ESP-IDF Wi-Fi settings in NVS"
         depends on CEDARMAC_IDF_API

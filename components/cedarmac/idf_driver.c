@@ -241,6 +241,9 @@ static esp_err_t set_country(const idf_command_t *cmd)
 
 static void clear(void)
 {
+#ifdef CONFIG_CEDARMAC_STA_RECORDER
+    idf_recorder_clear();
+#endif
     atomic_fetch_add(&profile_generation, 1);
     idf_profile_clear(&idf.profiles[0]);
 #ifndef CONFIG_CEDARMAC_STA_ONLY
@@ -632,6 +635,9 @@ void idf_connected(const station_t *sta)
     };
     memcpy(event.ssid, sta->ssid, sta->ssid_len);
     memcpy(event.bssid, sta->bssid, 6);
+#ifdef CONFIG_CEDARMAC_STA_RECORDER
+    idf_recorder_event(CEDARMAC_RECORD_CONNECTED, 0);
+#endif
     idf_event(WIFI_EVENT_STA_CONNECTED, &event, sizeof(event));
 }
 
@@ -717,6 +723,10 @@ void idf_reassociating(const station_t *sta, const uint8_t *f, size_t len, int8_
 {
     idf_carrier_reset();
     wifi_event_sta_disconnected_t event = disconnect_info(WIFI_REASON_ROAMING);
+#ifdef CONFIG_CEDARMAC_STA_RECORDER
+    idf_recorder_event(CEDARMAC_RECORD_DISCONNECTED, event.reason);
+    idf_recorder_event(CEDARMAC_RECORD_JOIN, 0);
+#endif
     idf.connected = false;
     idf.connecting = idf.roaming = true;
     memset(&association, 0, sizeof(association));
@@ -731,6 +741,9 @@ static void leave_station(unsigned reason, bool stopping)
         idf_carrier_reset();
         idf_visit_abort();
         wifi_event_sta_disconnected_t event = disconnect_info(reason);
+#ifdef CONFIG_CEDARMAC_STA_RECORDER
+        idf_recorder_event(CEDARMAC_RECORD_DISCONNECTED, event.reason);
+#endif
         idf.roaming = false;
         idf.connecting = idf.connected = false;
         idf_event(WIFI_EVENT_STA_DISCONNECTED, &event, sizeof(event));
@@ -1364,6 +1377,11 @@ static esp_err_t station_command(idf_command_t *cmd)
 #endif
         esp_err_t err = idf_radio_join(target);
         idf.connecting = err == ESP_OK;
+#ifdef CONFIG_CEDARMAC_STA_RECORDER
+        if (idf.connecting) {
+            idf_recorder_event(CEDARMAC_RECORD_JOIN, 0);
+        }
+#endif
 #ifdef CONFIG_CEDARMAC_SCAN_CONNECT
         if (idf.connecting) {
             idf_scan_forget(&survey.records);
@@ -1725,6 +1743,12 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
 #else
         return idf_ap() ? idf_ap_mbo(cmd->value, cmd->out) : ESP_ERR_WIFI_MODE;
 #endif
+#endif
+#ifdef CONFIG_CEDARMAC_STA_RECORDER
+    case IDF_RECORDER_ARM:
+        return idf_recorder_arm(cmd->value);
+    case IDF_RECORDER_READ:
+        return idf_recorder_read(cmd->out, cmd->value, cmd->extra);
 #endif
     case IDF_GET_STATS: {
         idf_stats_t *s = cmd->out;

@@ -24,7 +24,8 @@ Keep the numbers stable so discussions can refer to this list. The
   2,400/2,400 in each mode despite 793 waits at maximum sleep. Repeat that
   comparison on the original external AP. Record
   ESP-NETIF drops, TX queue waits, missed acknowledgments and skipped receive
-  positions for each burst. The [core affinity results](docs/sleep.md#core-affinity)
+  positions for each burst. The [station recorder](docs/api.md#station-incident-recorder)
+  can freeze on the first failure. The [core affinity results](docs/sleep.md#core-affinity)
   do not establish a scheduling cause.
 - [ ] **3.** Complete the [14 open Wi-Fi verification checks](docs/cve-status.md#more-evidence-needed)
   and keep [security status](SECURITY.md) in sync with the evidence.

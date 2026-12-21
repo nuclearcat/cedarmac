@@ -1310,6 +1310,72 @@ def burst_delta(before, after):
     return {key: after[key] - before[key] for key in keys}
 
 
+def station_history(station):
+    fields = ("us", "join", "events", "channel", "ps", "reason", "queue", "tx", "delivered",
+              "retries", "unconfirmed", "tx_timeouts", "collisions", "waits", "wait_timeouts",
+              "queue_drops", "netif_drops", "no_memory", "rx_skipped", "naps", "missed", "peak_us")
+    station.port.write(b"TR\n")
+    station.port.flush()
+    header = re.fullmatch(rb"HISTORY (\d+) (\d+) ([01]) (\d+)", station.wait())
+    if not header or int(header[1]) > 128:
+        raise RuntimeError("Invalid station history header")
+    count, overwritten, frozen, mask = map(int, header.groups())
+    records = []
+    for _ in range(count):
+        values = station.wait().split()
+        if (len(values) != len(fields) + 1 or values[0] != b"RECORD" or
+                not all(v.isdigit() for v in values[1:])):
+            raise RuntimeError("Invalid station history entry")
+        row = dict(zip(fields, map(int, values[1:])))
+        if (not row["events"] or (records and row["us"] < records[-1]["us"]) or
+                bool(row["events"] & mask) != bool(frozen and len(records) == count - 1)):
+            raise RuntimeError("Station history is out of order or missed its trigger")
+        records.append(row)
+    station.result("TR")
+    if frozen and not records:
+        raise RuntimeError("Station history froze without retaining the trigger")
+    return records, overwritten, frozen, mask
+
+
+def recorder(ap, station):
+    for trial in (1, 2):
+        station.command("TRD")
+        auth = profiles()
+        ap.command("A", auth)
+        station.command("T", auth)
+        station.command("M0")
+        station.command("s")
+        station.command("C")
+        ap.command("L")
+        station.command("U")
+        station.command("D")
+        ap.command("E")
+        station.command("Q")
+        ap.command("Q")
+        saved = station_history(station)
+        records, overwritten, frozen, mask = saved
+        if (not frozen or mask != 4 or saved != station_history(station) or
+                not all(r["join"] == trial for r in records) or
+                not any(r["delivered"] for r in records) or records[-1]["reason"] != 8 or
+                (not overwritten and (records[0]["events"] != 1 or
+                                      not any(r["events"] & 2 for r in records)))):
+            raise RuntimeError("Expected a retained join, traffic and disconnect with reason 8")
+        print(f"PASS  Trigger held {len(records)} records through Wi-Fi stop on join {trial}")
+    station.command("TR0")
+    if station_history(station) != ([], 0, 0, 0):
+        raise RuntimeError("Rearming did not clear the station history")
+
+
+def report_incident(station):
+    records, overwritten, frozen, _ = station_history(station)
+    if not records:
+        raise RuntimeError("No station activity recorded during the burst")
+    print(f"History retained {len(records)}, overwritten {overwritten}, frozen {frozen}")
+    if frozen:
+        for row in records[-4:]:
+            print("Station sample", " ".join(f"{k}={v}" for k, v in row.items() if v), flush=True)
+
+
 class BluetoothProbe:
     def __init__(self, protocol, activity):
         self.status_line = re.compile(protocol.encode() + rb" (\d+) (\d+) (\d+)")
@@ -1718,7 +1784,7 @@ def priorities(ap, station, case):
         print("PASS  32 station datagrams on eight QoS TIDs delivered to the ESP-IDF AP", flush=True)
 
 
-def ht_bursts(ap, station, rx_window=None, link=None):
+def ht_bursts(ap, station, rx_window=None, link=None, history=False):
     auth = profiles()
     ap.command("A", auth)
     stock = station.name == "idf"
@@ -1734,6 +1800,8 @@ def ht_bursts(ap, station, rx_window=None, link=None):
     for policy in (0, 2, 2, 0):
         station.command("M" if policy else "M0")
         time.sleep(1.25)
+        if history:
+            station.command("TRF")
         before = None if stock else burst_snapshot(station)
         if link:
             last = link.progress(station, ap)
@@ -1756,6 +1824,8 @@ def ht_bursts(ap, station, rx_window=None, link=None):
                 failures.append((policy, count))
             continue
         after = burst_snapshot(station)
+        if history:
+            report_incident(station)
         if (after["policy"] != policy or after["effective"] != policy or
                 after["channel"] != 6 or after["secondary"]):
             raise RuntimeError("Association, requested power save mode or HT20 channel changed")
@@ -1805,7 +1875,8 @@ def diagnostics(cedar, reference):
               flush=True)
 
 
-def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=None, classic_ssh=None):
+def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=None, classic_ssh=None,
+        history=False):
     try:
         cedar.boot()
         reference.boot()
@@ -1931,10 +2002,12 @@ def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=N
         if case in ("ap-ampdu-idf", "ap-ampdu-both-idf", "ap-ht40-idf"):
             priorities(cedar, reference, case)
         if case == "ht-burst":
-            ht_bursts(reference, cedar, rx_window)
+            ht_bursts(reference, cedar, rx_window, history=history)
         if case in ("ble-burst", "classic-burst", "classic-burst-idf"):
             with bluetooth_link(case, cedar, classic_ssh) as link:
-                ht_bursts(reference, cedar, link=link)
+                ht_bursts(reference, cedar, link=link, history=history)
+        if case == "recorder":
+            recorder(reference, cedar)
         if case == "stats":
             diagnostics(cedar, reference)
         if case == "netif":
@@ -1972,7 +2045,7 @@ def main():
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor", "live-roles",
-                                           "ap-start-events", "stats", "netif", "quality", "peer-stats", "ht-burst", "wmm", "amsdu",
+                                           "ap-start-events", "stats", "netif", "quality", "peer-stats", "ht-burst", "recorder", "wmm", "amsdu",
                                            "uapsd", "uapsd-legacy", "fragments", "fragments-idf",
                                            "multi-ba", "multi-ba-both", "ap-ampdu", "ap-ampdu-idf",
                                            "ap-ampdu-both", "ap-ampdu-both-idf",
@@ -1995,7 +2068,10 @@ def main():
     parser.add_argument("--wifi-device", help="idle Linux NetworkManager Wi-Fi adapter for --case security-sort")
     parser.add_argument("--classic-ssh", help="use a Linux Classic client over SSH instead of Bluetooth on the AP")
     parser.add_argument("--rx-window", type=int, help="require this negotiated RX window in --case ht-burst")
+    parser.add_argument("--history", action="store_true", help="freeze the station recorder on burst failures")
     args = parser.parse_args()
+    if args.history and args.case not in ("ht-burst", "ble-burst", "classic-burst"):
+        parser.error("--history needs a burst test with a CedarMAC station")
     if args.classic_ssh is not None and (not args.case.startswith("classic") or
                                          not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.@-]*", args.classic_ssh)):
         parser.error("--classic-ssh needs a Classic case and an SSH host or user@host")
@@ -2018,7 +2094,7 @@ def main():
                       "classic-burst-idf", "classic-stop-idf")
         first = "idf" if args.case in stock_pair else "cedar"
         run(board(args.cedar, first), board(args.reference, peer), args.case, args.country_code,
-            args.wifi_device, args.rx_window, args.classic_ssh)
+            args.wifi_device, args.rx_window, args.classic_ssh, args.history)
 
 
 if __name__ == "__main__":

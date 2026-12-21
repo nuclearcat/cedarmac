@@ -13,7 +13,7 @@ from espnow_pair import Board, SIZES, pair
 from espnow_checks import delivery as now_delivery, schedule as now_schedule, search as now_search
 from footprint.run import summary as footprint_summary, trial as footprint_trial
 from wifi_pair import (Board as WifiBoard, BLE, CLASSIC, LinuxClassic, ap_agreements, ap_tx_agreements, check_agreements,
-                       check_sleep_steps, roam, scan_join, sleep_snapshot, window_timing)
+                       check_sleep_steps, roam, scan_join, sleep_snapshot, station_history, window_timing)
 from wpa3_station import results as sae_results, send_profile
 from radio_pair import Radio, rates as check_radio_rates, run as run_radio
 
@@ -881,6 +881,28 @@ def check_copy_counts():
 
 check_copy_counts()
 print("PASS  Callback timing and copy counts must describe the requested frame")
+
+
+def check_history():
+    first = "WIRE RECORD 6000000000 2 8 6 0 0 1 3 4" + " 0" * 13
+    last = "WIRE RECORD 6000100000 2 4 6 0 8" + " 0" * 16
+    lines = ["WIRE HISTORY 2 9 1 4", first, last, "WIRE RESULT 0 8 0 0 0 0"]
+    rows, lost, frozen, mask = station_history(WifiBoard(Console(lines), "cedar"))
+    assert (lost, frozen, mask) == (9, 1, 4)
+    assert rows[0]["delivered"] == 4 and rows[1]["us"] == 6000100000
+    for index, wrong in ((0, "WIRE HISTORY 2 0 0 4"), (0, "WIRE HISTORY 2 0 1 32"),
+                         (1, last), (2, last.replace("6000100000", "100")), (2, last + " 0")):
+        bad = lines.copy()
+        bad[index] = wrong
+        try:
+            station_history(WifiBoard(Console(bad), "cedar"))
+        except RuntimeError:
+            continue
+        raise AssertionError("Invalid station history accepted")
+
+
+check_history()
+print("PASS  Station history validates timestamps, trigger position and record length")
 
 
 class SleepReply(Log):

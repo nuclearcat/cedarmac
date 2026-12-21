@@ -88,6 +88,17 @@ esp_err_t cedarmac_get_key_split(unsigned *ap_keys, unsigned *espnow_keys);
 // esp_wifi_start. Disabling isolation requires CONFIG_CEDARMAC_AP_RELAY.
 esp_err_t cedarmac_ap_set_isolation(bool isolated);
 esp_err_t cedarmac_ap_get_isolation(bool *isolated);
+#ifdef CONFIG_CEDARMAC_STA_RECORDER
+#include <stddef.h>
+#include "cedarmac_recorder.h"
+// Discard existing records. Zero keeps recording until manually rearmed.
+// Otherwise freeze after storing the first entry matching any selected bit.
+esp_err_t cedarmac_sta_recorder_arm(uint32_t freeze_on);
+// Copy the newest entries in chronological order. Pass NULL, 0 for status
+// alone. Reading never consumes entries. Stop retains them until deinit.
+esp_err_t cedarmac_sta_recorder_read(cedarmac_sta_record_t *out, size_t capacity,
+                                     cedarmac_sta_history_t *status);
+#endif
 #ifdef CONFIG_CEDARMAC_LINK_QUALITY
 #include "cedarmac_link.h"
 // Copy current quality for an associated station or one online AP client.

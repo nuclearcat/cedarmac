@@ -293,7 +293,12 @@ country=("$driver"/idf_country.c "$tmp/domains.o")
 "$tmp/idf_vendor"
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_UAPSD=1 tests/idf_stats_test.c "$driver"/idf_stats.c -o "$tmp/idf_stats"
 "$tmp/idf_stats"
+"$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_IDF_API=1 \
+    -DCONFIG_CEDARMAC_STA_RECORDER=1 -DCONFIG_CEDARMAC_STA_RECORDS=8 \
+    tests/recorder_test.c "$driver"/idf_recorder.c -o "$tmp/recorder"
+"$tmp/recorder"
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_HT=1 -DCONFIG_CEDARMAC_MODEM_SLEEP=1 \
+    -DCONFIG_CEDARMAC_STA_RECORDER=1 -DCONFIG_CEDARMAC_STA_RECORDS=8 "$driver"/idf_recorder.c \
     -DCONFIG_CEDARMAC_AP_AIRTIME=1 -DCONFIG_CEDARMAC_HT40=1 -DCONFIG_CEDARMAC_IDF_API=1 -DCONFIG_CEDARMAC_AP_STATS=1 \
     -DCONFIG_CEDARMAC_AP_RELAY=1 -DCONFIG_CEDARMAC_KEY_SPLIT=1 -DCONFIG_CEDARMAC_LINK_QUALITY=1 \
     -DCONFIG_CEDARMAC_IDF_AP_START_EVENTS=1 -DCONFIG_CEDARMAC_AP_HT40=1 \

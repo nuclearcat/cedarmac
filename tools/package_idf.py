@@ -20,6 +20,7 @@ FILES = (
     "components/cedarmac/include/cedarmac_ibss.h",
     "components/cedarmac/include/cedarmac_link.h",
     "components/cedarmac/include/cedarmac_now.h",
+    "components/cedarmac/include/cedarmac_recorder.h",
     "components/cedarmac/include/cedarmac_scan.h",
     "components/cedarmac/include/cedarmac_wds.h",
     "components/cedarmac/include/neighbor.h",
