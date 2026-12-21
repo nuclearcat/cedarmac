@@ -32,7 +32,7 @@ def sleep_budget(radio):
     return periods * beacon_us / 1_000_000
 
 
-def echo(sock, burst_size=6, count=TOTAL, poll=None, interval=None, extra_wait=0):
+def echo(sock, burst_size=6, count=TOTAL, poll=None, interval=None, extra_wait=0, *, require_all_sizes=True):
     sent = {}
     received = set()
     bursts = count // burst_size
@@ -85,7 +85,7 @@ def echo(sock, burst_size=6, count=TOTAL, poll=None, interval=None, extra_wait=0
           f"Missing by payload size {dict(missing)}")
     if missing:
         print("First missing sequences", sorted(sent.keys() - received)[:24])
-    if {len(sent[i]) for i in received} != set(SIZES):
+    if (require_all_sizes or not missing) and {len(sent[i]) for i in received} != set(SIZES):
         raise RuntimeError("No valid reply for at least one payload size")
     return len(sent) - len(received)
 

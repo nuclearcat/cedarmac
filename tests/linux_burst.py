@@ -17,8 +17,10 @@ import serial
 from ht_echo import echo
 from serial_test import MIN_PROBE_GAP, PROBE_COUNT
 from wifi_lab import STATION_LAN, wireless_ap
-from wifi_pair import (Board, bluetooth_link, burst_count, burst_delta, burst_report, burst_snapshot,
-                       classic_ssh_host, profiles, report_incident, start_burst_station)
+from wifi_pair import (Board, CommandFailure, bluetooth_link, burst_count, burst_delta, burst_report,
+                       burst_snapshot, classic_ssh_host, profiles, report_incident, start_burst_station)
+
+ESP_ERR_TIMEOUT = 0x107
 
 
 def private_profile():
@@ -69,6 +71,20 @@ def lease(station):
     return address, bytes.fromhex(match[3].decode())
 
 
+def gateway(station, external):
+    try:
+        station.command("U")
+    except CommandFailure as error:
+        # A short gateway ping on the existing LAN is a failed test, but
+        # the wired sender can still measure all four downlink trials.
+        if not external or error.code != ESP_ERR_TIMEOUT or error.reason or not 0 < error.replies < 5:
+            raise
+        station.command("TK")
+        print(f"FAIL  Gateway returned {error.replies}/5 replies on the original lease", flush=True)
+        return False
+    return True
+
+
 def trial(station, sock, policy, count, history, link=None, channel=6, *, spaced=False):
     stock = station.name == "idf"
     station.command("M" if policy else "M0")
@@ -80,8 +96,10 @@ def trial(station, sock, policy, count, history, link=None, channel=6, *, spaced
         last = link.progress(station, None)
     # Space single probes beyond a ten-beacon nap at 100 TU. They need
     # buffered delivery during sleep but need not form aggregates.
+    # Any loss fails the comparison. Collect the counters even when a
+    # missing packet was the only sample of its size in this trial.
     lost = echo(sock, 1 if spaced else 6, count, interval=MIN_PROBE_GAP if spaced else None,
-                extra_wait=1.024 if policy else 0)
+                extra_wait=1.024 if policy else 0, require_all_sizes=False)
     after = None if stock else burst_snapshot(station)
     if link:
         link.check_burst(station, None, last)
@@ -118,7 +136,7 @@ def run(station, interface, count, history=False, listen_interval=10, classic_ss
         station.command("s")
         station.command("C")
         target = lease(station)[0] if interface is None else STATION_LAN[2]
-        station.command("U")
+        initial = gateway(station, interface is None)
         link = None
         if classic_ssh:
             # The Linux AP sends only Wi-Fi traffic. Use a separate
@@ -134,13 +152,13 @@ def run(station, interface, count, history=False, listen_interval=10, classic_ss
             # Complete the full comparison even when some replies go missing.
             results = [trial(station, sock, policy, count, history, link, channel, spaced=spaced)
                        for policy in (0, 2, 2, 0)]
-        station.command("U")
+        final = gateway(station, interface is None)
         station.command("TK")
         station.command("D")
         station.command("Q")
         if link:
             link.continues(station, None)
-    if not all(results):
+    if not initial or not final or not all(results):
         if station.name == "idf":
             raise RuntimeError("Missing traffic on ESP-IDF")
         if spaced:

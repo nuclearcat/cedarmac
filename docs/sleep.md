@@ -839,6 +839,9 @@ one DHCP lease. It uses a directly connected private IPv4 address for
 the bursts and checks five gateway replies before and after the four
 trials. Each Classic run also checks numbered L2CAP echoes through Wi-Fi
 shutdown. The runner resets the station on exit, including after a failure.
+Any lost reply fails the comparison. If only some gateway pings return
+on the original association, the runner reports the loss and continues
+collecting burst results. A disconnect or no gateway response stops the test.
 
 For a low-rate control, replace `--count 1200` with `--spaced` on either
 AP fixture. Each trial sends ten single requests 1.15 seconds apart,

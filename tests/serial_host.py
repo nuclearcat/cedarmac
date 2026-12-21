@@ -911,6 +911,59 @@ def check_spaced():
 
 check_spaced()
 
+
+def check_partial_delivery():
+    from ht_echo import echo
+    # Losing the last three packets of the first burst removes the only
+    # examples of two sizes in a twelve-packet test.
+    for strict in (True, False):
+        sock = Mock()
+        replies = []
+
+        def send(packet):
+            if int.from_bytes(packet[6:8], "big") not in (3, 4, 5):
+                replies.append(b"\0" + packet[1:])
+
+        sock.send.side_effect = send
+        sock.recv.side_effect = lambda _: replies.pop(0)
+        with patch("select.select", side_effect=lambda *_: (bool(replies), [], [])), redirect_stdout(StringIO()):
+            try:
+                lost = echo(sock, count=12, require_all_sizes=strict)
+                assert not strict and lost == 3
+            except RuntimeError as error:
+                assert strict and "payload size" in str(error)
+    for external, code, reason, count in ((False, 263, 0, 4), (True, 259, 0, 4),
+                                          (True, 263, 200, 4), (True, 263, 0, 0)):
+        board = Console([f"WIRE RESULT {code} {reason} 0 0 0 {count}"])
+        try:
+            linux_burst.gateway(WifiBoard(board, "idf"), external)
+            raise AssertionError("continued after an invalid gateway result")
+        except linux_burst.CommandFailure:
+            assert board.received == b"U\n"
+    def short_ping(op):
+        if op == "U":
+            raise linux_burst.CommandFailure("idf", op, 263, 0, 0, 0, 0, 4)
+
+    station = Mock()
+    station.name = "idf"
+    station.command.side_effect = short_ping
+
+    with patch.object(linux_burst, "private_profile", return_value=()), \
+            patch.object(linux_burst, "start_external"), patch.object(linux_burst, "lease"), \
+            patch.object(linux_burst.socket, "socket"), patch.object(linux_burst, "trial", return_value=True) as trial, \
+            redirect_stdout(StringIO()) as output:
+        try:
+            linux_burst.run(station, None, 120)
+            raise AssertionError("partial gateway delivery passed the comparison")
+        except RuntimeError as error:
+            assert "Missing traffic" in str(error)
+    assert trial.call_count == 4 and output.getvalue().count("4/5 replies") == 2
+    assert [c.args[0] for c in station.command.call_args_list][-3:] == ["TK", "D", "Q"]
+    print("PASS  Partial delivery fails the run after preserving the other HT20 trials and shutdown checks")
+
+
+check_partial_delivery()
+
 for link in (BLE, CLASSIC):
     with patch("wifi_pair.time.sleep"):
         ap, station = Mock(), Mock()

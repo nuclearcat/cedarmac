@@ -10,6 +10,13 @@ import time
 from serial_test import light_sleep_counts, sleep_timing
 
 
+class CommandFailure(RuntimeError):
+    def __init__(self, name, op, err, reason, joined, left, probes, replies):
+        super().__init__(f"{name} {op} failed with {err}, disconnect reason {reason}, "
+                         f"joins {joined}, leaves {left}, probes {probes}, ping replies {replies}")
+        self.code, self.reason, self.replies = err, reason, replies
+
+
 class Board:
     def __init__(self, port, name):
         self.port = port
@@ -110,8 +117,7 @@ class Board:
             raise RuntimeError(f"invalid {self.name} reply for {op}")
         err, reason, joined, left, probes, replies = map(int, result.groups())
         if err:
-            raise RuntimeError(f"{self.name} {op} failed with {err}, disconnect reason {reason}, "
-                               f"joins {joined}, leaves {left}, probes {probes}, ping replies {replies}")
+            raise CommandFailure(self.name, op, err, reason, joined, left, probes, replies)
         return joined, left, probes, replies
 
     def measure(self, op, field):
