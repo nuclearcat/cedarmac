@@ -145,10 +145,10 @@ v6.1.1 and the scheduler in `97c5407` returned 64/64 across all TIDs.
 The HT20 station included DFS and the AP used the burst defaults.
 
 [Host tests](../tests/traffic_test.c) check ordering with all queues
-backlogged. The [QEMU forwarding test](../tests/apsta_forward.c)
-also fills, stages and drains all 16 slots three times. It checks
-that the radio cannot wait for a 17th slot, including with IPv4
-routing and NAT enabled.
+backlogged. The separate [software forwarding test](softap.md#ipv4-routing-and-nat)
+fills, stages and drains all 16 slots three times in QEMU. It checks
+that the radio task never blocks waiting for a 17th slot, including
+with IPv4 routing and NAT enabled. Wi-Fi stays off for that test.
 
 ## Receive path
 

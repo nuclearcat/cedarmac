@@ -95,13 +95,6 @@ keep the radio awake.
 
 ## Verification
 
-The [host tests](../tests/promiscuous_test.c) compile against ESP-IDF's
-public types. They check filters, control headers, unaligned vectors,
-all data lengths from 28 through 4,095 bytes, FCS residue, aggregate
-boundaries, protected metadata and isolation from both network roles.
-The [link check](../cmake/verify_wifi.cmake) rejects transmit and WPA
-components in the standalone image.
-
 On an ESP32-PICO-D4, a standalone test cycled through management,
 control, data, all types, disabled delivery and a removed callback.
 The three individual filters each delivered their selected class only.
@@ -117,3 +110,10 @@ counter stayed unchanged between reports. After disabling delivery,
 maximum modem sleep resumed and 10 of 10 spaced requests received replies.
 One power transition lacked confirmation. The station recovered without
 rejoining. Attached AP and combined builds have compile and host coverage.
+
+The [host tests](../tests/promiscuous_test.c) compile against ESP-IDF's
+public types. They check filters, control headers, unaligned vectors,
+all data lengths from 28 through 4,095 bytes, FCS residue, aggregate
+boundaries, protected metadata and isolation from both network roles.
+The [link check](../cmake/verify_wifi.cmake) rejects transmit and WPA
+components in the standalone image.

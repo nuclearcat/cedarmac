@@ -1,7 +1,8 @@
 # Ad-hoc networking without an AP
 
-**Open lab prototype for the original ESP32.** Two devices can exchange
-IP packets directly in an independent basic service set (IBSS). There is
+**[Two M5StickCs](#two-esp32-boards) exchanged 20 pings over the air**
+without an AP. Each board took a turn creating the independent basic
+service set (IBSS). This open lab prototype has
 no authentication, encryption or routing. Use only on an isolated network
 with test data. Linux interoperability is tracked in
 [CedarMAC #8](https://github.com/nuclearcat/cedarmac/issues/8).

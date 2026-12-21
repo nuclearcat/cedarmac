@@ -1,5 +1,9 @@
 # Using ESP-IDF applications with CedarMAC
 
+The [ESP32 hardware results](#hardware-results) cover Espressif’s station
+example, AP and station traffic, role changes and reconnects. See
+[how we test](../TESTING.md) for the boards and procedures.
+
 The optional compatibility layer defines **89 of 89 functions** declared in
 [ESP-IDF v6.1.1's Wi-Fi header](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html)
 for the original ESP32 with the configuration below. It supports switching
@@ -200,14 +204,19 @@ happens on AP startup or station connection.
 
 ### Interface checks
 
+**On two ESP32 boards**, run the [Wi-Fi test](#two-board-wi-fi-test)
+with `--case netif`. It replaces the station interface, reattaches
+the same AP interface, tests DHCP and traffic in both directions and
+repeats the sequence without rebooting.
+
 The unmodified ESP-IDF v6.1.1 `simple_ota_example`, `mqtt` and
 `https_request` examples linked with the full driver and the
 station-only driver. These are build checks for the shared
 `protocol_examples_common` connection helper. They do not exercise
 cloud services or install firmware.
 
-Run the [lifecycle test](../tests/idf_netif.c) only in ESP Emulator
-1.6.0. It uses the [virtual receive adapter](idf-behavior.md#reproduce-without-boards)
+**Software test only.** Run the [lifecycle test](../tests/idf_netif.c)
+in ESP Emulator 1.6.0. It uses a [test-only receive adapter](idf-behavior.md#reproduce-without-boards)
 for the open test AP. Expect two leases on the high-level interface,
 `NETIF custom driver lease` on the third connection and `NETIF PASS`.
 The test rejects a duplicate driver and verifies that the old binding
@@ -232,11 +241,6 @@ python tests/idf_api_check.py build-netif
         --timeout 30s --exit-on 'NETIF PASS'
 )
 ```
-
-For hardware, run the [two-board Wi-Fi test](#two-board-wi-fi-test)
-with `--case netif`. It replaces the station interface, reattaches
-the same AP interface, tests DHCP and traffic in both directions and
-repeats the sequence without rebooting.
 
 ## Behavior and limits
 
@@ -395,10 +399,31 @@ leaves the active settings unchanged. If the stored format is incompatible,
 use the original firmware to restore defaults or explicitly remove just
 `cedarmac/wifi` with the NVS API. The driver never erases the partition.
 
+#### Test with a disposable partition
+
+Two USB-powered M5StickC Plus2 boards (ESP32-PICO-V3-02 revision 3.1,
+8 MB flash) passed the [five-boot test](../tests/nvs_boot.c) using ESP-IDF v6.1.1. One
+ran the full API and the other used `CONFIG_CEDARMAC_STA_ONLY=y`.
+The repeated run included all-channel security sorting, two extra
+attempts, and, for the full build, 300 TU, DTIM 3 and a 7,200-second
+renewal interval. Each printed all four `NVS boot … complete` lines in order, followed by
+`NVS PASS on boot 5`. These were software restarts. The test never
+started Wi-Fi or required a real network.
+
+The boards had a single 1 MiB factory application at `0x10000`. We
+checked that 24 KiB at `0x3f0000` was unused and erased on each board.
+We used a temporary partition table with the same factory and PHY
+partitions and moved the test image's `nvs` partition to that empty
+region. After the run we restored the original partition tables and
+erased just the temporary region. The original NVS at `0x9000` stayed
+untouched. Verify your own layout first. Flashing the test replaces
+the application and the partition table. A previously used test
+partition may skip steps, so require the complete sequence.
+
 #### Test without a board
 
 With [ESP-IDF QEMU](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/tools/qemu.html)
-installed, run the [five-boot test](../tests/nvs_boot.c) from the project root.
+installed, repeat the five-boot test from the project root.
 Use a fresh virtual flash image. The test never starts the radio.
 
 ```sh
@@ -417,27 +442,6 @@ kept the temporary profile active when switching back to flash and removed
 the stored profile on restore from RAM mode. With empty storage, CedarMAC
 defaults to station mode and HT20. The reference build started in AP mode
 with the station width set to HT40.
-
-#### Test with a disposable partition
-
-Two USB-powered M5StickC Plus2 boards (ESP32-PICO-V3-02 revision 3.1,
-8 MB flash) passed the same five-boot test using ESP-IDF v6.1.1. One
-ran the full API and the other used `CONFIG_CEDARMAC_STA_ONLY=y`.
-The repeated run included all-channel security sorting, two extra
-attempts, and, for the full build, 300 TU, DTIM 3 and a 7,200-second
-renewal interval. Each printed all four `NVS boot … complete` lines in order, followed by
-`NVS PASS on boot 5`. These were software restarts. The test never
-started Wi-Fi or required a real network.
-
-The boards had a single 1 MiB factory application at `0x10000`. We
-checked that 24 KiB at `0x3f0000` was unused and erased on each board.
-We used a temporary partition table with the same factory and PHY
-partitions and moved the test image's `nvs` partition to that empty
-region. After the run we restored the original partition tables and
-erased just the temporary region. The original NVS at `0x9000` stayed
-untouched. Verify your own layout first. Flashing the test replaces
-the application and the partition table. A previously used test
-partition may skip steps, so require the complete sequence.
 
 ### Ad-hoc networking
 
@@ -1674,8 +1678,9 @@ with a 260 ms discovery dwell covering two beacon periods.
 Each cycle checks that the radio entered maximum modem sleep, requests
 a disconnect and verifies that the AP removed the station within 3 s.
 The station retries a missed disassociation ACK up to three times.
-In a separate M5StickC test build, we simulated a timeout before
-each first transmission. The AP recorded all 12 departures on retry.
+In a separate run, test firmware on the M5StickC suppressed the first
+departure frame in each cycle to trigger a timeout. The AP recorded all 12
+departures over the air on retry.
 With the shorter 90 ms scan minimum, some runs missed the AP during
 discovery before they could complete all 12 cycles.
 
@@ -1739,8 +1744,8 @@ BSSID. Each station queries the AP, receives a suggestion, then handles
 an unsolicited suggestion after selecting maximum modem sleep. The AP
 must receive status 7 both times. The CedarMAC station also checks its
 buffered delivery count and eight-beacon sleep interval.
-The [in-memory test](../tests/softap_test.c) supplies a real second
-authenticator to check acceptance and reassociation.
+The [host test](../tests/softap_test.c) runs a second authenticator
+in memory to check acceptance and reassociation.
 
 The [roaming test](scan.md#roaming) changes the AP's address while
 the station is surveying for a new BSSID. It times the last reply
@@ -1887,6 +1892,8 @@ Use `--rounds 6` to extend the home-channel test.
 
 ## Hardware results
 
+### SmartConfig and live role changes
+
 In the [ESPTouch v2 hardware test](smartconfig.md#laptop-and-two-esp32-boards),
 a Linux laptop sent an encrypted Wi-Fi profile over the air. One M5StickC
 ran the CedarMAC receiver and the other ran a stock ESP-IDF WPA2 access
@@ -1906,6 +1913,8 @@ received all five ping replies. The separate `combined` test also
 passed. On the first board the API lifecycle test with default API
 settings finished each of 12 cycles with eight tasks and 223,780
 bytes of free 8-bit heap.
+
+### Key slots, client counters and scans
 
 Two M5StickCs passed `key-split` with an encrypted ESP-NOW peer in
 the last reserved slot for each allocation. With six and nine keys,
@@ -1935,6 +1944,8 @@ last among four names. In `scan-connect` the station joined the chosen
 hidden BSSID with zero additional discovery dwells. Each case passed
 three times, including WPA2, DHCP and ping.
 
+### ESP-IDF station example
+
 An M5StickC ran ESP-IDF v6.1.1's `examples/wifi/getting_started/station`
 with the [SDK patch](integration.md#install-in-a-dedicated-sdk-checkout).
 The example source was unchanged. Only the flash size (4 MB) and temporary
@@ -1942,6 +1953,8 @@ credentials changed. A second M5StickC ran a stock ESP-IDF WPA2 AP on
 channel 6. The station obtained a DHCP lease, reconnected automatically
 after an AP restart and answered all five pings on each connection.
 Use disposable credentials because the example prints them over serial.
+
+### WPA3 and WPA2 joins
 
 Two M5StickCs exchanged station and AP roles. The full `wpa3` run
 returned 180 of 180 pings across 12 SAE joins and six WPA2 joins.
@@ -1969,6 +1982,8 @@ returned 40 of 40 pings. Each role accepted the peer's protected
 departure. An independent configuration test matched the stock
 driver's PMF opt-out and FTM return values.
 
+### Country and transmit power
+
 The country test passed with each M5StickC acting as the AP in turn.
 CedarMAC and ESP-IDF v6.1.1 both reported the peer's Country element,
 adopted the code on association, completed DHCP and ping, and restored
@@ -1987,6 +2002,8 @@ roles, so the results include their different antennas and calibrations.
 These observations show the direction of the change. Use a calibrated
 RF setup to measure absolute output. The API accepts signed readbacks,
 including values below the smallest allowed request.
+
+### Wi-Fi roles and roaming
 
 Two M5StickC boards with ESP32-PICO-D4 chips and ESP-IDF v6.1.1 ran
 the paired test with the checks from `12e2269`. The main suite received
@@ -2052,6 +2069,8 @@ in `a6698ff` the three-join test and two 25-join runs passed, including
 all 40 pings per long run. The cause of the single failure remains
 unconfirmed.
 
+### Statistics, rates and hidden networks
+
 The `stats` case checked the five individual masks, all groups,
 zero and an unknown bit before start, in each role and after stop.
 Both drivers returned success, including for fast-connect cleanup.
@@ -2085,6 +2104,8 @@ the station reported no buffered deliveries at 5.2 seconds and three
 at 15.3 seconds on the same association. Waiting for that second
 snapshot avoids ending the test before it can verify buffering.
 
+### Shutdown and restart
+
 On the CedarMAC board the shutdown test at `8e2c3ab` completed 12 cycles.
 Each cycle cancelled a blocking scan from a separate task, stopped Wi-Fi
 from a scan-completion event, released ADC2 and deinitialized the driver.
@@ -2112,6 +2133,8 @@ of 370 each, including ten spaced downlink packets. Another run without
 ARP diagnostics at `4e75563` received 370 replies. It finished six
 stop and deinit cycles with 213,568 bytes free each time. The example
 also built as C++ and with HT and modem sleep disabled.
+
+### ESP-NOW and CSI on hardware
 
 An ESP-NOW test through the API missed an acknowledgment for one
 1,000-byte clear message. The next two runs completed six and three

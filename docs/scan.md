@@ -129,16 +129,18 @@ fresh matching beacon or probe response. A missing AP costs a confirmation
 dwell. The station discards the list and remaining retries on success.
 Explicit joins from a saved scan result remain pinned to the caller's choice.
 
-The host [join tests](../tests/join_test.c) simulate competing APs,
-security changes, a missing winner, late replies and ties. They check
-zero, one and two extra attempts on ranked candidates after a rejection
-or timeout and up to 255 retries on the first fast-scan match. The
-[emulator comparison](idf-behavior.md#connection-retries) checks the
-attempt counts against stock ESP-IDF. In the [two-board test](api.md#two-board-wi-fi-test)
+In the [two-board test](api.md#two-board-wi-fi-test)
 with `--case strongest`, CedarMAC joined
 the reference hidden WPA2 AP twice, including DHCP, pings both ways
 and buffered traffic with maximum modem sleep. The ESP-IDF station also
 joined the visible CedarMAC AP twice using its all-channel scan.
+
+The [host tests](../tests/join_test.c) supply competing AP records,
+security changes, a missing winner, late replies and ties. They check
+zero, one and two extra attempts on ranked candidates after a rejection
+or timeout and up to 255 retries on the first fast-scan match. The
+[software comparison with stock ESP-IDF](idf-behavior.md#connection-retries)
+counts authentication attempts against a virtual WPA2 AP.
 
 ### Two APs sharing a name
 

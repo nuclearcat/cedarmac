@@ -5,7 +5,7 @@ address and reach the board at [http://192.168.4.1/](http://192.168.4.1/).
 The standalone AP excludes the station profile. A [combined build](#simultaneous-station-and-ap)
 lets the ESP32 use a separate upstream connection. The AP provides local
 access to the board. [Client isolation](#client-isolation) is on by default.
-For two local networks, see [two virtual SoftAP networks](#two-virtual-softap-networks).
+For two local networks, see [two SSIDs on one radio](#two-virtual-softap-networks).
 
 For a WPA3-only or mixed WPA2/WPA3 network, use the
 [ESP-IDF SoftAP API](api.md#wpa3-personal) and provide the password in
@@ -76,8 +76,10 @@ can reveal the name on the air. Hiding it adds no access control.
 
 ## Two virtual SoftAP networks
 
-An original ESP32 can advertise **two SSIDs at once** with
+One ESP32 radio can advertise **two SSIDs at once** with
 `CONFIG_CEDARMAC_VIRTUAL_AP=y` in the [ESP-IDF API build](api.md).
+In the [hardware test](#openwrt-and-the-stock-esp32), an OpenWrt client
+joined one SSID while a stock ESP32 stayed connected to the other.
 The option defaults to off. Each network has its own BSSID, credentials,
 client table, DHCP leases, power-save queues and group keys. Both share
 the radio, one 20 MHz channel, one beacon interval and the AP transmit
@@ -527,6 +529,12 @@ APSTA keeps the two networks separate by default. CedarMAC honors
 [ESP-IDF's lwIP options](https://github.com/espressif/esp-idf/blob/v6.1.1/components/lwip/Kconfig#L259-L270)
 in both component and patched SDK builds. Leave IPv6 forwarding off.
 
+**Test coverage.** A phone reached the ESP32’s local page while the
+station exchanged traffic with its upstream network in the
+[APSTA hardware test](#verification). Forwarding between the two
+networks has passed only the QEMU packet test below. Routing and NAT
+still need a physical client.
+
 | Application | Configure under **Component config → LWIP** |
 | --- | --- |
 | Local AP services only | Leave `CONFIG_LWIP_IP_FORWARD` off. |
@@ -556,7 +564,7 @@ frame so lwIP can prepend the outgoing Ethernet header. With NAPT compiled
 in, [ESP-IDF v6.1.1 copies forwarded frames as needed](https://github.com/espressif/esp-lwip/blob/c6f2f878e7b0f86033214b85547d579be43351e3/src/core/ipv4/ip4.c#L409-L427).
 
 <details>
-<summary>Test forwarding in QEMU without a radio</summary>
+<summary>Reproduce the software forwarding test in QEMU</summary>
 
 From the CedarMAC root with ESP-IDF and QEMU installed, run the
 [packet test](../tests/apsta_forward.c) with Espressif's NAT defaults.
@@ -572,7 +580,6 @@ The test exchanges UDP packets through both CedarMAC queues before,
 during and after translation. To check plain routing, use
 `idf.py -B build-napt menuconfig` to disable NAT and rerun the command.
 Disable IPv4 forwarding too to verify isolation in both directions.
-Over-the-air testing is pending.
 
 </details>
 
@@ -868,9 +875,11 @@ exceed a client's scan dwell or inactivity timeout.
 
 Protected APs still renew the group key on departure, including with
 periodic renewal disabled. Set `gtk_rekey_interval = 3600` to request
-hourly renewal on a new API profile. The [host tests](../tests/softap_test.c)
-check missed beacon deadlines, buffered group delivery and two simulated
-60-second rotations, plus departure with periodic renewal disabled.
+hourly renewal on a new API profile. In the [two-board timing test](#two-client-test)
+the first scheduled key change occurred at 60.4 seconds. The
+[host tests](../tests/softap_test.c) advance the clock through two
+60-second rotations and check missed beacon deadlines, buffered group
+delivery and departure with periodic renewal disabled.
 
 ## Two-client test
 
@@ -923,7 +932,7 @@ measure delivery across skipped DTIMs.
 
 ## Verification
 
-The board tests used an ESP32-PICO-D4 with 4 MB flash, ESP-IDF v6.1.1
+The following board tests used an ESP32-PICO-D4 with 4 MB flash, ESP-IDF v6.1.1
 and a four-client limit. Standalone WPA2-CCMP tests used channel 6.
 
 | Test | Result |
@@ -931,7 +940,6 @@ and a four-client limit. Standalone WPA2-CCMP tests used channel 6.
 | Visible AP, firmware sources from `4e95e62` | A phone associated twice, received a DHCP lease each time and displayed the page before and after reconnecting. |
 | Hidden AP, firmware sources from `6f2e7f6` | A fresh temporary name was absent from ordinary discovery. A directed laptop probe found the AP on channel 6 and reported WPA2. The ESP32 recorded probe responses. |
 | WMM and HT20 on the M5StickC | A laptop observed WMM, HT capabilities, a single primary channel and CCMP. A phone joined three times. The ESP32 issued three leases, acknowledged traffic in both directions and served the page on two separate connections. The phone displayed it before and after reconnecting. |
-| Open AP | Built with a one-client limit and the page disabled. Tested in memory. |
 | Simultaneous WPA2 station and WPA2 AP | Both interfaces used channel 11. The station received all three gateway replies and answered 120 of 120 laptop pings. The phone associated twice, received two leases and displayed the local page. |
 | [Paired ESP-IDF application](api.md#hardware-results) | An ESP-IDF station joined the hidden CedarMAC AP, received a lease and exchanged pings before and after reconnecting. In APSTA mode one link carried traffic while the other reconnected. |
 | [Channel switch announcements](scan.md#channel-switches) | The AP-only application moved associated ESP-IDF and CedarMAC stations from channel 6 to 1 and back. |
@@ -961,7 +969,9 @@ beacons in about 101 seconds. Across all traffic, 50 of 1,646 completed
 attempts ended in an unconfirmed transmission, including failures before
 the first phone joined. This counter includes discovery traffic.
 
-Run `./tests/run.sh` for [station-to-AP tests in memory](../tests/softap_test.c).
+**Separate software checks.** We tested the open AP build with a one-client
+limit and the page disabled in memory. Run `./tests/run.sh` for the
+[station-to-AP host tests](../tests/softap_test.c).
 They cover four open clients, simultaneous protected clients, wrong keys,
 replay and integrity checks, group key changes after departure, power-save
 delivery, mixed 11b/g/n rates, slot reuse and reconnects. See also the

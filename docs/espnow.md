@@ -8,6 +8,10 @@ The CedarMAC link check excludes Espressif's Wi-Fi MAC, supplicant
 and ESP-NOW libraries. The [second-board reference](../tests/espnow_peer/)
 is a separate ESP-IDF project that uses Espressif's driver.
 
+Two M5StickCs exchanged [all 5,880 test messages](cve-status.md#radio-tests)
+over the air between CedarMAC and stock ESP-IDF, covering every v2
+payload length in both directions with and without encryption.
+
 ## Two-board test
 
 Use two ESP32 boards you control. The commands below assume 4 MB flash,
@@ -293,9 +297,10 @@ standard callback. Both callbacks run on the radio task after releasing
 the peer lock. The optional report follows the standard callback.
 With this option enabled, wait for all pending sends before deinitializing.
 
-The [host test](../tests/now_policy_test.c) drives the queue and DMA
-completion code with a simulated clock. The [two-board test](#retry-capacity-and-recovery-test)
-checks retry timing and expiry on hardware.
+The [two-board test](#retry-capacity-and-recovery-test) measures retry
+timing and expiry on M5StickCs. The [host test](../tests/now_policy_test.c)
+controls the clock to exercise the queue and DMA completion code at
+specific deadlines.
 
 ### Independent retries
 

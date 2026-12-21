@@ -4,7 +4,7 @@
 
 **23 of 29 numbered items are complete.** Five remain open and the
 Arduino package (6) is deferred. All nine P2 items are complete.
-The [hardware checks](#-hardware-validation) and
+See [results on ESP32 boards](TESTING.md). The [hardware checks](#-hardware-validation) and
 [power measurements](#power-measurements-to-collect) below track additional
 tests beyond the numbered items.
 
@@ -17,7 +17,7 @@ Keep the numbers stable so discussions can refer to this list. See the
 
 ### 🔴 P0 — Production readiness
 
-- [x] **1.** [Flash-backed Wi-Fi configuration](docs/api.md#flash-storage) with opt-in NVS persistence, RAM selection and reset. Verified on the host, in QEMU and on two ESP32s.
+- [x] **1.** [Flash-backed Wi-Fi configuration](docs/api.md#flash-storage) with opt-in NVS persistence, RAM selection and reset. [Two M5StickC Plus2 boards](docs/api.md#test-with-a-disposable-partition) passed five boots each. Separate software tests cover the same sequence.
 - [ ] **2.** Resolve [HT20 burst loss with maximum modem sleep](docs/sleep.md#packet-loss-after-joining).
   Increasing the wait for TX queue space addressed one source of loss.
   The [paired test](docs/sleep.md#paired-ht20-burst-test) returned 720/720
@@ -32,7 +32,8 @@ Keep the numbers stable so discussions can refer to this list. See the
   at a fixed rate reproduced this pattern for 172 of 173 losses with
   twelve requests per burst at ten beacons and Bluetooth off.
   A [single early wake retry](docs/openwrt.md#recovery-after-a-failed-wake)
-  recovered all 3,600 replies in trials with simulated failures.
+  recovered all 3,600 replies in trials where the M5StickC Plus2
+  deliberately withheld one wake frame.
   The [ordinary traffic retest](docs/openwrt.md#ordinary-traffic-after-the-change)
   still lost entire bursts at eight beacons. Check AP transmission
   failures against skipped receive positions separately from buffering.
@@ -45,7 +46,8 @@ Keep the numbers stable so discussions can refer to this list. See the
   do not establish a scheduling cause.
 - [x] **3.** Check [the Wi-Fi functions CedarMAC replaces](SECURITY.md).
   The [register](docs/cve-status.md) covers 15 CVE references across the MAC,
-  driver key installation, ESP-NOW and SmartConfig. Host tests passed.
+  driver key installation, ESP-NOW and SmartConfig. It separates
+  [two-board radio tests](docs/cve-status.md#radio-tests) from host checks.
   [Five CedarMAC builds and two stock ESP-IDF builds](docs/cve-status.md#build-evidence)
   confirmed which libraries provide the functions.
 - [x] **4.** Resolve or document the [ESP-IDF v6.1.1 differences in priority order](docs/idf-behavior.md#priorities).
@@ -54,7 +56,7 @@ Keep the numbers stable so discussions can refer to this list. See the
   - [x] Repeat with the stock v6.2-beta1 peer. The full setter still returns `ESP_FAIL` before start.
   - [x] Verify [SoftAP startup events on hardware](docs/idf-behavior.md#board-check) with `--case ap-start-events` on five boots per driver.
   - [x] Offer an [AP default](docs/idf-behavior.md#initial-mode) for apps that omit mode selection. Still require an AP profile.
-  - [x] Check [bandwidth defaults and fallback](docs/idf-behavior.md#bandwidth-preference) across mode, protocol and country changes in the emulator.
+  - [x] Compare [reported bandwidth defaults and fallback](docs/idf-behavior.md#bandwidth-preference) across mode, protocol and country changes in the software API test.
   - [x] Match both bandwidth setters' errors on inactive interfaces.
   - [x] Keep home-channel event history across deinit and restore within one boot.
   - [x] Apply live rate-only changes to subsequent submissions and preserve pending completions.
@@ -118,9 +120,9 @@ Keep the numbers stable so discussions can refer to this list. See the
 
 - [ ] **23.** Validate the [four-address Ethernet bridge (WDS)](docs/wds.md#volunteer-hardware-check)
   on an ESP32 with Ethernet, a compatible AP and two wired clients.
-  The host simulation passes. Confirm simultaneous upstream DHCP leases,
+  The in-memory host test passes. Confirm simultaneous upstream DHCP leases,
   acknowledgments and gateway traffic before and after reconnecting.
-- [x] **24.** [Optional APSTA IPv4 routing and NAT](docs/softap.md#ipv4-routing-and-nat) through lwIP. Default isolation, routing and NAT verified in QEMU.
+- [x] **24.** [Optional APSTA IPv4 routing and NAT](docs/softap.md#ipv4-routing-and-nat) through lwIP. The software packet test passed for isolation, routing and NAT. [Hardware check pending](#-hardware-validation).
 - [ ] **25.** Verify [IBSS interoperability with Linux](docs/ibss.md#volunteer-hardware-check).
   [Two ESP32s](docs/ibss.md#two-esp32-boards) passed both startup orders
   and all 20 pings. The tested Linux ath12k adapter did not advertise IBSS.
@@ -214,7 +216,7 @@ which ones to add to the numbered roadmap.
 - [x] [Channel State Information (CSI) reporting](docs/csi.md)
 - [x] [ESP-IDF `esp_wifi_*` compatibility layer](docs/api.md) for station, SoftAP, APSTA and null mode
 - [x] [SmartConfig](docs/smartconfig.md) with ESPTouch v1, v2, reserved data and optional mode 2 encryption. Encrypted v2 passed on two M5StickCs with a [Linux sender](docs/smartconfig.md#send-from-linux).
-- [x] [AirKiss and automatic ESPTouch v1/AirKiss selection](docs/smartconfig.md) with Tencent Cloud and Espressif sender fixtures. Both selections verified in ESP Emulator.
+- [x] [AirKiss and automatic ESPTouch v1/AirKiss selection](docs/smartconfig.md#software-tests). Software tests cover both selections using packet sizes from Tencent Cloud and Espressif senders. [Phone tests pending](#-hardware-validation).
 - [x] [Country settings and 802.11d](docs/api.md#country-settings)
 - [x] [Transmit power control](docs/api.md#transmit-power)
 - [x] [Dynamic carrier sense](docs/api.md#dynamic-carrier-sense)
@@ -281,18 +283,20 @@ application checks separately.
 
 - [x] Add [`esp_wifi_ap_get_sta_list_with_ip()`](docs/idf-compatibility.md#softap-client-addresses)
   for `WIFI_AP_DEF`. Compare DHCP precedence, ARP fallback and unknown
-  addresses with ESP-IDF in the emulator. Check second-AP isolation.
-- [ ] Run the [two-board test](docs/api.md#two-board-wi-fi-test) with
-  client IPv4 lookup on hardware. Verify the DHCP event address, then
-  use a static-IP client to check ARP fallback and repeat with two SSIDs.
+  addresses with ESP-IDF in the software test. Check second-AP isolation.
+- [x] Verify the default AP client IPv4 lookup against the DHCP event
+  on [two M5StickCs](docs/idf-compatibility.md#softap-client-addresses)
+  with one associated station.
+- [ ] Use a static-IP client to check ARP fallback on an ESP32 AP and
+  repeat the DHCP and ARP checks with two SSIDs.
 - [x] [Compare stock Wi-Fi settings](tools/check_wifi_config.py) with a
   configured CedarMAC build. Report ignored booleans and mismatches in
   both directions without logging application strings.
-- [x] Start [both SDK roaming examples](tests/idf_compat/roaming.py) with
+- [x] Run software startup tests on [both SDK roaming examples](tests/idf_compat/roaming.py) with
   unmodified defaults, compare startup with stock and reproduce the
   original rejection with MBO off. Preserve RAM storage when copying a
   stock configuration with NVS enabled.
-- [x] Boot the [SDK SmartConfig example](docs/smartconfig.md#verification)
+- [x] Boot the [SDK SmartConfig example in software](docs/smartconfig.md#software-tests)
   to the scan event on both drivers with CedarMAC SmartConfig enabled.
 - [x] Check [stock NVS profiles](docs/idf-compatibility.md#stored-profiles)
   with CedarMAC persistence off and on. Verify that the original stock
@@ -356,7 +360,8 @@ CedarMAC still lacks all six ESP-IDF DPP entry points.
   and heap use and pass the [link check](cmake/verify_wifi.cmake) without
   stock Wi-Fi MAC or supplicant archives.
 - [ ] **DPP-3. Run the [ESP-IDF enrollee example](https://github.com/espressif/esp-idf/tree/v6.1.1/examples/wifi/wifi_easy_connect/dpp-enrollee) unchanged.**
-  Match DPP-1 in the emulator. Initialization must succeed in STA and
+  Match the DPP-1 software reference before testing over the air.
+  Initialization must succeed in STA and
   APSTA and return `ESP_ERR_DPP_FAILURE` in AP-only mode or on a second
   initialization. Check `WIFI_EVENT_DPP_URI_READY` and reject listening
   before Wi-Fi starts with `ESP_ERR_INVALID_STATE`. Verify [action frames
@@ -407,7 +412,7 @@ driver on the same board before tuning it.
 | Milestone | Feature | Effort | How to verify it |
 | --- | --- | --- | --- |
 | 1 | [Maximum modem sleep and configurable listen interval](docs/sleep.md#hardware-comparison) (done) | Low | Verified association fields on the host and wake times above and below the DTIM period on the board. |
-| 2 | [Disconnected-state sleep and reconnect backoff](docs/sleep.md#disconnected-hardware-comparison) (done) | Low | Verified the PHY-off intervals, then simulated AP loss at the receiver and confirmed WPA2, DHCP and gateway replies on recovery. |
+| 2 | [Disconnected-state sleep and reconnect backoff](docs/sleep.md#disconnected-hardware-comparison) (done) | Low | Measured PHY-off intervals on an M5StickC. The test firmware filtered incoming frames to trigger link loss, then rejoined the AP over WPA2, obtained a DHCP lease and received gateway replies. |
 | 3 | [Dynamic frequency scaling (DFS)](docs/sleep.md#dynamic-frequency-scaling) (done) | Medium | Checked CPU clocks, radio lock activity and buffered traffic on the board. Tested key renewal with an in-memory peer. |
 | 4 | [Automatic light sleep while associated](docs/sleep.md#automatic-light-sleep) (done) | High | Verified CPU sleep entries, wake locks and buffered traffic with both modem sleep policies on one association. |
 | 5 | [Clean driver shutdown and restart](docs/api.md#hardware-results) (done) | Medium | Repeated connect, stop and restart on hardware. A separate 12-cycle test checked scan cancellation, ADC2 ownership, task counts and heap integrity. |
@@ -428,8 +433,8 @@ driver on the same board before tuning it.
 
 ## Implementing community wishes
 
-Each checked feature has host tests and an ESP32 build. The indented
-checkboxes track the remaining hardware tests on the original ESP32.
+The indented checkboxes record completed and pending ESP32 hardware
+tests. Each implemented feature also has host tests and an ESP32 build.
 Optional behavior stays off by default. The ESP-NOW peer table still
 defaults to 20 entries.
 
@@ -503,8 +508,8 @@ the original requests and credit the people who raised them.
     entries, including a slot transferred from SoftAP to ESP-NOW and back.
 
 - [x] **[Four-address station bridge prototype](docs/wds.md).**
-  Two simulated wired clients retain separate upstream DHCP leases.
-  Full-size WPA2 traffic passes before and after key renewal.
+  In the host test only, two in-memory clients retain separate upstream
+  DHCP leases and exchange full-size WPA2 traffic across key renewal.
   [CedarMAC #7](https://github.com/nuclearcat/cedarmac/issues/7) ·
   [esp-iot-bridge #16](https://github.com/espressif/esp-iot-bridge/issues/16) ·
   [ESP-IDF #16094](https://github.com/espressif/esp-idf/issues/16094)
@@ -512,8 +517,8 @@ the original requests and credit the people who raised them.
     to verify radio reception, ACKs and wired DHCP with a compatible AP.
 
 - [x] **[Open ad-hoc networking prototype (IBSS)](docs/ibss.md).**
-  Two simulated lwIP peers exchange ARP and pings with either peer
-  creating the network. Tests also cover beacon timing and peer expiry.
+  Two ESP32 boards exchanged traffic directly. Separate host tests
+  check ARP, beacon timing and peer expiry with two lwIP interfaces.
   [CedarMAC #8](https://github.com/nuclearcat/cedarmac/issues/8) ·
   [ESP-IDF #989](https://github.com/espressif/esp-idf/issues/989)
   - [x] [Two M5StickCs](docs/ibss.md#two-esp32-boards) passed both
@@ -817,8 +822,8 @@ multi-client, ESP-NOW, monitoring and CSI tests.
   and ordered events](tests/idf_behavior/esp32.txt) for ESP-IDF v6.1.1.
 - [x] Check lifecycle errors, ordered stop events, channel changes,
   overlapping scans and [running role changes](docs/api.md#changing-roles-while-running).
-  Recheck the [comparison](docs/idf-behavior.md) on five emulator boots
-  per driver and test live role changes on two boards.
+  Test live role changes on two boards and reproduce the
+  [software API comparison](docs/idf-behavior.md#results) on five boots per driver.
 - [x] Document the [remaining differences](docs/idf-behavior.md#priorities)
   under item 4. Keep the [link check](cmake/verify_wifi.cmake) that
   excludes stock Wi-Fi MAC and supplicant archives.

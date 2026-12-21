@@ -1,10 +1,10 @@
 # Four-address Ethernet bridge
 
-**Prototype for the original ESP32.** Two wired clients can use the
-upstream DHCP server and keep their own Ethernet addresses through one
-Wi-Fi association. This works in the host simulation. The ESP32 radio,
-Ethernet interface and AP still need a joint test in
-[CedarMAC #7](https://github.com/nuclearcat/cedarmac/issues/7).
+**Hardware verification pending.** The bridge lets wired clients keep
+their own Ethernet addresses behind one Wi-Fi station. In the host test,
+two lwIP clients obtained separate upstream DHCP leases in memory.
+The next step is to [test the ESP32 radio, Ethernet interface and AP together](#volunteer-hardware-check).
+We track that work in [CedarMAC #7](https://github.com/nuclearcat/cedarmac/issues/7).
 
 ## What you need
 

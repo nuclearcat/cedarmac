@@ -6,9 +6,10 @@ Both drivers kept all eight of their Classic Bluetooth links active
 through Wi-Fi shutdown. The [trial data](openwrt-ht20.csv) include
 missing replies and failed checks.
 
-In a [separate recovery test](#recovery-after-a-failed-wake), a
-shorter retry after a simulated wake failure improved delivery
-from 2,790/3,600 to 3,600/3,600. [Ordinary traffic](#ordinary-traffic-after-the-change)
+In a [separate recovery test](#recovery-after-a-failed-wake), the
+M5StickC Plus2 deliberately withheld one wake frame per maximum-sleep
+trial. A shorter retry improved delivery over Wi-Fi from 2,790/3,600
+to 3,600/3,600. [Ordinary traffic](#ordinary-traffic-after-the-change)
 still lost replies. The baseline below used the previous policy.
 
 With maximum sleep, 214 of CedarMAC's 350 missing replies
@@ -348,10 +349,10 @@ policy waited one second before sending another Null Data frame with
 the Power Management bit clear. At 60 requests per second that can
 add 60 frames to an AP's queue.
 
-We used the [failed wake test](sleep.md#check-recovery-after-a-failed-wake)
-to withhold one local wake submission after a beacon indicated waiting
-unicast. We simulated the failure only in trials 2 and 3. The board
-timed the next request to send the frame. A real transmission can
+In trials 2 and 3 only, [test firmware on the ESP32](sleep.md#check-recovery-after-a-failed-wake)
+withheld one wake submission after a beacon indicated waiting unicast.
+The board timed the next request to send the frame. All other traffic
+used the radio as usual. A transmission can
 reach the AP even if the station never receives an acknowledgment.
 
 The previous image (`206c173`) and the patched image (`0e2aa52`) used
@@ -378,12 +379,12 @@ the first verified reply of any sequence.
 | Patched | Off | 6 | 2,159/2,160 | 2,160/2,160 | 12.20–18.60 | 30–843 | — |
 | Patched | On | 4 | 1,436/1,440 | 1,440/1,440 | 10.49–18.83 | 745–834 | 700 |
 
-The previous policy took 1,000–1,010 ms to retry in all ten simulated
-failures. In those trials 764 of the 810 missing replies came before
+The previous policy took 1,000–1,010 ms to retry in all ten trials
+with an injected failure. In those trials 764 of the 810 missing replies came before
 the first sequence that returned. The [patched policy](sleep.md#packet-delivery)
 scheduled one retry after 10 ms and requested it in 10.49–18.83 ms.
 The sender verified all 3,600 replies in those ten trials. The station
-counted 15 failed wakes, including the ten simulated failures, and
+counted 15 failed wakes, including the ten injected failures, and
 scheduled ten early retries.
 
 The timing check measures the next request from the policy. It
@@ -404,7 +405,7 @@ follow the [baseline definitions](#reading-the-measurements) and
 ### Ordinary traffic after the change
 
 We then ran eight more boots of the patched image with `--count 1200`
-and no simulated failures. The last four boots used twelve requests
+without withholding any wake frames. The last four boots used twelve requests
 per burst, twice each at ten and eight beacons. At eight beacons,
 five such bursts fit in 819.2 ms, or 60 requests on the nominal
 schedule. At ten beacons, six bursts fit, or 72 requests.

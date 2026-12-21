@@ -11,9 +11,10 @@ ESP32 · ESP-IDF v6.1.1 · 2.4 GHz
 | How fast was the downlink? | **20.02 Mbit/s** median TCP on the four-buffer station and **19.39 Mbit/s** on stock in a five-run hardware test. The ranges overlapped. |
 | How much heap did station-only mode free? | **31,596 bytes** after DHCP versus full CedarMAC, with four receive buffers and `-Os`. |
 
-The build comparison uses Espressif’s unchanged example. The hardware tests
-use separate applications and revisions. Compare drivers within each test.
-All memory figures are in bytes.
+We measured throughput and packet delivery over the air on [ESP32 boards](TESTING.md).
+Image sizes and static RAM come from builds of Espressif’s unchanged example.
+The tests use different applications and revisions. Compare drivers within
+each test. All memory figures are in bytes.
 
 ## Firmware size and RAM
 

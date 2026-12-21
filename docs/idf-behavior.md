@@ -1,10 +1,13 @@
 # ESP-IDF behavior on ESP32
 
-The [same application](../tests/idf_behavior/main/app.c) ran against ESP-IDF
-v6.1.1 and CedarMAC in [ESP Emulator 1.6.0](https://github.com/espressif/esp-emulator/releases/tag/v1.6.0).
-Each driver reproduced its results across five fresh boots. These counts
-describe the emulator. The [live mode test](api.md#changing-roles-while-running)
-also checks event order and traffic on hardware.
+**On ESP32 boards**, we compared [SoftAP startup events](#board-check)
+on two M5StickCs and checked [transmit rates](#transmit-rate-on-hardware)
+at the receiving radio. Two M5StickC Plus2 boards also exchanged traffic
+through [live mode changes](api.md#smartconfig-and-live-role-changes).
+
+**In software**, a separate [417-call comparison](#results) checks return
+values, output fields and event order against ESP-IDF v6.1.1. See the
+[hardware test index](../TESTING.md) for over-the-air coverage.
 
 **For portable applications**, select the mode explicitly before start,
 keep a single owner for scan results and disconnect before changing
@@ -34,6 +37,11 @@ same-channel restart emits no redundant change. The optional SoftAP startup
 events [matched ESP-IDF on two M5StickCs](#board-check).
 
 ## Results
+
+The numbers in this table come from [ESP Emulator 1.6.0](https://github.com/espressif/esp-emulator/releases/tag/v1.6.0).
+The [same application](../tests/idf_behavior/main/app.c) ran with each
+driver and a virtual AP. Each driver reproduced its results across five
+fresh boots. The [board checks](#board-check) are reported separately.
 
 The [default comparison](../tests/idf_behavior/esp32.txt) records the stock
 result first. A second result after `|` shows a difference. The same probe
@@ -81,7 +89,8 @@ and [configuration checks](idf-compatibility.md#configuration-checks).
 
 ## Events an application can observe
 
-The event names below omit the Wi-Fi and IP prefixes. The test compares
+The table summarizes the [software comparison](#results). Event names
+omit the Wi-Fi and IP prefixes. The test compares
 callback order within each stage. It ignores timestamps and whether a
 callback ran before the initiating call returned.
 
@@ -140,7 +149,7 @@ With a narrower channel plan the reported direction can differ. CedarMAC
 also skips this intermediate event in b/g-only mode. APSTA and 40 MHz
 startup keep their usual events.
 
-This option changes event delivery only. In a separate emulator check,
+This option changes event delivery only. In the software comparison,
 both `esp_wifi_get_channel()` and `esp_wifi_get_home_channel()` already
 returned the final 20 MHz channel inside the first stock callback. The
 callbacks do not establish whether the radio briefly used 40 MHz.
@@ -166,10 +175,15 @@ M5StickCs (ESP32-PICO-D4). On all ten starts per driver, the first change
 reported channel 6 with a secondary above, the second cleared the secondary
 and `AP_START` followed. The first event's old primary was 1 on the initial
 start and 6 on restart. The final home channel was 6 with no secondary.
-Both images also passed five emulator boots each. With the option disabled
-the emulator test caught a single change before the first start.
+
+**Software comparison.** The separate [API test](#results) also passed
+on five boots per driver. Disabling the option produced a single change
+before the first start.
 
 ## Return codes and settings
+
+These are [software test results](#results). For observed transmission
+rates, see the [two-board measurements](#transmit-rate-on-hardware).
 
 | Call or state | ESP-IDF v6.1.1 | CedarMAC |
 | --- | --- | --- |
@@ -360,7 +374,7 @@ All three options default off. APSTA and b/g-only operation stay at
 20 MHz. A saved or explicit 20 MHz choice survives mode and protocol
 changes. `esp_wifi_restore()` clears it.
 
-In a separate four-boot emulator check, the AP started on channel 6 with
+In a separate four-boot software test, the AP reported channel 6 with
 the secondary above. After stop, limiting the range to channel 6 alone
 or channels 4–8 made CedarMAC start at 20 MHz. Restoring the wider range
 allowed 40 MHz again. The checks also covered saving 20 MHz for both
@@ -368,8 +382,8 @@ roles and reloading it from NVS.
 
 An [AP explicitly set to 40 MHz](softap.md#ht40) refuses to start without
 a permitted pair. While wide, CedarMAC rejects a country change that
-would exclude the secondary channel. Stock accepted that change in the
-emulator. These checks cover reported channels and return codes only.
+would exclude the secondary channel. Stock accepted that change in this
+software test. These checks cover reported channels and return codes only.
 
 ### Channel readback on hardware
 
@@ -387,16 +401,17 @@ the getter to change the value to `WIFI_SECOND_CHAN_NONE`. CedarMAC
 ### Initial mode
 
 The [mode reference](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html#_CPPv417esp_wifi_set_mode11wifi_mode_t)
-specifies STA by default. With SoftAP support, stock reported AP on blank
+specifies STA by default. The [software test](#results) checked the initial mode.
+With SoftAP support, stock reported AP on blank
 flash, with NVS disabled and after `esp_wifi_restore()`. With stock
 `CONFIG_ESP_WIFI_SOFTAP_SUPPORT=n` and CedarMAC `CONFIG_CEDARMAC_STA_ONLY=y`,
-both reported STA in all three cases across five emulator boots.
+both reported STA in all three cases across five boots.
 
 Enable `CONFIG_CEDARMAC_IDF_DEFAULT_AP=y` for applications that configure
 an AP without first calling `esp_wifi_set_mode()`. A saved mode takes
 precedence. Restore returns to AP mode. CedarMAC still requires an AP
-profile. In a separate test without one, stock started an open network
-in the emulator and CedarMAC returned `ESP_ERR_WIFI_SSID`.
+profile. In a separate software test without one, stock started an open
+network and CedarMAC returned `ESP_ERR_WIFI_SSID`.
 
 ## Other differences from the guide
 
@@ -408,6 +423,10 @@ in the emulator and CedarMAC returned `ESP_ERR_WIFI_SSID`.
   left the test value 65535 untouched on a running, idle station.
 
 ## Reproduce without boards
+
+The commands below reproduce the API comparison only. For radio tests,
+use the [two-board Wi-Fi](api.md#two-board-wi-fi-test) or
+[transmit-rate](api.md#two-board-radio-test) procedure.
 
 Activate an unmodified ESP-IDF v6.1.1 checkout with its Wi-Fi libraries
 present. Put `esp-emu` on PATH or pass `--emu /path/to/esp-emu`.
@@ -434,8 +453,9 @@ too. Use `--report /tmp/observed.txt` to save a new comparison for review.
 The default build directory is `build-idf-behavior/`.
 
 The main probe uses disposable NVS, synthetic names, an open [virtual AP](https://github.com/espressif/esp-emulator/blob/v1.6.0/docs/guides/NETWORKING.md)
-and DHCP. It never reads the project's Wi-Fi profile. **Use the probe
-only in the emulator.** It resets Wi-Fi storage and starts a test AP.
+and DHCP. It never reads the project's Wi-Fi profile. **Run this probe
+only on a disposable ESP Emulator image.** It resets Wi-Fi storage and
+starts a test AP.
 Each boot runs the cases in sequence. Later calls can reflect earlier
 settings, including across a driver restart.
 

@@ -320,10 +320,10 @@ wakeups. Rechecking the high-resolution deadline after a FreeRTOS
 timeout kept each CedarMAC wait to a single PHY-off interval. Both
 eight-second waits lasted over 7.999 seconds.
 
-In a separate on-board test an in-memory WPA2 peer renewed the group
-and pairwise keys six times each. Each exchange followed a measured
-low-clock interval with the PHY off. Protected traffic passed after
-renewal. The live router's rekey schedule was unchanged.
+In a separate test the ESP32 ran both ends of a WPA2 exchange in memory.
+It renewed group and pairwise keys six times each after measured low-clock
+intervals with the PHY off. Protected traffic passed in memory after renewal.
+For a key change over the air, see the [two-board AP timing test](softap.md#two-client-test).
 
 ## Automatic light sleep
 
@@ -919,8 +919,8 @@ buffered unicast indications at maximum sleep without requiring aggregation.
 
 #### Check recovery after a failed wake
 
-On the CedarMAC external test image, add `--wake-check` to simulate
-one failed wake notification during each maximum-sleep trial. Use
+With the external AP test firmware on the ESP32, add `--wake-check` to
+withhold one wake notification during each maximum-sleep trial. Use
 eight beacons so a normal nap leaves room in the AP's queue.
 
 ```sh
@@ -937,7 +937,8 @@ the [retry counters](api.md#diagnostics) when available. The usual
 delivery and sleep checks still apply. The test leaves both sleep-off
 trials unchanged. Without `--wake-check` the test never withholds a
 notification. In the [OpenWrt comparison](openwrt.md#recovery-after-a-failed-wake)
-all ten simulated failures retried in under 19 ms with this policy.
+the M5StickC Plus2 requested a retry in under 19 ms in all ten trials
+with an injected failure.
 
 ### Retest with WMM and DFS
 

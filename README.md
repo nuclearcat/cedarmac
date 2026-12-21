@@ -2,9 +2,9 @@
 
 **CedarMAC runs directly on the ESP32 and controls its built-in 2.4 GHz radio.**
 It replaces Espressif’s Wi-Fi MAC and ESP-NOW binaries with open-source C.
-More chips planned.
+We test over the air on M5StickC and M5StickC Plus2 boards. More chips planned.
 
-[Build](#build-your-project) · [Features](FEATURES.md) · [Hardware tests](docs/api.md#hardware-results) · [Benchmarks](BENCHMARKS.md) · [Roadmap](ROADMAP.md) · [Why CedarMAC?](#why-cedarmac) · [Sponsor a feature](#support-development)
+[Build](#build-your-project) · [Features](FEATURES.md) · [Hardware tests](TESTING.md) · [Benchmarks](BENCHMARKS.md) · [Roadmap](ROADMAP.md) · [Why CedarMAC?](#why-cedarmac) · [Sponsor a feature](#support-development)
 
 ## Build your project
 
@@ -37,11 +37,12 @@ Roaming, SmartConfig and saved Wi-Fi profiles may need changes.
 - Compare packet loss and latency on an [existing WPA2 access point](docs/sleep.md#existing-wpa2-ap-burst-test) with one USB-connected ESP32 and a wired Linux sender. Add `--timings run.csv` to record each request. The [OpenWrt results](docs/openwrt.md) cover CedarMAC, stock ESP-IDF and [recovery after a failed wake](docs/openwrt.md#recovery-after-a-failed-wake).
 - For [Classic Bluetooth](docs/integration.md#optional-classic-scheduler), the experimental scheduler uses ESP-IDF's proprietary `libcoexist.a`. It is off by default. One laptop L2CAP link passed both startup orders with a separate Wi-Fi AP. [Sustained traffic](docs/sleep.md#matched-channel-tests) can lose replies, and [Classic on both ESP32 boards](docs/integration.md#classic-on-both-esp32-boards) remains unreliable.
 
-In our [over-the-air SmartConfig test](docs/smartconfig.md#laptop-and-two-esp32-boards),
-a Linux laptop sent encrypted Wi-Fi settings to an M5StickC running CedarMAC.
-That board joined a WPA2 network hosted by a second M5StickC and sent
-a UDP acknowledgment back to the laptop.
-See the [roadmap](ROADMAP.md) for open hardware checks.
+### Tested on ESP32 boards
+
+In the [SmartConfig test](docs/smartconfig.md#laptop-and-two-esp32-boards),
+a laptop sent encrypted Wi-Fi settings to one M5StickC. The board joined
+the other M5StickC’s WPA2 network and sent a UDP acknowledgment back to
+the laptop. See [hardware results and test procedures](TESTING.md).
 
 ## Patch ESP-IDF (optional)
 

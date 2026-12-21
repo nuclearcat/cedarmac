@@ -1,6 +1,7 @@
 # CedarMAC build and test guide
 
 See [Standalone run](../README.md#standalone-run) for prerequisites and setup.
+The [hardware tests](../TESTING.md) list the boards, peers and results.
 Run these commands from the project root with ESP-IDF active.
 The first build downloads the [supplicant sources](#source-dependency).
 
@@ -466,6 +467,12 @@ meaning of the serial TX and retry counters.
 
 ## Tests and limits
 
+### Tests on ESP32 boards
+
+For live checks with two ESP32s, run the [radio test](api.md#two-board-radio-test)
+for raw transmission and temporary channel changes. The [Wi-Fi tests](api.md#two-board-wi-fi-test)
+cover the country plan, transmit power, connected channel visits and roaming.
+
 With **Receive iPerf 2 benchmarks** and both aggregation options enabled,
 `python tests/ht_echo.py` resets the board and sends 360 ICMP echo requests
 in bursts to its DHCP address. This Linux test uses a datagram ping socket
@@ -481,6 +488,14 @@ between bursts and stops if the station disconnects. With maximum modem
 sleep it allows one extra listen interval for outstanding replies after
 the usual 800 ms wait. It reports late replies separately and never
 resends a probe.
+
+Hardware tests on an ESP32-PICO-D4 covered WPA2-Personal and WPA-Personal
+on channel 13 with CCMP for both unicast and group traffic. Both modes
+obtained a lease and received three of three gateway replies. In the
+[SoftAP test](softap.md#verification), a phone joined twice and fetched
+the test page on both connections.
+
+### Host tests
 
 Run `./tests/run.sh` on Linux with a C compiler, binutils, development
 headers for OpenSSL and zlib, and Python 3. OpenSSL is a host-test dependency.
@@ -506,18 +521,11 @@ reconnects. The data tests exercise every Ethernet length
 from 14 to 1,514 bytes in both legacy and QoS frames.
 No live AP, private profile or iPerf installation is needed.
 
-For live checks with two ESP32s, run the [radio test](api.md#two-board-radio-test)
-for raw transmission and temporary channel changes. The [Wi-Fi tests](api.md#two-board-wi-fi-test)
-cover the country plan, transmit power, connected channel visits and roaming.
-
-Earlier hardware tests on an ESP32-PICO-D4 covered WPA2-Personal and WPA-Personal
-on channel 13 with CCMP for both unicast and group traffic. Both modes
-obtained a lease and received three of three gateway replies. TKIP was
-tested in software only. The TKIP hardware path remains experimental.
-
 SoftAP host tests cover discovery, association, power-save queues, client
-limits and WPA2 group key renewal. A phone joined an ESP32-PICO-D4 twice
-and fetched the test page on both connections.
+limits and WPA2 group key renewal. TKIP has software tests only.
+Its hardware path remains experimental.
+
+### Protocol support
 
 Both roles support [WPA3-Personal](api.md#wpa3-personal) and
 [protected management frames](api.md#protected-management-frames) in the

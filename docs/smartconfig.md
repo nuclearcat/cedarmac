@@ -13,7 +13,9 @@ in C. The feature is off by default. It adds no dependency on
 For the [stock ESP-IDF example](idf-compatibility.md#sdk-examples),
 enable `CONFIG_CEDARMAC_SMARTCONFIG=y` in the full build. This provides
 all seven `esp_smartconfig.h` functions and both [acknowledgment helpers](#controlling-replies)
-in `smartconfig_ack.h`. Provisioning with a real phone still needs verification.
+in `smartconfig_ack.h`. ESPTouch v1, AirKiss and combined mode have
+[software tests](#software-tests) only. Provisioning with a phone still
+needs verification.
 
 | Sender mode | CedarMAC |
 | --- | --- |
@@ -197,25 +199,29 @@ In one early trial the receiver heard the channel 6 AP on channel 5
 and lost data blocks.
 Once the guide identifies an AP, the receiver now checks its beacons and
 probe responses for the primary channel. It keeps decoded blocks when
-retuning. The [radio model](../tests/smartconfig_test.c) covers both data
-directions and verifies that APSTA stays on the SoftAP channel.
+retuning.
+
+<a name="host-and-emulator"></a>
+
+### Software tests
+
+**On the host**, the [receiver tests](../tests/smartconfig_test.c) feed
+frames in both directions, check that APSTA stays on the SoftAP channel
+and cover stopping midstream, restarting, repeated starts and stale events.
 
 The [offline sender test](../tests/esptouch_sender_test.py) compares all
 155 UDP lengths with an [Android test vector](../tests/esptouch_vectors.h).
 
 ```sh
+./tests/run.sh
 python3 tests/esptouch_sender_test.py
 ```
 
-### Host and emulator
-
-Run the [host tests](../tests/esptouch_test.c) and the
-[emulator test](../tests/smartconfig/main/app.c) with
+**For firmware regression tests**, run the [test application](../tests/smartconfig/main/app.c) in
 [ESP Emulator 1.6.0](https://github.com/espressif/esp-emulator/releases/tag/v1.6.0).
-Neither command opens a serial port.
+This uses a virtual AP and generated sender traffic. It requires no boards.
 
 ```sh
-./tests/run.sh
 python tests/smartconfig/run.py --emu /path/to/esp-emu --sdk-example
 ```
 
@@ -227,17 +233,17 @@ example receives no profile during this check.
 The tests supply synthetic phone frames using packet sizes from
 [Espressif’s Android sender](https://github.com/EspressifApp/EsptouchForAndroid/tree/370face1de6f22bfd9fc70abfc9e31d13c228d56)
 and [Tencent Cloud’s AirKiss sender](https://www.npmjs.com/package/qcloud-iotexplorer-appdev-plugin-wificonf-airkiss/v/3.0.118).
-The virtual ESP32 exercises AirKiss, v1, encrypted v2 and both outcomes
-of combined mode on each network.
+The test application exercises AirKiss, v1, encrypted v2 and both outcomes
+of combined mode with open and WPA2 virtual APs.
 The open AP covers DHCP, event order and UDP replies, including AirKiss
 with and without a continuing phone transmission. Each of five runs
 produced 30 broadcasts and one completion event. Three also produced
-30 direct replies. The [host tests](../tests/smartconfig_test.c) cover
-stopping midstream, restarting, repeated starts and stale events. A
-separate stock check posted synthetic settings events on three boots.
+30 direct replies. A separate stock check posted synthetic settings
+events on three boots.
 For v1, v2 and AirKiss, start returned `ESP_OK` with the event data and
 `ESP_ERR_INVALID_ARG` with a null address. Repeated stops completed.
-The emulated WPA2 AP covers key installation and association. Its
-protected receive trailers differ from ESP32 DMA. The laptop test above
-verified WPA2 DHCP on hardware. Setup with a [physical phone](../TODO.md#-hardware-validation)
-remains open.
+
+The virtual WPA2 AP covers key installation and association. Its
+protected receive trailers differ from ESP32 DMA. We verified DHCP and
+the UDP reply over WPA2 in the [two-board test](#laptop-and-two-esp32-boards).
+[Phone tests](../TODO.md#-hardware-validation) remain open.
