@@ -22,8 +22,23 @@ static sta_ethernet_t delivered;
 static unsigned online, left;
 static sta_tim_t tim;
 
-// Count calls into the authenticator independently of port-open events.
-static unsigned auth_starts;
+// Observe actual programming as well as admission events. The station in
+// this test uses software crypto. Only the AP writes the register bank.
+wmac_t test_mac;
+static unsigned auth_starts, pairwise_programs, group_programs;
+bool __real_wmac_set_ap_key(wmac_t *, unsigned, unsigned, const uint8_t *, const uint8_t *);
+bool __wrap_wmac_set_ap_key(wmac_t *mac, unsigned iface, unsigned slot,
+                            const uint8_t *peer, const uint8_t *key)
+{
+    assert(mac == &test_mac);
+    if (slot >= WMAC_PAIRWISE_SLOT) {
+        ++pairwise_programs;
+    } else {
+        ++group_programs;
+    }
+    return __real_wmac_set_ap_key(mac, iface, slot, peer, key);
+}
+
 bool __real_ap_auth_start(ap_auth_t *ap, unsigned aid);
 bool __wrap_ap_auth_start(ap_auth_t *ap, unsigned aid)
 {
@@ -2197,7 +2212,11 @@ static void periodic_rotation(void)
         memcpy(ip, lab.mac, 6);
         memcpy(ip + 6, phone, 6);
         assert(!sta_encapsulate(&s, ip, sizeof(ip), uplink));
+        unsigned ptks = pairwise_programs, gtks = group_programs;
+        unsigned pairwise = WMAC_PAIRWISE_SLOT + aid - 1;
+        assert(!wmac_ap_key_enabled(&test_mac, WMAC_AP_INTERFACE, pairwise));
         handshake(ap, &s, true);
+        assert(pairwise_programs == ptks + 1 && wmac_ap_key_enabled(&test_mac, WMAC_AP_INTERFACE, pairwise));
         assert(s.security == security && personal_ready(security) && personal_has_ptk(security));
         assert(softap_client(ap, aid, &client) && client.online);
         exchange(ap, &s, 6000);
@@ -2228,12 +2247,14 @@ static void periodic_rotation(void)
             assert(softap_client(ap, aid, &client) && client.online);
             exchange(ap, &s, us + 3000);
             assert((meta.key_slot != slot) == (test != 0));
+            assert(pairwise_programs == ptks + 1 && group_programs == gtks + period * test);
 #ifdef CONFIG_CEDARMAC_AP_STATS
             assert(softap_peer_stats(ap, s.aid, &after));
             assert(after.group_generation == before.group_generation + test);
 #endif
         }
         assert(softap_disconnect(ap, aid) && !softap_client(ap, aid, &client));
+        assert(!wmac_ap_key_enabled(&test_mac, WMAC_AP_INTERFACE, pairwise));
         assert(sta_link_lost(&s, 20) == STA_DISCONNECTED);
         assert(s.security == security && !personal_ready(security) && !personal_has_ptk(security));
         assert(!sta_encapsulate(&s, ip, sizeof(ip), uplink));
@@ -3490,17 +3511,18 @@ static void complete_ft(station_t *s, softap_t *target, int64_t ms, ft_test_t te
         softap_tick(target, ms * 1000);
         assert(next(target, ms * 1000) && downlink[0] == FC_BEACON);
     }
-    unsigned starts = auth_starts;
+    unsigned starts = auth_starts, ptks = pairwise_programs;
     softap_receive(target, uplink, len, 0, ms * 1000);
     n = next(target, ms * 1000);
     assert(n && downlink[0] == FC_REASSOC_RESP);
     if (test == FT_LATE) {
         assert(le16(downlink + HEADER + 2) && online == before && auth_starts == starts);
+        assert(pairwise_programs == ptks);
         assert(sta_receive(s, downlink, n, ms) == STA_REJECTED);
         return;
     }
     assert(!le16(downlink + HEADER + 2) && online == before + 1);
-    assert(auth_starts == starts + 1);
+    assert(auth_starts == starts + 1 && pairwise_programs == ptks + 1);
     if (test == FT_NO_ASSOC_IES) {
         assert(sta_receive(s, downlink, HEADER + 6 + STA_FCS, ms) == STA_KEY_FAILED);
         return;
@@ -3520,6 +3542,7 @@ static void complete_ft(station_t *s, softap_t *target, int64_t ms, ft_test_t te
     softap_receive(target, uplink, len, 0, ms * 1000 + 100);
     assert(next(target, ms * 1000 + 100) == n && !memcmp(original, downlink, n - STA_FCS));
     assert(online == before + 1 && auth_starts == starts + 1);
+    assert(pairwise_programs == ptks + 1);
     assert(sta_receive(s, downlink, n, ms) == STA_CONNECTED);
     assert(personal_ready(s->security) && s->fast_transition && s->ht.mcs && !s->reassociating);
     softap_client_t client;

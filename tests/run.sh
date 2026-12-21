@@ -72,6 +72,19 @@ lwip_src=("$lwip"/src/core/{def,init,inet_chksum,ip,mem,memp,netif,pbuf,raw,stat
     "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections -o "$tmp/roam_test"
 "$tmp/roam_test"
 
+# Use the firmware's key programming paths with an in-memory register bank.
+# Restrict ESP_PLATFORM to the two adapters. The rest stays on the host.
+mkdir "$tmp/driver"
+printf '%s\n' '#include "wmac.h"' 'extern wmac_t test_mac;' '#undef ESP32_WMAC' \
+    '#define ESP32_WMAC (&test_mac)' > "$tmp/driver/mmio.h"
+touch "$tmp/driver/sdkconfig.h"
+registers=(-DESP_PLATFORM -I"$tmp/driver" -include "$tmp/driver/mmio.h")
+"$cc" "${flags[@]}" "${upstream[@]}" "${registers[@]}" -c "$base/personal.c" -o "$tmp/personal_mac.o"
+station_keys=("$tmp/personal_mac.o" "$hardware/keys.c")
+ap_flags=(-DHOSTAPD -DCONFIG_NO_RADIUS -DCONFIG_CEDARMAC_AP_STATS=1 -DCONFIG_CEDARMAC_APSTA=1
+          -DCONFIG_CEDARMAC_KEY_SPLIT=1 -DCONFIG_CEDARMAC_VIRTUAL_AP=1)
+"$cc" "${flags[@]}" "${upstream[@]}" "${registers[@]}" "${ap_flags[@]}" \
+    -c "$base/ap_auth.c" -o "$tmp/ap_auth_mac.o"
 authenticator=("$src"/ap/{wpa_auth,wpa_auth_ie,wpa_auth_ft,pmksa_cache_auth}.c
                "$src"/crypto/{aes-wrap,aes-siv,aes-ctr}.c)
 (
@@ -86,28 +99,28 @@ for fragments in on off; do
     if [[ $fragments == off ]]; then
         profile=(-UCONFIG_CEDARMAC_FRAGMENT -UCONFIG_CEDARMAC_FRAGMENT_TX "$base"/{ccmp,protect}.c)
     fi
-    "$cc" "${flags[@]}" "${upstream[@]}" "${profile[@]}" -DHOSTAPD -DCONFIG_NO_RADIUS \
-        -DCONFIG_CEDARMAC_AP_STATS=1 -DCONFIG_CEDARMAC_AP_RELAY=1 -DCONFIG_CEDARMAC_LINK_QUALITY=1 \
-        -DCONFIG_CEDARMAC_AP_MULTICAST_UNICAST=1 -DCONFIG_CEDARMAC_AP_AIRTIME=1 -DCONFIG_CEDARMAC_APSTA=1 \
-        -DCONFIG_CEDARMAC_KEY_SPLIT=1 -DCONFIG_CEDARMAC_VIRTUAL_AP=1 -DCONFIG_CEDARMAC_SCAN_CONNECT=1 \
+    "$cc" "${flags[@]}" "${upstream[@]}" "${profile[@]}" "${ap_flags[@]}" \
+        -DCONFIG_CEDARMAC_AP_RELAY=1 -DCONFIG_CEDARMAC_LINK_QUALITY=1 -DCONFIG_CEDARMAC_SCAN_CONNECT=1 \
+        -DCONFIG_CEDARMAC_AP_MULTICAST_UNICAST=1 -DCONFIG_CEDARMAC_AP_AIRTIME=1 \
         -DCONFIG_CEDARMAC_AP_RX_AMPDU=1 -DCONFIG_CEDARMAC_AP_TX_AMPDU=1 -DCONFIG_CEDARMAC_AP_UAPSD=1 -DCONFIG_CEDARMAC_UAPSD=1 \
         -I"$base" tests/softap_test.c "$hardware"/keys.c \
         "$driver"/softap.c "$driver"/wmm.c "$driver"/rx_dma.c "$driver"/link_quality.c "${station[@]}" \
-        "$base/ap_auth.c" "$tmp"/{ap_owe,ieee802_11}.o "${authenticator[@]}" \
+        "$tmp"/{ap_auth_mac,ap_owe,ieee802_11}.o "${authenticator[@]}" \
         "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections,--wrap=os_get_reltime,--wrap=clock_gettime \
-        -Wl,--wrap=ap_auth_start -o "$tmp/softap_test"
+        -Wl,--wrap=ap_auth_start,--wrap=wmac_set_ap_key -o "$tmp/softap_test"
     "$tmp/softap_test"
 done
 "$cc" "${flags[@]}" -Wall -Wextra tests/virtual_ap_test.c "$driver"/virtual_ap.c -o "$tmp/virtual_ap"
 "$tmp/virtual_ap"
 
 "$cc" "${flags[@]}" "${upstream[@]}" -DHOSTAPD -DCONFIG_NO_RADIUS -DCONFIG_TESTING_OPTIONS \
-    -I"$base" tests/personal_test.c "${station[@]}" \
+    -I"$base" tests/personal_test.c "${station[@]}" "${station_keys[@]}" \
     "${authenticator[@]}" \
     "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections -o "$tmp/personal_test"
 "$tmp/personal_test"
 "$cc" "${flags[@]}" "${upstream[@]}" -I"$base" -Wall -Wextra -Wno-unused-parameter \
-    tests/key_state_test.c "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections -o "$tmp/key_state"
+    tests/key_state_test.c "${station_keys[@]}" "$tmp/cedarmac_wpa.a" -lcrypto \
+    -Wl,--gc-sections,--wrap=wmac_set_key -o "$tmp/key_state"
 "$tmp/key_state"
 
 for window in 8 16 32; do
@@ -230,9 +243,6 @@ for dual in "" -DCONFIG_CEDARMAC_APSTA=1; do
     "$tmp/now_dma"
 done
 # Run the real ESP-NOW completion loop with register and clock substitutes.
-mkdir "$tmp/driver"
-printf '%s\n' '#include "wmac.h"' 'extern wmac_t test_mac;' '#undef ESP32_WMAC' \
-    '#define ESP32_WMAC (&test_mac)' > "$tmp/driver/mmio.h"
 echo 'typedef void *intr_handle_t;' > "$tmp/driver/esp_intr_alloc.h"
 echo '#define DMA_ATTR __attribute__((aligned(4)))' > "$tmp/driver/esp_attr.h"
 echo 'uint32_t esp_random(void);' > "$tmp/driver/esp_random.h"

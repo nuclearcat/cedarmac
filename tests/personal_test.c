@@ -12,6 +12,7 @@
 #include <assert.h>
 #include <time.h>
 
+wmac_t test_mac;
 static const uint8_t ap[] = {2, 10, 11, 12, 13, 14};
 static const uint8_t client[] = {2, 1, 2, 3, 4, 5};
 static const uint8_t group[] = {255, 255, 255, 255, 255, 255};
@@ -437,6 +438,7 @@ static void handshake(personal_mode_t mode, int cipher, int group_cipher, sta_sc
     sta_set_scan_sleep(&sta, sleep);
     exchange(&sta, auth);
     assert(!authorized && !personal_ready(sta.security) && !personal_has_ptk(sta.security));
+    assert(!wmac_has_pairwise_key(&test_mac));
     assert(sta_tick(&sta, now + 12001) == STA_KEY_FAILED);
     assert(sta.phase == (sleep ? STA_SCAN_WAIT : STA_SCANNING));
     assert(sta.retry_after_ms == now + 17001);
@@ -453,6 +455,7 @@ static void handshake(personal_mode_t mode, int cipher, int group_cipher, sta_sc
     join(&sta, auth, mode, pmk, scan_mode);
     exchange(&sta, auth);
     assert(authorized && personal_ready(sta.security) && sta.phase == STA_ASSOCIATED);
+    assert(wmac_has_pairwise_key(&test_mac));
     assert(sent == (mode == PERSONAL_WPA2 ? 2 : 3));
     check_key(&authenticator.ptk, &sta.security->ptk);
     check_key(&authenticator.gtk[current_gtk], &sta.security->gtk[current_gtk]);
@@ -465,6 +468,7 @@ static void handshake(personal_mode_t mode, int cipher, int group_cipher, sta_sc
     assert(tx_result(0x5000, false, 0, TX_RETRY_LIMIT, pending, sta.tx_epoch) == TX_FAILED);
     assert(sent == before + 1 && current_gtk != old_gtk);
     assert(authorized && personal_ready(sta.security) && sta.security->ptk.tx_pn == tx_pn + 1);
+    assert(wmac_has_pairwise_key(&test_mac));
     check_key(&authenticator.gtk[current_gtk], &sta.security->gtk[current_gtk]);
     uint8_t old_key[16];
     memcpy(old_key, sta.security->ptk.material, sizeof(old_key));
@@ -475,6 +479,7 @@ static void handshake(personal_mode_t mode, int cipher, int group_cipher, sta_sc
     assert(authorized && personal_ready(sta.security));
     check_key(&authenticator.ptk, &sta.security->ptk);
     assert(memcmp(old_key, sta.security->ptk.material, sizeof(old_key)));
+    assert(wmac_has_pairwise_key(&test_mac));
     protected_data(&sta);
     printf("PASS  hostapd %s-PSK %s, group %s, %s, handshake and key renewal\n",
            mode == PERSONAL_WPA2 ? "WPA2" : "WPA",
@@ -487,6 +492,7 @@ static void handshake(personal_mode_t mode, int cipher, int group_cipher, sta_sc
         assert(sta_tick(&sta, now + 10001) == STA_DISCONNECTED);
     }
     assert(!personal_ready(sta.security) && !personal_has_ptk(sta.security));
+    assert(!wmac_has_pairwise_key(&test_mac));
     sta_deinit(&sta);
     wpa_auth_sta_deinit(peer);
     peer = NULL;

@@ -11,6 +11,17 @@ static const uint8_t station[6] = {2, 0, 0, 0, 0, 1};
 static const uint8_t ap[6] = {2, 0, 0, 0, 0, 2};
 static const uint8_t group[6] = {255, 255, 255, 255, 255, 255};
 
+wmac_t test_mac;
+static unsigned programs;
+bool __real_wmac_set_key(wmac_t *, unsigned, const uint8_t *, wmac_cipher_t, const uint8_t *, uint8_t *);
+bool __wrap_wmac_set_key(wmac_t *mac, unsigned id, const uint8_t *addr, wmac_cipher_t cipher,
+                         const uint8_t *key, uint8_t *next)
+{
+    assert(mac == &test_mac && wmac_software_mgmt(mac, 0));
+    ++programs;
+    return __real_wmac_set_key(mac, id, addr, cipher, key, next);
+}
+
 static bool no_output(void *ctx, const uint8_t *buf, size_t len)
 {
     assert(false);
@@ -25,10 +36,12 @@ static void data_slot(personal_t *p, struct temporal_key *slot, unsigned id)
     uint8_t material[16] = {1, id, pairwise};
     uint8_t initial[6] = {1};
     for (unsigned generation = 1; generation <= 2; ++generation) {
+        unsigned before = programs;
         material[0] = generation;
         assert(!wpa_sm_set_key(p->sm, -1, WPA_ALG_CCMP, addr, id, pairwise,
                                initial, sizeof(initial), material, sizeof(material), flags));
         assert(slot->alg == WPA_ALG_CCMP && !memcmp(slot->material, material, sizeof(material)));
+        assert(programs == before + 1 && wmac_has_pairwise_key(&test_mac));
         assert(!slot->tx_pn);
         // Model distinct progress for each TID, non-QoS and management.
         slot->tx_pn = 123;
@@ -38,7 +51,7 @@ static void data_slot(personal_t *p, struct temporal_key *slot, unsigned id)
         }
         assert(!wpa_sm_set_key(p->sm, -1, WPA_ALG_CCMP, addr, id, pairwise,
                                initial, sizeof(initial), material, sizeof(material), flags));
-        assert(slot->tx_pn == 123);
+        assert(slot->tx_pn == 123 && programs == before + 1);
         for (unsigned i = 0; i < ARRAY_SIZE(slot->rx_pn); ++i) {
             assert(slot->rx_pn[i] == 1000 + i);
         }
@@ -83,11 +96,13 @@ static void lifecycle(bool ft)
     for (unsigned id = 0; id < ARRAY_SIZE(p->gtk); ++id) {
         data_slot(p, &p->gtk[id], id);
     }
+    unsigned before = programs;
     management_slot(p, 4);
     management_slot(p, 5);
+    assert(programs == before);
     assert(p->ptk.tx_pn == 123 && p->igtk[0].ipn == 1234);
     personal_reset(p);
-    assert(!p->sm);
+    assert(!p->sm && !wmac_has_pairwise_key(&test_mac) && !wmac_software_mgmt(&test_mac, 0));
     check_cleared(&p->ptk, sizeof(p->ptk));
     check_cleared(p->gtk, sizeof(p->gtk));
     check_cleared(p->igtk, sizeof(p->igtk));
