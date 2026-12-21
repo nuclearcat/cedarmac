@@ -397,7 +397,7 @@ done
 The first two tests use the same Wi-Fi cycles, ping counts and
 post-shutdown checks as BLE. The station starts the L2CAP connection.
 The burst test reverses the Bluetooth roles and checks 480 Wi-Fi echo
-requests while the station changes sleep policy.
+requests by default while the station changes sleep policy.
 
 On two M5StickC Plus2 boards with ESP-IDF v6.1.1 and the harness in
 `b1d8a09`, two stock images completed both Wi-Fi cycles and 326 L2CAP
@@ -461,7 +461,9 @@ from the simultaneous ping checks in `classic` and `classic-first`.
 Rebuild both images and use the same `--listen-interval` (8 or 10
 beacons, default 10) for `classic-burst-idf` and `classic-burst`.
 Earlier stock control runs used eight beacons and CedarMAC used ten.
-The stock control checks the same 480 replies and association.
+The stock control checks the same replies and association.
+Set [`--count 1200`](sleep.md#paired-ht20-burst-test) for a longer
+run of four 1,200-request trials on either AP.
 CedarMAC also checks the negotiated RX window, Block ACK, buffer
 drops and modem naps. The [Linux AP variant](sleep.md#linux-ap-burst-test)
 uses one ESP32 and two Linux hosts to change the AP while keeping the

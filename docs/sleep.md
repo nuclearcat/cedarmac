@@ -690,22 +690,28 @@ fresh build directories. Append `sdkconfig.dfs.defaults` to the station
 defaults and `tests/espnow_peer/sdkconfig.burst.defaults` to the ESP-IDF
 reference defaults, using absolute paths separated by semicolons. Run
 `python tests/wifi_pair.py --case ht-burst` with the two serial ports.
-The test uses a temporary WPA2 network and four 120-request trials per
-association. Channel 6 is the default. Rebuild both images to run
+The test uses a temporary WPA2 network and four trials per association.
+The default is 120 requests per trial. Rebuild the reference image for
+`--count 1200` to send 4,800 requests over one association, matching
+the long [Linux AP run](#linux-ap-burst-test). Both runners accept
+multiples of six from 12 to 1,200. Very short trials may end before
+the first modem nap or aggregate.
+
+Channel 6 is the default. Rebuild both images to run
 the same comparison on `--channel 1` or `--channel 11`. Both endpoints
 start on the selected channel and the station verifies it at association
 and after each trial. Use `--listen-interval 10` (the
 default) or `--listen-interval 8` to compare how much traffic the AP
 must buffer. The station checks the configured interval before starting
 Wi-Fi. This setting also applies to the BLE and Classic burst tests. Sleep is
-off, maximum, maximum and off in that order. Each trial requires all
-120 unique replies, evidence of aggregation in both directions and the
+off, maximum, maximum and off in that order. Each trial requires every
+unique reply, evidence of aggregation in both directions and the
 expected sleep behavior.
 
 For a control with stock ESP-IDF on both boards, use `--case ht-burst-idf`
 with the station connected to the `--cedar` port. Rebuild the stock
 station to check the selected power policy and channel after each trial.
-The AP measures the same 480 replies. The stock station lacks CedarMAC's
+The AP measures the same number of replies. The stock station lacks CedarMAC's
 aggregation and sleep counters.
 
 On two M5StickC Plus2 boards running ESP-IDF v6.1.1, three consecutive
@@ -723,7 +729,7 @@ those waits and retries only refused submissions within their original
 
 Rebuild the reference image to see the peak number of submitted
 requests still awaiting a reply and the missing sequence numbers
-(0–119). The count includes packets in flight and replies on the
+(zero-based within each trial). The count includes packets in flight and replies on the
 return path. It cannot measure the AP's internal queue depth. Compare
 the missing sequences with the station's delivered, skipped and failed
 TX counters. The AP, buffering and traffic source differ from the

@@ -2390,12 +2390,17 @@ static esp_err_t command(const char *line)
     }
 #endif
 #ifndef CONFIG_CEDARMAC_IDF_API
-    if (running && mode == WIFI_MODE_AP && !strcmp(line, "PB")) {
+    if (running && mode == WIFI_MODE_AP && !strncmp(line, "PB", 2)) {
         if (joined != 1 || left || !client_ip) {
             return ESP_ERR_INVALID_STATE;
         }
+        size_t digits = strlen(line + 2);
+        if (digits > 4 || strspn(line + 2, "0123456789") != digits) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        unsigned requests = digits ? strtoul(line + 2, NULL, 10) : 120;
         unsigned count;
-        esp_err_t err = ht_burst(client_ip, &count);
+        esp_err_t err = ht_burst(client_ip, requests, &count);
         replies = count;
         return err;
     }

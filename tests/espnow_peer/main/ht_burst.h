@@ -5,4 +5,4 @@
 #include <stdint.h>
 
 // Run on the reference AP, targeting only its own DHCP client.
-esp_err_t ht_burst(uint32_t client, unsigned *received);
+esp_err_t ht_burst(uint32_t client, unsigned requests, unsigned *received);

@@ -12,8 +12,8 @@ import serial
 
 from ht_echo import echo
 from wifi_lab import STATION_LAN, wireless_ap
-from wifi_pair import (Board, bluetooth_link, burst_delta, burst_report, burst_snapshot, classic_ssh_host,
-                       profiles, report_incident, start_burst_station)
+from wifi_pair import (Board, bluetooth_link, burst_count, burst_delta, burst_report, burst_snapshot,
+                       classic_ssh_host, profiles, report_incident, start_burst_station)
 
 
 def trial(station, sock, policy, count, history, link=None, channel=6):
@@ -88,7 +88,7 @@ def main():
                         help="CedarMAC station serial port (default /dev/ttyUSB0)")
     images.add_argument("--idf", metavar="PORT", help="stock ESP-IDF station serial port")
     parser.add_argument("--wifi-device", required=True, help="idle Linux NetworkManager Wi-Fi adapter")
-    parser.add_argument("--count", default=120, type=int, help="requests per trial in six-request bursts")
+    parser.add_argument("--count", default=120, type=burst_count, help="requests per trial in six-request bursts")
     parser.add_argument("--listen-interval", type=int, choices=(8, 10), default=10,
                         help="station listen interval in beacons (default 10)")
     parser.add_argument("--channel", type=int, choices=(1, 6, 11), default=6,
@@ -97,8 +97,6 @@ def main():
                         help="also check a Classic Bluetooth link to a separate Linux host")
     parser.add_argument("--history", action="store_true", help="freeze the station recorder on burst failures")
     args = parser.parse_args()
-    if not 12 <= args.count <= 1200 or args.count % 6:
-        parser.error("--count must be a multiple of 6 between 12 and 1200")
     if args.idf and args.history:
         parser.error("--history requires the CedarMAC station recorder")
     with serial.Serial(args.idf or args.cedar, 115200, timeout=0.25, exclusive=True) as port:

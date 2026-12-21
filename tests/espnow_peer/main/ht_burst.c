@@ -11,8 +11,9 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
-enum { REQUESTS = 120, BURST = 6, PERIOD_MS = 100, MAX_ECHO = 1480 };
+enum { BURST = 6, PERIOD_MS = 100, MAX_ECHO = 1480 };
 static const uint16_t sizes[] = {1472, 1471, 1470, 1469, 128, 512, 961, 1202};
 
 typedef struct {
@@ -21,8 +22,8 @@ typedef struct {
     uint16_t id;
     unsigned target, sent, received, peak;
     esp_err_t error;
-    bool seen[REQUESTS];
     uint8_t bytes[MAX_ECHO];
+    char receipt[];
 } trial_t;
 
 static size_t packet_size(unsigned seq)
@@ -52,8 +53,8 @@ static uint8_t reply(void *arg, struct raw_pcb *pcb, struct pbuf *p, const ip_ad
     }
     if (!valid) {
         t->error = ESP_ERR_INVALID_RESPONSE;
-    } else if (!t->seen[seq]) {
-        t->seen[seq] = true;
+    } else if (t->receipt[seq] == '0') {
+        t->receipt[seq] = '1';
         ++t->received;
     }
     pbuf_free(p);
@@ -113,22 +114,27 @@ static void finish(void *arg)
     }
 }
 
-esp_err_t ht_burst(uint32_t client, unsigned *received)
+esp_err_t ht_burst(uint32_t client, unsigned requests, unsigned *received)
 {
     *received = 0;
     if (!client) {
         return ESP_ERR_INVALID_STATE;
     }
-    trial_t *t = calloc(1, sizeof(*t));
+    if (requests < 12 || requests > 1200 || requests % BURST) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    // Store the receipt once, directly in its serial representation.
+    trial_t *t = calloc(1, sizeof(*t) + requests + 1);
     if (!t) {
         return ESP_ERR_NO_MEM;
     }
+    memset(t->receipt, '0', requests);
     static uint16_t run;
     t->id = htons(++run);
     ip_addr_set_ip4_u32(&t->client, client);
     unsigned stalls = 0;
     TickType_t when = xTaskGetTickCount();
-    for (unsigned i = 1; i <= REQUESTS / BURST; ++i) {
+    for (unsigned i = 1; i <= requests / BURST; ++i) {
         t->target = i * BURST;
         do {
             ESP_ERROR_CHECK(tcpip_callback_wait(send_burst, t) == ERR_OK ? ESP_OK : ESP_FAIL);
@@ -148,12 +154,8 @@ esp_err_t ht_burst(uint32_t client, unsigned *received)
     ESP_ERROR_CHECK(tcpip_callback_wait(finish, t) == ERR_OK ? ESP_OK : ESP_FAIL);
     esp_err_t result = t->error;
     *received = t->received;
-    char receipt[REQUESTS + 1] = {0};
-    for (unsigned i = 0; i < REQUESTS; ++i) {
-        receipt[i] = t->seen[i] ? '1' : '0';
-    }
-    printf("WIRE BURST %u %u %u %s\n", t->sent, stalls, t->peak, receipt);
-    if (result == ESP_OK && t->sent != REQUESTS) {
+    printf("WIRE BURST %u %u %u %s\n", t->sent, stalls, t->peak, t->receipt);
+    if (result == ESP_OK && t->sent != requests) {
         result = ESP_ERR_TIMEOUT;
     }
     free(t);

@@ -1832,19 +1832,32 @@ def priorities(ap, station, case):
         print("PASS  32 station datagrams on eight QoS TIDs delivered to the ESP-IDF AP", flush=True)
 
 
-def ap_burst_report(ap):
-    # Older reference images only report submissions and waits.
-    report = re.fullmatch(rb"BURST (\d+) (\d+)(?: (\d+) ([01]{120}))?", ap.wait())
-    if not report or int(report[1]) != 120:
-        raise RuntimeError(f"Reference AP did not submit 120 requests in time: {report and report[1]}")
+def burst_count(value):
+    count = int(value)
+    if not 12 <= count <= 1200 or count % 6:
+        raise argparse.ArgumentTypeError("expected a multiple of 6 between 12 and 1200")
+    return count
+
+
+def ap_burst_report(ap, requests=120):
+    # Allow for 60 requests/s, the last modem nap and UART delivery.
+    line = ap.wait(timeout=max(22, requests / 60 + 5))
+    report = re.fullmatch(rb"BURST (\d+) (\d+)(?: (\d+) ([01]+))?", line)
+    if not report or int(report[1]) != requests:
+        raise RuntimeError(f"Reference AP did not submit {requests} requests in time: {report and report[1]}")
     joined, left, _, count = ap.result("PB")
     if joined != 1 or left:
         raise RuntimeError("Station disconnected during the burst")
     summary = f"AP waits {int(report[2])}"
-    if report[3] is not None:
+    if report[3] is None:
+        # Older reference images only reported submissions and waits.
+        if requests != 120 or count > requests:
+            raise RuntimeError("Expected a receipt map for this burst")
+    else:
         peak = int(report[3])
         missing = [i for i, seen in enumerate(report[4]) if seen == ord("0")]
-        if count + len(missing) != 120 or not max(1, len(missing)) <= peak <= 120:
+        if (len(report[4]) != requests or count + len(missing) != requests or
+                not max(1, len(missing)) <= peak <= requests):
             raise RuntimeError("AP receipt map or peak outstanding count disagrees with replies")
         summary += f", peak unanswered {peak}"
         if missing:
@@ -1863,7 +1876,7 @@ def start_burst_station(station, auth, listen_interval, channel):
     station.command(profile, auth)
 
 
-def ht_bursts(ap, station, rx_window=None, link=None, history=False, listen_interval=10, channel=6):
+def ht_bursts(ap, station, rx_window=None, link=None, history=False, listen_interval=10, channel=6, requests=120):
     auth = profiles()
     if channel != 6:
         ap.command(f"HC{channel}")
@@ -1886,15 +1899,15 @@ def ht_bursts(ap, station, rx_window=None, link=None, history=False, listen_inte
         before = None if stock else burst_snapshot(station)
         if link:
             last = link.progress(station, ap)
-        ap.port.write(b"PB\n")
-        count, ap_report = ap_burst_report(ap)
+        ap.port.write(b"PB\n" if requests == 120 else f"PB{requests}\n".encode())
+        count, ap_report = ap_burst_report(ap, requests)
         time.sleep(0.15)
         if link:
             link.check_burst(station, ap, last)
         if stock:
             station.command(f"TV{policy}")
-            print(f"HT20 {'max' if policy else 'off'} {count}/120, {ap_report}", flush=True)
-            if count != 120:
+            print(f"HT20 {'max' if policy else 'off'} {count}/{requests}, {ap_report}", flush=True)
+            if count != requests:
                 failures.append((policy, count))
             continue
         after = burst_snapshot(station)
@@ -1905,11 +1918,11 @@ def ht_bursts(ap, station, rx_window=None, link=None, history=False, listen_inte
             raise RuntimeError("Association, requested power save mode or HT20 channel changed")
         delta = burst_delta(before, after)
         window = after["rx_ba_window"]
-        print(f"HT20 {'max' if policy else 'off'} {count}/120, RX window {window}, {ap_report}, " +
+        print(f"HT20 {'max' if policy else 'off'} {count}/{requests}, RX window {window}, {ap_report}, " +
               burst_report(before, after, delta), flush=True)
         if rx_window is not None and window != rx_window:
             raise RuntimeError(f"Negotiated RX window {window}, expected {rx_window}")
-        if (count != 120 or not window or delta["rx_ampdu"] <= 0 or delta["tx_ba_acked"] <= 0 or
+        if (count != requests or not window or delta["rx_ampdu"] <= 0 or delta["tx_ba_acked"] <= 0 or
                 delta["rx_nomem"] or delta["netif_drops"] or delta["sta_drops"] or
                 (policy and (delta["naps"] <= 0 or delta["buffered"] <= 0)) or
                 (not policy and delta["naps"])):
@@ -1923,7 +1936,7 @@ def ht_bursts(ap, station, rx_window=None, link=None, history=False, listen_inte
         link.continues(station, ap)
     if failures:
         raise RuntimeError(f"HT20 delivery, aggregation or sleep check failed in {failures}")
-    print("PASS  480 unique mixed-size HT20 echoes with sleep off and maximum modem sleep", flush=True)
+    print(f"PASS  {requests * 4} unique mixed-size HT20 echoes with sleep off and maximum modem sleep", flush=True)
 
 
 def diagnostics(cedar, reference):
@@ -1949,7 +1962,7 @@ def diagnostics(cedar, reference):
 
 
 def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=None, classic_ssh=None,
-        history=False, listen_interval=10, channel=6):
+        history=False, listen_interval=10, channel=6, requests=120):
     try:
         cedar.boot()
         reference.boot()
@@ -2075,11 +2088,12 @@ def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=N
         if case in ("ap-ampdu-idf", "ap-ampdu-both-idf", "ap-ht40-idf"):
             priorities(cedar, reference, case)
         if case in ("ht-burst", "ht-burst-idf"):
-            ht_bursts(reference, cedar, rx_window, history=history, listen_interval=listen_interval, channel=channel)
+            ht_bursts(reference, cedar, rx_window, history=history, listen_interval=listen_interval,
+                      channel=channel, requests=requests)
         if case in ("ble-burst", "classic-burst", "classic-burst-idf"):
             with bluetooth_link(case, cedar, classic_ssh) as link:
                 ht_bursts(reference, cedar, link=link, history=history, listen_interval=listen_interval,
-                          channel=channel)
+                          channel=channel, requests=requests)
         if case == "recorder":
             recorder(reference, cedar)
         if case == "stats":
@@ -2149,14 +2163,15 @@ def main():
                         help="station listen interval in beacons for a paired HT20 burst (default 10)")
     parser.add_argument("--channel", type=int, choices=(1, 6, 11),
                         help="paired HT20 burst channel (default 6)")
+    parser.add_argument("--count", type=burst_count, help="requests per HT20 trial in groups of six (default 120)")
     parser.add_argument("--history", action="store_true", help="freeze the station recorder on burst failures")
     args = parser.parse_args()
     bursts = ("ht-burst", "ble-burst", "classic-burst")
     if args.history and args.case not in bursts:
         parser.error("--history needs a burst test with a CedarMAC station")
     if args.case not in (*bursts, "classic-burst-idf", "ht-burst-idf"):
-        if args.listen_interval is not None or args.channel is not None:
-            parser.error("--listen-interval and --channel require a paired HT20 burst test")
+        if any(v is not None for v in (args.listen_interval, args.channel, args.count)):
+            parser.error("--listen-interval, --channel and --count require a paired HT20 burst test")
     if args.classic_ssh is not None and not args.case.startswith("classic"):
         parser.error("--classic-ssh needs a Classic case")
     if args.rx_window is not None and (args.case != "ht-burst" or not 1 <= args.rx_window <= 32):
@@ -2179,7 +2194,7 @@ def main():
         first = "idf" if args.case in stock_pair else "cedar"
         run(board(args.cedar, first), board(args.reference, peer), args.case, args.country_code,
             args.wifi_device, args.rx_window, args.classic_ssh, args.history, args.listen_interval or 10,
-            args.channel or 6)
+            args.channel or 6, args.count or 120)
 
 
 if __name__ == "__main__":

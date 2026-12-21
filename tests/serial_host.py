@@ -2,6 +2,7 @@
 """Exercise the serial milestones without a board or pyserial."""
 from collections import Counter
 from contextlib import redirect_stderr, redirect_stdout
+import argparse
 import csv
 import errno
 from io import StringIO
@@ -16,7 +17,7 @@ from espnow_pair import Board, SIZES, pair
 from espnow_checks import delivery as now_delivery, schedule as now_schedule, search as now_search
 from footprint.run import summary as footprint_summary, trial as footprint_trial
 from wifi_pair import (Board as WifiBoard, BLE, CLASSIC, LinuxClassic, ap_agreements, ap_burst_report,
-                       ap_tx_agreements, bluetooth_link, burst_report, check_agreements, check_sleep_steps, coexist,
+                       ap_tx_agreements, bluetooth_link, burst_count, burst_report, check_agreements, check_sleep_steps, coexist,
                        ht_bursts, roam, scan_join, sleep_snapshot, station_history, window_timing)
 from wpa3_station import results as sae_results, send_profile
 from radio_pair import Radio, rates as check_radio_rates, run as run_radio
@@ -687,6 +688,29 @@ for invalid in (b"1 " + receipt, b"121 " + receipt, b"66 " + receipt[1:], b"66 "
         raise AssertionError("invalid AP burst report accepted")
 print("PASS  Paired burst sequence map agrees with reply count and peak unanswered requests")
 
+for valid in ("12", "120", "480", "1200"):
+    assert burst_count(valid) == int(valid)
+for invalid in ("-6", "0", "6", "1199", "1206"):
+    try:
+        burst_count(invalid)
+    except argparse.ArgumentTypeError:
+        pass
+    else:
+        raise AssertionError(f"accepted invalid HT20 request count {invalid}")
+ap.wait.return_value = b"BURST 1200 5 84 " + b"1" * 1199 + b"0"
+ap.result.return_value = (1, 0, 0, 1199)
+assert ap_burst_report(ap, 1200) == (1199, "AP waits 5, peak unanswered 84, missing sequences [1199]")
+ap.wait.assert_called_with(timeout=25)
+for invalid in (b"BURST 1200 5", b"BURST 1200 5 84 " + b"1" * 1198 + b"0", b"BURST 120 0"):
+    ap.wait.return_value = invalid
+    try:
+        ap_burst_report(ap, 1200)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("long burst accepted an incomplete report")
+print("PASS  Both HT20 runners bound the trial size and the AP reports through sequence 1199")
+
 with redirect_stdout(StringIO()) as output:
     station = WifiBoard(Log(["TX Block ACK requested for TID 0",
                              "log TX Block ACK TID 0, window 8, spacing code 1",
@@ -713,17 +737,20 @@ for driver, short in (("cedar", "S"), ("idf", "p")):
     for interval, profile, channel in ((10, "T", 6), (8, short, 1), (10, "T", 11)):
         station, ap = Mock(), Mock()
         station.name = driver
-        ap.result.return_value = (1, 0, 0, 120)
-        ap.wait.return_value = b"BURST 120 0 54 " + b"1" * 120
+        requests = 1200 if channel == 11 else 120
+        ap.result.return_value = (1, 0, 0, requests)
+        ap.wait.return_value = f"BURST {requests} 0 54 ".encode() + b"1" * requests
         with patch("wifi_pair.time.sleep"), patch("wifi_pair.burst_snapshot", side_effect=burst_samples(channel)), \
                 redirect_stdout(StringIO()):
-            ht_bursts(ap, station, listen_interval=interval, channel=channel)
+            ht_bursts(ap, station, listen_interval=interval, channel=channel, requests=requests)
         prefix = [] if channel == 6 else [f"HC{channel}"]
         for board, op in ((station, profile), (ap, "A")):
             assert [c.args[0] for c in board.command.call_args_list[:len(prefix) + 1]] == prefix + [op]
         checks = [c.args[0] for c in station.command.call_args_list if c.args[0].startswith("TV")]
         assert checks == (["TV0", "TV2", "TV2", "TV0"] if driver == "idf" else [])
         assert ap.port.write.call_count == 4
+        assert all(c.args[0] == (b"PB1200\n" if requests == 1200 else b"PB\n")
+                   for c in ap.port.write.call_args_list)
 print("PASS  Paired HT20 trials use the requested channel and listen interval on both drivers")
 
 with patch.dict("sys.modules", {"serial": Mock(), "dbus": Mock()}):
