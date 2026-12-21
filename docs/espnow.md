@@ -86,6 +86,20 @@ custom value when passed `NULL` and continued exchanging messages with
 the custom identifier. The checker sets the standard value explicitly
 on that board.
 
+### Payload length sweep
+
+Use the [two-board firmware](#two-board-test) and run this case separately.
+
+```sh
+python3 tests/espnow_pair.py --length-sweep
+```
+
+Each board sends every ESP-NOW v2 length from 1 through 1,470 bytes to
+the other, first in cleartext and then with CCMP using fresh test keys.
+The checker requires a radio ACK, the expected rate, length and payload
+for all 5,880 deliveries. It reports progress in groups of up to 250
+lengths and resets both boards on exit.
+
 ### Retry, capacity and recovery test
 
 Use two CedarMAC boards and the same USB precautions as above. The

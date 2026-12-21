@@ -289,8 +289,8 @@ def check_csi(cedar, reference):
         print(f"PASS  CSI {name}, 16 encrypted deliveries and expected measurements", flush=True)
 
 
-def check_sizes(name, directions, token, rate=0):
-    for size in SIZES:
+def check_sizes(name, directions, token, rate=0, *, sizes=SIZES):
+    for size in sizes:
         for tx, rx in directions:
             token = (token + 1) % 256
             try:
@@ -300,7 +300,7 @@ def check_sizes(name, directions, token, rate=0):
     return token
 
 
-def pair(cedar, reference, rounds, rates=False, csi=False, broadcast=False, oui=False):
+def start_pair(cedar, reference):
     cedar.boot()
     reference.boot()
     if cedar.mac == reference.mac:
@@ -308,6 +308,27 @@ def pair(cedar, reference, rounds, rates=False, csi=False, broadcast=False, oui=
     if cedar.channel != reference.channel:
         reference.command(f"C{cedar.channel:02x}".encode())
     print("Both ESP-NOW v2 endpoints ready", flush=True)
+
+
+def length_sweep(cedar, reference):
+    """Exercise all legal v2 lengths once per direction and protection mode."""
+    start_pair(cedar, reference)
+    directions = ((cedar, reference), (reference, cedar))
+    token = 0
+    for name, key in (("clear", b""), ("CCMP", secrets.token_hex(32).encode())):
+        cedar.bind(reference, key)
+        reference.bind(cedar, key)
+        time.sleep(0.15)
+        for first in range(1, 1471, 250):
+            last = min(first + 249, 1470)
+            token = check_sizes(name, directions, token, sizes=range(first, last + 1))
+            print(f"PASS  {name}, {first}–{last} bytes in both directions", flush=True)
+    cedar.command(b"D")
+    reference.command(b"D")
+
+
+def pair(cedar, reference, rounds, rates=False, csi=False, broadcast=False, oui=False):
+    start_pair(cedar, reference)
     token = 0
     directions = ((cedar, reference), (reference, cedar))
     for name, key in (("clear", b""), ("CCMP", secrets.token_hex(32).encode()),
@@ -354,6 +375,8 @@ def main():
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--rounds", type=int, default=1)
+    parser.add_argument("--length-sweep", action="store_true",
+                        help="run only the 1–1470 byte clear and encrypted unicast checks")
     parser.add_argument("--rates", action="store_true", help="also verify 6 Mbit/s and HT20 rates")
     parser.add_argument("--offchannel", action="store_true", help="also verify temporary channel visits")
     parser.add_argument("--wake", action="store_true", help="also verify scheduled receive windows and TX in gaps")
@@ -365,6 +388,9 @@ def main():
     args = parser.parse_args()
     if args.rounds < 1 or args.cedar == args.reference:
         parser.error("select distinct ports and a positive number of rounds")
+    if args.length_sweep and (args.rounds != 1 or args.rates or args.offchannel or args.wake or
+                              args.wake_long or args.csi or args.broadcast or args.oui):
+        parser.error("--length-sweep runs separately from other cases")
     with ExitStack() as stack:
         def board(path, role):
             port = stack.enter_context(serial.Serial(path, 115200, exclusive=True, timeout=0.2,
@@ -372,6 +398,9 @@ def main():
             return Board(port, role)
         a, b = board(args.cedar, "cedar"), board(args.reference, "idf")
         try:
+            if args.length_sweep:
+                length_sweep(a, b)
+                return
             scheduled = args.wake or args.wake_long
             if scheduled:
                 wake_windows(a, b, args.csi, args.wake_long)
