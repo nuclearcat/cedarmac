@@ -21,7 +21,9 @@ Keep the numbers stable so discussions can refer to this list. The
   The [paired test](docs/sleep.md#paired-ht20-burst-test) returned 720/720
   replies with sleep off and 720/720 with maximum sleep. The
   [Linux AP retest](docs/sleep.md#retest-with-wmm-and-dfs) returned
-  2,400/2,400 in each mode despite 793 waits at maximum sleep. Repeat that
+  2,400/2,400 in each mode despite 793 waits at maximum sleep. On
+  [channels 1, 6 and 11](docs/sleep.md#matched-channel-tests) CedarMAC
+  returned 14,400/14,400 on each AP with Bluetooth off. Repeat the sleep
   comparison on the original external AP. Record
   ESP-NETIF drops, TX queue waits, missed acknowledgments and skipped receive
   positions for each burst. Include `rx_nomem` for frames lost before
@@ -56,9 +58,13 @@ Keep the numbers stable so discussions can refer to this list. The
     [optional ESP-IDF scheduler](docs/integration.md#optional-classic-scheduler).
     Six boots with a separate Wi-Fi-only ESP32 AP returned
     [2,880/2,880 replies](docs/integration.md#classic-interoperability-results).
-  - [ ] Resolve [loss during sustained traffic](docs/sleep.md#classic-bluetooth-burst-comparison)
-    with sleep off and maximum sleep. Track the TX Block ACK agreement,
-    failed transmissions, queue timeouts and receive allocation failures.
+  - [x] Compare [sustained traffic on three channels](docs/sleep.md#matched-channel-tests)
+    with the same station and two Wi-Fi-only APs. Include stock ESP-IDF
+    with Classic and CedarMAC with Bluetooth off as controls.
+  - [ ] Trace how traffic builds up with Classic and sleep off. Correlate
+    AP submission times with station delivery bursts, receive allocation
+    failures and TX queue timeouts. Track lost receive positions at
+    maximum sleep separately. Check Block ACKs in both directions.
 - [x] **8.** [Deep sleep with fast reconnection](docs/sleep.md#timer-sleep-and-reconnection) and a fallback scan after channel changes.
 - [x] **9.** [Manual light sleep with station restart](docs/sleep.md#timer-sleep-and-reconnection) on wake.
 - [ ] **10.** Add WPA2/WPA3-Enterprise station authentication with 802.1X/EAP.

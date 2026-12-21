@@ -862,6 +862,58 @@ interval. The results on the [ESP-IDF AP](integration.md#classic-interoperabilit
 also differ. The earlier losses on the external AP still need a
 comparison on that network.
 
+#### Matched channel tests
+
+One M5StickC Plus2 station ran full CedarMAC at `d8d06fe` or stock
+ESP-IDF v6.1.1. The AP was a second Plus2 running stock Wi-Fi or a
+Linux ath12k adapter. A separate Linux laptop handled one Classic
+L2CAP link. The CedarMAC image included ten RX buffers, the optional
+scheduler and the 32-entry recorder. Wi-Fi-only runs used the same
+image with Bluetooth left uninitialized.
+
+Use the [paired](#paired-ht20-burst-test) and [Linux](#linux-ap-burst-test)
+fixtures at `e7d17db` with `--listen-interval 8 --count 1200` and
+`--channel 1`, `6` or `11`. Each station configuration used one
+association per channel and AP. The Wi-Fi-only and stock columns
+count replies out of 4,800. The sleep columns count CedarMAC replies
+with Classic out of 2,400 per policy. Peak unanswered requests are
+for CedarMAC with Classic. The laptop counted verified Bluetooth
+echoes over both policies and the shutdown check.
+
+| AP | Channel | CedarMAC Wi-Fi only | Classic, sleep off | Classic, max | Peak off / max | Stock + Classic | L2CAP CedarMAC / stock |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| ESP32 | 1 | 4,800 | 2,400 | 2,394 | 6 / 60 | 4,800 | 802 / 762 |
+| ESP32 | 6 | 4,800 | 2,400 | 2,400 | 6 / 54 | 4,800 | 767 / 765 |
+| ESP32 | 11 | 4,800 | 2,400 | 2,400 | 6 / 54 | 4,800 | 795 / 763 |
+| Linux | 1 | 4,800 | 2,366 | 2,384 | 96 / 163 | 4,795 | 739 / 731 |
+| Linux | 6 | 4,800 | 2,298 | 2,400 | 170 / 54 | 4,800 | 676 / 734 |
+| Linux | 11 | 4,800 | 2,399 | 2,400 | 29 / 54 | 4,800 | 716 / 733 |
+
+On the ESP32 AP, CedarMAC missed requests 720–725 in one maximum-sleep
+trial on channel 1. The AP accepted all submissions without waiting.
+The station skipped six receive positions as its reorder window
+advanced. It recorded no Block Ack Request or timeout skips, allocation
+failures, interface drops or TX queue timeouts. A separate repeat on
+channel 1 returned all 4,800 replies with 798 verified L2CAP echoes
+and no skipped receive positions.
+
+On Linux, 137 of the 153 missing CedarMAC replies occurred with sleep
+off. All five missing stock replies also occurred with sleep off. On
+channel 6 alone, CedarMAC counted 81 receive allocation failures, 13
+TX queue timeouts and six failed transmissions. The first frozen sample
+recorded 49 deliveries and 11 allocation failures in 102 ms with the
+16-entry TX queue full. The sender submitted six requests per 100 ms.
+These counters include other traffic and cannot identify the fate of
+each request.
+
+With Bluetooth off, CedarMAC returned all 14,400 replies on each AP.
+With Classic, it returned 14,394 on the ESP32 AP and 14,247 on Linux.
+The laptop verified echoes during all four trials of every Classic
+run. CedarMAC began and ended each trial with an active TX Block ACK
+agreement and recorded Block ACKs during every trial. The APs, traffic
+sources and buffering differed, so these results cannot isolate the
+cause of the loss.
+
 ### Core affinity
 
 With the longer station HT retry chain in `6fc9d9e`, repeat the Linux

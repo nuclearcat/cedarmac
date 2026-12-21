@@ -28,8 +28,10 @@ Packet loss on the original external AP remains unexplained.
 uses ESP-IDF's proprietary `libcoexist.a` and is off by default. With one
 Linux L2CAP client and a separate ESP32 AP, both startup orders passed
 and [six burst runs](docs/integration.md#classic-interoperability-results)
-returned 2,880/2,880 Wi-Fi replies. The [long Linux AP test](docs/sleep.md#classic-bluetooth-burst-comparison)
-still lost replies with sleep off.
+returned 2,880/2,880 Wi-Fi replies. In [longer runs across three channels](docs/sleep.md#matched-channel-tests),
+CedarMAC returned 14,394/14,400 replies on the ESP32 AP and 14,247/14,400
+on Linux with Classic active. With Bluetooth off it returned all 14,400
+on each AP. Most losses occurred with modem sleep off.
 
 **Driver integration.** [Custom ESP-NETIF interfaces](docs/api.md#custom-wi-fi-interfaces)
 work with the station and SoftAP. [Independent ESP-NOW retries](docs/espnow.md#independent-retries)
