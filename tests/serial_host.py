@@ -881,6 +881,7 @@ def check_external():
             redirect_stdout(StringIO()) as output:
         linux_burst.run(WifiBoard(board, "cedar"), None, 120, channel=1)
     assert not local.called and send.call_count == 4
+    assert all(c.args[1:] == (6, 120) and c.kwargs["interval"] is None for c in send.call_args_list)
     sock = socket.return_value.__enter__.return_value
     sock.connect.assert_called_once_with(("192.168.5.2", 0))
     assert sock.setsockopt.called and not sock.bind.called
@@ -891,6 +892,33 @@ def check_external():
 
 
 check_external()
+
+
+def check_burst_size():
+    base = ["linux_burst.py", "--external-ap", "--idf", "port", "--burst-size", "3"]
+    with patch("sys.argv", base + ["--count", "1200"]), patch.object(linux_burst, "run") as run, \
+            patch.object(linux_burst, "Board") as board, patch.object(linux_burst.serial, "Serial", MagicMock()):
+        board.return_value.ready = False
+        linux_burst.main()
+        assert run.call_args.args[2] == 1200 and run.call_args.kwargs["burst_size"] == 3
+    with patch("sys.argv", base + ["--spaced"]), redirect_stderr(StringIO()) as errors:
+        try:
+            linux_burst.main()
+            raise AssertionError("combined burst sizing with spaced probes")
+        except SystemExit as error:
+            assert error.code == 2 and "--spaced and --burst-size" in errors.getvalue()
+    station = Mock()
+    station.name = "cedar"
+    with patch.object(linux_burst, "wireless_ap"), patch.object(linux_burst.socket, "socket"), \
+            patch.object(linux_burst, "echo", return_value=0) as send, patch("time.sleep"), \
+            patch.object(linux_burst, "burst_snapshot", side_effect=burst_samples()), redirect_stdout(StringIO()):
+        linux_burst.run(station, "wlan0", 1200, burst_size=3)
+    assert send.call_count == 4
+    assert all(c.args[1:] == (3, 1200) and c.kwargs["interval"] is None for c in send.call_args_list)
+    print("PASS  Three-request HT20 bursts keep the trial count and reject conflicting spaced probes")
+
+
+check_burst_size()
 
 
 def check_spaced():

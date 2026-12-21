@@ -875,11 +875,16 @@ Any lost reply fails the comparison. If only some gateway pings return
 on the original association, the runner reports the loss and continues
 collecting burst results. A disconnect or no gateway response stops the test.
 
-For a low-rate control, replace `--count 1200` with `--spaced` on either
-AP fixture. Each trial sends ten single requests 1.15 seconds apart,
-longer than a ten-beacon nap at 100 TU. CedarMAC still checks for naps
-and buffered delivery at maximum sleep. Only the six-request bursts
-require evidence of aggregation in both directions.
+On either AP fixture, use `--burst-size 3` with the same `--count` to send
+three requests every 50 ms. The default is six every 100 ms. This keeps
+the nominal rate at 60 requests per second while changing the number
+that can arrive between scheduled wakes. Both burst sizes require
+evidence of aggregation in both directions on CedarMAC.
+
+For a low-rate control, use `--spaced` in place of `--count` and
+`--burst-size`. Each trial sends ten single requests 1.15 seconds apart,
+longer than a ten-beacon nap at 100 TU. CedarMAC checks for naps and
+buffered delivery at maximum sleep without requiring aggregation.
 
 ### Retest with WMM and DFS
 

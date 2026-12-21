@@ -57,6 +57,18 @@ def check_echo():
     with patch("ht_echo.select.select", lambda r, w, x, t: (r[0].queue, [], [])), redirect_stdout(StringIO()):
         for size in (6, 12, 24):
             assert echo(Replies(), size) == 0
+        # Compare the same traffic volume in different size bursts.
+        for size, gap in ((3, 0.05), (6, 0.1)):
+            gaps = []
+
+            def ready(readers, _write, _errors, timeout):
+                if not readers[0].queue:
+                    gaps.append(timeout)
+                return readers[0].queue, [], []
+
+            with patch("ht_echo.time.monotonic", return_value=0), patch("ht_echo.select.select", ready):
+                assert echo(Replies(), burst_size=size, count=12) == 0
+            assert gaps == [gap] * (12 // size) + [0.8]
         assert echo(Replies(), burst_size=1, count=10, interval=1.15) == 0
         # Two twenty-packet trains with replies in reverse order. Advance
         # the clock only between individual sends and receives.

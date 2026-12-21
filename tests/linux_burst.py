@@ -85,7 +85,7 @@ def gateway(station, external):
     return True
 
 
-def trial(station, sock, policy, count, history, link=None, channel=6, *, spaced=False):
+def trial(station, sock, policy, count, history, link=None, channel=6, *, spaced=False, burst_size=6):
     stock = station.name == "idf"
     station.command("M" if policy else "M0")
     time.sleep(1.25)
@@ -98,7 +98,7 @@ def trial(station, sock, policy, count, history, link=None, channel=6, *, spaced
     # buffered delivery during sleep but need not form aggregates.
     # Any loss fails the comparison. Collect the counters even when a
     # missing packet was the only sample of its size in this trial.
-    lost = echo(sock, 1 if spaced else 6, count, interval=MIN_PROBE_GAP if spaced else None,
+    lost = echo(sock, 1 if spaced else burst_size, count, interval=MIN_PROBE_GAP if spaced else None,
                 extra_wait=1.024 if policy else 0, require_all_sizes=False)
     after = None if stock else burst_snapshot(station)
     if link:
@@ -120,9 +120,12 @@ def trial(station, sock, policy, count, history, link=None, channel=6, *, spaced
             (delta["naps"] > 0 and delta["buffered"] > 0 if policy else not delta["naps"]))
 
 
-def run(station, interface, count, history=False, listen_interval=10, classic_ssh=None, channel=6, *, spaced=False):
+def run(station, interface, count, history=False, listen_interval=10, classic_ssh=None, channel=6, *,
+        spaced=False, burst_size=6):
     if spaced:
         count = PROBE_COUNT
+    else:
+        print(f"HT20 bursts of {burst_size} at 60 requests per second", flush=True)
     with ExitStack() as stack:
         if interface is None:
             start_external(station, *private_profile(), channel, listen_interval)
@@ -150,7 +153,8 @@ def run(station, interface, count, history=False, listen_interval=10, classic_ss
                 sock.bind((str(STATION_LAN[1]), 0))
             sock.connect((str(target), 0))
             # Complete the full comparison even when some replies go missing.
-            results = [trial(station, sock, policy, count, history, link, channel, spaced=spaced)
+            results = [trial(station, sock, policy, count, history, link, channel,
+                             spaced=spaced, burst_size=burst_size)
                        for policy in (0, 2, 2, 0)]
         final = gateway(station, interface is None)
         station.command("TK")
@@ -178,9 +182,12 @@ def main():
     ap.add_argument("--external-ap", action="store_true",
                     help="use an existing WPA2 AP and DHCP on the local LAN with the private USB test image")
     traffic = parser.add_mutually_exclusive_group()
-    traffic.add_argument("--count", default=120, type=burst_count, help="requests per trial in six-request bursts")
+    traffic.add_argument("--count", default=120, type=burst_count,
+                         help="requests per trial, a multiple of 6 from 12 to 1200")
     traffic.add_argument("--spaced", action="store_true",
                          help="send ten individual requests 1.15 seconds apart per trial")
+    parser.add_argument("--burst-size", type=int, choices=(3, 6),
+                        help="send 3 requests every 50 ms or 6 every 100 ms (default)")
     parser.add_argument("--listen-interval", type=int, choices=range(1, 11), default=10,
                         help="listen interval in beacons, 1–10 for an existing AP or 8 and 10 for Linux (default 10)")
     parser.add_argument("--channel", type=int, choices=(1, 6, 11), default=6,
@@ -189,6 +196,8 @@ def main():
                         help="also check a Classic Bluetooth link to a separate Linux host")
     parser.add_argument("--history", action="store_true", help="freeze the station recorder on burst failures")
     args = parser.parse_args()
+    if args.spaced and args.burst_size is not None:
+        parser.error("--spaced and --burst-size cannot be combined")
     if not args.external_ap and args.listen_interval not in (8, 10):
         parser.error("--wifi-device supports listen intervals of 8 and 10 beacons")
     if args.idf and args.history:
@@ -197,7 +206,7 @@ def main():
         station = Board(port, "idf" if args.idf else "cedar")
         try:
             run(station, args.wifi_device, args.count, args.history, args.listen_interval,
-                args.classic_ssh, args.channel, spaced=args.spaced)
+                args.classic_ssh, args.channel, spaced=args.spaced, burst_size=args.burst_size or 6)
         finally:
             if station.ready:
                 port.rts = True
