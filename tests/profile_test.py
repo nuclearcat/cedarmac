@@ -66,6 +66,37 @@ def saved_profiles(local, original):
     print("PASS  Saved network order, UTF-8, limits, duplicate rejection and atomic private updates")
 
 
+def virtual_profiles(local, ap):
+    dual = local.with_name("dual-softap.local.h")
+    before = local.read_bytes(), ap.read_bytes()
+    output = io.StringIO()
+    with patch.object(configure, "LOCAL", local), patch.object(configure, "AP_LOCAL", ap), \
+            patch.object(configure, "DUAL_LOCAL", dual), \
+            patch("sys.argv", ["configure.py", "--dual-softap", "--channel", "11"]), \
+            contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+        with patch("getpass.getpass", side_effect=["primary", "password", "café", "guest-key"]):
+            configure.main()
+        original = dual.read_text()
+        assert stat.S_IMODE(dual.stat().st_mode) == 0o600
+        assert "SOFTAP_CHANNEL 11" in original
+        assert r'SECOND_SSID "\x63\x61\x66\xc3\xa9"' in original
+        for label, name, password in (("PRIMARY", "primary", "password"), ("SECOND", "café", "guest-key")):
+            key = configure.derive_key(name.encode(), password).hex()
+            assert f'{label}_PSK "{key}"' in original and key not in output.getvalue()
+            assert password not in original and name not in output.getvalue() and password not in output.getvalue()
+        for prompts in (["test", "test-123", "test"], ["test", "test-123", "new", "short"]):
+            with patch("getpass.getpass", side_effect=prompts):
+                try:
+                    configure.main()
+                except SystemExit as err:
+                    assert err.code == 2
+                else:
+                    raise AssertionError("Invalid second AP accepted")
+                assert dual.read_text() == original
+    assert (local.read_bytes(), ap.read_bytes()) == before
+    print("PASS  Two separate SoftAP profiles, hidden prompts and atomic replacement")
+
+
 def main():
     key = bytes.fromhex("f42c6fc52df0ebef9ebb4b90b38a5f902e83fe1b135a70e23aed762e9710a12e")
     assert configure.derive_key(b"IEEE", "password") == key
@@ -124,6 +155,7 @@ def main():
                     raise AssertionError("Invalid SoftAP configuration accepted")
                 prompt.assert_not_called()
         print("PASS  Separate private SoftAP credentials, default channel and configuration limits")
+        virtual_profiles(local, ap)
         archive = Path(tmp) / "bad-release.tar.gz"
         archive.write_bytes(b"not the pinned source archive")
         with patch.object(prepare_wpa, "CACHE", Path(tmp)), \

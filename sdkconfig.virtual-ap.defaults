@@ -1,0 +1,2 @@
+# Add after sdkconfig.defaults and sdkconfig.api.defaults.
+CONFIG_CEDARMAC_VIRTUAL_AP=y

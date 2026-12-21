@@ -12,6 +12,7 @@ import warnings
 
 LOCAL = Path(__file__).resolve().parents[1] / "wifi.local.h"
 AP_LOCAL = LOCAL.with_name("softap.local.h")
+DUAL_LOCAL = LOCAL.with_name("dual-softap.local.h")
 MAX_NETWORKS = 4
 NOTICE = "// Private network key. Do not commit or distribute.\n"
 
@@ -32,6 +33,13 @@ class Network(NamedTuple):
 def render(networks, softap=False):
     first = networks[0]
     if softap:
+        if len(networks) == 2:
+            second = networks[1]
+            return (NOTICE + f"#define SOFTAP_CHANNEL {first.channel}\n"
+                    f'#define PRIMARY_SSID "{first.escaped()}"\n'
+                    f'#define PRIMARY_PSK "{first.pmk.hex()}"\n'
+                    f'#define SECOND_SSID "{second.escaped()}"\n'
+                    f'#define SECOND_PSK "{second.pmk.hex()}"\n')
         return (NOTICE + f'#define SOFTAP_SSID "{first.escaped()}"\n'
                 f"#define SOFTAP_CHANNEL {first.channel}\n"
                 f"static const uint8_t softap_pmk[32] = {{{first.values()}}};\n")
@@ -109,9 +117,11 @@ def derive_key(ssid: bytes, password: str) -> bytes:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ssid", nargs="?", help="Network name (1–32 bytes). Omit to enter privately.")
-    parser.add_argument("--softap", action="store_true",
-                        help="Configure a separate WPA2 access point profile")
     action = parser.add_mutually_exclusive_group()
+    action.add_argument("--softap", action="store_true",
+                        help="Configure a separate WPA2 access point profile")
+    action.add_argument("--dual-softap", action="store_true",
+                        help="Configure two WPA2 networks on one channel for the virtual AP example")
     action.add_argument("--append", action="store_true", help="Add a lower-priority station network")
     action.add_argument("--remove", type=int, choices=range(1, MAX_NETWORKS + 1),
                         help="Remove a saved station network by position, starting at 1")
@@ -120,19 +130,18 @@ def main():
     parser.add_argument("--channel", type=int, choices=range(14),
                         help="Station default 0 scans 1–11. SoftAP uses 1–11, default 6.")
     args = parser.parse_args()
-    if args.softap and (args.append or args.remove):
-        parser.error("Saved networks are only available for the station")
+    softap = args.softap or args.dual_softap
     if args.remove and any(x is not None for x in (args.ssid, args.channel, args.security)):
         parser.error("--remove takes only a position")
     args.security = args.security or "wpa2"
     if args.channel is None:
-        args.channel = 6 if args.softap else 0
-    if args.softap and (args.security != "wpa2" or not 1 <= args.channel <= 11):
+        args.channel = 6 if softap else 0
+    if softap and (args.security != "wpa2" or not 1 <= args.channel <= 11):
         parser.error("SoftAP requires WPA2 and a channel from 1 to 11")
-    profile = AP_LOCAL if args.softap else LOCAL
+    profile = DUAL_LOCAL if args.dual_softap else AP_LOCAL if args.softap else LOCAL
     warnings.simplefilter("error", getpass.GetPassWarning)
     try:
-        networks = [] if args.softap else read_station(profile)
+        networks = [] if softap else read_station(profile)
         if args.remove:
             if len(networks) <= 1 or args.remove > len(networks):
                 parser.error("Choose an existing entry and leave at least one private network")
@@ -144,21 +153,25 @@ def main():
             parser.error(f"At most {MAX_NETWORKS} station networks are supported")
         if networks and not args.append:
             del networks[0]
-        name = args.ssid if args.ssid is not None else getpass.getpass("Wi-Fi SSID (hidden): ")
-        if not name.isprintable() or not 1 <= len(name.encode("utf-8")) <= 32:
-            parser.error("Use a printable SSID of 1–32 bytes")
-        ssid = name.encode("utf-8")
-        if any(n.ssid == ssid for n in networks):
-            parser.error("This network is already saved")
-        pmk = derive_key(ssid, getpass.getpass("Wi-Fi passphrase or PSK (hidden): "))
+        for i in range(2 if args.dual_softap else 1):
+            label = ("Primary", "Second")[i] if args.dual_softap else "Wi-Fi"
+            name = args.ssid if not i else None
+            if name is None:
+                name = getpass.getpass(f"{label} SSID (hidden): ")
+            ssid = name.encode("utf-8")
+            if not name.isprintable() or not 1 <= len(ssid) <= 32:
+                parser.error("Use a printable SSID of 1–32 bytes")
+            if any(n.ssid == ssid for n in networks):
+                parser.error("This network is already saved")
+            pmk = derive_key(ssid, getpass.getpass(f"{label} passphrase or PSK (hidden): "))
+            item = Network(ssid, args.channel, args.security.upper(), pmk)
+            networks.insert(len(networks) if args.append or i else 0, item)
     except (EOFError, getpass.GetPassWarning):
         parser.error("A terminal with echo disabled is required")
     except ValueError as error:
         parser.error(str(error))
 
-    item = Network(ssid, args.channel, args.security.upper(), pmk)
-    networks.insert(len(networks) if args.append else 0, item)
-    save(profile, render(networks, args.softap))
+    save(profile, render(networks, softap))
     print(f"Configured {args.security.upper()}-Personal. Keep {profile.name} and build outputs private.")
 
 
