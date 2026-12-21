@@ -271,6 +271,10 @@ With AP RX and TX aggregation enabled, both networks renewed their
 group keys after 60 seconds. OpenWrt and the stock ESP32 kept their
 original associations and reached their own gateways after renewal.
 Both clients also passed simultaneous pings on the second SSID together.
+After the clients swapped SSIDs, one OpenWrt ping check on the second
+SSID failed. That run did not record the reply count. A repeat with
+the same settings passed renewal, both placements and the final
+primary-only restart. The helper now reports partial ping counts.
 
 In a separate test a temporary UDP receiver on OpenWrt bound to the
 station interface and port 40713. It counted distinct sequence numbers
