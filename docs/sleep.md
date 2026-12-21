@@ -707,9 +707,15 @@ The reference AP processes replies on the lwIP thread to avoid a
 six-message receive mailbox. Even with 128 dynamic TX buffers the AP
 sometimes refused a submission after 64 queued requests. The test counts
 those waits and retries only refused submissions within their original
-100 ms burst. Accepted requests are never sent again. The AP, buffering
-and traffic source differ from the laptop runs above. Their original
-loss remains unexplained.
+100 ms burst. Accepted requests are never sent again.
+
+Rebuild the reference image to see the peak number of submitted
+requests still awaiting a reply and the missing sequence numbers
+(0–119). The count includes packets in flight and replies on the
+return path. It cannot measure the AP's internal queue depth. Compare
+the missing sequences with the station's delivered, skipped and failed
+TX counters. The AP, buffering and traffic source differ from the
+laptop runs above. Their original loss remains unexplained.
 
 ### Linux AP burst test
 

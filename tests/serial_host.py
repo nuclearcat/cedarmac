@@ -14,7 +14,8 @@ from monitor_serial import verify as verify_counts
 from espnow_pair import Board, SIZES, pair
 from espnow_checks import delivery as now_delivery, schedule as now_schedule, search as now_search
 from footprint.run import summary as footprint_summary, trial as footprint_trial
-from wifi_pair import (Board as WifiBoard, BLE, CLASSIC, LinuxClassic, ap_agreements, ap_tx_agreements, check_agreements,
+from wifi_pair import (Board as WifiBoard, BLE, CLASSIC, LinuxClassic, ap_agreements, ap_burst_report,
+                       ap_tx_agreements, check_agreements,
                        check_sleep_steps, coexist, roam, scan_join, sleep_snapshot, station_history, window_timing)
 from wpa3_station import results as sae_results, send_profile
 from radio_pair import Radio, rates as check_radio_rates, run as run_radio
@@ -667,6 +668,23 @@ for report in (b"APTX 1 33 26 26", b"APTX 33 1 26 26", b"APTX 33 33 0 26",
     else:
         raise AssertionError(f"invalid AP transmit result accepted in {report}")
 print("PASS  SoftAP downlink pairs require active TIDs, confirmed members and consistent totals")
+
+ap = Mock()
+ap.result.return_value = (1, 0, 0, 118)
+ap.wait.return_value = b"BURST 120 2"
+assert ap_burst_report(ap) == (118, "AP waits 2")
+receipt = b"1" * 64 + b"00" + b"1" * 54
+ap.wait.return_value = b"BURST 120 2 66 " + receipt
+assert ap_burst_report(ap) == (118, "AP waits 2, peak unanswered 66, missing sequences [64, 65]")
+for invalid in (b"1 " + receipt, b"121 " + receipt, b"66 " + receipt[1:], b"66 " + b"1" * 120):
+    ap.wait.return_value = b"BURST 120 2 " + invalid
+    try:
+        ap_burst_report(ap)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("invalid AP burst report accepted")
+print("PASS  Paired burst sequence map agrees with reply count and peak unanswered requests")
 
 for link in (BLE, CLASSIC):
     with patch("wifi_pair.time.sleep"):

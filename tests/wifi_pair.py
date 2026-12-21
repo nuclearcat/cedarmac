@@ -1803,6 +1803,26 @@ def priorities(ap, station, case):
         print("PASS  32 station datagrams on eight QoS TIDs delivered to the ESP-IDF AP", flush=True)
 
 
+def ap_burst_report(ap):
+    # Older reference images only report submissions and waits.
+    report = re.fullmatch(rb"BURST (\d+) (\d+)(?: (\d+) ([01]{120}))?", ap.wait())
+    if not report or int(report[1]) != 120:
+        raise RuntimeError(f"Reference AP did not submit 120 requests in time: {report and report[1]}")
+    joined, left, _, count = ap.result("PB")
+    if joined != 1 or left:
+        raise RuntimeError("Station disconnected during the burst")
+    summary = f"AP waits {int(report[2])}"
+    if report[3] is not None:
+        peak = int(report[3])
+        missing = [i for i, seen in enumerate(report[4]) if seen == ord("0")]
+        if count + len(missing) != 120 or not max(1, len(missing)) <= peak <= 120:
+            raise RuntimeError("AP receipt map or peak outstanding count disagrees with replies")
+        summary += f", peak unanswered {peak}"
+        if missing:
+            summary += f", missing sequences {missing}"
+    return count, summary
+
+
 def ht_bursts(ap, station, rx_window=None, link=None, history=False):
     auth = profiles()
     ap.command("A", auth)
@@ -1825,20 +1845,15 @@ def ht_bursts(ap, station, rx_window=None, link=None, history=False):
         if link:
             last = link.progress(station, ap)
         ap.port.write(b"PB\n")
-        report = re.fullmatch(rb"BURST (\d+) (\d+)", ap.wait())
-        if not report or int(report[1]) != 120:
-            raise RuntimeError(f"Reference AP did not submit 120 requests in time: {report and report[1]}")
-        joined, left, _, count = ap.result("PB")
+        count, ap_report = ap_burst_report(ap)
         time.sleep(0.15)
         if link:
             current = link.progress(station, ap)
             print(f"{link.activity} during trial {current - last}", flush=True)
             if current - last < 5:
                 raise RuntimeError(f"{link.protocol} stalled during HT traffic")
-        if joined != 1 or left:
-            raise RuntimeError("Station disconnected during the burst")
         if stock:
-            print(f"HT20 {'max' if policy else 'off'} {count}/120, AP waits {int(report[2])}", flush=True)
+            print(f"HT20 {'max' if policy else 'off'} {count}/120, {ap_report}", flush=True)
             if count != 120:
                 failures.append((policy, count))
             continue
@@ -1850,7 +1865,7 @@ def ht_bursts(ap, station, rx_window=None, link=None, history=False):
             raise RuntimeError("Association, requested power save mode or HT20 channel changed")
         delta = burst_delta(before, after)
         window = after["rx_ba_window"]
-        print(f"HT20 {'max' if policy else 'off'} {count}/120, RX window {window}, AP waits {int(report[2])}, " +
+        print(f"HT20 {'max' if policy else 'off'} {count}/120, RX window {window}, {ap_report}, " +
               ", ".join(f"{k} {v}" for k, v in delta.items()) +
               f", peak wait {after['sta_wait_peak_us']} us", flush=True)
         if rx_window is not None and window != rx_window:

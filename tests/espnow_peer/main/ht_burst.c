@@ -19,7 +19,7 @@ typedef struct {
     struct raw_pcb *pcb;
     ip_addr_t client;
     uint16_t id;
-    unsigned target, sent, received;
+    unsigned target, sent, received, peak;
     esp_err_t error;
     bool seen[REQUESTS];
     uint8_t bytes[MAX_ECHO];
@@ -96,6 +96,12 @@ static void send_burst(void *arg)
             break;
         }
         ++t->sent;
+        // Both callbacks run on the TCP/IP thread. This is an application
+        // count, including requests and replies already on the air.
+        unsigned pending = t->sent - t->received;
+        if (pending > t->peak) {
+            t->peak = pending;
+        }
     }
 }
 
@@ -142,7 +148,11 @@ esp_err_t ht_burst(uint32_t client, unsigned *received)
     ESP_ERROR_CHECK(tcpip_callback_wait(finish, t) == ERR_OK ? ESP_OK : ESP_FAIL);
     esp_err_t result = t->error;
     *received = t->received;
-    printf("WIRE BURST %u %u\n", t->sent, stalls);
+    char receipt[REQUESTS + 1] = {0};
+    for (unsigned i = 0; i < REQUESTS; ++i) {
+        receipt[i] = t->seen[i] ? '1' : '0';
+    }
+    printf("WIRE BURST %u %u %u %s\n", t->sent, stalls, t->peak, receipt);
     if (result == ESP_OK && t->sent != REQUESTS) {
         result = ESP_ERR_TIMEOUT;
     }
