@@ -7,10 +7,15 @@ import sys
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / "tools"))
-from package_idf import FILES
+from package_idf import FILES, package_guide
 
 assert "tools/check_wifi_config.py" in FILES, "Missing ESP-IDF Wi-Fi configuration checker"
 assert "components/esp_wifi/sdkconfig.rename" in FILES, "Missing ESP-IDF Wi-Fi option mappings"
+guide = package_guide()
+assert "/blob/main/docs/idf-compatibility.md#conditional-wi-fi-calls)" in guide
+assert "/blob/main/tests/sdkconfig.coex.defaults)" in guide
+assert "](#optional-classic-scheduler)" in guide
+assert all(s.startswith(("#", "https://", "http://")) for s in re.findall(r"\]\(([^)]+)\)", guide))
 
 headers = root / "components/cedarmac/include"
 pending = [headers / "cedarmac.h"]

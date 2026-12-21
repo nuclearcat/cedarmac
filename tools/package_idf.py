@@ -4,9 +4,11 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
+from urllib.parse import urljoin
 import zipfile
 
 
@@ -39,6 +41,14 @@ FILES = (
     "NOTICE.md",
     "ESP-IDF-LICENSE.txt",
 )
+
+
+def package_guide():
+    # The ZIP includes the integration guide, but its sibling docs and
+    # example sources live in the repository. Keep local anchors intact.
+    guide = (ROOT / "docs/integration.md").read_text()
+    url = "https://github.com/nuclearcat/cedarmac/blob/main/docs/"
+    return re.sub(r"(?<=\]\()(?!#)[^\s)]+(?=\))", lambda m: urljoin(url, m[0]), guide)
 
 
 def merge(args, temp):
@@ -78,9 +88,7 @@ def main():
             (stage / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / name, stage / name)
         driver = stage / "components/cedarmac"
-        guide = (ROOT / "docs/integration.md").read_text()
-        url = "https://github.com/nuclearcat/cedarmac/blob/main/docs/api.md"
-        (stage / "README.md").write_text(guide.replace("(api.md#", f"({url}#"))
+        (stage / "README.md").write_text(package_guide())
         shutil.copy(ROOT / "cmake/prebuilt.cmake", driver / "CMakeLists.txt")
         shutil.copy(args.abi, driver / "cedarmac-abi.txt")
         merged.rename(driver / "libcedarmac.a")
