@@ -247,7 +247,8 @@ static void drain_net(void)
 static bool launch(void)
 {
     current.rate = tx_attempt_rate(meta.rates, retries, current.len);
-    bool started = tx_dma_ap(ESP32_WMAC, &tx, &current, meta.key_slot, meta.wide, retries, esp_random());
+    bool started = tx_dma_ap(ESP32_WMAC, &tx, &current, WMAC_AP_INTERFACE, meta.key_slot,
+                             meta.wide, retries, esp_random());
 #ifdef CONFIG_CEDARMAC_AP_STATS
     softap_tx_submission(ap, &meta, retries, started);
 #endif
@@ -285,7 +286,7 @@ static bool send_pair(int64_t now)
     pair.frames[1] = (tx_frame_t){.payload = second, .len = n, .rate = current.rate};
     pair.state = (tx_ampdu_t){.count = 2, .tid = meta.tid, .first_seq = le16(frame + SEQUENCE) >> 4};
     pair.submitted = tx_dma_ap_aggregate(ESP32_WMAC, &tx, &tail, pair.frames, 2, &link,
-                                        meta.key_slot, esp_random());
+                                        WMAC_AP_INTERFACE, meta.key_slot, esp_random());
     pair.state.in_flight = pair.submitted;
 #ifdef CONFIG_CEDARMAC_AP_STATS
 #ifdef CONFIG_CEDARMAC_AP_AIRTIME
@@ -611,7 +612,7 @@ void softap_radio_stop(void)
         }
         softap_destroy(ap);
         ap = NULL;
-        wmac_clear_ap_keys(ESP32_WMAC);
+        wmac_clear_ap_keys(ESP32_WMAC, WMAC_AP_INTERFACE);
         wmac_ap_filter(ESP32_WMAC, NULL);
     }
     idf_release_port(NET_PORT_AP);
@@ -760,7 +761,7 @@ esp_err_t softap_radio_start(uint8_t channel)
 #ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
     profile.configure_ba = configure_ba;
 #endif
-    wmac_clear_ap_keys(ESP32_WMAC);
+    wmac_clear_ap_keys(ESP32_WMAC, WMAC_AP_INTERFACE);
     ap = softap_create(&profile);
     if (!ap) {
         return ESP_FAIL;

@@ -47,7 +47,7 @@ bool tx_dma_start(wmac_t *mac, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *fra
 // AP MPDUs share a single queue, in order. Select the peer's hardware
 // slot explicitly since each destination has a different temporal key.
 bool tx_dma_ap(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *frame,
-               unsigned key_slot, bool wide, unsigned attempt, uint32_t random);
+               unsigned iface, unsigned key_slot, bool wide, unsigned attempt, uint32_t random);
 // Pack completed frames into one DMA area. Leave headroom for the next
 // delimiter and a full-sized frame before taking another queue entry.
 typedef struct {
@@ -60,7 +60,8 @@ bool tx_dma_aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_fram
 // All downlink members must belong to the same receiver, TID and key
 // slot, and already carry consecutive per-client sequence numbers.
 bool tx_dma_ap_aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_frame_t *frames,
-                         unsigned count, const ht_link_t *link, unsigned key_slot, uint32_t random);
+                         unsigned count, const ht_link_t *link, unsigned iface,
+                         unsigned key_slot, uint32_t random);
 tx_events_t tx_dma_events(wmac_t *mac);
 tx_events_t tx_dma_ap_events(wmac_t *mac);
 #ifdef CONFIG_CEDARMAC_ESPNOW

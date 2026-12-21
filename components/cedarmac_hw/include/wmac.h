@@ -89,11 +89,17 @@ static inline unsigned wmac_ap_capacity(void) { return WMAC_SHARED_KEYS - wmac_n
 // AP group key IDs 1/2 and one pairwise slot per AID. Only the TX
 // descriptor needs the physical index, all other callers use logical slots.
 enum { WMAC_AP_SLOTS = WMAC_GROUP_KEYS + WMAC_AP_CLIENTS };
-unsigned wmac_ap_index(unsigned slot);
-bool wmac_set_ap_key(wmac_t *mac, unsigned slot, const uint8_t peer[6], const uint8_t tk[16]);
-bool wmac_ap_key_enabled(const wmac_t *mac, unsigned slot);
-void wmac_remove_ap_key(wmac_t *mac, unsigned slot);
-void wmac_clear_ap_keys(wmac_t *mac);
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+// While stopped, reserve IF0 and its station PTK for the second BSS.
+// Additional clients take the last entries of the AP pool. Zero releases IF0.
+bool wmac_partition_aps(unsigned virtual_clients);
+#endif
+unsigned wmac_bss_capacity(unsigned iface);
+unsigned wmac_ap_index(unsigned iface, unsigned slot);
+bool wmac_set_ap_key(wmac_t *mac, unsigned iface, unsigned slot, const uint8_t peer[6], const uint8_t tk[16]);
+bool wmac_ap_key_enabled(const wmac_t *mac, unsigned iface, unsigned slot);
+void wmac_remove_ap_key(wmac_t *mac, unsigned iface, unsigned slot);
+void wmac_clear_ap_keys(wmac_t *mac, unsigned iface);
 
 // The clear sentinel stays outside the largest possible allocation.
 enum { WMAC_NOW_CLEAR = WMAC_NOW_KEYS };

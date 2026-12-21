@@ -47,14 +47,15 @@ static void filters(void)
 static void keys(void)
 {
     wmac_clear_keys(&r);
-    wmac_clear_ap_keys(&r);
+    wmac_clear_ap_keys(&r, WMAC_AP_INTERFACE);
     assert(!REG(0x814));
-    assert(!wmac_set_ap_key(&r, 0, ap, tk) && !wmac_set_ap_key(&r, 3, ap, tk));
-    assert(!wmac_set_ap_key(&r, 8, peer, tk));
+    assert(!wmac_set_ap_key(&r, WMAC_AP_INTERFACE, 0, ap, tk) &&
+           !wmac_set_ap_key(&r, WMAC_AP_INTERFACE, 3, ap, tk));
+    assert(!wmac_set_ap_key(&r, WMAC_AP_INTERFACE, 8, peer, tk));
     for (unsigned i = 1; i < WMAC_AP_SLOTS; ++i) {
         if (i != 3) {
-            assert(wmac_set_ap_key(&r, i, i < 4 ? ap : peer, tk));
-            assert(wmac_ap_index(i) == i + 1);
+            assert(wmac_set_ap_key(&r, WMAC_AP_INTERFACE, i, i < 4 ? ap : peer, tk));
+            assert(wmac_ap_index(WMAC_AP_INTERFACE, i) == i + 1);
         }
     }
     assert(REG(0x804) == 0x30103 && REG(0x800) == 0x30000);
@@ -76,13 +77,14 @@ static void keys(void)
     assert(REG(0x814) == 0x1ec && !REG(0x1408 + 40 * 4));
     assert(REG(0x1408 + 40 * 5) == 0x04030201 && REG(0x804) == 0x30103);
     assert(wmac_set_key(&r, 4, peer, WMAC_CCMP, tk, &bank));
-    wmac_clear_ap_keys(&r);
+    wmac_clear_ap_keys(&r, WMAC_AP_INTERFACE);
     assert(REG(0x814) == 0x10 && REG(0x800) == 0x30103 && REG(0x804) == 0x30000);
     assert(!REG(0x1408 + 40 * 5) && REG(0x1408 + 40 * 4) == 0x04030201);
     puts("PASS  AP/STA key ownership across all group ID rotations and role resets");
 
     wmac_enable_pmf(&r, WMAC_AP_INTERFACE);
-    assert(wmac_set_ap_key(&r, 4, peer, tk) && wmac_set_ap_key(&r, 1, ap, tk));
+    assert(wmac_set_ap_key(&r, WMAC_AP_INTERFACE, 4, peer, tk) &&
+           wmac_set_ap_key(&r, WMAC_AP_INTERFACE, 1, ap, tk));
     assert(REG(0x804) == 0x10103 && REG(0x800) == 0x30103);
     assert(REG(0x1404 + 5 * 40) >> 16 == 0x16c && REG(0x1404 + 2 * 40) >> 16 == 0x41cc);
     wmac_clear_keys(&r);
@@ -94,7 +96,7 @@ static void keys(void)
     assert(REG(0x800) == 0x10103);
     wmac_remove_now_key(&r, 0);
     wmac_clear_keys(&r);
-    wmac_clear_ap_keys(&r);
+    wmac_clear_ap_keys(&r, WMAC_AP_INTERFACE);
     assert(REG(0x800) == 0x30000 && REG(0x804) == 0x30000);
     assert(wmac_set_key(&r, 4, peer, WMAC_CCMP, tk, &bank));
     puts("PASS  PMF receive policy survives group and peer updates independently on both interfaces");
@@ -106,9 +108,9 @@ static void queues(void)
     _Alignas(4) uint8_t p[100] = {8, 0x42, [4] = 2, [27] = 0x20};
     _Alignas(4) uint8_t q[100] = {8, 0x41, [4] = 2, [27] = 0x20};
     tx_frame_t one = {p, 64, 9}, two = {q, 64, 11};
-    assert(wmac_set_ap_key(&r, 4, peer, tk));
+    assert(wmac_set_ap_key(&r, WMAC_AP_INTERFACE, 4, peer, tk));
     assert(tx_dma_start(&r, &a, TXQ_DATA, &two, &(ht_link_t){0}, 0, 0));
-    assert(tx_dma_ap(&r, &b, &one, 4, false, 0, 0));
+    assert(tx_dma_ap(&r, &b, &one, WMAC_AP_INTERFACE, 4, false, 0, 0));
     assert(REG(0x11e0) == (64 | (11u << 12) | (4u << 17)));
     assert(REG(0x121c) == (64 | (9u << 12) | (5u << 17) | (1u << 23)));
     assert(!REG(0xd20) && REG(0xd18) && REG(0xd10));
@@ -125,7 +127,7 @@ static void queues(void)
     p[0] = 0x80;
     p[1] = 0;
     memset(p + 4, 255, 6);
-    assert(tx_dma_ap(&r, &b, &one, 0, false, 0, 0));
+    assert(tx_dma_ap(&r, &b, &one, WMAC_AP_INTERFACE, 0, false, 0, 0));
     assert(REG(0x121c) == (64 | (9u << 12)));
     assert(tx_dma_start(&r, &a, TXQ_CTRL, &two, &(ht_link_t){0}, 0, 0));
     assert(REG(0x1258) == (64 | (11u << 12) | (4u << 17)));
@@ -138,9 +140,9 @@ static void queues(void)
         p[1] = 0x42;
         p[4] = group ? 255 : 2;
         p[27] = 0x20 | (group ? slot << 6 : 0);
-        assert(wmac_set_ap_key(&r, slot, group ? ap : peer, tk));
+        assert(wmac_set_ap_key(&r, WMAC_AP_INTERFACE, slot, group ? ap : peer, tk));
         assert(tx_dma_finish(&r, &b, TXQ_AP, ap_events, &c));
-        assert(tx_dma_ap(&r, &b, &one, slot, false, 0, 0));
+        assert(tx_dma_ap(&r, &b, &one, WMAC_AP_INTERFACE, slot, false, 0, 0));
         assert(((REG(0x121c) >> 17) & 0xff) == (0x40 | (slot + 1)));
     }
     puts("PASS  AP/STA separate TX slots, hardware key selection and completion ownership");
@@ -166,24 +168,24 @@ static void ap_aggregate(void)
         members[i] = (tx_frame_t){p, 64, 19};
     }
     uint8_t *second = members[1].payload;
-    assert(wmac_set_ap_key(&r, 4, peer, tk));
+    assert(wmac_set_ap_key(&r, WMAC_AP_INTERFACE, 4, peer, tk));
     uint32_t sta_command = REG(0xd10);
     for (unsigned i = 0; i < 4; ++i) {
         unsigned field = (unsigned[]){5, 22, 24, 29}[i];
         second[field] ^= field == 29 ? 0x40 : 1;
-        assert(!tx_dma_ap_aggregate(&r, &tx, &tail, members, 2, &link, 4, 0));
+        assert(!tx_dma_ap_aggregate(&r, &tx, &tail, members, 2, &link, WMAC_AP_INTERFACE, 4, 0));
         assert(!tx.busy[TXQ_AP]);
         second[field] ^= field == 29 ? 0x40 : 1;
     }
-    assert(!tx_dma_ap_aggregate(&r, &tx, &tail, members, 2, &link, 1, 0));
-    assert(tx_dma_ap_aggregate(&r, &tx, &tail, members, 2, &link, 4, 0));
+    assert(!tx_dma_ap_aggregate(&r, &tx, &tail, members, 2, &link, WMAC_AP_INTERFACE, 1, 0));
+    assert(tx_dma_ap_aggregate(&r, &tx, &tail, members, 2, &link, WMAC_AP_INTERFACE, 4, 0));
     assert(tx.busy[TXQ_AP] && !tx.busy[TXQ_DATA] && tx.head[TXQ_AP].next == &tail);
     assert(tx.head[TXQ_AP].buffer == storage[0] && tail.buffer == storage[1]);
     assert(REG(0x121c) == (136 | (19u << 12) | (5u << 17) | (1u << 23) | (1u << 25)));
     assert(REG(0x1224) == 0x0f008803 && REG(0x122c) == tx_ht_duration(19, true));
     assert(REG(0xd10) == sta_command && REG(0xd18) >> 20 == 0xc22);
     assert(!tx.seq.qos[5] && members[0].payload[23] == 0xff && !second[22]);
-    assert(!tx_dma_ap_aggregate(&r, &tx, &tail, members, 2, &link, 4, 0));
+    assert(!tx_dma_ap_aggregate(&r, &tx, &tail, members, 2, &link, WMAC_AP_INTERFACE, 4, 0));
     REG(0xcc8) = 2;
     REG(0xcc0) = 0;
     REG(0x1248) = 0x5fff;

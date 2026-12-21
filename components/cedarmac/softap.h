@@ -30,6 +30,9 @@ typedef struct {
     const uint8_t *mobility_domain; // Optional two-byte domain, copied at creation.
     struct ap_ft_local **ft_local; // WPA3 only. Outlives both BSS identities.
     unsigned channel, max_clients;
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+    bool virtual_ap; // Use IF0 in place of the station.
+#endif
     uint8_t secondary; // IEEE HT offset (1 above, 3 below), zero for a 20 MHz BSS.
     uint16_t channels; // Zero selects the standalone channel range.
     uint16_t beacon_interval, gtk_rekey_interval; // TU and seconds, respectively.

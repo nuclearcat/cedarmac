@@ -135,7 +135,7 @@ struct ap_auth {
 #ifdef CONFIG_CEDARMAC_AP_STATS
     uint32_t group_generation;
 #endif
-    uint8_t pmk[32], mac[6], group_id;
+    uint8_t pmk[32], mac[6], group_id, iface;
     uint8_t password[63], password_len;
     uint8_t cached[WMAC_AP_CLIENTS][6], evict;
     bool ft, owe;
@@ -235,7 +235,7 @@ static int key(void *ctx, int vlan, enum wpa_alg alg, const uint8_t *addr, int i
             p->authorized = false;
             forced_memzero(&p->ptk, sizeof(p->ptk));
 #ifdef ESP_PLATFORM
-            wmac_remove_ap_key(ESP32_WMAC, WMAC_PAIRWISE_SLOT + p->aid - 1);
+            wmac_remove_ap_key(ESP32_WMAC, a->iface, WMAC_PAIRWISE_SLOT + p->aid - 1);
 #endif
         }
         return 0;
@@ -264,7 +264,7 @@ static int key(void *ctx, int vlan, enum wpa_alg alg, const uint8_t *addr, int i
     }
 #ifdef ESP_PLATFORM
     unsigned slot = p ? WMAC_PAIRWISE_SLOT + p->aid - 1 : idx;
-    if (!wmac_set_ap_key(ESP32_WMAC, slot, p ? p->mac : a->mac, tk)) {
+    if (!wmac_set_ap_key(ESP32_WMAC, a->iface, slot, p ? p->mac : a->mac, tk)) {
         return -1;
     }
 #endif
@@ -388,6 +388,7 @@ ap_auth_t *ap_auth_create(const ap_auth_config_t *cfg, ap_send_key_t send, void 
     if (!a) {
         return NULL;
     }
+    a->iface = cfg->iface;
     a->send = send;
     a->ft = domain != NULL;
     a->ctx = ctx;
@@ -401,7 +402,7 @@ ap_auth_t *ap_auth_create(const ap_auth_config_t *cfg, ap_send_key_t send, void 
     }
 #ifdef ESP_PLATFORM
     if (cfg->pmf) {
-        wmac_enable_pmf(ESP32_WMAC, WMAC_AP_INTERFACE);
+        wmac_enable_pmf(ESP32_WMAC, a->iface);
     }
 #endif
     a->owe = cfg->owe;
@@ -471,7 +472,7 @@ void ap_auth_drop(ap_auth_t *a, unsigned aid)
             wpa_auth_sta_deinit(p->sm);
         }
 #ifdef ESP_PLATFORM
-        wmac_remove_ap_key(ESP32_WMAC, WMAC_PAIRWISE_SLOT + aid - 1);
+        wmac_remove_ap_key(ESP32_WMAC, a->iface, WMAC_PAIRWISE_SLOT + aid - 1);
 #endif
 #ifdef CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP
         free(p->owe);
@@ -496,7 +497,7 @@ void ap_auth_destroy(ap_auth_t *a)
         wpa_deinit(a->wpa);
     }
 #ifdef ESP_PLATFORM
-    wmac_clear_ap_keys(ESP32_WMAC);
+    wmac_clear_ap_keys(ESP32_WMAC, a->iface);
 #endif
     forced_memzero(a, sizeof(*a));
     free(a);

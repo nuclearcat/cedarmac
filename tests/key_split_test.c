@@ -12,15 +12,15 @@ static const uint8_t pool[] = {5, 6, 7, 8, 19, 20, 21, 22, 23, 24};
 
 static void access_point(unsigned slot, unsigned index)
 {
-    assert(wmac_ap_index(slot) == index);
-    assert(wmac_set_ap_key(&mac, slot, addr, key));
-    assert(wmac_ap_key_enabled(&mac, slot));
+    assert(wmac_ap_index(WMAC_AP_INTERFACE, slot) == index);
+    assert(wmac_set_ap_key(&mac, WMAC_AP_INTERFACE, slot, addr, key));
+    assert(wmac_ap_key_enabled(&mac, WMAC_AP_INTERFACE, slot));
     unsigned info = REG(0x1404 + 40 * index);
     assert(((info >> 21) & 7) == 2 && (info >> 30) == 0);
     _Alignas(4) uint8_t bytes[96] = {8, 0x42, [4] = 2, [27] = 0x20};
     tx_frame_t f = {bytes, 64, 0};
     tx_dma_t tx = {0};
-    assert(tx_dma_ap(&mac, &tx, &f, slot, false, 0, 0));
+    assert(tx_dma_ap(&mac, &tx, &f, WMAC_AP_INTERFACE, slot, false, 0, 0));
     assert((REG(0x121c) >> 17 & 0xff) == (0x40 | index));
 }
 
@@ -41,6 +41,64 @@ static void connectionless(unsigned slot, unsigned index)
     assert((REG(0x11a4) >> 17 & 0xff) == (iface << 6 | index));
 }
 
+// IF0 borrows the idle station key, then the tail of the AP pool.
+// Exercise both directions of teardown with identical AIDs and GTK IDs.
+static void virtual_aps(void)
+{
+    for (unsigned now = 0; now <= sizeof(pool); ++now) {
+        assert(wmac_partition_keys(now));
+        unsigned total = wmac_ap_capacity() + 1;
+        assert(!wmac_partition_aps(total + 1));
+        assert(wmac_ap_index(0, 1) == UINT32_MAX);
+        for (unsigned second = 1; second <= total && second <= WMAC_AP_CLIENTS; ++second) {
+            assert(wmac_partition_aps(second) && !wmac_partition_keys(0));
+            assert(wmac_bss_capacity(0) == second && wmac_bss_capacity(1) == total - second);
+            assert(!wmac_bss_capacity(2) && wmac_ap_index(2, 1) == UINT32_MAX);
+            uint32_t masks[2] = {0};
+            for (unsigned iface = 0; iface < 2; ++iface) {
+                unsigned end = WMAC_PAIRWISE_SLOT + wmac_bss_capacity(iface);
+                for (unsigned slot = 0; slot < WMAC_AP_SLOTS; ++slot) {
+                    bool group = slot < WMAC_PAIRWISE_SLOT;
+                    unsigned index = wmac_ap_index(iface, slot);
+                    if (slot == 0 || slot == 3 || slot >= end) {
+                        assert(index == UINT32_MAX && !wmac_set_ap_key(&mac, iface, slot, addr, key));
+                        continue;
+                    }
+                    if (group) {
+                        assert(index == 2 * iface + slot - 1);
+                    } else {
+                        unsigned pos = slot - WMAC_PAIRWISE_SLOT;
+                        assert(index == (iface ? pool[pos] :
+                                         pos ? pool[total - second + pos - 1] : 4));
+                    }
+                    assert(!(REG(0x814) & (1u << index)));
+                    assert(wmac_set_ap_key(&mac, iface, slot, addr, key));
+                    masks[iface] |= 1u << index;
+                    unsigned info = REG(0x1404 + 40 * index);
+                    assert(((info >> 24) & 1) == iface && (info >> 30) == (group ? slot : 0));
+                    _Alignas(4) uint8_t bytes[64] = {8, 0x42, [4] = group ? 0xff : 2,
+                                                     [27] = 0x20 | (group ? slot << 6 : 0)};
+                    tx_frame_t frame = {bytes, sizeof(bytes), 0};
+                    tx_dma_t tx = {0};
+                    assert(tx_dma_ap(&mac, &tx, &frame, iface, slot, false, 0, 0));
+                    assert((REG(0x121c) >> 17 & 0xff) == (iface << 6 | index));
+                }
+            }
+            assert(!(masks[0] & masks[1]) && REG(0x814) == (masks[0] | masks[1]));
+            for (unsigned i = 0; i < now; ++i) {
+                assert(!(REG(0x814) & (1u << wmac_now_index(i))));
+            }
+            unsigned retained = second % 2;
+            wmac_enable_pmf(&mac, retained);
+            wmac_clear_ap_keys(&mac, !retained);
+            assert(wmac_software_mgmt(&mac, retained) && REG(0x814) == masks[retained]);
+            wmac_clear_ap_keys(&mac, retained);
+            assert(!REG(0x814) && wmac_partition_aps(0));
+        }
+    }
+    puts("PASS  Dual SoftAP key allocation, GTK and PTK selectors, independent cleanup at every split");
+}
+
 int main(void)
 {
     assert(wmac_now_capacity() == 6 && wmac_ap_capacity() == 4);
@@ -52,7 +110,8 @@ int main(void)
         assert(wmac_set_key(&mac, 1, addr, WMAC_CCMP, key, &bank));
         assert(wmac_set_key(&mac, 2, addr, WMAC_CCMP, key, &bank));
         assert(wmac_set_key(&mac, 4, addr, WMAC_CCMP, key, &bank));
-        assert(wmac_set_ap_key(&mac, 1, addr, key) && wmac_set_ap_key(&mac, 2, addr, key));
+        assert(wmac_set_ap_key(&mac, WMAC_AP_INTERFACE, 1, addr, key) &&
+               wmac_set_ap_key(&mac, WMAC_AP_INTERFACE, 2, addr, key));
         assert(REG(0x814) == 31);
         uint32_t ap_mask = 0, now_mask = 0;
         for (unsigned i = 0; i < ap; ++i) {
@@ -64,11 +123,13 @@ int main(void)
             connectionless(i, index);
             now_mask |= 1u << index;
         }
-        assert(wmac_now_index(now) == UINT32_MAX && wmac_ap_index(4 + ap) == UINT32_MAX);
+        assert(wmac_now_index(now) == UINT32_MAX &&
+               wmac_ap_index(WMAC_AP_INTERFACE, 4 + ap) == UINT32_MAX);
         assert(!wmac_set_now_key(&mac, 0, now, addr, key) && !wmac_now_key_matches(&mac, 0, now, addr));
-        assert(!wmac_set_ap_key(&mac, 4 + ap, addr, key) && !wmac_ap_key_enabled(&mac, 4 + ap));
+        assert(!wmac_set_ap_key(&mac, WMAC_AP_INTERFACE, 4 + ap, addr, key) &&
+               !wmac_ap_key_enabled(&mac, WMAC_AP_INTERFACE, 4 + ap));
         wmac_remove_now_key(&mac, now);
-        wmac_remove_ap_key(&mac, 4 + ap);
+        wmac_remove_ap_key(&mac, WMAC_AP_INTERFACE, 4 + ap);
         assert(!(ap_mask & now_mask) && REG(0x814) == (31 | ap_mask | now_mask));
         for (unsigned i = 0; i < WMAC_NOW_KEYS; ++i) {
             wmac_remove_now_key(&mac, i);
@@ -77,7 +138,7 @@ int main(void)
         for (unsigned i = 0; i < now; ++i) {
             assert(wmac_set_now_key(&mac, 0, i, addr, key));
         }
-        wmac_clear_ap_keys(&mac);
+        wmac_clear_ap_keys(&mac, WMAC_AP_INTERFACE);
         assert(REG(0x814) == (19 | now_mask));
         wmac_clear_keys(&mac);
         assert(REG(0x814) == now_mask);
@@ -92,5 +153,6 @@ int main(void)
             }
         }
     }
+    virtual_aps();
     puts("PASS  All eleven AP and ESP-NOW splits, TX selectors and independent key cleanup");
 }

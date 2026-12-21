@@ -150,7 +150,7 @@ bool tx_dma_start(wmac_t *mac, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *fra
     return true;
 }
 
-static bool ap_valid(wmac_t *mac, const tx_frame_t *f, unsigned key_slot)
+static bool ap_valid(wmac_t *mac, const tx_frame_t *f, unsigned iface, unsigned key_slot)
 {
     if (!valid(f)) {
         return false;
@@ -168,7 +168,7 @@ static bool ap_valid(wmac_t *mac, const tx_frame_t *f, unsigned key_slot)
                 return false;
             }
         } else if ((!qos && f->payload[0] != 8) || f->len < hdr + 20 + data_min_body(f->payload) ||
-                   !wmac_ap_key_enabled(mac, key_slot) || group != (key_slot < WMAC_GROUP_KEYS) ||
+                   !wmac_ap_key_enabled(mac, iface, key_slot) || group != (key_slot < WMAC_GROUP_KEYS) ||
                    (f->payload[hdr + 3] >> 6) != (group ? key_slot : 0)) {
             return false;
         }
@@ -177,9 +177,9 @@ static bool ap_valid(wmac_t *mac, const tx_frame_t *f, unsigned key_slot)
 }
 
 bool tx_dma_ap(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f,
-               unsigned key_slot, bool wide, unsigned attempt, uint32_t random)
+               unsigned iface, unsigned key_slot, bool wide, unsigned attempt, uint32_t random)
 {
-    if (tx->busy[TXQ_AP] || !ap_valid(mac, f, key_slot)) {
+    if (tx->busy[TXQ_AP] || !ap_valid(mac, f, iface, key_slot)) {
         return false;
     }
     bool qos = f->payload[0] == 0x88;
@@ -192,7 +192,7 @@ bool tx_dma_ap(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f,
                           : tx_access(NULL, attempt, random);
     describe(&tx->head[TXQ_AP], f, NULL, 0);
     launch(mac, tx, TXQ_AP, f, access, wide && f->rate >= TX_HT, f->len,
-           wmac_ap_index(key_slot), WMAC_AP_INTERFACE, false);
+           wmac_ap_index(iface, key_slot), iface, false);
     return true;
 }
 
@@ -219,7 +219,7 @@ bool tx_dma_room(tx_packing_t *p, const tx_frame_t *last, const ht_link_t *link,
 
 static bool aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_frame_t *frames,
                       unsigned count, const ht_link_t *link, bool retry, uint32_t random,
-                      tx_queue_t queue, unsigned key_slot)
+                      tx_queue_t queue, unsigned iface, unsigned key_slot)
 {
     bool ap = queue == TXQ_AP;
     if (!tail || !frames || !link || tx->busy[queue] || count < 2 || count > TX_BA_LIMIT) {
@@ -231,7 +231,7 @@ static bool aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_fram
     unsigned length = 0;
     for (unsigned i = 0; i < count; ++i) {
         const tx_frame_t *f = &frames[i];
-        if (!(ap ? ap_valid(mac, f, key_slot) : valid(f)) || f->rate != frames[0].rate ||
+        if (!(ap ? ap_valid(mac, f, iface, key_slot) : valid(f)) || f->rate != frames[0].rate ||
             f->payload[0] != 0x88 || ((f->payload[1] ^ frames[0].payload[1]) & 0x40)) {
             return false;
         }
@@ -273,20 +273,21 @@ static bool aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_fram
     uint32_t access = ap ? wmm_access(tid, retry, random)
                          : tx_ac_access(link, wmm_class(tid), retry, random);
     launch(mac, tx, queue, frames, access, link->secondary != 0, length,
-           ap ? wmac_ap_index(key_slot) : WMAC_PAIRWISE_SLOT, ap ? WMAC_AP_INTERFACE : 0, false);
+           ap ? wmac_ap_index(iface, key_slot) : WMAC_PAIRWISE_SLOT, iface, false);
     return true;
 }
 
 bool tx_dma_aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_frame_t *frames,
                       unsigned count, const ht_link_t *link, bool retry, uint32_t random)
 {
-    return aggregate(mac, tx, tail, frames, count, link, retry, random, TXQ_DATA, 0);
+    return aggregate(mac, tx, tail, frames, count, link, retry, random, TXQ_DATA, 0, 0);
 }
 
 bool tx_dma_ap_aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_frame_t *frames,
-                         unsigned count, const ht_link_t *link, unsigned key_slot, uint32_t random)
+                         unsigned count, const ht_link_t *link, unsigned iface,
+                         unsigned key_slot, uint32_t random)
 {
-    return aggregate(mac, tx, tail, frames, count, link, false, random, TXQ_AP, key_slot);
+    return aggregate(mac, tx, tail, frames, count, link, false, random, TXQ_AP, iface, key_slot);
 }
 
 static tx_events_t events(wmac_t *mac, uint32_t mask)

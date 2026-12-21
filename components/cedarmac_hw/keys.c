@@ -10,12 +10,31 @@ enum {
     DATA_ONLY = 0x10000, ALL_TRAFFIC = 0x30000, KEY_CONTROL = 0x103,
 };
 
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+_Static_assert(WMAC_AP_INTERFACE == 1, "virtual AP requires the shared Wi-Fi radio");
+static unsigned reserved_virtual;
+
+bool wmac_partition_aps(unsigned virtual_clients)
+{
+    if (virtual_clients > WMAC_AP_CLIENTS || virtual_clients > wmac_ap_capacity() + 1) {
+        return false;
+    }
+    reserved_virtual = virtual_clients;
+    return true;
+}
+#endif
+
 #ifdef CONFIG_CEDARMAC_KEY_SPLIT
 _Static_assert(WMAC_AP_INTERFACE == 1, "split requires the shared Wi-Fi radio");
 static unsigned reserved_now = WMAC_DEFAULT_NOW;
 
 bool wmac_partition_keys(unsigned now)
 {
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+    if (reserved_virtual) {
+        return false;
+    }
+#endif
     if (now > WMAC_SHARED_KEYS) {
         return false;
     }
@@ -27,6 +46,7 @@ unsigned wmac_now_capacity(void)
 {
     return reserved_now;
 }
+#endif
 
 // Reuse exactly the physical entries already owned by the two roles.
 // The AP allocates from the front, ESP-NOW from the back.
@@ -35,7 +55,6 @@ static unsigned pairwise(unsigned position)
     return position < WMAC_DEFAULT_AP ? WMAC_PAIRWISE_SLOT + 1 + position
                                        : NOW_LAST + 1 - WMAC_SHARED_KEYS + position;
 }
-#endif
 
 static uint32_t word(const uint8_t *p)
 {
@@ -147,49 +166,80 @@ bool wmac_set_key(wmac_t *r, unsigned index, const uint8_t peer[6],
     return true;
 }
 
-unsigned wmac_ap_index(unsigned slot)
+unsigned wmac_bss_capacity(unsigned iface)
+{
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+    if (!iface) {
+        return reserved_virtual;
+    }
+    if (iface == WMAC_AP_INTERFACE && reserved_virtual) {
+        return wmac_ap_capacity() + 1 - reserved_virtual;
+    }
+#endif
+    return iface == WMAC_AP_INTERFACE ? wmac_ap_capacity() : 0;
+}
+
+unsigned wmac_ap_index(unsigned iface, unsigned slot)
 {
     if (slot >= WMAC_AP_SLOTS || (WMAC_AP_INTERFACE && (slot == 0 || slot == 3))) {
         return UINT32_MAX;
     }
-#ifdef CONFIG_CEDARMAC_KEY_SPLIT
-    if (slot >= WMAC_GROUP_KEYS) {
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+    if (!iface && reserved_virtual) {
+        // IF0 GTK IDs 1/2 occupy 0/1. Its first client inherits the
+        // station entry. Other AIDs follow the primary AP's last PTK.
+        if (slot < WMAC_GROUP_KEYS) {
+            return slot - 1;
+        }
         unsigned position = slot - WMAC_GROUP_KEYS;
-        return position < wmac_ap_capacity() ? pairwise(position) : UINT32_MAX;
+        if (position >= reserved_virtual) {
+            return UINT32_MAX;
+        }
+        return position ? pairwise(wmac_bss_capacity(WMAC_AP_INTERFACE) + position - 1)
+                        : WMAC_PAIRWISE_SLOT;
     }
 #endif
+    if (iface != WMAC_AP_INTERFACE) {
+        return UINT32_MAX;
+    }
+    if (iface && slot >= WMAC_GROUP_KEYS) {
+        unsigned position = slot - WMAC_GROUP_KEYS;
+        return position < wmac_bss_capacity(iface) ? pairwise(position) : UINT32_MAX;
+    }
     // Shared mode gives physical slots 2/3 to AP group IDs 1/2.
-    // Station pairwise traffic continues to use slot 4.
-    return slot + WMAC_AP_INTERFACE;
+    return slot + iface;
 }
 
-bool wmac_set_ap_key(wmac_t *r, unsigned slot, const uint8_t peer[6], const uint8_t tk[16])
+bool wmac_set_ap_key(wmac_t *r, unsigned iface, unsigned slot, const uint8_t peer[6], const uint8_t tk[16])
 {
-    unsigned index = wmac_ap_index(slot);
+    unsigned index = wmac_ap_index(iface, slot);
     unsigned id = slot < WMAC_GROUP_KEYS ? slot : 0;
     return index != UINT32_MAX &&
-           program_key(r, WMAC_AP_INTERFACE, index, id, peer, WMAC_CCMP, tk);
+           program_key(r, iface, index, id, peer, WMAC_CCMP, tk);
 }
 
-bool wmac_ap_key_enabled(const wmac_t *r, unsigned slot)
+bool wmac_ap_key_enabled(const wmac_t *r, unsigned iface, unsigned slot)
 {
-    unsigned index = wmac_ap_index(slot);
+    unsigned index = wmac_ap_index(iface, slot);
     return index != UINT32_MAX && (WMAC_REG(r, ACTIVE) & (1u << index));
 }
 
-void wmac_remove_ap_key(wmac_t *r, unsigned slot)
+void wmac_remove_ap_key(wmac_t *r, unsigned iface, unsigned slot)
 {
-    unsigned index = wmac_ap_index(slot);
+    unsigned index = wmac_ap_index(iface, slot);
     if (index != UINT32_MAX) {
         clear_entry(r, index);
     }
 }
 
-void wmac_clear_ap_keys(wmac_t *r)
+void wmac_clear_ap_keys(wmac_t *r, unsigned iface)
 {
-    WMAC_REG(r, IF0_POLICY + 4 * WMAC_AP_INTERFACE) = ALL_TRAFFIC;
+    if (wmac_ap_index(iface, 1) == UINT32_MAX) {
+        return;
+    }
+    WMAC_REG(r, IF0_POLICY + 4 * iface) = ALL_TRAFFIC;
     for (unsigned slot = 0; slot < WMAC_AP_SLOTS; ++slot) {
-        wmac_remove_ap_key(r, slot);
+        wmac_remove_ap_key(r, iface, slot);
     }
 }
 

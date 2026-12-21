@@ -23,6 +23,7 @@ typedef struct {
     cedar_pmf_t pmf;
     cedar_sae_pwe_t pwe;
     bool owe;
+    uint8_t iface; // Hardware receiver bank for group and pairwise keys.
     uint16_t gtk_rekey_interval; // Seconds. Zero disables only periodic renewal.
 } ap_auth_config_t;
 ap_auth_t *ap_auth_create(const ap_auth_config_t *cfg, ap_send_key_t send, void *ctx);

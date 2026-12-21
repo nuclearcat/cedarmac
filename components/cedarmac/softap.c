@@ -183,12 +183,18 @@ static bool unicast(const uint8_t *a)
 
 softap_t *softap_create(const softap_config_t *cfg)
 {
+    unsigned iface = WMAC_AP_INTERFACE;
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+    if (cfg && cfg->virtual_ap) {
+        iface = 0;
+    }
+#endif
     if (!cfg || !unicast(cfg->mac) || !cfg->ssid || !cfg->ssid[0] ||
         !sta_in_channels(cfg->channels ? cfg->channels : STA_DEFAULT_CHANNELS, cfg->channel) ||
         !softap_timing_valid(cfg->beacon_interval, cfg->dtim_period, cfg->gtk_rekey_interval) ||
         (cfg->mobility_domain && (cfg->pwe ? cfg->pmk || !cfg->ft_local : !cfg->pmk)) ||
         (cfg->pmf && !cfg->pmk && !cfg->pwe && !cfg->owe) || (!!cfg->pwe != !!cfg->password) ||
-        ((cfg->pmk || cfg->pwe || cfg->owe) && cfg->max_clients > wmac_ap_capacity()) ||
+        ((cfg->pmk || cfg->pwe || cfg->owe) && cfg->max_clients > wmac_bss_capacity(iface)) ||
         !cfg->max_clients || cfg->max_clients > SOFTAP_MAX_CLIENTS) {
         return NULL;
     }
@@ -247,7 +253,7 @@ softap_t *softap_create(const softap_config_t *cfg)
         ap->sae_only = cfg->pwe && !cfg->pmk;
         if (cfg->pmk || cfg->pwe || cfg->owe) {
             ap_auth_config_t policy = {
-                .mac = ap->mac, .pmk = cfg->pmk, .ssid = cfg->ssid,
+                .mac = ap->mac, .pmk = cfg->pmk, .ssid = cfg->ssid, .iface = iface,
                 .domain = cfg->mobility_domain, .ft_local = cfg->ft_local, .pmf = cfg->pmf,
                 .pwe = cfg->pwe, .password = cfg->password, .owe = cfg->owe,
                 .gtk_rekey_interval = cfg->gtk_rekey_interval,

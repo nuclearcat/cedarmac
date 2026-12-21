@@ -103,7 +103,7 @@ int main(void)
     raw();
     assert(wmac_set_key(&mac, 4, peer, WMAC_CCMP, key, NULL));
     if (WMAC_AP_INTERFACE) {
-        assert(wmac_set_ap_key(&mac, 7, local, key));
+        assert(wmac_set_ap_key(&mac, WMAC_AP_INTERFACE, 7, local, key));
     }
     uint32_t active = REG(0x814);
     assert(wmac_now_index(WMAC_NOW_CLEAR) == UINT32_MAX);

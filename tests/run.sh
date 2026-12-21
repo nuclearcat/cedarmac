@@ -128,7 +128,7 @@ done
     "$hardware"/{wmac,keys}.c "$driver"/{tx_dma,tx_control,rx_dma,wmm}.c -o "$tmp/apsta_test"
 "$tmp/apsta_test"
 "$cc" "${flags[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_APSTA=1 -DCONFIG_CEDARMAC_ESPNOW=1 \
-    -DCONFIG_CEDARMAC_KEY_SPLIT=1 tests/key_split_test.c "$hardware"/keys.c \
+    -DCONFIG_CEDARMAC_KEY_SPLIT=1 -DCONFIG_CEDARMAC_VIRTUAL_AP=1 tests/key_split_test.c "$hardware"/keys.c \
     "$driver"/{tx_dma,tx_control,wmm}.c -o "$tmp/key_split_test"
 "$tmp/key_split_test"
 

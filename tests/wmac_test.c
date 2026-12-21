@@ -286,19 +286,20 @@ static void ap_keys(void)
     uint8_t tk[16] = {0x21};
     _Alignas(4) uint8_t bytes[96] = {8, 0x42, [4] = 2, [27] = 0x20};
     tx_frame_t frame = {bytes, 60, 0};
-    assert(!wmac_set_ap_key(&r, 8, bytes + 4, tk));
+    assert(!wmac_set_ap_key(&r, WMAC_AP_INTERFACE, 8, bytes + 4, tk));
     for (unsigned i = 4; i < 8; ++i) {
         tx_dma_t tx = {0};
         bytes[5] = i;
-        assert(!tx_dma_ap(&r, &tx, &frame, i, false, 0, 0));
-        assert(wmac_set_ap_key(&r, i, bytes + 4, tk));
-        assert(wmac_ap_key_enabled(&r, i) && tx_dma_ap(&r, &tx, &frame, i, false, 0, 0));
+        assert(!tx_dma_ap(&r, &tx, &frame, WMAC_AP_INTERFACE, i, false, 0, 0));
+        assert(wmac_set_ap_key(&r, WMAC_AP_INTERFACE, i, bytes + 4, tk));
+        assert(wmac_ap_key_enabled(&r, WMAC_AP_INTERFACE, i) &&
+               tx_dma_ap(&r, &tx, &frame, WMAC_AP_INTERFACE, i, false, 0, 0));
         assert(REG(0x1258) == (i << 17 | 60) && (REG(0xd20) & (1u << 24)));
 #ifdef CONFIG_CEDARMAC_FRAGMENT_TX
         tx.busy[TXQ_AP] = false;
         bytes[22] = 2;
         frame.len = 45; // 24-byte header, CCMP, one payload byte, FCS.
-        assert(tx_dma_ap(&r, &tx, &frame, i, false, 0, 0));
+        assert(tx_dma_ap(&r, &tx, &frame, WMAC_AP_INTERFACE, i, false, 0, 0));
         assert(tx.seq.legacy == 1 && bytes[22] == 2);
         bytes[22] = 0;
 #endif
@@ -306,24 +307,25 @@ static void ap_keys(void)
         bytes[0] = 0xc0;
         bytes[1] = 0x40;
         frame.len = 45;
-        assert(!tx_dma_ap(&r, &tx, &frame, i, false, 0, 0));
+        assert(!tx_dma_ap(&r, &tx, &frame, WMAC_AP_INTERFACE, i, false, 0, 0));
         ++frame.len;
-        assert(tx_dma_ap(&r, &tx, &frame, i, false, 0, 0));
+        assert(tx_dma_ap(&r, &tx, &frame, WMAC_AP_INTERFACE, i, false, 0, 0));
         assert(REG(0x1258) == (3u << 23 | 46));
         bytes[0] = 8;
         bytes[1] = 0x42;
         frame.len = 60;
     }
-    wmac_remove_ap_key(&r, 6);
+    wmac_remove_ap_key(&r, WMAC_AP_INTERFACE, 6);
     assert(REG(0x814) == 0xb0 && !REG(0x1400 + 6 * 40 + 8));
     assert(REG(0x1400 + 5 * 40 + 8) == 0x21 && REG(0x1400 + 7 * 40 + 8) == 0x21);
     tx_dma_t tx = {0};
-    assert(wmac_set_ap_key(&r, 2, bytes + 4, tk) && !tx_dma_ap(&r, &tx, &frame, 2, false, 0, 0));
+    assert(wmac_set_ap_key(&r, WMAC_AP_INTERFACE, 2, bytes + 4, tk) &&
+           !tx_dma_ap(&r, &tx, &frame, WMAC_AP_INTERFACE, 2, false, 0, 0));
     memset(bytes + 4, 255, 6);
-    assert(!tx_dma_ap(&r, &tx, &frame, 2, false, 0, 0));
+    assert(!tx_dma_ap(&r, &tx, &frame, WMAC_AP_INTERFACE, 2, false, 0, 0));
     bytes[27] = 0xa0;
-    assert(!tx_dma_ap(&r, &tx, &frame, 4, false, 0, 0));
-    assert(tx_dma_ap(&r, &tx, &frame, 2, false, 0, 0));
+    assert(!tx_dma_ap(&r, &tx, &frame, WMAC_AP_INTERFACE, 4, false, 0, 0));
+    assert(tx_dma_ap(&r, &tx, &frame, WMAC_AP_INTERFACE, 2, false, 0, 0));
     assert(REG(0x1258) == (2u << 17 | 60) && !(REG(0xd20) & (1u << 24)));
     puts("PASS  SoftAP pairwise and group TX slots, key ID checks and selective removal");
 }
@@ -332,7 +334,7 @@ static void ap_wmm(void)
 {
     memset(&r, 0, sizeof(r));
     _Alignas(4) uint8_t p[96] = {0x88, 0x42, [4] = 2, [22] = 0xa0, [27] = 0xc0, [29] = 0x20};
-    assert(wmac_set_ap_key(&r, 4, p + 4, (uint8_t[16]){3}));
+    assert(wmac_set_ap_key(&r, WMAC_AP_INTERFACE, 4, p + 4, (uint8_t[16]){3}));
     const uint32_t initial[] = {0x0300f3ff, 0x0700f3ff, 0x020073ff, 0x020033ff};
     const uint32_t last[] = {0x0307f3ff, 0x0707f3ff, 0x0200f3ff, 0x020073ff};
     for (unsigned i = 0; i < 4; ++i) {
@@ -341,16 +343,16 @@ static void ap_wmm(void)
         tx_dma_t tx = {0};
         tx_frame_t f = {p, 60, 9};
         p[29] = 0x60;
-        assert(!tx_dma_ap(&r, &tx, &f, 4, false, 0, UINT32_MAX));
+        assert(!tx_dma_ap(&r, &tx, &f, WMAC_AP_INTERFACE, 4, false, 0, UINT32_MAX));
         p[29] = 0x20;
-        assert(tx_dma_ap(&r, &tx, &f, 4, false, 0, UINT32_MAX));
+        assert(tx_dma_ap(&r, &tx, &f, WMAC_AP_INTERFACE, 4, false, 0, UINT32_MAX));
         assert(REG(0xd1c) == initial[i] && p[22] == 0xa0 && p[1] == 0x42);
         tx.busy[TXQ_CTRL] = false;
-        assert(tx_dma_ap(&r, &tx, &f, 4, false, 3, UINT32_MAX));
+        assert(tx_dma_ap(&r, &tx, &f, WMAC_AP_INTERFACE, 4, false, 3, UINT32_MAX));
         assert(REG(0xd1c) == last[i] && p[22] == 0xa0 && p[1] == 0x4a);
         tx = (tx_dma_t){0};
         p[24] |= WMM_EOSP;
-        assert(tx_dma_ap(&r, &tx, &f, 4, false, 0, UINT32_MAX));
+        assert(tx_dma_ap(&r, &tx, &f, WMAC_AP_INTERFACE, 4, false, 0, UINT32_MAX));
         assert(REG(0xd1c) == initial[i] && (p[24] & WMM_EOSP));
         p[24] &= ~WMM_EOSP;
     }
@@ -361,15 +363,15 @@ static void ap_wmm(void)
         p[1] = 0x42;
         p[27] = 0x20;
         tx_frame_t f = {p, 60, rate};
-        assert(!tx_dma_ap(&r, &tx, &f, 4, false, 0, 0)); // Legacy frame
+        assert(!tx_dma_ap(&r, &tx, &f, WMAC_AP_INTERFACE, 4, false, 0, 0)); // Legacy frame
         p[0] = 0x88;
-        assert(tx_dma_ap(&r, &tx, &f, 4, false, 0, 0));
+        assert(tx_dma_ap(&r, &tx, &f, WMAC_AP_INTERFACE, 4, false, 0, 0));
         assert(REG(0x1258) == (60 | (rate << 12) | (4u << 17) | (1u << 25)));
         assert(REG(0x1260) == (0x07003c00u | (rate & 7) | ((rate & 8) << 28)));
         assert(REG(0x1268) == tx_ht_duration(rate, false));
         assert((REG(0xd20) & 0xfff00000u) == 0xc1200000u);
         tx.busy[TXQ_AP] = false;
-        assert(tx_dma_ap(&r, &tx, &f, 4, true, 0, 0));
+        assert(tx_dma_ap(&r, &tx, &f, WMAC_AP_INTERFACE, 4, true, 0, 0));
         assert(REG(0x1260) == (0x07003c80u | (rate & 7) | ((rate & 8) << 28)));
     }
     puts("PASS  SoftAP HT20/40 unicast DMA, all MCS and guard intervals, key slot and normal ACK");
