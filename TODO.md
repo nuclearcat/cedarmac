@@ -2,7 +2,7 @@
 
 ## Progress checklist
 
-**20 of 29 numbered items are complete.** Eight remain open and the
+**21 of 29 numbered items are complete.** Seven remain open and the
 Arduino package (6) is deferred. All nine P2 items are complete.
 The [hardware checks](#-hardware-validation) and
 [power measurements](#power-measurements-to-collect) below track additional
@@ -28,10 +28,10 @@ Keep the numbers stable so discussions can refer to this list. The
   and keep [security status](SECURITY.md) in sync with the evidence.
   Update the register's feature coverage for optional [fragment reassembly](docs/ht.md#fragmentation-and-reassembly).
   The functional tests for item 22 leave the security checks open.
-- [ ] **4.** Resolve or document the [ESP-IDF v6.1.1 differences in priority order](docs/idf-behavior.md#priorities).
+- [x] **4.** Resolve or document the [ESP-IDF v6.1.1 differences in priority order](docs/idf-behavior.md#priorities).
   Recheck the [saved comparison](tests/idf_behavior/esp32.txt) after each change.
-  - [ ] Check the full rate setter on hardware. Stock reports success while running but its completion rate stayed unchanged in the emulator.
-  - [ ] Recheck the full pre-start rate setter on the next SDK update.
+  - [x] [Measure both rate setters on hardware](docs/idf-behavior.md#transmit-rate-on-hardware), including a restart without setting a new rate.
+  - [x] Repeat with the stock v6.2-beta1 peer. The full setter still returns `ESP_FAIL` before start.
   - [x] Verify [SoftAP startup events on hardware](docs/idf-behavior.md#board-check) with `--case ap-start-events` on five boots per driver.
   - [x] Offer an [AP default](docs/idf-behavior.md#initial-mode) for apps that omit mode selection. Still require an AP profile.
   - [x] Check [bandwidth defaults and fallback](docs/idf-behavior.md#bandwidth-preference) across mode, protocol and country changes in the emulator.
@@ -630,7 +630,7 @@ multi-client, ESP-NOW, monitoring and CSI tests.
   overlapping scans and [running role changes](docs/api.md#changing-roles-while-running).
   Recheck the [comparison](docs/idf-behavior.md) on five emulator boots
   per driver and test live role changes on two boards.
-- [ ] Track the [remaining differences](docs/idf-behavior.md#priorities)
+- [x] Document the [remaining differences](docs/idf-behavior.md#priorities)
   under item 4. Keep the [link check](cmake/verify_wifi.cmake) that
   excludes stock Wi-Fi MAC and supplicant archives.
 

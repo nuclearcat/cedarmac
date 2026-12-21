@@ -801,7 +801,7 @@ submitting another or changing channels.
   start or while running. A change applies to the next submission. A frame
   already in flight keeps its original rate through completion.
   `esp_wifi_config_80211_tx` takes a mode and rate while stopped.
-  See the [ESP-IDF v6.1.1 comparison](idf-behavior.md#return-codes-and-settings).
+  See the [rates measured by a second ESP32](idf-behavior.md#transmit-rate-on-hardware).
   Supported rates are 11b/g and HT20 MCS 0–7 with either guard interval,
   subject to protocol and 11b settings. The default is 1 Mbps, or 6 Mbps
   with 11b off.
@@ -1180,6 +1180,8 @@ that rely on ESP-IDF's intermediate SoftAP channel events can enable
 The [test firmware](../tests/radio_api.c) exchanges fixed payloads
 between two original ESP32s without network credentials. Check both
 USB ports first. Flashing replaces both applications.
+On M5StickCs with the M5 Serial Converter, use [`-b 1500000` for flashing](guide.md#build-and-run).
+The runner connects at 115200 baud.
 
 ```sh
 idf.py -B build-radio -D SDKCONFIG="$PWD/sdkconfig.radio" \
@@ -1197,10 +1199,12 @@ The [runner](../tests/radio_pair.py) compares the callback against
 the other board's received bytes, rate, channel and sequence number.
 It checks 32-byte unicast actions, 1,500-byte broadcast actions and
 256-byte data frames at 1 Mbps, 6 Mbps, MCS2 long GI and MCS3 short GI.
-The ESP-IDF v6.1.1 reference uses the rate-only setter. Its full
-configuration call returned `ESP_FAIL` in the two modes tested.
+Run `--case raw` for those frames, or `--case rates` to compare the
+[two rate setters before start, while running and after restart](idf-behavior.md#transmit-rate-on-hardware).
+The latter uses an idle sender and compares each 256-byte unicast
+transmission with the other board's measurement.
 
-Run `--case raw` or `--case visit` to select one group. The latter
+Run `--case visit` for the off-channel checks. The test
 compares a 500 ms stay on channel 6 with home channel 1, receives
 unicast and broadcast actions, checks replies, cancellation and
 completion events and repeats with the boards reversed.

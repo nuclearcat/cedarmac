@@ -152,31 +152,48 @@ static esp_err_t stop(void)
     return ESP_OK;
 }
 
+static esp_err_t set_rate(unsigned index, bool full)
+{
+    if (!paired || index >= sizeof(rates) / sizeof(rates[0])) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    wifi_tx_rate_config_t cfg = rates[index];
+    return full ? esp_wifi_config_80211_tx(WIFI_IF_STA, &cfg) :
+                  esp_wifi_config_80211_tx_rate(WIFI_IF_STA, cfg.rate);
+}
+
+static esp_err_t begin(bool receive)
+{
+    if (!paired || running) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    ESP_RETURN_ON_ERROR(esp_wifi_start(), BOARD, "start");
+    running = true;
+    ESP_RETURN_ON_ERROR(esp_wifi_set_channel(HOME, WIFI_SECOND_CHAN_NONE), BOARD, "channel");
+    ESP_RETURN_ON_ERROR(esp_wifi_register_80211_tx_cb(tx_done), BOARD, "TX callback");
+    if (!receive) {
+        return ESP_OK;
+    }
+    wifi_promiscuous_filter_t f = {.filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT | WIFI_PROMIS_FILTER_MASK_DATA};
+    ESP_RETURN_ON_ERROR(esp_wifi_set_promiscuous_filter(&f), BOARD, "filter");
+    ESP_RETURN_ON_ERROR(esp_wifi_set_promiscuous_rx_cb(observe), BOARD, "RX callback");
+    return esp_wifi_set_promiscuous(true);
+}
+
 static esp_err_t start(unsigned index)
 {
     if (!paired || index >= sizeof(rates) / sizeof(rates[0])) {
         return ESP_ERR_INVALID_ARG;
     }
     ESP_RETURN_ON_ERROR(stop(), BOARD, "restart");
-    wifi_tx_rate_config_t cfg = rates[index];
-    // The stock ESP32 build returns ESP_FAIL for the full configuration.
+    // Before start, the stock ESP32 build rejects the full setter.
     // Exercise both setters on CedarMAC, use the rate-only setter on IDF.
+    bool full = false;
 #ifdef CONFIG_CEDARMAC_IDF_API
-    if (index & 1) {
-        ESP_RETURN_ON_ERROR(esp_wifi_config_80211_tx(WIFI_IF_STA, &cfg), BOARD, "rate");
-    } else
+    full = index & 1;
 #endif
-    {
-        ESP_RETURN_ON_ERROR(esp_wifi_config_80211_tx_rate(WIFI_IF_STA, cfg.rate), BOARD, "rate");
-    }
-    ESP_RETURN_ON_ERROR(esp_wifi_start(), BOARD, "start");
-    running = true;
-    ESP_RETURN_ON_ERROR(esp_wifi_set_channel(HOME, WIFI_SECOND_CHAN_NONE), BOARD, "channel");
-    ESP_RETURN_ON_ERROR(esp_wifi_register_80211_tx_cb(tx_done), BOARD, "TX callback");
-    wifi_promiscuous_filter_t f = {.filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT | WIFI_PROMIS_FILTER_MASK_DATA};
-    ESP_RETURN_ON_ERROR(esp_wifi_set_promiscuous_filter(&f), BOARD, "filter");
-    ESP_RETURN_ON_ERROR(esp_wifi_set_promiscuous_rx_cb(observe), BOARD, "RX callback");
-    return esp_wifi_set_promiscuous(true);
+    ESP_RETURN_ON_ERROR(set_rate(index, full), BOARD, "rate");
+    return begin(true);
 }
 
 static void make_frame(unsigned token, size_t len, unsigned kind)
@@ -268,6 +285,14 @@ static esp_err_t command(const char *line)
     unsigned token, kind, length;
     if (sscanf(line, "S %u", &kind) == 1) {
         return start(kind);
+    }
+    if (!strcmp(line, "B")) {
+        // Start an idle sender with no new rate request or receive filter.
+        return begin(false);
+    }
+    // Exercise the same four presets without restarting the interface.
+    if (sscanf(line, "F %u", &kind) == 1 || sscanf(line, "L %u", &kind) == 1) {
+        return set_rate(kind, line[0] == 'F');
     }
     if (!running) {
         return ESP_ERR_INVALID_STATE;

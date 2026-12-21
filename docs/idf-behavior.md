@@ -13,13 +13,14 @@ resources. Use the station IP event to begin IPv4 traffic.
 
 ## Priorities
 
-Two checks remain in [roadmap item 4](../TODO.md#progress-checklist),
-ranked by their impact on application code.
+For applications moving between drivers, address the differences in
+[roadmap item 4](../TODO.md#progress-checklist) in this order.
 
-| Rank | Check | Current result |
-| ---: | --- | --- |
-| 1 | Measure the received rate after `esp_wifi_config_80211_tx()` on a running station. | Stock returns success with no change in the reported completion rate. CedarMAC returns `ESP_ERR_WIFI_NOT_STOPPED`. Both support live rate-only changes. |
-| 2 | Recheck the same setter before start on the next SDK update. | Stock returns `ESP_FAIL` in three cases that CedarMAC accepts. Use the rate-only setter for portable code. |
+1. Use `WIFI_EVENT_AP_START` for readiness. Enable the [optional channel
+   notifications](#softap-startup-notifications) if the application counts them.
+2. Use `esp_wifi_config_80211_tx_rate()` for live [rate changes](#transmit-rate-on-hardware).
+   The full setter can return success on stock while the old rate stays in use.
+3. Set the mode and bandwidth explicitly if the application relies on their defaults.
 
 **Configurable differences.** CedarMAC defaults to STA and 20 MHz.
 Applications that rely on stock defaults can select the
@@ -181,14 +182,34 @@ the emulator test caught a single change before the first start.
 | Set the rate on a running, idle station with `esp_wifi_config_80211_tx_rate` | ESP_OK | Same |
 | Set mode and rate on a running, idle station with `esp_wifi_config_80211_tx` | ESP_OK | ESP_ERR_WIFI_NOT_STOPPED |
 
+### Transmit rate on hardware
+
 The [SDK reference](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/include/esp_wifi.h#L1600-L1628)
-places both calls between initialization and start. The saved comparison
-checks return codes. A separate emulator check used the fixed payloads
-from the [radio test](../tests/radio_api.c). With the station running,
-both drivers reported HT20 MCS 2, 6 Mbps and 1 Mbps in successive TX
-completions after rate-only changes. The full setter returned success on
-stock but left the reported rate unchanged. These are callback values.
-Checking the transmitted rate requires a receiver.
+places both setters between initialization and start. The
+[two-board test](api.md#two-board-radio-test) also measures live changes
+on an idle station. The peer checks the rate independently of the sender's
+return code and TX callback.
+
+| Operation | Stock ESP32 | CedarMAC |
+| --- | --- | --- |
+| Full setter before start | `ESP_FAIL`, previous rate retained | `ESP_OK`, requested rate used |
+| Full setter while running | `ESP_OK`, previous rate retained | `ESP_ERR_WIFI_NOT_STOPPED`, previous rate retained |
+| Stop and restart without setting a rate | Previous rate retained | Same |
+| Rate-only setter while running | Next frame uses the requested rate | Same |
+
+Two M5StickCs exchanged 256-byte unicast data frames on channel 6 at
+1 Mbps, 6 Mbps, HT20 MCS 2 long GI and HT20 MCS 3 short GI. Each round
+used distinct rates for the initial setting, the full setter before
+start and the live request. The test checked all four operations at
+each preset in both directions, on five boots per pairing.
+
+| Stock peer | CedarMAC SDK | Passed frame checks |
+| --- | --- | ---: |
+| [v6.1.1](https://github.com/espressif/esp-idf/releases/tag/v6.1.1) | v6.1.1 | 160/160 |
+| [v6.2-beta1](https://github.com/espressif/esp-idf/releases/tag/v6.2-beta1) | v6.1.1 | 160/160 |
+
+Only the stock peer used the preview SDK. The full API comparison above
+remains specific to v6.1.1.
 
 The [host test](../tests/idf_driver_test.c) changes the rate while a
 submission is pending. Its completion retains the original rate and the

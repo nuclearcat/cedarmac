@@ -9,6 +9,12 @@ import time
 from wifi_pair import Board
 
 
+# Preset order in radio_api.c. The reports use ESP32 wifi_phy_rate_t values.
+RATES = (0, 11, 18, 27)
+ESP_FAIL = -1
+ESP_ERR_WIFI_NOT_STOPPED = 0x3003
+
+
 class Radio(Board):
     def request(self, line, pattern=rb"STATUS 0"):
         self.port.write(line + b"\n")
@@ -27,6 +33,14 @@ class Radio(Board):
 
     def frame(self, line):
         return tuple(map(int, self.request(line, rb"FRAME (\d+) (\d+) (\d+) (\d+) (\d+) (\d+)")))
+
+    def set_rate(self, index, *, full=False, expected=0):
+        command = "F" if full else "L"
+        value, = self.request(f"{command} {index}".encode(), rb"STATUS (\d+)")
+        # The firmware prints esp_err_t as an unsigned 32-bit word.
+        if int(value) != (expected & 0xffffffff):
+            raise RuntimeError(f"{self.name} {command} preset {index} returned {int(value):#x}, "
+                               f"expected {expected:#x}")
 
     def channels(self, current, home):
         values = self.request(b"G", rb"CHANNEL (\d+) (\d+) (\d+) (\d+)")
@@ -57,7 +71,7 @@ def pair(cedar, stock):
 def raw(sender, receiver):
     token = 0
     receiver.request(b"S 0")
-    for index, rate in enumerate((0, 11, 18, 27)):
+    for index, rate in enumerate(RATES):
         sender.request(f"S {index}".encode())
         time.sleep(0.15)
         for kind, length in ((0, 32), (1, 1500), (2, 256)):
@@ -71,6 +85,45 @@ def raw(sender, receiver):
         print(f"PASS  {sender.name} raw action, broadcast and data at rate {rate}", flush=True)
     sender.request(b"Q")
     receiver.request(b"Q")
+
+
+def rates(sender, receiver):
+    """Distinguish return status, reported TX rate and rate measured by the peer."""
+    stock = sender.name == "idf"
+    receiver.request(b"S 0")
+    token = 0
+
+    def sample(stage, index):
+        nonlocal token
+        token += 1
+        # Same 256-byte unicast data fixture at every step. The sender's
+        # callback reports body length and the receiver reports total length.
+        sent = sender.frame(f"T {token} 256 2".encode())
+        got = receiver.frame(f"R {token}".encode())
+        rate = RATES[index]
+        if sent != (token, 232, rate, got[3], 0, 0) or got != (token, 256, rate, sent[3], 6, 0):
+            raise RuntimeError(f"{sender.name} {stage} expected rate {rate}, callback {sent}, peer {got}")
+
+    for index in range(len(RATES)):
+        # Three distinct rates expose both an immediate change and one
+        # deferred until restart. B starts without another rate request.
+        seed = (index + 1) % len(RATES)
+        live = (index + 2) % len(RATES)
+        sender.set_rate(seed)
+        sender.set_rate(index, full=True, expected=ESP_FAIL if stock else 0)
+        active = seed if stock else index
+        sender.request(b"B")
+        sample("before start", active)
+        sender.set_rate(live, full=True, expected=0 if stock else ESP_ERR_WIFI_NOT_STOPPED)
+        sample("full setter", active)
+        sender.request(b"Q")
+        sender.request(b"B")
+        sample("restart", active)
+        sender.set_rate(live)
+        sample("rate-only setter", live)
+        sender.request(b"Q")
+    receiver.request(b"Q")
+    print(f"PASS  {sender.name} {token} peer rate checks across both setters and restart", flush=True)
 
 
 def visit(visitor, peer):
@@ -126,7 +179,7 @@ def visit(visitor, peer):
 def run(cedar, stock, case):
     try:
         pair(cedar, stock)
-        for test in (raw, visit):
+        for test in (raw, rates, visit):
             if case in ("all", test.__name__):
                 test(cedar, stock)
                 test(stock, cedar)
@@ -146,7 +199,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
-    parser.add_argument("--case", choices=("all", "raw", "visit"), default="all")
+    parser.add_argument("--case", choices=("all", "raw", "rates", "visit"), default="all")
     args = parser.parse_args()
     if Path(args.cedar).resolve() == Path(args.reference).resolve():
         parser.error("choose two distinct ports")

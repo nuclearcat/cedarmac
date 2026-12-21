@@ -14,6 +14,7 @@ from footprint.run import summary as footprint_summary, trial as footprint_trial
 from wifi_pair import (Board as WifiBoard, BLE, CLASSIC, ap_agreements, ap_tx_agreements, check_agreements,
                        check_sleep_steps, roam, scan_join, sleep_snapshot, window_timing)
 from wpa3_station import results as sae_results, send_profile
+from radio_pair import Radio, rates as check_radio_rates
 
 
 class Log:
@@ -755,6 +756,41 @@ for peer, is_ap, disabled, expected in (("cedar", False, True, "10 10 0 10"),
         else:
             raise AssertionError("incomplete or mixed rate report accepted")
 print("PASS  Paired radio tests check advertised rates and actual management frame speeds")
+
+
+def check_rate_setters():
+    ok = "WIRE STATUS 0"
+    for driver, start in (("cedar", (0, 11, 18, 27)), ("idf", (11, 18, 27, 0))):
+        stopped = "WIRE STATUS 4294967295" if driver == "idf" else ok
+        running = ok if driver == "idf" else "WIRE STATUS 12291"
+        tx, rx = [], [ok]
+        for i, (initial, live) in enumerate(zip(start, (18, 27, 0, 11))):
+            frames = []
+            for j, rate in enumerate((initial, initial, initial, live)):
+                token = i * 4 + j + 1
+                frames.append(f"WIRE FRAME {token} 232 {rate} 42 0 0")
+                rx.append(f"WIRE FRAME {token} 256 {rate} 42 6 0")
+            tx.extend((ok, stopped, ok, frames[0], running, frames[1], ok, ok, frames[2], ok, frames[3], ok))
+        rx.append(ok)
+        with redirect_stdout(StringIO()):
+            check_radio_rates(Radio(Console(tx), driver), Radio(Console(rx), "peer"))
+        # A wrong return, changed restart rate, missed ACK or stale peer
+        # measurement must fail even if the other reports look correct.
+        for target, index, bad in ((tx, 4, stopped), (tx, 8, "WIRE FRAME 3 232 27 42 0 0"),
+                                   (tx, 10, "WIRE FRAME 4 232 18 42 0 1"),
+                                   (rx, 4, f"WIRE FRAME 4 256 {start[0]} 42 6 0")):
+            old, target[index] = target[index], bad
+            try:
+                check_radio_rates(Radio(Console(tx), driver), Radio(Console(rx), "peer"))
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("inconsistent TX rate test accepted")
+            target[index] = old
+
+
+check_rate_setters()
+print("PASS  Rate setter status, peer measurements, acknowledgments and restart behavior")
 
 
 class SleepReply(Log):
