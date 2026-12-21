@@ -2568,6 +2568,32 @@ static void scan_connect(void)
 #endif
 
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+static bool fail_profile_alloc;
+static unsigned cleared_profiles;
+
+void *__real_calloc(size_t count, size_t size);
+void *__wrap_calloc(size_t count, size_t size)
+{
+    if (fail_profile_alloc) {
+        assert(count == 1 && size == sizeof(idf_virtual_ap_t));
+        return NULL;
+    }
+    return __real_calloc(count, size);
+}
+
+void __real_free(void *ptr);
+void __wrap_free(void *ptr)
+{
+    if (ptr && ptr == idf.virtual_ap) {
+        const uint8_t *data = (const uint8_t *)&idf.virtual_ap->profile;
+        for (size_t i = 0; i < sizeof(idf_profile_t); ++i) {
+            assert(!data[i]);
+        }
+        ++cleared_profiles;
+    }
+    __real_free(ptr);
+}
+
 #ifdef CONFIG_CEDARMAC_AP_STATS
 esp_err_t idf_virtual_peer_stats(const uint8_t mac[6], cedarmac_ap_stats_t *out)
 {
@@ -2609,11 +2635,20 @@ static void virtual_ap_commands(void)
     b.config.ap.max_connection = 3;
     assert(idf_dispatch(&set) == ESP_ERR_INVALID_ARG && !idf_dual_ap());
     b.config.ap.max_connection = 2;
+    fail_profile_alloc = true;
+    assert(idf_dispatch(&set) == ESP_ERR_NO_MEM && !idf_dual_ap());
+    fail_profile_alloc = false;
+    assert(call(IDF_START) == ESP_OK && call(IDF_STOP) == ESP_OK && !idf_dual_ap());
     assert(idf_dispatch(&set) == ESP_OK && idf_dual_ap());
-    assert(idf.virtual_ap.config.ap.channel == 6 && idf.virtual_ap.config.ap.beacon_interval == 200);
+    idf_virtual_ap_t *saved = idf.virtual_ap;
+    assert(saved->profile.config.ap.channel == 6 && saved->profile.config.ap.beacon_interval == 200);
+    fail_profile_alloc = true;
+    b.pmk[0] = 8;
+    assert(idf_dispatch(&set) == ESP_OK && idf.virtual_ap == saved && saved->profile.pmk[0] == 8);
+    fail_profile_alloc = false;
     b.config.ap.channel = 11;
     b.pmk[0] = 0;
-    assert(idf_dispatch(&set) == ESP_ERR_INVALID_ARG && idf.virtual_ap.pmk[0] == 7);
+    assert(idf_dispatch(&set) == ESP_ERR_INVALID_ARG && saved->profile.pmk[0] == 8);
     assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &a,
                 .profile_generation = generation) == ESP_ERR_WIFI_STATE);
     assert(call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == ESP_ERR_WIFI_MODE);
@@ -2622,7 +2657,8 @@ static void virtual_ap_commands(void)
     wifi_sta_list_t list;
     for (int cycle = 0; cycle < 2; ++cycle) {
         assert(call(IDF_START) == ESP_OK && idf.home == 6 && idf_dual_ap());
-        idf.ap_tsf_origin = clock_us;
+        assert(idf.virtual_ap == saved);
+        saved->tsf_origin = clock_us;
         clock_us += 51200;
         int64_t tsf;
         assert(call(IDF_GET_TSF, .role = WIFI_IF_AP, .out = &tsf) == ESP_OK && tsf == 51200);
@@ -2639,14 +2675,20 @@ static void virtual_ap_commands(void)
         assert(call(IDF_VIRTUAL_DEAUTH) == ESP_OK);
         assert(call(IDF_STOP) == ESP_OK);
     }
-    assert(call(IDF_AP_VIRTUAL) == ESP_OK && !idf_dual_ap() && !idf.virtual_ap.pmk[0]);
+    assert(call(IDF_AP_VIRTUAL) == ESP_OK && !idf_dual_ap() && cleared_profiles == 1);
+    assert(call(IDF_AP_VIRTUAL) == ESP_OK && cleared_profiles == 1);
     assert(call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == ESP_OK);
     assert(call(IDF_START) == ESP_OK && call(IDF_VIRTUAL_CLIENTS, .out = &list) == ESP_ERR_WIFI_MODE);
     assert(call(IDF_STOP) == ESP_OK && call(IDF_SET_MODE, .value = WIFI_MODE_AP) == ESP_OK);
     b.config.ap.channel = 6;
     assert(idf_dispatch(&set) == ESP_OK && call(IDF_RESTORE) == ESP_OK && !idf_dual_ap());
-    assert(idf_dispatch(&set) == ESP_ERR_WIFI_STATE);
-    assert(call(IDF_DEINIT) == ESP_OK);
+    assert(idf_dispatch(&set) == ESP_ERR_WIFI_STATE && cleared_profiles == 2);
+    set.profile_generation = idf_profile_generation();
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_AP) == ESP_OK);
+    assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &a, .profile_generation = set.profile_generation) == ESP_OK);
+    assert(idf_dispatch(&set) == ESP_OK && idf_dual_ap());
+    assert(call(IDF_DEINIT) == ESP_OK && !idf_dual_ap() && cleared_profiles == 3);
+    puts("PASS  Virtual AP allocates on demand, reuses its profile and clears credentials before release");
     puts("PASS  Virtual AP profile, channel, capacity, client commands, restart, removal and station exclusion");
 }
 #endif

@@ -242,6 +242,17 @@ static esp_err_t set_country(const idf_command_t *cmd)
     return apply_country(&c, true);
 }
 
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+static void clear_virtual_ap(void)
+{
+    if (idf.virtual_ap) {
+        idf_profile_clear(&idf.virtual_ap->profile);
+        free(idf.virtual_ap);
+        idf.virtual_ap = NULL;
+    }
+}
+#endif
+
 static void clear(void)
 {
 #ifdef CONFIG_CEDARMAC_STA_RECORDER
@@ -250,7 +261,7 @@ static void clear(void)
     atomic_fetch_add(&profile_generation, 1);
     idf_profile_clear(&idf.profiles[0]);
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
-    idf_profile_clear(&idf.virtual_ap);
+    clear_virtual_ap();
 #endif
 #ifndef CONFIG_CEDARMAC_STA_ONLY
     ap_ft_local_clear(&idf.ft_local);
@@ -716,7 +727,7 @@ static int64_t tsf_time(wifi_interface_t role)
     if (role == WIFI_IF_AP) {
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
         if (idf_dual_ap()) {
-            return now - idf.ap_tsf_origin;
+            return now - idf.virtual_ap->tsf_origin;
         }
 #endif
         return idf_ap() ? now : 0;
@@ -864,7 +875,7 @@ static esp_err_t set_virtual_ap(const idf_command_t *cmd)
     }
     const idf_profile_t *second = cmd->input;
     if (!second) {
-        idf_profile_clear(&idf.virtual_ap);
+        clear_virtual_ap();
         return ESP_OK;
     }
     if (cmd->profile_generation != idf_profile_generation()) {
@@ -874,7 +885,7 @@ static esp_err_t set_virtual_ap(const idf_command_t *cmd)
         return ESP_ERR_WIFI_MODE;
     }
     const idf_profile_t *first = &idf.profiles[WIFI_IF_AP];
-    if (!first->ssid[0] || !strcmp(first->ssid, second->ssid)) {
+    if (!first->ssid[0] || !second->ssid[0] || !strcmp(first->ssid, second->ssid)) {
         return ESP_ERR_WIFI_SSID;
     }
     if (idf.requested_width[WIFI_IF_AP] == WIFI_BW40) {
@@ -890,10 +901,17 @@ static esp_err_t set_virtual_ap(const idf_command_t *cmd)
         (b->beacon_interval && b->beacon_interval != a->beacon_interval)) {
         return ESP_ERR_INVALID_ARG;
     }
-    idf_profile_clear(&idf.virtual_ap);
-    idf.virtual_ap = *second;
-    idf.virtual_ap.config.ap.channel = a->channel;
-    idf.virtual_ap.config.ap.beacon_interval = a->beacon_interval;
+    if (!idf.virtual_ap) {
+        idf.virtual_ap = calloc(1, sizeof(*idf.virtual_ap));
+        if (!idf.virtual_ap) {
+            return ESP_ERR_NO_MEM;
+        }
+    } else {
+        idf_profile_clear(&idf.virtual_ap->profile);
+    }
+    idf.virtual_ap->profile = *second;
+    idf.virtual_ap->profile.config.ap.channel = a->channel;
+    idf.virtual_ap->profile.config.ap.beacon_interval = a->beacon_interval;
     return ESP_OK;
 }
 #endif

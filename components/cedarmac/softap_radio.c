@@ -920,7 +920,7 @@ void idf_ap_netif_start(void)
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
 static esp_err_t start_second(void)
 {
-    softap_config_t cfg = make_profile(&idf.virtual_ap);
+    softap_config_t cfg = make_profile(&idf.virtual_ap->profile);
     memcpy(cfg.mac, idf.mac[WIFI_IF_STA], 6);
     cfg.virtual_ap = true;
     cfg.deliver = second_deliver;
@@ -948,9 +948,9 @@ static esp_err_t start_second(void)
     ESP_RETURN_ON_ERROR(esp_netif_dhcps_get_status(second_port.iface, &status), TAG, "Check second DHCP server");
     ESP_RETURN_ON_FALSE(status == ESP_NETIF_DHCP_STARTED, ESP_FAIL, TAG, "Start second DHCP server");
     unsigned tu = profile.beacon_interval ? profile.beacon_interval : SOFTAP_BEACON_TU;
-    idf.ap_tsf_origin = esp_timer_get_time();
+    idf.virtual_ap->tsf_origin = esp_timer_get_time();
     wmac_pair_tsf(ESP32_WMAC, tu * 1024u / 2);
-    return softap_pair_start(ap, second, idf.ap_tsf_origin) ? ESP_OK : ESP_ERR_INVALID_STATE;
+    return softap_pair_start(ap, second, idf.virtual_ap->tsf_origin) ? ESP_OK : ESP_ERR_INVALID_STATE;
 }
 #endif
 
@@ -982,7 +982,8 @@ esp_err_t softap_radio_start(uint8_t channel)
 #endif
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
     if (idf_dual_ap()) {
-        unsigned limit = idf.virtual_ap.auth == WIFI_AUTH_OPEN ? 1 : idf.virtual_ap.config.ap.max_connection;
+        const idf_profile_t *other = &idf.virtual_ap->profile;
+        unsigned limit = other->auth == WIFI_AUTH_OPEN ? 1 : other->config.ap.max_connection;
         if (!wmac_partition_aps(limit)) {
             return ESP_ERR_INVALID_ARG;
         }

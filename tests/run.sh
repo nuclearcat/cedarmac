@@ -317,7 +317,8 @@ country=("$driver"/idf_country.c "$tmp/domains.o")
     -DCONFIG_CEDARMAC_SCAN_CACHE_ENTRIES=2 tests/idf_driver_test.c "$driver"/ibss.c \
     "$driver"/{idf_driver,idf_scan,idf_scan_cache,idf_profile,idf_vendor,idf_btm,idf_tx,idf_offchannel}.c "${station[@]}" "${country[@]}" \
     "$driver"/{now,now_frame,now_window}.c "$hardware"/{wmac,keys}.c "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o} \
-    "$tmp"/{scan_auth.o,profile_key.o,sha1-pbkdf2.o,cedarmac_wpa.a} -pthread -lcrypto -Wl,--gc-sections -o "$tmp/idf_driver"
+    "$tmp"/{scan_auth.o,profile_key.o,sha1-pbkdf2.o,cedarmac_wpa.a} -pthread -lcrypto \
+    -Wl,--gc-sections,--wrap=calloc,--wrap=free -o "$tmp/idf_driver"
 "$tmp/idf_driver"
 "$cc" "${flags[@]}" -UCONFIG_CEDARMAC_WDS -I"$PWD/components/esp_wifi/include" "${wifi[@]}" \
     -Wall -Wextra -DCONFIG_CEDARMAC_IDF_API=1 -DCONFIG_CEDARMAC_STA_ONLY=1 \

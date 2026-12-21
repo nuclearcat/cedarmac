@@ -108,6 +108,15 @@ typedef struct {
     esp_err_t result;
 } idf_command_t;
 
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+// Allocate only after a valid second profile is supplied. Its settings
+// survive stop/start in RAM and never occupy an ESP-IDF role or NVS.
+typedef struct {
+    idf_profile_t profile;
+    int64_t tsf_origin;
+} idf_virtual_ap_t;
+#endif
+
 typedef struct {
     wifi_mode_t mode;
 #ifdef CONFIG_CEDARMAC_MBO
@@ -134,8 +143,7 @@ typedef struct {
     idf_profile_t profiles[2];
     struct ap_ft_local *ft_local; // Owned by this AP profile, never written to NVS.
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
-    idf_profile_t virtual_ap; // RAM only, never a third ESP-IDF role.
-    int64_t ap_tsf_origin;
+    idf_virtual_ap_t *virtual_ap;
 #endif
 #endif
 #ifdef CONFIG_CEDARMAC_LINK_QUALITY
@@ -208,7 +216,7 @@ static inline bool idf_station(void)
 static inline bool idf_dual_ap(void)
 {
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
-    return idf.virtual_ap.ssid[0] != 0;
+    return idf.virtual_ap != NULL;
 #else
     return false;
 #endif
