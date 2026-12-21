@@ -580,6 +580,12 @@ the laptop verified 2,364 echoes with the ESP32 AP and 2,131 with
 the Linux AP. The Classic link kept moving even when Wi-Fi lost
 replies. Check each transport independently.
 
+With a [wired sender and OpenWrt AP](openwrt.md#matched-runs), the
+laptop verified 1,570 CedarMAC L2CAP echoes across two runs at eight
+and ten beacons. Wi-Fi returned 9,551/9,600 replies with Classic active.
+Stock Wi-Fi returned 9,598/9,600 with 1,539 L2CAP echoes. All four
+Classic links continued through Wi-Fi shutdown.
+
 With the [station-only build](../tests/sdkconfig.pair-sta.defaults)
 and the same Linux client, one Bluetooth-first test stalled after
 13 echoes. Two repeats passed with 314 and 315 verified echoes.

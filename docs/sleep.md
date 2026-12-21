@@ -805,6 +805,9 @@ interface drops on the external AP remain unexplained.
 
 ### Existing WPA2 AP burst test
 
+The [OpenWrt comparison](openwrt.md) records delivery, latency, station
+counters and AP retries at several listen intervals on the same board.
+
 Use one original ESP32 and a **trusted direct USB cable**. Connect the
 Linux sender by Ethernet to the same private LAN. The AP must provide
 access to DHCP and a gateway that answers ping. Use a visible WPA2-PSK

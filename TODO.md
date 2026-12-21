@@ -23,8 +23,11 @@ Keep the numbers stable so discussions can refer to this list. The
   [Linux AP retest](docs/sleep.md#retest-with-wmm-and-dfs) returned
   2,400/2,400 in each mode despite 793 waits at maximum sleep. On
   [channels 1, 6 and 11](docs/sleep.md#matched-channel-tests) CedarMAC
-  returned 14,400/14,400 on each AP with Bluetooth off. Repeat the sleep
-  comparison on the original external AP. Record
+  returned 14,400/14,400 on each AP with Bluetooth off. On
+  [OpenWrt](docs/openwrt.md#buffering-during-maximum-sleep), groups of
+  missing replies preceded 64 successful replies with no queue timeouts
+  or ESP-NETIF drops. Check the AP's power-save buffer and the timing of
+  delivery after wake on the original external AP. Record
   ESP-NETIF drops, TX queue waits, missed acknowledgments and skipped receive
   positions for each burst. Include `rx_nomem` for frames lost before
   ESP-NETIF. The [station recorder](docs/api.md#station-incident-recorder)
@@ -61,15 +64,19 @@ Keep the numbers stable so discussions can refer to this list. The
   - [x] Compare [sustained traffic on three channels](docs/sleep.md#matched-channel-tests)
     with the same station and two Wi-Fi-only APs. Include stock ESP-IDF
     with Classic and CedarMAC with Bluetooth off as controls.
+  - [x] Compare [a wired sender and an OpenWrt AP](docs/openwrt.md)
+    with both drivers at the same lwIP ARP queue length. Check Classic
+    progress, reply latency and AP retries across sleep transitions.
   - [x] Run [Classic on both ESP32 boards](docs/integration.md#classic-on-both-esp32-boards)
     with the station and the AP each initiating L2CAP. Repeat with two
     stock images.
   - [ ] Resolve Wi-Fi join and traffic failures when both boards share
     their radios. Keep the L2CAP initiator fixed between comparisons.
     Require two Wi-Fi cycles, the idle check and the burst tests.
-  - [ ] Trace how traffic builds up with Classic and sleep off. Correlate
-    AP submission times with station delivery bursts, receive allocation
-    failures and TX queue timeouts. Track lost receive positions at
+  - [ ] Trace how traffic builds up with Classic and sleep off. Check
+    the first request of each burst against AP retries and receive gaps.
+    Correlate AP submission times with station delivery bursts, receive
+    allocation failures and TX queue timeouts. Track lost receive positions at
     maximum sleep separately. Check Block ACKs in both directions.
 - [x] **8.** [Deep sleep with fast reconnection](docs/sleep.md#timer-sleep-and-reconnection) and a fallback scan after channel changes.
 - [x] **9.** [Manual light sleep with station restart](docs/sleep.md#timer-sleep-and-reconnection) on wake.

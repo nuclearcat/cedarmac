@@ -22,6 +22,10 @@ All four different return codes involved the [full transmit-rate setter](docs/id
 returned 720/720 replies with sleep off and 720/720 with maximum sleep.
 The [Linux AP retest](docs/sleep.md#retest-with-wmm-and-dfs) returned
 2,400/2,400 in each mode with no queue or ESP-NETIF drops.
+On [OpenWrt with Bluetooth off](docs/openwrt.md#matched-runs), CedarMAC
+returned 4,798/4,800 with sleep off and 4,780/4,800 at maximum sleep.
+The [timing of the missing replies](docs/openwrt.md#buffering-during-maximum-sleep)
+points to AP buffering in several trials.
 Packet loss on the original external AP remains unexplained.
 
 **Classic Bluetooth.** The [experimental scheduler](docs/integration.md#optional-classic-scheduler)
@@ -31,7 +35,10 @@ and [six burst runs](docs/integration.md#classic-interoperability-results)
 returned 2,880/2,880 Wi-Fi replies. In [longer runs across three channels](docs/sleep.md#matched-channel-tests),
 CedarMAC returned 14,394/14,400 replies on the ESP32 AP and 14,247/14,400
 on Linux with Classic active. With Bluetooth off it returned all 14,400
-on each AP. Most losses occurred with modem sleep off.
+on each AP. Most losses occurred with modem sleep off. On the
+[OpenWrt AP](docs/openwrt.md#matched-runs) with Classic active at eight
+and ten beacons, CedarMAC returned 9,551/9,600 and stock Wi-Fi returned
+9,598/9,600. Both drivers kept the L2CAP link active.
 [Classic on both ESP32 boards](docs/integration.md#classic-on-both-esp32-boards)
 also exposed join failures and a dependence on which board opened the link.
 
