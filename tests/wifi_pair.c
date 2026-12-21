@@ -2153,6 +2153,7 @@ static bool sync_events(void)
     return esp_event_post(PAIR_BARRIER, 0, NULL, 0, pdMS_TO_TICKS(1000)) == ESP_OK &&
            wait_for(ROLE_SYNC, 2000);
 }
+#endif
 
 // The temporary Linux AP has no DHCP server or upstream connection.
 static esp_err_t local_address(void)
@@ -2168,6 +2169,7 @@ static esp_err_t local_address(void)
     return esp_netif_set_ip_info(station, &ip);
 }
 
+#ifdef CONFIG_CEDARMAC_IDF_API
 static esp_err_t change_roles(char op)
 {
     if (!sync_events()) {
@@ -2310,10 +2312,25 @@ static esp_err_t command(const char *line)
     if (running && mode == WIFI_MODE_STA && !strcmp(line, "TK")) {
         return associations == 1 && !reason && leases == 1 ? ESP_OK : ESP_ERR_INVALID_STATE;
     }
-#ifdef CONFIG_CEDARMAC_IDF_API
     if (running && mode == WIFI_MODE_STA && !strcmp(line, "TL")) {
         return local_address();
     }
+#ifndef CONFIG_CEDARMAC_IDF_API
+    // Stock firmware lacks the CedarMAC station counters. Check the
+    // requested power policy and the live channel after each trial.
+    if (running && mode == WIFI_MODE_STA && (!strcmp(line, "TV0") || !strcmp(line, "TV2"))) {
+        wifi_ps_type_t policy;
+        wifi_second_chan_t secondary;
+        uint8_t channel;
+        if (esp_wifi_get_ps(&policy) != ESP_OK ||
+            policy != (line[2] == '2' ? WIFI_PS_MAX_MODEM : WIFI_PS_NONE) ||
+            esp_wifi_get_channel(&channel, &secondary) != ESP_OK ||
+            channel != CHANNEL || secondary != WIFI_SECOND_CHAN_NONE) {
+            return ESP_ERR_INVALID_STATE;
+        }
+        return ESP_OK;
+    }
+#else
     if (running && line[0] == 'R' && line[1] && !line[2] && strchr("BASX", line[1])) {
         return change_roles(line[1]);
     }

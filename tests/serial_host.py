@@ -706,21 +706,28 @@ for driver, short in (("cedar", "S"), ("idf", "p")):
                 redirect_stdout(StringIO()):
             ht_bursts(ap, station, listen_interval=interval)
         assert station.command.call_args_list[0].args[0] == profile
+        checks = [c.args[0] for c in station.command.call_args_list if c.args[0].startswith("TV")]
+        assert checks == (["TV0", "TV2", "TV2", "TV0"] if driver == "idf" else [])
         assert ap.port.write.call_count == 4
 print("PASS  Both station drivers request the same listen interval across four HT20 trials")
 
 with patch.dict("sys.modules", {"serial": Mock(), "dbus": Mock()}):
     import linux_burst
 
-    for host, interval, profile in ((None, 10, "T"), ("peer", 8, "S")):
+    for driver, host, interval, profile in (("cedar", None, 10, "T"), ("cedar", "peer", 8, "S"),
+                                            ("idf", None, 8, "p"), ("idf", "peer", 10, "T")):
         station = Mock()
+        station.name = driver
         with patch.object(linux_burst, "wireless_ap"), patch.object(linux_burst.socket, "socket"), \
                 patch.object(linux_burst, "bluetooth_link") as client, \
                 patch.object(linux_burst, "echo", return_value=0), patch("time.sleep"), \
-                patch.object(linux_burst, "burst_snapshot", side_effect=burst_samples()), \
+                patch.object(linux_burst, "burst_snapshot", side_effect=burst_samples()) as samples, \
                 redirect_stdout(StringIO()):
             linux_burst.run(station, "wlan0", 120, listen_interval=interval, classic_ssh=host)
         assert station.command.call_args_list[0].args[0] == profile
+        assert samples.call_count == (0 if driver == "idf" else 8)
+        checks = [c.args[0] for c in station.command.call_args_list if c.args[0].startswith("TV")]
+        assert checks == (["TV0", "TV2", "TV2", "TV0"] if driver == "idf" else [])
         if host:
             client.assert_called_once_with("classic-burst", station, host)
             link = client.return_value.__enter__.return_value
@@ -730,6 +737,27 @@ with patch.dict("sys.modules", {"serial": Mock(), "dbus": Mock()}):
             client.return_value.__exit__.assert_called_once()
         else:
             client.assert_not_called()
+    with patch.object(linux_burst, "wireless_ap"), patch.object(linux_burst.socket, "socket"), \
+            patch.object(linux_burst, "echo", side_effect=[0, 1, 0, 0]) as send, \
+            patch("time.sleep"), redirect_stdout(StringIO()):
+        station = Mock()
+        station.name = "idf"
+        try:
+            linux_burst.run(station, "wlan0", 120)
+        except RuntimeError as error:
+            assert "Missing traffic on ESP-IDF" in str(error)
+        else:
+            raise AssertionError("ESP-IDF control ignored a missing echo")
+        assert send.call_count == 4 and station.command.call_args.args == ("Q",)
+    with patch("sys.argv", ["linux_burst.py", "--wifi-device", "wlan0", "--idf", "port", "--history"]), \
+            redirect_stderr(StringIO()) as errors:
+        try:
+            linux_burst.main()
+        except SystemExit as error:
+            assert error.code == 2 and "--history requires" in errors.getvalue()
+        else:
+            raise AssertionError("ESP-IDF control accepted a CedarMAC recorder request")
+print("PASS  Stock HT20 controls verify each policy, report loss after all trials and reject recorder options")
 print("PASS  Linux AP trials optionally check Classic progress during each burst and through shutdown")
 
 for link in (BLE, CLASSIC):

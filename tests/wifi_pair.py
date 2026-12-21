@@ -1838,15 +1838,18 @@ def ap_burst_report(ap):
     return count, summary
 
 
+def burst_profile(station, listen_interval):
+    # Both AP fixtures use network 5. The eight-beacon profile names
+    # differ because the stock image normally connects to network 4.
+    return "T" if listen_interval == 10 else ("p" if station.name == "idf" else "S")
+
+
 def ht_bursts(ap, station, rx_window=None, link=None, history=False, listen_interval=10):
     auth = profiles()
     ap.command("A", auth)
     stock = station.name == "idf"
-    # T targets the stock AP on both drivers. The eight-beacon station
-    # profiles use different names for stock-to-stock and mixed pairs.
-    profile = "T" if listen_interval == 10 else ("p" if stock else "S")
     print(f"HT20 station listen interval {listen_interval} beacons", flush=True)
-    station.command(profile, auth)
+    station.command(burst_profile(station, listen_interval), auth)
     station.command("M0")
     station.command("s")
     station.command("C")
@@ -1869,6 +1872,7 @@ def ht_bursts(ap, station, rx_window=None, link=None, history=False, listen_inte
         if link:
             link.check_burst(station, ap, last)
         if stock:
+            station.command(f"TV{policy}")
             print(f"HT20 {'max' if policy else 'off'} {count}/120, {ap_report}", flush=True)
             if count != 120:
                 failures.append((policy, count))

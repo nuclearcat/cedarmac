@@ -12,22 +12,27 @@ import serial
 
 from ht_echo import echo
 from wifi_lab import STATION_LAN, wireless_ap
-from wifi_pair import (Board, bluetooth_link, burst_delta, burst_snapshot, classic_ssh_host,
-                       profiles, report_incident)
+from wifi_pair import (Board, bluetooth_link, burst_delta, burst_profile, burst_snapshot,
+                       classic_ssh_host, profiles, report_incident)
 
 
 def trial(station, sock, policy, count, history, link=None):
+    stock = station.name == "idf"
     station.command("M" if policy else "M0")
     time.sleep(1.25)
     if history:
         station.command("TRF")
-    before = burst_snapshot(station)
+    before = None if stock else burst_snapshot(station)
     if link:
         last = link.progress(station, None)
     lost = echo(sock, 6, count, extra_wait=1.024 if policy else 0)
-    after = burst_snapshot(station)
+    after = None if stock else burst_snapshot(station)
     if link:
         link.check_burst(station, None, last)
+    if stock:
+        station.command(f"TV{policy}")
+        print(f"HT20 {'max' if policy else 'off'} {count - lost}/{count}, ESP-IDF", flush=True)
+        return not lost
     if history:
         report_incident(station)
     if (after["policy"] != policy or after["effective"] != policy or
@@ -48,7 +53,7 @@ def run(station, interface, count, history=False, listen_interval=10, classic_ss
     with ExitStack() as stack:
         stack.enter_context(wireless_ap(interface, b"link-5-" + auth[:8], auth[32:], sae=False, local_ip=True))
         print(f"HT20 station listen interval {listen_interval} beacons", flush=True)
-        station.command("T" if listen_interval == 10 else "S", auth)
+        station.command(burst_profile(station, listen_interval), auth)
         station.command("TL")
         station.command("s")
         station.command("C")
@@ -71,13 +76,18 @@ def run(station, interface, count, history=False, listen_interval=10, classic_ss
         if link:
             link.continues(station, None)
     if not all(results):
+        if station.name == "idf":
+            raise RuntimeError("Missing traffic on ESP-IDF")
         raise RuntimeError("Missing traffic, aggregation or sleep evidence")
     print(f"PASS  {count * 4} laptop echoes on one HT20 association with sleep off and maximum")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cedar", default="/dev/ttyUSB0")
+    images = parser.add_mutually_exclusive_group()
+    images.add_argument("--cedar", metavar="PORT", default="/dev/ttyUSB0",
+                        help="CedarMAC station serial port (default /dev/ttyUSB0)")
+    images.add_argument("--idf", metavar="PORT", help="stock ESP-IDF station serial port")
     parser.add_argument("--wifi-device", required=True, help="idle Linux NetworkManager Wi-Fi adapter")
     parser.add_argument("--count", default=120, type=int, help="requests per trial in six-request bursts")
     parser.add_argument("--listen-interval", type=int, choices=(8, 10), default=10,
@@ -88,8 +98,10 @@ def main():
     args = parser.parse_args()
     if not 12 <= args.count <= 1200 or args.count % 6:
         parser.error("--count must be a multiple of 6 between 12 and 1200")
-    with serial.Serial(args.cedar, 115200, timeout=0.25, exclusive=True) as port:
-        station = Board(port, "cedar")
+    if args.idf and args.history:
+        parser.error("--history requires the CedarMAC station recorder")
+    with serial.Serial(args.idf or args.cedar, 115200, timeout=0.25, exclusive=True) as port:
+        station = Board(port, "idf" if args.idf else "cedar")
         try:
             run(station, args.wifi_device, args.count, args.history, args.listen_interval, args.classic_ssh)
         finally:

@@ -700,9 +700,10 @@ off, maximum, maximum and off in that order. Each trial requires all
 expected sleep behavior.
 
 For a control with stock ESP-IDF on both boards, use `--case ht-burst-idf`
-with the station connected to the `--cedar` port. The AP measures the
-same 480 replies. The stock station lacks CedarMAC's aggregation and
-sleep counters.
+with the station connected to the `--cedar` port. Rebuild the stock
+station to check the selected power policy and channel after each trial.
+The AP measures the same 480 replies. The stock station lacks CedarMAC's
+aggregation and sleep counters.
 
 On two M5StickC Plus2 boards running ESP-IDF v6.1.1, three consecutive
 runs of this test on the driver based on `3b21a13` returned 720/720
@@ -748,6 +749,14 @@ python3 tests/linux_burst.py --cedar /dev/ttyACM0 --wifi-device wlan0 \
     --count 120 --listen-interval 10 --classic-ssh user@host
 ```
 
+For a control, flash the stock [Classic reference image](integration.md#classic-bluetooth)
+on the same board. Keep the Linux AP, Bluetooth client and traffic unchanged.
+
+```sh
+python3 tests/linux_burst.py --idf /dev/ttyACM0 --wifi-device wlan0 \
+    --count 120 --listen-interval 10 --classic-ssh user@host
+```
+
 The client opens its L2CAP link after the station joins. Each trial
 requires at least five echoes on that link. After Wi-Fi shutdown,
 the test checks L2CAP progress every second for four more seconds.
@@ -755,9 +764,11 @@ the test checks L2CAP progress every second for four more seconds.
 The temporary WPA2 AP and station use static addresses .1 and .2,
 without DHCP or a new default route. The test sends six laptop echo
 requests every 100 ms on channel 6. It keeps one association across
-four trials and requires every reply, aggregated traffic in both
-directions, no queue or interface drops and the requested sleep
-behavior. The peak wait covers the whole start. Other numbers are
+four trials and requires every reply. Both drivers check the selected
+policy and channel. CedarMAC also checks for aggregation in both
+directions, queue and interface drops, and the expected naps and
+buffered delivery. Only CedarMAC supports `--history`. The peak wait
+covers the whole start. Other numbers are
 changes during one trial. The test takes a final snapshot even after
 missing replies. It never retransmits requests.
 
