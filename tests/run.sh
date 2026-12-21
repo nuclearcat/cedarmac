@@ -79,16 +79,24 @@ authenticator=("$src"/ap/{wpa_auth,wpa_auth_ie,wpa_auth_ft,pmksa_cache_auth}.c
     "$cc" "${flags[@]}" "${upstream[@]}" -DHOSTAPD -DCONFIG_NO_RADIUS -DNEED_AP_MLME \
         -c "$base/ap_owe.c" "$src/ap/ieee802_11.c"
 )
-"$cc" "${flags[@]}" "${upstream[@]}" -DHOSTAPD -DCONFIG_NO_RADIUS \
-    -DCONFIG_CEDARMAC_AP_STATS=1 -DCONFIG_CEDARMAC_AP_RELAY=1 -DCONFIG_CEDARMAC_LINK_QUALITY=1 \
-    -DCONFIG_CEDARMAC_AP_MULTICAST_UNICAST=1 -DCONFIG_CEDARMAC_AP_AIRTIME=1 -DCONFIG_CEDARMAC_APSTA=1 \
-    -DCONFIG_CEDARMAC_KEY_SPLIT=1 -DCONFIG_CEDARMAC_VIRTUAL_AP=1 -DCONFIG_CEDARMAC_SCAN_CONNECT=1 \
-    -DCONFIG_CEDARMAC_AP_RX_AMPDU=1 -DCONFIG_CEDARMAC_AP_TX_AMPDU=1 -DCONFIG_CEDARMAC_AP_UAPSD=1 -DCONFIG_CEDARMAC_UAPSD=1 \
-    -I"$base" tests/softap_test.c "$hardware"/keys.c \
-    "$driver"/softap.c "$driver"/wmm.c "$driver"/rx_dma.c "$driver"/link_quality.c "${station[@]}" \
-    "$base/ap_auth.c" "$tmp"/{ap_owe,ieee802_11}.o "${authenticator[@]}" \
-    "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections,--wrap=os_get_reltime,--wrap=clock_gettime -o "$tmp/softap_test"
-"$tmp/softap_test"
+# Compare delivery with reassembly enabled and with the shipping default.
+# The two protection adapters also depend on the fragment settings.
+for fragments in on off; do
+    profile=(-Wl,--wrap=fragment_clear)
+    if [[ $fragments == off ]]; then
+        profile=(-UCONFIG_CEDARMAC_FRAGMENT -UCONFIG_CEDARMAC_FRAGMENT_TX "$base"/{ccmp,protect}.c)
+    fi
+    "$cc" "${flags[@]}" "${upstream[@]}" "${profile[@]}" -DHOSTAPD -DCONFIG_NO_RADIUS \
+        -DCONFIG_CEDARMAC_AP_STATS=1 -DCONFIG_CEDARMAC_AP_RELAY=1 -DCONFIG_CEDARMAC_LINK_QUALITY=1 \
+        -DCONFIG_CEDARMAC_AP_MULTICAST_UNICAST=1 -DCONFIG_CEDARMAC_AP_AIRTIME=1 -DCONFIG_CEDARMAC_APSTA=1 \
+        -DCONFIG_CEDARMAC_KEY_SPLIT=1 -DCONFIG_CEDARMAC_VIRTUAL_AP=1 -DCONFIG_CEDARMAC_SCAN_CONNECT=1 \
+        -DCONFIG_CEDARMAC_AP_RX_AMPDU=1 -DCONFIG_CEDARMAC_AP_TX_AMPDU=1 -DCONFIG_CEDARMAC_AP_UAPSD=1 -DCONFIG_CEDARMAC_UAPSD=1 \
+        -I"$base" tests/softap_test.c "$hardware"/keys.c \
+        "$driver"/softap.c "$driver"/wmm.c "$driver"/rx_dma.c "$driver"/link_quality.c "${station[@]}" \
+        "$base/ap_auth.c" "$tmp"/{ap_owe,ieee802_11}.o "${authenticator[@]}" \
+        "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections,--wrap=os_get_reltime,--wrap=clock_gettime -o "$tmp/softap_test"
+    "$tmp/softap_test"
+done
 "$cc" "${flags[@]}" -Wall -Wextra tests/virtual_ap_test.c "$driver"/virtual_ap.c -o "$tmp/virtual_ap"
 "$tmp/virtual_ap"
 

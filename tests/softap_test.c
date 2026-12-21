@@ -442,9 +442,13 @@ static void ps_poll(rx_phy_t phy, const uint8_t *f, size_t len, size_t stripped)
     softap_receive(sleep_ap, f, len, stripped, SOFTAP_BEACON_US + 1);
 }
 
-#ifdef CONFIG_CEDARMAC_FRAGMENT
 static void receive_fragments(bool qos)
 {
+#ifdef CONFIG_CEDARMAC_FRAGMENT
+    const bool reassemble = true;
+#else
+    const bool reassemble = false;
+#endif
     softap_config_t cfg = lab;
     cfg.ht20 = cfg.wmm = qos;
     softap_t *ap = softap_create(&cfg);
@@ -466,8 +470,8 @@ static void receive_fragments(bool qos)
             assert(sta_encapsulate(&s, eth, sizeof(eth), uplink) == header + 1508 + STA_FCS);
         }
         const uint8_t *source = down ? downlink : uplink;
-        // Three MPDUs with a one-byte tail. Receive a retry before
-        // moving on to the next piece, then deliver exactly one packet.
+        // Both builds receive the same three pieces and their retries.
+        // Only a receiver with reassembly can deliver the complete MSDU.
         unsigned offset = 0;
         for (int i = 0; i < 3; ++i) {
             unsigned amount = ((unsigned[]){754, 753, 1})[i];
@@ -480,10 +484,10 @@ static void receive_fragments(bool qos)
             }
             size_t n = dot11_end(piece, piece + header + amount);
             for (int copy = 0; copy < 2; ++copy) {
-                bool complete = !copy && i == 2;
+                bool complete = reassemble && !copy && i == 2;
                 if (down) {
                     assert(sta_receive(&s, piece, n, 6 + i) == (complete ? STA_DATA : STA_IDLE));
-                    assert(sta_rx_pending(&s) == (i != 2));
+                    assert(sta_rx_pending(&s) == (reassemble && i != 2));
                 } else {
                     assert(softap_receive(ap, piece, n, 0, 2000 + i) == (complete ? s.aid : 0));
                 }
@@ -495,13 +499,21 @@ static void receive_fragments(bool qos)
                 piece[1] |= RETRY;
             }
         }
+        // An ordinary unfragmented packet must work with either policy.
+        if (down) {
+            assert(sta_receive(&s, source, header + 1508 + STA_FCS, 10) == STA_DATA);
+        } else {
+            assert(softap_receive(ap, source, header + 1508 + STA_FCS, 0, 3000) == s.aid);
+        }
+        check_packet(eth, sizeof(eth));
     }
+#ifdef CONFIG_CEDARMAC_FRAGMENT
     cedarmac_ap_stats_t stats;
     assert(s.reassembled == 1 && softap_peer_stats(ap, s.aid, &stats) && stats.reassembled == 1);
+#endif
     sta_deinit(&s);
     softap_destroy(ap);
 }
-#endif
 
 static void power_save(softap_t *ap, station_t *s)
 {
@@ -755,6 +767,17 @@ static void handshake(softap_t *ap, station_t *s, bool correct)
 }
 
 #ifdef CONFIG_CEDARMAC_FRAGMENT_TX
+// Observe the release of the private SoftAP buffer without exposing
+// its contents or adding test hooks to the firmware.
+static unsigned partial_releases;
+void __real_fragment_clear(fragment_rx_t **slot);
+void __wrap_fragment_clear(fragment_rx_t **slot)
+{
+    partial_releases += *slot != NULL;
+    __real_fragment_clear(slot);
+    assert(!*slot);
+}
+
 static void send_fragments(bool qos, bool secure)
 {
     const uint8_t pmk[32] = {7, 1, 3};
@@ -820,6 +843,21 @@ static void send_fragments(bool qos, bool secure)
     size_t n = next(ap, 9100);
     assert(n && sta_receive(&s, downlink, n, 14) == STA_DATA);
     check_packet(eth, 64);
+
+    // Leave an ordinary transfer incomplete in each direction, then
+    // close the link. Neither partial packet may survive disconnection.
+    assert(softap_ethernet(ap, eth, sizeof(eth)) == SOFTAP_TX_QUEUED);
+    n = next(ap, 15000);
+    assert(n == cfg.fragment_threshold && sta_receive(&s, downlink, n, 15) == STA_IDLE);
+    assert(s.fragment && !softap_next_fragment(ap, &meta, downlink, false));
+    memcpy(eth, lab.mac, 6);
+    memcpy(eth + 6, s.mac, 6);
+    n = sta_encapsulate(&s, eth, sizeof(eth), uplink);
+    assert(n == cfg.fragment_threshold && !softap_receive(ap, uplink, n, 0, 16000));
+    unsigned before = partial_releases;
+    assert(softap_disconnect(ap, s.aid) && partial_releases == before + 1);
+    assert(sta_link_lost(&s, 17) == STA_DISCONNECTED && partial_releases == before + 2);
+    assert(!s.fragment && !s.tx_fragment && !delivered.bytes);
     sta_deinit(&s);
     softap_destroy(ap);
 }
@@ -3754,16 +3792,19 @@ int main(void)
 #ifdef CONFIG_CEDARMAC_AP_STATS
     peer_stats();
 #endif
-#ifdef CONFIG_CEDARMAC_FRAGMENT
     receive_fragments(false);
     receive_fragments(true);
+#ifdef CONFIG_CEDARMAC_FRAGMENT
 #ifdef CONFIG_CEDARMAC_FRAGMENT_TX
     for (unsigned i = 0; i < 4; ++i) {
         send_fragments(i & 1, i & 2);
     }
     puts("PASS  Bidirectional fragmentation with legacy and QoS traffic on open and CCMP links");
+    puts("PASS  Link teardown releases both partially reassembled packets before slot reuse");
 #endif
     puts("PASS  Station and SoftAP reassemble full Ethernet frames in legacy and QoS mode");
+#else
+    puts("PASS  Station and SoftAP discard legacy and QoS fragments when reassembly is off");
 #endif
     multimedia();
 #ifdef CONFIG_CEDARMAC_AP_UAPSD
