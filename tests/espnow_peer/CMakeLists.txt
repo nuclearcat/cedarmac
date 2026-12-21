@@ -12,3 +12,8 @@ else()
     idf_build_set_property(MINIMAL_BUILD ON)
 endif()
 project(cedar-test-peer)
+
+if(CEDARMAC_PEER_WIFI_TEST AND CONFIG_CEDARMAC_PEER_ARP_QUEUE_LEN GREATER 3)
+    idf_component_get_property(lwip_target lwip COMPONENT_LIB)
+    target_compile_definitions(${lwip_target} PUBLIC ARP_QUEUE_LEN=${CONFIG_CEDARMAC_PEER_ARP_QUEUE_LEN})
+endif()

@@ -1,0 +1,4 @@
+# Match sdkconfig.dfs.defaults and sdkconfig.api.defaults for the LAN test.
+CONFIG_PM_ENABLE=y
+CONFIG_PM_DFS_INIT_AUTO=y
+CONFIG_CEDARMAC_PEER_ARP_QUEUE_LEN=16

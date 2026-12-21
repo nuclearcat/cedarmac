@@ -817,8 +817,12 @@ in fresh build directories with `-D CEDARMAC_PAIR_EXTERNAL=ON` in both
 projects. For CedarMAC, append `tests/sdkconfig.coex.defaults` and
 [tests/sdkconfig.external.defaults](../tests/sdkconfig.external.defaults)
 to the defaults in that order. The latter disables directed probes and
-enables the station recorder. Flash one image at a time on the same board.
-Omit `--classic-ssh` to leave the Bluetooth controller uninitialized.
+enables the station recorder. For the stock Wi-Fi control, append
+[tests/espnow_peer/sdkconfig.external.defaults](../tests/espnow_peer/sdkconfig.external.defaults)
+after the stock burst defaults. This matches dynamic frequency scaling
+and the [16-packet lwIP ARP queue](api.md#ipv4-startup-traffic) used by
+the CedarMAC example. Flash one image at a time on the same board. Omit
+`--classic-ssh` to leave the Bluetooth controller uninitialized.
 
 ```sh
 python3 tests/linux_burst.py --cedar /dev/ttyUSB0 --external-ap --history \

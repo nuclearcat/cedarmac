@@ -1270,6 +1270,20 @@ a burst of replies wait for ARP just after DHCP. It can hold more
 packet memory until resolution or timeout. Other build profiles keep
 the SDK queue length.
 
+For a stock Wi-Fi comparison, set `CONFIG_CEDARMAC_PEER_ARP_QUEUE_LEN`
+in the reference project's Wi-Fi test. It defaults to 3. The
+[existing AP test](sleep.md#existing-wpa2-ap-burst-test) sets it to 16
+so the initial six replies can queue while the station learns the
+wired sender's MAC address. This setting affects lwIP in the test image.
+
+On OpenWrt channel 1 with Bluetooth off, three stock ESP-IDF v6.1.1
+boots at each queue length used `--count 12 --listen-interval 8`.
+The first trial after DHCP returned 9/12 on every boot at length 3.
+The same sequences (3, 4 and 5, numbered from zero) went missing each
+time. At length 16, all three opening trials returned 12/12. These
+numbers cover the opening trial only. Later losses and gateway ping
+failures are separate checks.
+
 ## API inventory
 
 The [coverage check](../tests/idf_api_check.py) preprocesses the installed

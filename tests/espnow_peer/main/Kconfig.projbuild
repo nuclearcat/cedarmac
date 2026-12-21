@@ -1,4 +1,13 @@
 menu "CedarMAC reference peer"
+    config CEDARMAC_PEER_ARP_QUEUE_LEN
+        int "IPv4 packets to hold per unresolved neighbor in the Wi-Fi test"
+        range 3 16
+        default 3
+        help
+            Match CONFIG_CEDARMAC_ARP_QUEUE_LEN when comparing initial
+            bursts after DHCP. The default keeps the SDK's lwIP setting.
+            Larger values retain more packets until ARP resolution.
+
     config CEDARMAC_PEER_STICKC_QUIET
         bool "Turn off peripherals on an original M5StickC"
         depends on IDF_TARGET_ESP32 && ESPTOOLPY_FLASHMODE_DIO
