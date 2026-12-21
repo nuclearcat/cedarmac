@@ -932,7 +932,8 @@ than 100 ms, one burst interval at the default size. It also checks
 the [retry counters](api.md#diagnostics) when available. The usual
 delivery and sleep checks still apply. The test leaves both sleep-off
 trials unchanged. Without `--wake-check` the test never withholds a
-notification.
+notification. In the [OpenWrt comparison](openwrt.md#recovery-after-a-failed-wake)
+all ten simulated failures retried in under 19 ms with this policy.
 
 ### Retest with WMM and DFS
 

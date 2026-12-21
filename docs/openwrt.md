@@ -1,10 +1,15 @@
 # HT20 and Classic Bluetooth on OpenWrt
 
-Across 36 completed runs on one ESP32, CedarMAC returned
+Across 36 baseline runs on one ESP32, CedarMAC returned
 76,444/76,880 Wi-Fi replies and stock ESP-IDF returned 76,837/76,880.
 Both drivers kept all eight of their Classic Bluetooth links active
 through Wi-Fi shutdown. The [trial data](openwrt-ht20.csv) include
 missing replies and failed checks.
+
+In a [separate recovery test](#recovery-after-a-failed-wake), a
+shorter retry after a simulated wake failure improved delivery
+from 2,790/3,600 to 3,600/3,600. The baseline below used the
+previous policy.
 
 With maximum sleep, 214 of CedarMAC's 350 missing replies
 immediately preceded a group of 64 replies, consistent
@@ -334,3 +339,64 @@ to save sender timings. Collect AP counters separately.
 
 Station and AP counters include other traffic. They cannot identify
 where a particular ICMP request or reply was lost.
+
+## Recovery after a failed wake
+
+The long delays in [two twelve-request trials](#delivery-and-time-asleep)
+led us to check how long CedarMAC waited after a failed wake. The old
+policy waited one second before sending another Null Data frame with
+the Power Management bit clear. At 60 requests per second that can
+add 60 frames to an AP's queue.
+
+We used the [failed wake test](sleep.md#check-recovery-after-a-failed-wake)
+to withhold one local wake submission after a beacon indicated waiting
+unicast. We simulated the failure only in trials 2 and 3. The board
+timed the next request to send the frame. A real transmission can
+reach the AP even if the station never receives an acknowledgment.
+
+The previous image (`206c173`) and the patched image (`0e2aa52`) used
+identical build settings. We ran five boots per image in the same
+order on the same board, with Classic on for the third and fifth.
+The sender used `--listen-interval 8 --count 360 --wake-check` with
+six requests per burst. At eight beacons an ordinary nap leaves room
+for another burst in a 64-frame queue.
+
+The AP rebooted during the initial attempt at the fifth patched
+boot. The read of AP counters failed after two trials. The cause of
+the reboot is unknown. We excluded the incomplete boot and repeated
+it after SSH and the channel 1 HT20 network returned.
+
+Each row pools equal numbers of sleep-off and maximum-sleep trials.
+Retry and first reply times are ranges in milliseconds for maximum
+sleep. First reply measures elapsed time from the first request to
+the first verified reply of any sequence.
+
+| Policy | Classic | Trials per setting | Off | Maximum | Retry (ms) | First reply (ms) | L2CAP |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Previous | Off | 6 | 2,160/2,160 | 1,647/2,160 | 1,000.12–1,009.99 | 1,765–3,799 | — |
+| Previous | On | 4 | 1,438/1,440 | 1,143/1,440 | 1,000.76–1,008.48 | 1,757–3,791 | 689 |
+| Patched | Off | 6 | 2,159/2,160 | 2,160/2,160 | 12.20–18.60 | 30–843 | — |
+| Patched | On | 4 | 1,436/1,440 | 1,440/1,440 | 10.49–18.83 | 745–834 | 700 |
+
+The previous policy took 1,000–1,010 ms to retry in all ten simulated
+failures. In those trials 764 of the 810 missing replies came before
+the first sequence that returned. The [patched policy](sleep.md#packet-delivery)
+scheduled one retry after 10 ms and requested it in 10.49–18.83 ms.
+The sender verified all 3,600 replies in those ten trials. The station
+counted 15 failed wakes, including the ten simulated failures, and
+scheduled ten early retries.
+
+The timing check measures the next request from the policy. It
+cannot tell when the AP cleared its power-save flag. The result
+also leaves the earlier losses in ordinary traffic unexplained.
+Sleep-off trials still lost two replies before and five after the
+change. Both images returned all 50 gateway pings.
+
+The separate [wake trial data](openwrt-wake.csv) restart boot numbers
+at 1. `old` and `new` identify the previous and patched policies.
+`wake_check` is 1 only when a failure was requested in that trial.
+`retry_us` is the observed delay in microseconds. `initial_lost`
+counts consecutive missing replies from sequence zero.
+`first_reply_ms` measures time to the first reply. The other columns
+follow the [baseline definitions](#reading-the-measurements) and
+[power-save counters](api.md#diagnostics).

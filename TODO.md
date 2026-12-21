@@ -29,10 +29,12 @@ Keep the numbers stable so discussions can refer to this list. The
   or ESP-NETIF drops. [Varying burst size](docs/openwrt.md#delivery-and-time-asleep)
   at a fixed rate reproduced this pattern for 172 of 173 losses with
   twelve requests per burst at ten beacons and Bluetooth off.
-  Check the AP's power-save buffer and the timing of
-  delivery after wake on the original external AP. Record
-  ESP-NETIF drops, TX queue waits, missed acknowledgments and skipped receive
-  positions for each burst. Include `rx_nomem` for frames lost before
+  A [single early wake retry](docs/openwrt.md#recovery-after-a-failed-wake)
+  recovered all 3,600 replies in trials with simulated failures.
+  Check the power-save buffer and delivery timing on the original
+  external AP. Record `wake_failed`, `tim_retries`, ESP-NETIF drops,
+  TX queue waits, missed acknowledgments and skipped receive positions
+  for each burst. Include `rx_nomem` for frames lost before
   ESP-NETIF. The [station recorder](docs/api.md#station-incident-recorder)
   can freeze on the first failure. The [core affinity results](docs/sleep.md#core-affinity)
   do not establish a scheduling cause.

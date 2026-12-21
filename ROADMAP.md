@@ -28,6 +28,9 @@ In the [burst-size comparison](docs/openwrt.md#changing-burst-size),
 the sender saw six groups of 72 requests where the first eight
 replies went missing and the last 64 arrived together. This fits the AP's
 [64-frame buffer](docs/openwrt.md#buffering-during-maximum-sleep).
+The station now retries once after 10 ms if its first wake notification
+fails with unicast waiting. In the [controlled test](docs/openwrt.md#recovery-after-a-failed-wake)
+delivery improved from 2,790/3,600 to 3,600/3,600 after simulated failures.
 Packet loss on the original external AP remains unexplained.
 
 **Classic Bluetooth.** The [experimental scheduler](docs/integration.md#optional-classic-scheduler)

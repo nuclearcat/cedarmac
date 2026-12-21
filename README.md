@@ -28,7 +28,7 @@ Look for `CedarMAC link check passed`. Use `-B build-cedar` for subsequent
 - Keep your own [ESP-NETIF interfaces](docs/api.md#custom-wi-fi-interfaces) for station and SoftAP.
 - Enable [independent ESP-NOW retries](docs/espnow.md#independent-retries) so a silent peer does not hold up a ready peer during retry waits.
 - Use the [station recorder](docs/api.md#station-incident-recorder) to keep recent queue, memory and radio events in RAM through a disconnect.
-- Compare packet loss and latency on an [existing WPA2 access point](docs/sleep.md#existing-wpa2-ap-burst-test) with one USB-connected ESP32 and a wired Linux sender. The [OpenWrt results](docs/openwrt.md) cover CedarMAC and stock ESP-IDF with and without Classic.
+- Compare packet loss and latency on an [existing WPA2 access point](docs/sleep.md#existing-wpa2-ap-burst-test) with one USB-connected ESP32 and a wired Linux sender. Add `--timings run.csv` to record each request. The [OpenWrt results](docs/openwrt.md) cover CedarMAC, stock ESP-IDF and [recovery after a failed wake](docs/openwrt.md#recovery-after-a-failed-wake).
 - For [Classic Bluetooth](docs/integration.md#optional-classic-scheduler), the experimental scheduler uses ESP-IDF's proprietary `libcoexist.a`. It is off by default. One laptop L2CAP link passed both startup orders with a separate Wi-Fi AP. [Sustained traffic](docs/sleep.md#matched-channel-tests) can lose replies, and [Classic on both ESP32 boards](docs/integration.md#classic-on-both-esp32-boards) remains unreliable.
 
 See the [roadmap](ROADMAP.md) for verified features and open hardware checks.
