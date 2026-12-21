@@ -153,6 +153,9 @@ struct softap {
     void (*event)(softap_event_t, unsigned);
     void (*on_probe)(const uint8_t mac[6]);
     int64_t next_beacon, beacon_us;
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+    int64_t tsf_origin;
+#endif
     uint8_t dtim_period, dtim_origin;
     int64_t switch_at;
     uint8_t target;
@@ -901,6 +904,16 @@ void softap_set_country(softap_t *ap, uint16_t channels, const uint8_t *country_
     }
 }
 
+static int64_t bss_time(const softap_t *ap, int64_t now)
+{
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+    return now - ap->tsf_origin;
+#else
+    (void)ap;
+    return now;
+#endif
+}
+
 bool softap_switch_due(softap_t *ap, uint8_t channel, uint8_t count, int64_t now)
 {
     if (ap->secondary || !sta_in_channels(ap->channels, channel) || channel == ap->channel) {
@@ -909,7 +922,7 @@ bool softap_switch_due(softap_t *ap, uint8_t channel, uint8_t count, int64_t now
     if (!ap->target) {
         // Include the very next beacon. A late transmit slot must not
         // shift the switch time once a countdown has gone on the air.
-        int64_t first = ap->next_beacon > now ? ap->next_beacon : now - now % ap->beacon_us;
+        int64_t first = ap->next_beacon > now ? ap->next_beacon : now - bss_time(ap, now) % ap->beacon_us;
         ap->switch_at = first + (count ? count : 3) * ap->beacon_us;
         ap->target = channel;
         cancel_suggestions(ap);
@@ -1032,9 +1045,10 @@ static uint8_t *mobility_ies(const softap_t *ap, uint8_t *p)
 static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t now, softap_tx_t *meta)
 {
     bool beacon = !dest;
+    uint64_t tsf = bss_time(ap, now);
     uint8_t *p = header(ap, f, beacon ? FC_BEACON : FC_PROBE_RESP, dest ? dest : broadcast);
     for (unsigned i = 0; i < 8; ++i) {
-        *p++ = (uint64_t)now >> (8 * i);
+        *p++ = tsf >> (8 * i);
     }
     put16(p, ap->beacon_us / 1024);
     put16(p + 2, capabilities(ap));
@@ -1052,7 +1066,7 @@ static size_t advertise(softap_t *ap, uint8_t *f, const uint8_t *dest, int64_t n
         }
         // Count elapsed target beacon times, including any that the
         // transmitter missed. Only a DTIM can release buffered group data.
-        unsigned slot = (now / ap->beacon_us) % ap->dtim_period;
+        unsigned slot = (tsf / ap->beacon_us) % ap->dtim_period;
         uint8_t count = (ap->dtim_origin + ap->dtim_period - slot) % ap->dtim_period;
         uint8_t tim[] = {count, ap->dtim_period, !count && ap->pending[0], bitmap, bitmap >> 8};
         p = tag(p, 5, tim, tim[4] ? 5 : 4);
@@ -2568,6 +2582,44 @@ static size_t dequeue(softap_t *ap, packet_t **at, uint8_t *out, softap_tx_t *me
     return payload_tx(ap, c, out, len, meta);
 }
 
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+bool softap_pair_start(softap_t *first, softap_t *second, int64_t now)
+{
+    if (!first || !second || first->next_beacon || second->next_beacon ||
+        first->channel != second->channel || first->beacon_us != second->beacon_us ||
+        same(first->mac, second->mac) || (first->ssid_len == second->ssid_len &&
+        !memcmp(first->ssid, second->ssid, first->ssid_len))) {
+        return false;
+    }
+    // Each beacon must still land at a multiple of the advertised
+    // interval in its own TSF. Probe responses use the same clock.
+    first->tsf_origin = now;
+    second->tsf_origin = now - second->beacon_us / 2;
+    second->next_beacon = now + second->beacon_us / 2;
+    second->dtim_origin = 1 % second->dtim_period;
+    return true;
+}
+
+size_t softap_pair_next(softap_t *first, softap_t *second, softap_t **owner,
+                        int64_t now, uint8_t out[STA_MAX_TX], softap_tx_t *meta)
+{
+    // Oldest due beacon first. Otherwise alternate ready queues even
+    // when one BSS always has data waiting.
+    bool due = first->next_beacon <= now || second->next_beacon <= now;
+    bool reverse = due ? second->next_beacon < first->next_beacon : *owner == first;
+    softap_t *chosen = reverse ? second : first;
+    size_t n = softap_next_tx(chosen, now, out, meta);
+    if (!n) {
+        chosen = reverse ? first : second;
+        n = softap_next_tx(chosen, now, out, meta);
+    }
+    if (n) {
+        *owner = chosen;
+    }
+    return n;
+}
+#endif
+
 size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap_tx_t *meta)
 {
     *meta = (softap_tx_t){.epoch = ap->epoch};
@@ -2587,11 +2639,12 @@ size_t softap_next_tx(softap_t *ap, int64_t now, uint8_t out[STA_MAX_TX], softap
         }
     }
     if (now >= ap->next_beacon) {
+        int64_t tsf = bss_time(ap, now);
         if (!ap->next_beacon) {
-            ap->dtim_origin = (now / ap->beacon_us) % ap->dtim_period;
+            ap->dtim_origin = (tsf / ap->beacon_us) % ap->dtim_period;
         }
         // Stay on the original schedule without sending a burst after a stall.
-        ap->next_beacon = now + ap->beacon_us - now % ap->beacon_us;
+        ap->next_beacon = now + ap->beacon_us - tsf % ap->beacon_us;
         size_t n = advertise(ap, out, NULL, now, meta);
         return dot11_end(out, out + n);
     }

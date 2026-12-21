@@ -80,7 +80,7 @@ authenticator=("$src"/ap/{wpa_auth,wpa_auth_ie,wpa_auth_ft,pmksa_cache_auth}.c
 "$cc" "${flags[@]}" "${upstream[@]}" -DHOSTAPD -DCONFIG_NO_RADIUS \
     -DCONFIG_CEDARMAC_AP_STATS=1 -DCONFIG_CEDARMAC_AP_RELAY=1 -DCONFIG_CEDARMAC_LINK_QUALITY=1 \
     -DCONFIG_CEDARMAC_AP_MULTICAST_UNICAST=1 -DCONFIG_CEDARMAC_AP_AIRTIME=1 -DCONFIG_CEDARMAC_APSTA=1 \
-    -DCONFIG_CEDARMAC_KEY_SPLIT=1 -DCONFIG_CEDARMAC_SCAN_CONNECT=1 \
+    -DCONFIG_CEDARMAC_KEY_SPLIT=1 -DCONFIG_CEDARMAC_VIRTUAL_AP=1 -DCONFIG_CEDARMAC_SCAN_CONNECT=1 \
     -DCONFIG_CEDARMAC_AP_RX_AMPDU=1 -DCONFIG_CEDARMAC_AP_TX_AMPDU=1 -DCONFIG_CEDARMAC_AP_UAPSD=1 -DCONFIG_CEDARMAC_UAPSD=1 \
     -I"$base" tests/softap_test.c "$hardware"/keys.c \
     "$driver"/softap.c "$driver"/wmm.c "$driver"/rx_dma.c "$driver"/link_quality.c "${station[@]}" \

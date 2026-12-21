@@ -211,10 +211,11 @@ static int8_t test_power(void)
 static mbo_config_t *mbo_profile;
 #endif
 
-static void join_at(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now,
-                    const uint8_t *pmk, peer_mode_t mode, uint8_t basic, unsigned options)
+static void join_named(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now,
+                       const uint8_t *pmk, peer_mode_t mode, uint8_t basic, unsigned options,
+                       const char *ssid)
 {
-    assert(sta_init(s, addr, lab.ssid, lab.channel));
+    assert(sta_init(s, addr, ssid, lab.channel));
     s->rrm.enabled = options & USE_RRM;
 #ifdef CONFIG_CEDARMAC_MBO
     s->mbo.config = mbo_profile;
@@ -318,6 +319,12 @@ static void join_at(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now
         assert(sta_receive(s, downlink, n, now / 1000) == expected);
     }
     assert(s->aid && s->phase == (s->security ? STA_SECURING : STA_ASSOCIATED));
+}
+
+static void join_at(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now,
+                    const uint8_t *pmk, peer_mode_t mode, uint8_t basic, unsigned options)
+{
+    join_named(ap, s, addr, now, pmk, mode, basic, options, lab.ssid);
 }
 
 static void join_as(softap_t *ap, station_t *s, const uint8_t *addr, int64_t now,
@@ -3629,6 +3636,100 @@ static void ft_departure(bool pmf)
                "PASS  Departing FT client triggers protected group key update for remaining FT client");
 }
 
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+static void dual_networks(void)
+{
+    const uint8_t other[] = {2, 1, 2, 3, 4, 9};
+    softap_config_t first = lab, second = lab;
+    first.pmk = (const uint8_t[32]){1, 3, 5};
+    first.max_clients = 3;
+    second.pmk = (const uint8_t[32]){2, 4, 6};
+    second.max_clients = 2;
+    second.dtim_period = 3;
+    second.virtual_ap = true;
+    second.mac[5]++;
+    assert(!softap_create(&second) && wmac_partition_aps(2));
+    softap_t *a = softap_create(&first), *b = softap_create(&second), *owner = NULL;
+    assert(a && b && !softap_pair_start(a, b, 0)); // Same SSID.
+    softap_destroy(b);
+    second.ssid = "cedar-second";
+    b = softap_create(&second);
+    const int64_t start = 713, half = SOFTAP_BEACON_US / 2;
+    assert(softap_pair_start(a, b, start));
+    assert(softap_pair_next(a, b, &owner, start, downlink, &meta));
+    assert(owner == a && downlink[0] == FC_BEACON && same(downlink + TA, first.mac));
+    assert(softap_next_beacon(b) == start + half && softap_next_beacon(a) == start + 2 * half);
+    station_t x, y;
+    for (unsigned directed = 0; directed <= 1; ++directed) {
+        assert(sta_init(&x, phone, first.ssid, first.channel));
+        assert(sta_tick(&x, 0) == STA_TUNE);
+        x.submit = send;
+        x.scan_mode = directed ? STA_SCAN_DIRECTED : STA_SCAN_ACTIVE;
+        assert(sta_probe(&x, 1));
+        sta_deinit(&x);
+        softap_receive(a, uplink, up, 0, 1000);
+        softap_receive(b, uplink, up, 0, 1000);
+        up = 0;
+        if (!directed) {
+            assert(softap_pair_next(a, b, &owner, 1000, downlink, &meta));
+            assert(owner == b && downlink[0] == FC_PROBE_RESP && same(downlink + TA, second.mac));
+            assert(le16(downlink + HEADER) == (uint16_t)(half + 1000 - start));
+        }
+        assert(softap_pair_next(a, b, &owner, 1000, downlink, &meta));
+        assert(owner == a && downlink[0] == FC_PROBE_RESP && same(downlink + TA, first.mac));
+        assert(!softap_pair_next(a, b, &owner, 1000, downlink, &meta));
+    }
+    join(a, &x, phone, 2000, first.pmk);
+    handshake(a, &x, true);
+    join_named(b, &y, other, 6000, second.pmk, LEGACY_PEER, TX_CCK_1, 0, second.ssid);
+    handshake_at(b, &y, true, 9000);
+    assert(x.aid == 1 && y.aid == 1);
+    assert(same(x.bssid, first.mac) && same(y.bssid, second.mac));
+    exchange(a, &x, 11000);
+    exchange(b, &y, 12000);
+    uint8_t eth[64] = {[12] = 8};
+    memcpy(eth, first.mac, 6);
+    memcpy(eth + 6, phone, 6);
+    size_t len = sta_encapsulate(&x, eth, sizeof(eth), uplink);
+    assert(len && !softap_receive(b, uplink, len, 0, 13000) && !delivered.bytes);
+    assert(softap_receive(a, uplink, len, 0, 13000) == x.aid);
+    check_packet(eth, sizeof(eth));
+    memcpy(eth, other, 6);
+    memcpy(eth + 6, first.mac, 6);
+    assert(softap_ethernet(a, eth, sizeof(eth)) == SOFTAP_TX_DROPPED);
+    assert(softap_ethernet(b, eth, sizeof(eth)) == SOFTAP_TX_DROPPED);
+    for (unsigned i = 0; i < 4; ++i) {
+        memcpy(eth, i % 2 ? other : phone, 6);
+        memcpy(eth + 6, i % 2 ? second.mac : first.mac, 6);
+        assert(softap_ethernet(i % 2 ? b : a, eth, sizeof(eth)) == SOFTAP_TX_QUEUED);
+    }
+    // A beacon wins over backlogged queues. Both streams then progress.
+    size_t n = softap_pair_next(a, b, &owner, start + half, downlink, &meta);
+    assert(owner == b && downlink[0] == FC_BEACON && n);
+    assert(sta_receive(&y, downlink, n, (start + half) / 1000) == STA_IDLE);
+    assert(tim.period == 3 && !tim.count);
+    for (unsigned i = 0; i < 4; ++i) {
+        assert(softap_pair_next(a, b, &owner, start + half + 100, downlink, &meta));
+        assert(owner == (i % 2 ? b : a) && same(downlink + TA, i % 2 ? second.mac : first.mac));
+        assert(meta.aid == 1 && meta.key_slot == WMAC_PAIRWISE_SLOT);
+        softap_tx_complete(owner, &meta, 0, true);
+    }
+    int64_t late = start + 5 * half + 50;
+    assert(softap_pair_next(a, b, &owner, late, downlink, &meta) && owner == a);
+    n = softap_pair_next(a, b, &owner, late, downlink, &meta);
+    assert(n && owner == b && sta_receive(&y, downlink, n, late / 1000) == STA_IDLE);
+    assert(tim.period == 3 && tim.count == 1 && !softap_pair_next(a, b, &owner, late, downlink, &meta));
+    assert(softap_next_beacon(a) == start + 6 * half && softap_next_beacon(b) == start + 7 * half);
+    sta_deinit(&x);
+    softap_destroy(a);
+    exchange(b, &y, late + 1000);
+    sta_deinit(&y);
+    softap_destroy(b);
+    assert(wmac_partition_aps(0));
+    puts("PASS  Two SSIDs, staggered TSFs and DTIMs, directed probes, concurrent WPA2 AID 1 and fair TX");
+}
+#endif
+
 int main(void)
 {
     discovery();
@@ -3636,6 +3737,9 @@ int main(void)
     clients();
     admission();
     beacon_timing();
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+    dual_networks();
+#endif
     periodic_rotation();
     rate_selection();
     ofdm();
