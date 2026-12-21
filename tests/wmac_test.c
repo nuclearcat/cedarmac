@@ -52,6 +52,14 @@ static void startup(void)
         assert(!REG(0x125c - i * 60));
     }
     puts("PASS  ESP32 reset values, DMA bounds, RX policy and all 32 response rates");
+    REG(0x2010) = 1;
+    REG(0x2020) = 8;
+    REG(0x2028) = REG(0x2060) = REG(0x2064) = UINT32_MAX;
+    wmac_pair_tsf(&r, 51200);
+    assert(REG(0x2010) == 0xc1 && REG(0x2020) == 0x80000008);
+    assert(REG(0x2024) == 51200 && REG(0x2028) == 0);
+    assert(REG(0x205c) == 0xc2000000 && !REG(0x2060) && !REG(0x2064));
+    puts("PASS  Independent hardware timestamps for two AP beacons");
 }
 
 static void setup(void)

@@ -930,7 +930,9 @@ static esp_err_t start_second(void)
     esp_netif_dhcp_status_t status;
     ESP_RETURN_ON_ERROR(esp_netif_dhcps_get_status(second_port.iface, &status), TAG, "Check second DHCP server");
     ESP_RETURN_ON_FALSE(status == ESP_NETIF_DHCP_STARTED, ESP_FAIL, TAG, "Start second DHCP server");
+    unsigned tu = profile.beacon_interval ? profile.beacon_interval : SOFTAP_BEACON_TU;
     idf.ap_tsf_origin = esp_timer_get_time();
+    wmac_pair_tsf(ESP32_WMAC, tu * 1024u / 2);
     return softap_pair_start(ap, second, idf.ap_tsf_origin) ? ESP_OK : ESP_ERR_INVALID_STATE;
 }
 #endif

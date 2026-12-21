@@ -44,6 +44,9 @@ enum {
 // Run once after peripheral reset with RX stopped. Install DMA and the
 // interrupt handler before unmasking interrupts or starting reception.
 void wmac_configure(wmac_t *mac);
+// Start the primary AP clock at zero and the second one half a period
+// ahead. Only for an idle AP pair before either BSS transmits.
+void wmac_pair_tsf(wmac_t *mac, uint32_t half_period_us);
 // A NULL peer selects scanning. This updates interface 0 only.
 void wmac_filter(wmac_t *mac, const uint8_t station[6], const uint8_t *peer);
 // Install the second BSSID/receiver pair or disable it with a NULL address.

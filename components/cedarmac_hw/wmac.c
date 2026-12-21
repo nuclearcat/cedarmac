@@ -6,6 +6,7 @@ enum {
     BA_BASE = 0x250, BA_STRIDE = 0x20, BA_PEER_HI = 4, BA_PEER_LO = 8,
     BA_WINDOW = 12, BA_LOW = 16, BA_HIGH = 20,
     ACK_RATES = 0x400, KEY_POLICY = 0x800,
+    TSF_LOAD = 0x2010, TSF0_CONTROL = 0x2020, TSF0_LOW = 0x2024, TSF0_HIGH = 0x2028,
     TSF_CONTROL = 0x205c, TSF_LOW = 0x2060, TSF_HIGH = 0x2064,
     FILTER_ENABLE = 1u << 16, SCAN_BITS = 0x110,
 };
@@ -189,8 +190,20 @@ static void start_tsf(wmac_t *r)
     WMAC_REG(r, TSF_CONTROL) &= ~run;
     WMAC_REG(r, TSF_LOW) = 0;
     WMAC_REG(r, TSF_HIGH) = 0;
-    WMAC_REG(r, 0x2010) |= 1u << 7;
+    WMAC_REG(r, TSF_LOAD) |= 1u << 7;
     WMAC_REG(r, TSF_CONTROL) |= run;
+}
+
+void wmac_pair_tsf(wmac_t *r, uint32_t half_period_us)
+{
+    // Hardware inserts timestamps at transmission. Bank 1 is the main
+    // AP. Bank 0 must be running before loading its nonzero offset,
+    // otherwise enabling the counter starts it at zero.
+    start_tsf(r);
+    WMAC_REG(r, TSF0_CONTROL) |= 1u << 31;
+    WMAC_REG(r, TSF0_LOW) = half_period_us;
+    WMAC_REG(r, TSF0_HIGH) = 0;
+    WMAC_REG(r, TSF_LOAD) |= 1u << 6;
 }
 
 void wmac_csi(wmac_t *r, bool enabled, bool ack)
