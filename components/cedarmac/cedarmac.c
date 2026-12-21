@@ -2162,6 +2162,8 @@ void idf_radio_stats(idf_stats_t *s)
             s->ps_effective = atomic_load(&has_ip) ? effective_policy() : CEDARMAC_PS_NONE;
             s->naps = cycles;
             s->buffered = ps.buffered;
+            s->wake_failures = ps.wake_failures;
+            s->tim_retries = ps.tim_retries;
 #ifdef CONFIG_CEDARMAC_UAPSD
             s->uapsd = sta.ht.uapsd;
             s->triggers = ps.triggers;

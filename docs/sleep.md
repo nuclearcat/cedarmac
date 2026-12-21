@@ -571,6 +571,14 @@ driver's internal scan order was unavailable.
    switches back to active mode for a keepalive. Scanning, authentication
    and the initial key exchange always run awake.
 
+If the AP indicates buffered unicast and the first wake notification
+fails, the station schedules one retry after 10 ms. A second failure
+restores the one-second retry interval. Another TIM during recovery
+does not restart the short retry. The PHY stays awake for at least
+one second after a failed transition, including after a successful
+early retry. A failed sleep notification still triggers an immediate
+request to clear the Power Management bit.
+
 CedarMAC uses `esp_timer` for wakeups and protocol timeouts. The
 station example uses CedarMAC's control API. The [ESP-IDF application
 build](api.md#radio-and-events) also provides `esp_wifi_set_ps`.
@@ -911,8 +919,10 @@ python3 tests/linux_burst.py --cedar /dev/ttyUSB0 --external-ap --history \
 When the AP indicates waiting unicast, the [test application](../tests/wifi_pair.c)
 reports one local submission failure to the power-save policy before
 the station transmits its wake frame. It measures the time to the next
-wake request. The check requires a retry within 100 ms, one burst
-interval at the default size. The usual delivery and sleep checks
+wake request. The check requires a delay of at least 10 ms and less
+than 100 ms, one burst interval at the default size. It also checks
+the [retry counters](api.md#diagnostics) when available.
+The usual delivery and sleep checks
 still apply. The test leaves both sleep-off trials unchanged. Without
 `--wake-check` the test never withholds a notification.
 

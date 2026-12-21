@@ -1323,7 +1323,8 @@ def burst_delta(before, after):
             "ht_acked", "tx_ba_acked", "sta_failed", "sta_waits", "sta_drops", "buffered", "naps",
             "sta_wait_timeouts", "sta_nomem", "netif_nomem", "sta_retries", "collisions", "timeouts")
     # Some older test images omit the breakdown of skips or sleep timing.
-    keys += tuple(k for k in ("rx_skip_bar", "rx_skip_timeout", "missed", "off_us") if k in before and k in after)
+    keys += tuple(k for k in ("rx_skip_bar", "rx_skip_timeout", "missed", "off_us", "wake_failed", "tim_retries")
+                  if k in before and k in after)
     return {key: after[key] - before[key] for key in keys}
 
 

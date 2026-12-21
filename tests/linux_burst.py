@@ -104,14 +104,10 @@ def trial(station, sock, policy, count, history, link=None, channel=6, *,
     lost = echo(sock, 1 if spaced else burst_size, count, interval=MIN_PROBE_GAP if spaced else None,
                 extra_wait=1.024 if policy else 0, require_all_sizes=False)
     after = None if stock else burst_snapshot(station)
-    retry_ok = True
     if wake_check and policy:
         delay = station.measure(b"TWD", b"WAKE")
         station.result("TWD")
-        retry_ok = 0 < delay < 100_000
         print(f"Buffered wake retry after {delay} us" if delay else "No buffered wake retry observed", flush=True)
-        if not retry_ok:
-            print("FAIL  Expected one buffered wake retry within 100 ms", flush=True)
     if link:
         link.check_burst(station, None, last)
     if stock:
@@ -124,6 +120,13 @@ def trial(station, sock, policy, count, history, link=None, channel=6, *,
             after["channel"] != channel or after["secondary"]):
         raise RuntimeError("Policy or HT20 channel changed during a trial")
     delta = burst_delta(before, after)
+    retry_ok = True
+    if wake_check and policy:
+        retry_ok = 10_000 <= delay < 100_000
+        if "tim_retries" in delta:
+            retry_ok &= delta.get("wake_failed", 0) >= delta["tim_retries"] >= 1
+        if not retry_ok:
+            print("FAIL  Expected a buffered wake retry from 10 ms to under 100 ms", flush=True)
     print(f"HT20 {'max' if policy else 'off'} {count - lost}/{count}, RX window {after['rx_ba_window']}, "
           + burst_report(before, after, delta), flush=True)
     return (not lost and retry_ok and (spaced or (delta["rx_ampdu"] > 0 and delta["tx_ba_acked"] > 0)) and

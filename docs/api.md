@@ -1056,6 +1056,12 @@ indication when a beacon's Traffic Indication Map (TIM) shows pending
 unicast for the station in power save. One indication can cover many
 packets. Check delivery separately at the application.
 
+`wake_failed` counts failed submissions or missing confirmations of
+the Null Data frame that clears the Power Management bit.
+`tim_retries` counts the subset that scheduled an
+[early retry for buffered unicast](sleep.md#packet-delivery). A
+scheduled retry alone does not confirm that the AP received it.
+
 The buffer report distinguishes a full queue from an allocation failure.
 `sta_waits` counts blocked station enqueues and `sta_wait_timeouts` counts
 those that expired. `sta_wait_peak_us` is the longest such wait, successful

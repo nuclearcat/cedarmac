@@ -11,6 +11,7 @@ enum {
     LISTEN_LIMIT_US = STA_LINK_TIMEOUT_MS * 1000 / 2,
     BEACON_GRACE_US = 24000,
     KEEPALIVE_US = 10000000,
+    WAKE_RETRY_US = 10000,
     RECOVERY_US = 1000000,
     SERVICE_US = 40000,
     MAX_PERIODS = 4,
@@ -93,6 +94,11 @@ void ps_beacon(power_save_t *ps, sta_tim_t tim, uint16_t listen_interval, int64_
     }
 #endif
     if (tim.unicast) {
+        // Only a new legacy wake can earn an early retry. Subsequent
+        // indications while recovering must not restart the retry budget.
+        if (ps->mode == PS_BUFFERED && !ps->wake_requested) {
+            ps->buffered_wake = true;
+        }
         ps_activity(ps, now);
     }
 }
@@ -218,12 +224,18 @@ void ps_complete(power_save_t *ps, bool acknowledged, int64_t now)
     if (!entering && ps->mode != PS_LEAVING) {
         return;
     }
+    bool buffered_wake = !entering && ps->buffered_wake;
+    ps->buffered_wake = false;
     if (!acknowledged) {
         // Even an unconfirmed PM=1 may have reached the AP. Explicitly
-        // clear it. Stay awake and rate-limit further PM=0 attempts.
+        // clear it. When the AP has data waiting, a full second before
+        // retrying PM=0 can overflow its queue. Allow one earlier retry
+        // while retaining the normal hold and subsequent backoff.
         ++ps->failures;
+        ps->wake_failures += !entering;
+        ps->tim_retries += buffered_wake;
         ps->mode = PS_BUFFERED;
-        ps->retry_at = entering ? now : now + RECOVERY_US;
+        ps->retry_at = entering ? now : now + (buffered_wake ? WAKE_RETRY_US : RECOVERY_US);
         hold_active(ps, now + RECOVERY_US);
     } else if (entering) {
         ps->mode = PS_BUFFERED;

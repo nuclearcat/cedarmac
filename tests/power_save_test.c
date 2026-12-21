@@ -236,6 +236,13 @@ static void traffic(void)
     ps_complete(&p, true, at + 1000);
     assert(p.mode == PS_ACTIVE && ps_poll(&p, at + 50000, &wake) == PS_WAIT);
     assert(ps_poll(&p, at + 51000, &wake) == PS_SEND_SLEEP);
+    ps_complete(&p, true, at + 52000);
+    // A successful buffered wake cannot grant a later local wake an early retry.
+    ps_activity(&p, at + 53000);
+    assert(ps_poll(&p, at + 53000, &wake) == PS_SEND_WAKE);
+    ps_complete(&p, false, at + 54000);
+    assert(ps_poll(&p, at + 64000, &wake) == PS_WAIT);
+    assert(p.wake_failures == 1 && !p.tim_retries);
 
     p = begin();
     ps_activity(&p, t + 50100); // TX enqueued before PM=1 confirmation
@@ -245,6 +252,52 @@ static void traffic(void)
     ps_activity(&p, t + 65000); // Early wake for local TX
     assert(ps_poll(&p, t + 65000, &wake) == PS_SEND_WAKE);
     puts("PASS  Buffered unicast and local TX wake the AP even during a PM transition");
+}
+
+static void buffered_wake_retry(void)
+{
+    const int64_t at = t + 204800;
+    sta_tim_t tim = dtim;
+    tim.unicast = true;
+    power_save_t p = buffered();
+    ps_beacon(&p, tim, STA_DEFAULT_LISTEN_INTERVAL, at);
+    assert(ps_poll(&p, at, &wake) == PS_SEND_WAKE);
+    ps_complete(&p, false, at);
+    assert(ps_poll(&p, at + 9999, &wake) == PS_WAIT && !wake);
+    assert(ps_poll(&p, at + 10000, &wake) == PS_SEND_WAKE && !wake);
+    ps_complete(&p, true, at + 11000);
+    assert(p.mode == PS_ACTIVE && !p.wake_requested && p.failures == 1);
+    assert(p.wake_failures == 1 && p.tim_retries == 1);
+    // A successful retry must not shorten the recovery hold.
+    ps_beacon(&p, dtim, STA_DEFAULT_LISTEN_INTERVAL, at + 102400);
+    assert(ps_poll(&p, at + 102400, &wake) == PS_WAIT);
+
+    p = buffered();
+    ps_beacon(&p, tim, STA_DEFAULT_LISTEN_INTERVAL, at);
+    assert(ps_poll(&p, at, &wake) == PS_SEND_WAKE);
+    ps_complete(&p, false, at);
+    assert(ps_poll(&p, at + 10000, &wake) == PS_SEND_WAKE);
+    ps_complete(&p, false, at + 11000);
+    // Continuing TIM indications must not enable another early retry.
+    for (int i = 1; i <= 9; ++i) {
+        ps_beacon(&p, tim, STA_DEFAULT_LISTEN_INTERVAL, at + i * 102400);
+        assert(ps_poll(&p, at + i * 102400, &wake) == PS_WAIT && !wake);
+    }
+    assert(ps_poll(&p, at + 1010999, &wake) == PS_WAIT);
+    assert(ps_poll(&p, at + 1011000, &wake) == PS_SEND_WAKE);
+    ps_complete(&p, true, at + 1012000);
+    assert(p.mode == PS_ACTIVE && p.failures == 2);
+    assert(p.wake_failures == 2 && p.tim_retries == 1);
+
+    // A local wake without a unicast indication keeps the regular delay.
+    p = buffered();
+    ps_activity(&p, at);
+    assert(ps_poll(&p, at, &wake) == PS_SEND_WAKE);
+    ps_complete(&p, false, at);
+    assert(ps_poll(&p, at + 999999, &wake) == PS_WAIT);
+    assert(ps_poll(&p, at + 1000000, &wake) == PS_SEND_WAKE);
+    assert(p.wake_failures == 1 && !p.tim_retries);
+    puts("PASS  One early retry for buffered unicast preserves the hold and repeated-failure backoff");
 }
 
 static void failures(void)
@@ -257,6 +310,7 @@ static void failures(void)
     ps_beacon(&p, dtim, STA_DEFAULT_LISTEN_INTERVAL, t + 204800);
     assert(ps_poll(&p, t + 204800, &wake) == PS_WAIT && !wake);
     assert(ps_poll(&p, t + 1052000, &wake) == PS_SEND_WAKE && p.failures == 2);
+    assert(p.wake_failures == 1 && !p.tim_retries);
     ps_complete(&p, true, t + 1053000);
     assert(p.mode == PS_ACTIVE && !p.wake_requested);
     p = buffered();
@@ -318,6 +372,9 @@ static void service_periods(void)
     legacy.unicast = true;
     ps_beacon(&p, legacy, 1, at);
     assert(ps_poll(&p, at, &wake) == PS_SEND_WAKE && !p.triggers);
+    ps_complete(&p, false, at);
+    assert(p.wake_failures == 1 && p.tim_retries == 1);
+    assert(ps_poll(&p, at + 10000, &wake) == PS_SEND_WAKE);
     p = buffered();
     p.uapsd = WMM_UAPSD_ALL;
     ps_beacon(&p, dtim, 1, at);
@@ -331,6 +388,10 @@ static void service_recovery(void)
     power_save_t p = trigger(WMM_UAPSD_ALL, true, at);
     ps_complete(&p, false, at + 100);
     assert(ps_poll(&p, at + 200, &wake) == PS_SEND_WAKE && p.failures == 1 && p.recoveries == 1);
+    assert(!p.wake_failures && !p.tim_retries);
+    ps_complete(&p, false, at + 300);
+    assert(p.wake_failures == 1 && !p.tim_retries);
+    assert(ps_poll(&p, at + 10300, &wake) == PS_WAIT);
     p = trigger(WMM_UAPSD_ALL, true, at);
     ps_complete(&p, true, at + 100);
     int64_t limit = p.service_until;
@@ -369,4 +430,5 @@ int main(void)
     shared_deadline();
     traffic();
     failures();
+    buffered_wake_retry();
 }

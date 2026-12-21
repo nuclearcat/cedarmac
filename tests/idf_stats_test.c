@@ -11,6 +11,7 @@ static void check(uint32_t mask)
         .channel = 11, .secondary = 1, .tx_busy = 2, .rx_invalid = 12, .rx_chains = 13,
         .sta_failures = 14, .sta_collisions = 15, .sta_timeouts = 16, .ap_failures = 17, .ap_discarded = 18,
         .ps_policy = 2, .ps_effective = 0, .locks = 1, .naps = 23, .buffered = 21, .missed = 22,
+        .wake_failures = 6, .tim_retries = 4,
         .off_us = 4294967555ULL, .longest_us = 921234,
 #ifdef CONFIG_CEDARMAC_UAPSD
         .uapsd = 15, .triggers = 40, .service_frames = 71, .service_ends = 39, .service_wakes = 1,
@@ -31,6 +32,7 @@ static void check(uint32_t mask)
         "CedarMAC radio channel 11 secondary 1 tx_busy 2 rx_invalid 12 rx_chains 13\n",
         "CedarMAC errors sta_failed 14 collisions 15 timeouts 16 ap_failed 17 ap_discarded 18\n",
         ("CedarMAC sleep policy 2 effective 0 locks 1 naps 23 buffered 21 missed 22 "
+         "wake_failed 6 tim_retries 4 "
 #ifdef CONFIG_CEDARMAC_UAPSD
          "uapsd 15 triggers 40 service_frames 71 service_ends 39 service_wakes 1 "
 #endif

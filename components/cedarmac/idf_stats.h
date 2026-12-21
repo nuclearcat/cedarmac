@@ -16,7 +16,7 @@ typedef struct {
     unsigned rx_ampdu, rx_ba_window, tx_acked, tx_ba_acked, tx_amsdu, delivered;
     unsigned tx_ba_active, tx_ba_confirmed, rx_ba_active, rx_ba_received, reassembled;
     unsigned sta_failures, sta_collisions, sta_timeouts, ap_failures, ap_discarded;
-    unsigned ps_policy, ps_effective, locks, naps, buffered, missed;
+    unsigned ps_policy, ps_effective, locks, naps, buffered, missed, wake_failures, tim_retries;
     uint64_t off_us, longest_us;
 #ifdef CONFIG_CEDARMAC_UAPSD
     unsigned uapsd, triggers, service_frames, service_ends, service_wakes;

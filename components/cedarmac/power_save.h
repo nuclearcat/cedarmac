@@ -9,10 +9,10 @@ typedef enum { PS_ACTIVE, PS_ENTERING, PS_BUFFERED, PS_LEAVING } ps_mode_t;
 typedef enum { PS_WAIT, PS_SEND_SLEEP, PS_SEND_WAKE, PS_SEND_TRIGGER, PS_DOZE } ps_action_t;
 typedef struct {
     ps_mode_t mode;
-    bool maximum, wake_requested;
+    bool maximum, wake_requested, buffered_wake;
     int64_t idle_until, group_until, retry_at, keepalive_at;
     int64_t wake_at, beacon_deadline;
-    unsigned missed, failures, buffered;
+    unsigned missed, failures, buffered, wake_failures, tim_retries;
 #ifdef CONFIG_CEDARMAC_UAPSD
     uint8_t uapsd, periods;
     bool trigger, triggering;

@@ -934,25 +934,31 @@ def check_wake_retry():
                 raise AssertionError("wake check on an incompatible station")
             except SystemExit as error:
                 assert error.code == 2 and "--wake-check requires" in errors.getvalue()
-    for delay in (0, 12_000, 100_000, 1_000_000):
+    for delay, retries, ok in ((0, 0, False), (9999, 1, False), (10_000, 1, True),
+                               (12_000, 0, False), (15_000, None, True), (99_999, 1, True),
+                               (100_000, 1, False), (1_000_000, None, False)):
         station = Mock()
         station.name = "cedar"
         station.measure.side_effect = [delay, 15_000]
+        samples = burst_samples()
+        if retries is not None:
+            samples[2].update(wake_failed=0, tim_retries=0)
+            samples[3].update(wake_failed=1, tim_retries=retries)
         with patch.object(linux_burst, "private_profile", return_value=()), \
                 patch.object(linux_burst, "start_external"), patch.object(linux_burst, "lease"), \
                 patch.object(linux_burst.socket, "socket"), patch.object(linux_burst, "echo", return_value=0), \
-                patch.object(linux_burst, "burst_snapshot", side_effect=burst_samples()), patch("time.sleep"), \
+                patch.object(linux_burst, "burst_snapshot", side_effect=samples), patch("time.sleep"), \
                 redirect_stdout(StringIO()) as output:
             try:
                 linux_burst.run(station, None, 120, wake_check=True)
-                assert delay == 12_000
+                assert ok
             except RuntimeError as error:
-                assert delay != 12_000 and "timely wake retry" in str(error)
+                assert not ok and "timely wake retry" in str(error)
         commands = [c.args[0] for c in station.command.call_args_list]
         assert commands == ["s", "C", "U", "M0", "M", "TWK", "M", "TWK", "M0", "U", "TK", "D", "Q"]
         assert [c.args for c in station.measure.call_args_list] == [(b"TWD", b"WAKE")] * 2
         assert [c.args for c in station.result.call_args_list] == [("TWD",)] * 2
-        assert ("FAIL  Expected one buffered wake retry" in output.getvalue()) == (delay != 12_000)
+        assert ("FAIL  Expected a buffered wake retry" in output.getvalue()) == (not ok)
     print("PASS  Buffered wake checks distinguish missing, slow and timely retries on both sleep trials")
 
 
