@@ -9,9 +9,10 @@ The [hardware checks](#-hardware-validation) and
 tests beyond the numbered items.
 
 Check off each item after [verification](#verification-for-each-change).
-Keep the numbers stable so discussions can refer to this list. The
-[earlier milestones](#power-and-connection-milestones) and
-[community wishes](#implementing-community-wishes) have detailed test plans.
+Keep the numbers stable so discussions can refer to this list. See the
+[Wi-Fi Easy Connect (DPP) milestones](#wi-fi-easy-connect-milestones),
+[power and connection milestones](#power-and-connection-milestones) and
+[community wishes](#implementing-community-wishes) for detailed test plans.
 
 ### 🔴 P0 — Production readiness
 
@@ -264,6 +265,56 @@ which ones to add to the numbered roadmap.
 - [ ] Compare idle current, wake latency, packet loss and reconnection energy by mode
 
 ---
+
+## Wi-Fi Easy Connect milestones
+
+Support both Device Provisioning Protocol (DPP) roles on the original
+ESP32 in one firmware, with one active session at a time. Keep the ESP-IDF
+v6.1.1 API for the **enrollee** that receives credentials. Give the optional
+**configurator** a separate CedarMAC API to provision other devices.
+
+- [ ] **DPP-1. Record the ESP-IDF reference.** Add a repeatable
+  [behavior test](tests/idf_behavior) for all six `esp_supp_dpp_*` functions
+  in [`esp_dpp.h`](https://github.com/espressif/esp-idf/blob/v6.1.1/components/wpa_supplicant/esp_supplicant/include/esp_dpp.h).
+  Save stock return codes and event order for initialization, QR bootstrap,
+  listening, cancellation and restart. Track these functions separately
+  from the [89 `esp_wifi.h` functions](tests/idf_api_check.py).
+- [ ] **DPP-2. Build the shared protocol engine.** Use the pinned hostap
+  sources with ESP32 crypto and OS adapters. Honor `CONFIG_ESP_WIFI_DPP_SUPPORT`
+  (off by default) and `CONFIG_ESP_WIFI_DPP_MAX_CONF_OBJ` (1–10, default 3).
+  Test both QR roles in memory. Build with DPP on and off, compare flash
+  and heap use and pass the [link check](cmake/verify_wifi.cmake) without
+  stock Wi-Fi MAC or supplicant archives.
+- [ ] **DPP-3. Run the [ESP-IDF enrollee example](https://github.com/espressif/esp-idf/tree/v6.1.1/examples/wifi/wifi_easy_connect/dpp-enrollee) unchanged.**
+  Match DPP-1 in the emulator. Initialization must succeed in STA and
+  APSTA and return `ESP_ERR_DPP_FAILURE` in AP-only mode or on a second
+  initialization. Check `WIFI_EVENT_DPP_URI_READY` and reject listening
+  before Wi-Fi starts with `ESP_ERR_INVALID_STATE`. Verify [action frames
+  and channel requests](docs/api.md#off-channel-requests), timeout reporting
+  through `WIFI_EVENT_DPP_FAILED` and a successful retry.
+- [ ] **DPP-4. Join WPA2 and WPA3 networks as an enrollee.** Receive
+  PSK and SAE profiles separately and together. Check `WIFI_EVENT_DPP_CFG_RECVD`
+  for the first profile in `wifi_cfg`, the correct `total_conf` and ordered
+  `configs[]` up to the configured limit. Let the application choose a
+  fallback profile. Verify DHCP, gateway replies and reconnect on hardware.
+- [ ] **DPP-5. Provision a peer as a configurator.** Add an opt-in
+  `cedarmac_dpp_*` API. Initiate enrollment from a stock ESP32's QR URI
+  and respond when a compatible phone scans CedarMAC's QR code. Verify
+  the selected SSID and authentication mode on each peer. Cancel, retry
+  and switch roles without rebooting or logging credentials.
+- [ ] **DPP-6. Provision a phone for the second SoftAP SSID.** Run
+  [two virtual SoftAPs](docs/softap.md#two-virtual-softap-networks) on
+  their shared channel in AP-only mode. With the phone on the first SSID,
+  offer credentials for the second. Let the user approve the join. Verify
+  the new DHCP subnet and gateway, continued traffic for another client
+  on the first SSID and isolation between networks. Decline the offer in
+  a separate run and confirm the phone stays on the first SSID.
+- [ ] **DPP-7. Verify native DPP authentication.** Install and clear
+  connector credentials with `esp_supp_dpp_set_config()`. Complete Network
+  Introduction and join a `WIFI_AUTH_DPP` network without a password.
+  Check reconnect, rejection of an invalid connector and fallback to a
+  personal network after clearing the connector. Compare with stock ESP-IDF
+  against the same AP.
 
 ## Power and connection milestones
 
