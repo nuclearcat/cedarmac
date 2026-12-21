@@ -111,8 +111,11 @@ Keep the numbers stable so discussions can refer to this list. The
 - [ ] **25.** Verify [IBSS interoperability with Linux](docs/ibss.md#volunteer-hardware-check).
   [Two ESP32s](docs/ibss.md#two-esp32-boards) passed both startup orders
   and all 20 pings. The tested Linux ath12k adapter did not advertise IBSS.
-  Use an IBSS-capable adapter and check beacon timing, acknowledgments,
-  bidirectional pings and peer expiry with each side creating the network.
+  In the [OpenWrt test](docs/openwrt.md#test-setup), the rt2800_wmac AP
+  and the laptop's iwlwifi station both advertised IBSS. Neither listed
+  IBSS alongside its active role in `iw phy`. Use a spare
+  2.4 GHz radio and check beacon timing, acknowledgments, bidirectional
+  pings and peer expiry with each side creating the network.
 - [ ] **26.** Explore multiple virtual SoftAP networks with separate SSIDs.
   Start with two BSSIDs on one channel. Check receiver filters, beacon
   scheduling and key slots on the original ESP32. Verify that each network
