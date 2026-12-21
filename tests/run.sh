@@ -5,6 +5,7 @@ python3 tests/profile_test.py
 python3 tests/patch_idf_test.py
 python3 tests/package_test.py
 python3 tests/serial_host.py
+python3 tests/virtual_ap_host.py
 lwip=${IDF_PATH:-../esp-idf}/components/lwip/lwip
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
