@@ -33,8 +33,16 @@ static bool running, paired;
 
 typedef struct {
     unsigned token, length, rate, sequence, channel, status;
+    int rssi, noise;
+    unsigned retry;
+    uint32_t elapsed;
 } report_t;
 static QueueHandle_t sent, received, actions, events;
+// Optional measurements cover only the numbered test frames. Read the
+// reports between submissions so the receiver can count verified copies.
+static report_t last_rx, last_tx;
+static _Atomic uint32_t submitted;
+static _Atomic unsigned overflows;
 
 typedef struct {
     unsigned kind, id, status, channel, context;
@@ -108,6 +116,7 @@ static void tx_done(const esp_80211_tx_info_t *info)
             .rate = info->rate, .sequence = sequence(info->data), .status = info->tx_status,
         };
     }
+    r.elapsed = (uint32_t)esp_timer_get_time() - submitted;
     xQueueSend(sent, &r, 0);
 }
 
@@ -129,6 +138,7 @@ static void observe(void *data, wifi_promiscuous_pkt_type_t type)
         .token = p[HEADER + sizeof(marker)], .length = m->sig_len - 4,
         .rate = !m->sig_mode ? m->rate : 16 + 8 * m->sgi + m->mcs,
         .sequence = sequence(p), .channel = m->channel,
+        .rssi = m->rssi, .noise = m->noise_floor, .retry = !!(p[1] & 8),
     };
     for (size_t i = HEADER + sizeof(marker) + 1; i < r.length; ++i) {
         if (p[i] != (uint8_t)(i + r.token)) {
@@ -136,7 +146,9 @@ static void observe(void *data, wifi_promiscuous_pkt_type_t type)
             break;
         }
     }
-    xQueueSend(received, &r, 0);
+    if (xQueueSend(received, &r, 0) != pdTRUE) {
+        ++overflows;
+    }
 }
 
 static esp_err_t stop(void)
@@ -174,6 +186,7 @@ static esp_err_t begin(bool receive)
     if (!receive) {
         return ESP_OK;
     }
+    overflows = 0;
     wifi_promiscuous_filter_t f = {.filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT | WIFI_PROMIS_FILTER_MASK_DATA};
     ESP_RETURN_ON_ERROR(esp_wifi_set_promiscuous_filter(&f), BOARD, "filter");
     ESP_RETURN_ON_ERROR(esp_wifi_set_promiscuous_rx_cb(observe), BOARD, "RX callback");
@@ -220,6 +233,11 @@ static esp_err_t report(QueueHandle_t queue, unsigned token)
             break;
         }
         if (r.token == token || r.status == 2) {
+            if (queue == received) {
+                last_rx = r;
+            } else if (queue == sent) {
+                last_tx = r;
+            }
             printf("WIRE FRAME %u %u %u %u %u %u\n", r.token, r.length, r.rate, r.sequence,
                    r.channel, r.status);
             return ESP_OK;
@@ -304,6 +322,41 @@ static esp_err_t command(const char *line)
     if (sscanf(line, "C %u", &channel) == 1 && channel > 0 && channel <= 11) {
         return esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE);
     }
+    if (sscanf(line, "D %u", &token) == 1 && token && token == last_rx.token) {
+        // The host has already read the first copy and the sender's final
+        // callback. Reject mismatched extra records or an incomplete count.
+        unsigned copies = 1;
+        unsigned retries = last_rx.retry;
+        report_t r;
+        while (xQueueReceive(received, &r, 0) == pdTRUE) {
+            if (r.token != token || r.status || r.sequence != last_rx.sequence ||
+                r.length != last_rx.length || r.rate != last_rx.rate || r.channel != last_rx.channel) {
+                return ESP_ERR_INVALID_RESPONSE;
+            }
+            ++copies;
+            retries += r.retry;
+        }
+        if (overflows) {
+            return ESP_ERR_NO_MEM;
+        }
+        printf("WIRE RX %u %u %u %d %d\n", last_rx.token, copies, retries, last_rx.rssi, last_rx.noise);
+        last_rx = (report_t){0};
+        return ESP_OK;
+    }
+    if (sscanf(line, "H %u", &token) == 1 && token && token == last_tx.token) {
+        printf("WIRE DONE %u %u\n", token, (unsigned)last_tx.elapsed);
+        return ESP_OK;
+    }
+    unsigned cap;
+    if (sscanf(line, "W %u", &cap) == 1 && (cap == 0 || cap == 8 || cap == 32 || cap == 48)) {
+        if (cap) {
+            ESP_RETURN_ON_ERROR(esp_wifi_set_max_tx_power(cap), BOARD, "TX power");
+        }
+        int8_t power;
+        ESP_RETURN_ON_ERROR(esp_wifi_get_max_tx_power(&power), BOARD, "TX power");
+        printf("WIRE POWER %d\n", power);
+        return ESP_OK;
+    }
     if (!strcmp(line, "I")) {
         return esp_wifi_set_promiscuous(false);
     }
@@ -356,6 +409,7 @@ static esp_err_t command(const char *line)
     if (sscanf(line, "T %u %u %u", &token, &length, &kind) == 3 &&
         token && token < 256 && length >= 32 && length <= MAX_BYTES && kind <= 2) {
         make_frame(token, length, kind);
+        submitted = esp_timer_get_time();
         esp_err_t err = esp_wifi_80211_tx(WIFI_IF_STA, frame, length, kind != 1);
         // The driver owns a copy once the call returns.
         memset(frame, 0, length);
@@ -401,7 +455,7 @@ void app_main(void)
         } else if (used) {
             line[used < sizeof(line) ? used : 0] = 0;
             esp_err_t err = command(line);
-            if (err != ESP_OK || !strchr("MRTGOAEV", line[0])) {
+            if (err != ESP_OK || !strchr("MRTGOAEVDHW", line[0])) {
                 printf("WIRE STATUS %u\n", (unsigned)err);
             }
             used = 0;

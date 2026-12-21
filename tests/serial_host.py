@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the serial milestones without a board or pyserial."""
 from contextlib import redirect_stdout
+import csv
 from io import StringIO
 from unittest.mock import Mock, patch
 
@@ -820,6 +821,10 @@ def check_confirmations():
     cedar, stock = Mock(ready=False), Mock(ready=False)
     cedar.name, stock.name = "cedar", "idf"
     output = StringIO()
+    report = StringIO()
+    for radio in (cedar, stock):
+        radio.power.return_value = 78
+        radio.measurement.return_value = (2500, 2, 1, -27, -92)
 
     def result(sender, receiver, token, kind, length, rate, stage, channel):
         assert channel == 11 and kind in (0, 2) and rate in (11, 18, 27)
@@ -828,17 +833,43 @@ def check_confirmations():
     with patch("radio_pair.pair"), patch("radio_pair.time.sleep"), redirect_stdout(output), \
             patch("radio_pair.frame_result", side_effect=result):
         try:
-            run_radio(cedar, stock, "confirmations", 11)
+            run_radio(cedar, stock, "confirmations", 11, csv.writer(report))
         except RuntimeError as err:
             assert "24 peer-verified frames lacked TX confirmation" in str(err)
         else:
             raise AssertionError("unconfirmed transmissions were counted as successes")
     assert "cedar channel 11, peer received 144, confirmed 120" in output.getvalue()
     assert "idf channel 11, peer received 144, confirmed 144" in output.getvalue()
+    rows = list(csv.DictReader(StringIO(report.getvalue())))
+    assert len(rows) == 288 and sum(int(row["tx_failed"]) for row in rows) == 24
+    assert rows[0]["sender"] == "cedar" and rows[-1]["sender"] == "idf"
+    assert all(row["callback_us"] == "2500" and row["copies"] == "2" for row in rows)
 
 
 check_confirmations()
 print("PASS  Short-frame check distinguishes receipt from TX confirmation in both directions")
+
+
+def check_copy_counts():
+    def sample(done, rx):
+        sender = Radio(Console(["WIRE DONE " + done]), "cedar")
+        peer = Radio(Console(["WIRE RX " + rx]), "idf")
+        return sender.measurement(peer, 17)
+
+    good = "17 4 3 -27 -92"
+    assert sample("17 943", good) == (943, 4, 3, -27, -92)
+    for done, rx in (("16 12", good), ("17 12", "16 1 0 -28 -90"),
+                     ("17 12", "17 0 0 -28 -90"), ("17 12", "17 2 3 -28 -90")):
+        try:
+            sample(done, rx)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("stale or inconsistent transmission report accepted")
+
+
+check_copy_counts()
+print("PASS  Callback timing and copy counts must describe the requested frame")
 
 
 class SleepReply(Log):

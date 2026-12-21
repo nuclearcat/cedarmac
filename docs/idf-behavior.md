@@ -247,12 +247,33 @@ frames in every round. We repeated channel 6 after testing 1 and 11.
   After swapping firmware between boards, both senders confirmed
   all 144 frames in one more round.
 
-**Possible causes.** We did not measure channel occupancy or noise floor
-during these rounds, so congestion and local interference remain open
-questions. The test cannot distinguish an ACK the peer never sent from
-one the sender missed. Given the pattern by frame length and board,
-check how quickly the sender returns to receive mode, how its automatic
-gain control settles and when it expects the ACK.
+**Repeated frames despite success.** In a later series, `--report`
+counted copies at the stock receiver after each CedarMAC transmission.
+Every original arrived. A repeated frame is one token seen at least
+twice. Extra copies count every reception after the first. Callback time
+includes queueing, channel access and retries.
+
+| Channel | TX confirmed | Repeated frames | Extra copies | Median callback | Median peer RSSI |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 6 | 144/144 | 16 | 20 | 2,483 µs | −17 dBm |
+| 6, both power limits requested at 2 dBm | 143/144 | 17 | 25 | 2,402 µs | −32 dBm |
+| 1 | 144/144 | 0 | 0 | 589 µs | −17 dBm |
+| 11 | 144/144 | 0 | 0 | 609 µs | −21 dBm |
+| 6 again | 144/144 | 13 | 18 | 2,389 µs | −17 dBm |
+
+The median reported noise floor was −96 dBm in all five runs. In the
+reverse direction the stock sender confirmed all 720 frames and the
+peer saw one extra copy. Widening the random backoff on CedarMAC
+retries in a separate experiment still left two missing confirmations
+and 56 extra copies in 432 channel 6 submissions. We kept the original
+timing. The frequency of the problem varies between runs and boards.
+
+**Possible causes.** The noise floor does not measure channel occupancy.
+Congestion and local interference remain open questions. The test cannot
+distinguish an ACK the peer never sent from one the sender missed. Given
+the pattern by frame length and board, check how quickly the sender
+returns to receive mode, how its automatic gain control settles and when
+it expects the ACK.
 
 ### Bandwidth preference
 

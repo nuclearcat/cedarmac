@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify CedarMAC and ESP-IDF frames on two USB-connected ESP32 boards."""
 import argparse
+import csv
 from contextlib import ExitStack
 from pathlib import Path
 import re
@@ -33,6 +34,17 @@ class Radio(Board):
 
     def frame(self, line):
         return tuple(map(int, self.request(line, rb"FRAME (\d+) (\d+) (\d+) (\d+) (\d+) (\d+)")))
+
+    def power(self, limit):
+        return int(self.request(f"W {limit}".encode(), rb"POWER (\d+)")[0])
+
+    def measurement(self, receiver, token):
+        sent, elapsed = map(int, self.request(f"H {token}".encode(), rb"DONE (\d+) (\d+)"))
+        got, copies, retries, rssi, noise = map(int, receiver.request(
+            f"D {token}".encode(), rb"RX (\d+) (\d+) (\d+) (-?\d+) (-?\d+)"))
+        if sent != token or got != token or not copies or retries > copies:
+            raise RuntimeError("Inconsistent TX timing or peer copy count")
+        return elapsed, copies, retries, rssi, noise
 
     def set_rate(self, index, *, full=False, expected=0):
         command = "F" if full else "L"
@@ -133,7 +145,7 @@ def rates(sender, receiver):
     print(f"PASS  {sender.name} {token} peer rate checks across both setters and restart", flush=True)
 
 
-def confirmations(sender, receiver, channel):
+def confirmations(sender, receiver, channel, report=None, limits=None):
     """Count unconfirmed unicast frames only after validating each reception."""
     receiver.request(b"S 0")
     sender.request(b"S 2")
@@ -141,6 +153,10 @@ def confirmations(sender, receiver, channel):
     if channel != 6:
         for board in (receiver, sender):
             board.request(f"C {channel}".encode())
+    if report:
+        tx_power = sender.power(limits[sender.name] if limits else 0)
+        rx_power = receiver.power(limits[receiver.name] if limits else 0)
+        duplicates = recovered = 0
     time.sleep(0.15)
     lengths = (32, 60, 96, 128, 256, 512)
     missed = dict.fromkeys(lengths, 0)
@@ -151,15 +167,24 @@ def confirmations(sender, receiver, channel):
             for length in (lengths if turn % 2 == 0 else reversed(lengths)):
                 for kind in (0, 2):  # Unicast action and data.
                     token += 1
-                    _, status = frame_result(sender, receiver, token, kind, length,
-                                             RATES[index], "confirmation", channel)
+                    seq, status = frame_result(sender, receiver, token, kind, length,
+                                               RATES[index], "confirmation", channel)
                     missed[length] += status
                     time.sleep(0.020)
+                    if report:
+                        timing = sender.measurement(receiver, token)
+                        duplicates += timing[1] - 1
+                        recovered += int(timing[1] > 1 and not status)
+                        report.writerow((sender.name, channel, token, seq, "action" if not kind else "data",
+                                         length, RATES[index], status, tx_power, rx_power, *timing))
     sender.request(b"Q")
     receiver.request(b"Q")
     failures = sum(missed.values())
     print(f"{sender.name} channel {channel}, peer received {token}, confirmed {token - failures}, "
           f"unconfirmed by frame length {missed}", flush=True)
+    if report:
+        print(f"{sender.name} peer saw {duplicates} extra copies, "
+              f"{recovered} repeated frames ended with TX success", flush=True)
     return failures
 
 
@@ -213,12 +238,16 @@ def visit(visitor, peer):
     peer.request(b"Q")
 
 
-def run(cedar, stock, case, channel=6):
+def run(cedar, stock, case, channel=6, report=None, limits=None):
     try:
         pair(cedar, stock)
         if case == "confirmations":
-            missed = confirmations(cedar, stock, channel)
-            missed += confirmations(stock, cedar, channel)
+            if report:
+                report.writerow(("sender", "channel", "token", "sequence", "kind", "length", "rate",
+                                 "tx_failed", "sender_limit", "peer_limit", "callback_us", "copies",
+                                 "retry_flags", "rssi_dbm", "noise_dbm"))
+            missed = confirmations(cedar, stock, channel, report, limits)
+            missed += confirmations(stock, cedar, channel, report, limits)
             if missed:
                 raise RuntimeError(f"{missed} peer-verified frames lacked TX confirmation")
             print("PASS  Both senders confirmed every peer-verified frame", flush=True)
@@ -247,7 +276,15 @@ def main():
                         default="all", help="all runs raw, rates and visit")
     parser.add_argument("--channel", type=int, choices=(1, 6, 11),
                         help="fixed channel for the optional confirmations test (default 6)")
+    parser.add_argument("--report", type=Path, help="write per-frame confirmation measurements to a new CSV")
+    for driver in ("cedar", "reference"):
+        parser.add_argument(f"--{driver}-power", type=int, choices=(8, 32, 48),
+                            help=f"limit {driver} power in quarter dBm for --report")
     args = parser.parse_args()
+    if args.report and args.case != "confirmations":
+        parser.error("--report needs --case confirmations")
+    if (args.cedar_power or args.reference_power) and not args.report:
+        parser.error("power limits need --report")
     if args.channel is not None and args.case != "confirmations":
         parser.error("--channel is only for --case confirmations")
     if Path(args.cedar).resolve() == Path(args.reference).resolve():
@@ -256,7 +293,10 @@ def main():
         def board(port, name):
             return Radio(stack.enter_context(serial.Serial(port, 115200, timeout=0.25,
                                                             exclusive=True)), name)
-        run(board(args.cedar, "cedar"), board(args.reference, "idf"), args.case, args.channel or 6)
+        report = csv.writer(stack.enter_context(args.report.open("x", newline=""))) if args.report else None
+        limits = {"cedar": args.cedar_power or 0, "idf": args.reference_power or 0}
+        run(board(args.cedar, "cedar"), board(args.reference, "idf"), args.case, args.channel or 6,
+            report, limits)
 
 
 if __name__ == "__main__":

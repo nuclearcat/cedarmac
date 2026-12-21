@@ -1303,6 +1303,20 @@ payload and radio metadata before counting unconfirmed transmissions
 by length. Missing confirmations fail the test after both directions
 have run. The default run includes only `raw`, `rates` and `visit`.
 
+Add `--report run.csv` to create a new file with one row per submission
+in both directions. It records the time from the TX call to its final
+callback, the first copy's RSSI and noise floor, and how many verified
+copies the peer observed, including how many carried the Retry flag.
+The host waits 20 ms after reading the callback and first copy before
+collecting extra copies. A full receive queue invalidates the count.
+The CSV contains no addresses or payloads.
+
+With a report, `--cedar-power` and `--reference-power` can independently
+request lower limits of 8, 32 or 48 quarter-dBm units. Omit both to
+leave the defaults in place. The CSV gives each driver's readback in
+the same units. These limits are not measured output power. See the
+[channel comparison](idf-behavior.md#short-frame-confirmations).
+
 ## Two-board Wi-Fi test
 
 Use two original ESP32 boards with 4 MB flash and distinct USB ports.
