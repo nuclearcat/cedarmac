@@ -5,6 +5,12 @@ station. CedarMAC implements [ESP-IDF’s SmartConfig API](https://docs.espressi
 in C. The feature is off by default. It adds no dependency on
 `libsmartconfig.a`.
 
+For the [stock ESP-IDF example](idf-compatibility.md#sdk-examples),
+enable `CONFIG_CEDARMAC_SMARTCONFIG=y` in the full build. All seven
+`esp_smartconfig.h` functions linked. The separate `smartconfig_ack.h`
+helpers `sc_send_ack_start()` and `sc_send_ack_stop()` are unavailable.
+Provisioning with a real phone still needs verification.
+
 | Phone mode | CedarMAC |
 | --- | --- |
 | ESPTouch v1 | Supported for IPv4 |

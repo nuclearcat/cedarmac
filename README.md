@@ -20,6 +20,9 @@ idf.py -B build-cedar -D SDKCONFIG="$PWD/sdkconfig.cedar" \
 
 Look for `CedarMAC link check passed`. Use `-B build-cedar` for subsequent
 `idf.py` commands. Keep private settings and build outputs out of Git.
+When [porting a stock project](docs/integration.md#porting-an-existing-project),
+check the [ESP-IDF compatibility results](docs/idf-compatibility.md).
+Roaming, SmartConfig and saved Wi-Fi profiles may need changes.
 
 [Application requirements](docs/integration.md#application-requirements) · [Prebuilt library](docs/integration.md#use-a-prebuilt-library) · [Standalone run](#standalone-run)
 

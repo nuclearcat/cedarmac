@@ -4,9 +4,10 @@ The optional compatibility layer defines **89 of 89 functions** declared in
 [ESP-IDF v6.1.1's Wi-Fi header](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html)
 for the original ESP32 with the configuration below. It supports switching
 between station, SoftAP, APSTA and null mode at runtime. Applications use
-the SDK's types, function signatures and events. See the
-[behavior and limits](#behavior-and-limits) before porting an application.
-Some options and events differ from Espressif's driver.
+the SDK's types, function signatures and events. Check the
+[porting guide](integration.md#porting-an-existing-project) and
+[coverage of optional calls and other headers](idf-compatibility.md#link-coverage)
+before relying on this count.
 The [interface helpers](#custom-wi-fi-interfaces) also cover the nine
 station and AP functions in `esp_wifi_default.h`.
 For applications that only join a network, the
@@ -230,7 +231,9 @@ busy AP and a final station join on the same radio start.
   and [configurable beacon, DTIM and group renewal intervals](softap.md#ap-timing).
   Protected networks use CCMP. Use `esp_wifi_ap_get_sta_aid()` to find
   an associated client's ID. An ID of zero in `esp_wifi_deauth_sta()`
-  disconnects all clients of this local AP.
+  disconnects all clients of this local AP. `esp_wifi_ap_get_sta_list()`
+  lists associated stations. The separate [client IPv4 lookup](idf-compatibility.md#softap-client-addresses)
+  is unavailable.
 - To host [two SSIDs](softap.md#two-virtual-softap-networks) on the same
   channel, enable `CONFIG_CEDARMAC_VIRTUAL_AP` and set `WIFI_MODE_AP`.
   Configure the primary AP with `esp_wifi_set_config()` and the second
@@ -291,6 +294,8 @@ in the `cedarmac` namespace. It never imports or erases stock Wi-Fi settings.
 It uses [NVS purge mode](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/storage/nvs_flash.html#data-purging-and-security)
 to clear overwritten and deleted values. This adds flash writes on changes.
 Use RAM storage for frequent or temporary updates.
+When switching drivers, [reprovision or migrate](idf-compatibility.md#stored-profiles)
+any profiles stored in `nvs.net80211`.
 
 Format 2 adds the station retry count and AP beacon, DTIM and group
 renewal intervals to the 227-byte version 1 record. The new record is
@@ -758,6 +763,11 @@ Disabling MBO or restarting the AP clears these reports. Neighbor
 reports and BTM suggestions have their own enable calls.
 
 ### BSS transition management
+
+A transition request suggests another BSSID to a client that already
+has suitable credentials. For a new SSID that needs credentials, see
+the [Wi-Fi Easy Connect findings](idf-compatibility.md#wi-fi-easy-connect)
+and [planned provisioning roles](../TODO.md#wi-fi-easy-connect-milestones).
 
 For [802.11v BSS transitions](scan.md#80211v-bss-transitions), use
 station mode, set `config.sta.btm_enabled = true` and include
@@ -1356,9 +1366,13 @@ No measurements or `WIFI_EVENT_FTM_REPORT` events are produced.
 
 ## Remaining gaps
 
-No declarations are missing from the tested ESP32 build. This count
-measures link compatibility. Some settings return `ESP_ERR_NOT_SUPPORTED`.
-Enterprise authentication and OWE transition mode remain outside the supported subset.
+No declarations are missing from `esp_wifi.h` in the baseline build.
+The [expanded comparison](idf-compatibility.md#conditional-wi-fi-calls)
+found two additional stock calls for coexistence power management and
+beacon sampling. Other headers have [separate gaps](idf-compatibility.md#link-coverage),
+including Enterprise, WPS, DPP and lower-level network interface helpers.
+Some [profile settings](idf-compatibility.md#configuration-checks) return
+`ESP_ERR_NOT_SUPPORTED`. OWE transition mode remains unsupported.
 [Flash storage](#flash-storage) requires an explicit build option.
 
 The [ESP-IDF behavior comparison](idf-behavior.md) checks return codes,

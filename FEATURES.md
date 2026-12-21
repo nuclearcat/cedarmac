@@ -11,13 +11,17 @@ for the `esp32` target in ESP-IDF v6.1.1. Notes under each feature describe Ceda
 | [802.11b/g/n](docs/ht.md)<br>*Station and [SoftAP](docs/softap.md#ht40) HT20/HT40* | ✅ | ✅ |
 | [A-MPDU / A-MSDU](docs/ht.md#receive-path)<br>*Station supports up to [eight TX](docs/ht.md#multiple-transmit-agreements) and [two RX](docs/ht.md#two-receive-agreements) Block ACK agreements, plus [paired A-MSDU TX](docs/ht.md#transmit-a-msdus)* | 🟡 | ✅ |
 | [Active, passive and hidden scans](docs/scan.md)<br>*Optional directed probes* | ✅ | ✅ |
-| [SmartConfig](docs/smartconfig.md)<br>*ESPTouch v1/v2, AirKiss and combined mode. Live phone verification pending.* | 🟡 | ✅ |
-| [Roaming](docs/scan.md#roaming)<br>*802.11k neighbors and [measurements](docs/scan.md#80211k-measurements), 11v BTM, 11r FT-PSK and FT-SAE, [2.4 GHz MBO](docs/api.md#multi-band-operation)* | 🟡 | ✅ |
+| [SmartConfig](docs/smartconfig.md)<br>*Enable `CONFIG_CEDARMAC_SMARTCONFIG=y` for ESPTouch v1/v2, AirKiss and combined mode. Live phone verification pending.* | 🟡 | ✅ |
+| [Wi-Fi Easy Connect (DPP)](docs/idf-compatibility.md#wi-fi-easy-connect)<br>*Stock supports the QR enrollee. [Both CedarMAC roles are planned](TODO.md#wi-fi-easy-connect-milestones).* | ❌ | ✅ |
+| [WPS station enrollee and SoftAP registrar](docs/idf-compatibility.md#link-coverage) | ❌ | ✅ |
+| [Roaming](docs/scan.md#roaming)<br>*802.11k neighbors and [measurements](docs/scan.md#80211k-measurements), 11v BTM, 11r FT-PSK and FT-SAE. [Both SDK roaming examples](docs/idf-compatibility.md#sdk-examples) need [2.4 GHz MBO](docs/api.md#multi-band-operation) enabled to start.* | 🟡 | ✅ |
 | Open, WPA and WPA2-Personal<br>*Legacy WPA on station only* | ✅ | ✅ |
 | [WPA3-Personal](docs/api.md#wpa3-personal)<br>*Station and SoftAP, SAE group 19, WPA2/WPA3 transition mode* | ✅ | ✅ |
 | [Protected management frames](docs/api.md#protected-management-frames)<br>*Optional or required, CCMP and BIP-CMAC-128* | ✅ | ✅ |
 | [Enhanced Open](docs/api.md#enhanced-open)<br>*OWE-only station and SoftAP, group 19* | ✅ | ✅ |
 | [Enterprise](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-security.html) | ❌ | ✅ |
+| [ESP-MESH](docs/idf-compatibility.md#link-coverage) | ❌ | ✅ |
+| [Wi-Fi Aware (NAN)](docs/idf-compatibility.md#sdk-examples) | ❌ | ✅ |
 | [Modem sleep and dynamic frequency scaling](docs/sleep.md)<br>*Minimum, maximum and configurable listen interval* | ✅ | ✅ |
 | [Automatic light sleep while connected](docs/sleep.md#automatic-light-sleep)<br>*Opt in with either modem sleep policy after DHCP* | ✅ | ✅ |
 | [Manual light sleep and deep sleep](docs/sleep.md#timer-sleep-and-reconnection)<br>*Timer example with station restart and channel fallback* | ✅ | ✅ |
@@ -31,8 +35,12 @@ for the `esp32` target in ESP-IDF v6.1.1. Notes under each feature describe Ceda
 | [Off-channel requests](docs/api.md#off-channel-requests)<br>*Station visits up to 500 ms while connected, AP stays on its channel* | 🟡 | ✅ |
 | [Wi-Fi and Bluetooth coexistence](docs/integration.md#bluetooth-le)<br>*One NimBLE link passed traffic and restart tests. With the [optional proprietary scheduler](docs/integration.md#optional-classic-scheduler), one laptop L2CAP link passed both startup orders. [Sustained Wi-Fi traffic](docs/sleep.md#matched-channel-tests) and [Classic on both boards](docs/integration.md#classic-on-both-esp32-boards) still have failures.* | 🟡 | ✅ |
 | [FTM ranging](docs/api.md#fine-timing-measurement)<br>*Compatibility calls only* | ❌ | ❌ |
-| [Wi-Fi API](docs/api.md#api-inventory)<br>*89 of 89 `esp_wifi.h` functions and [custom ESP-NETIF interfaces](docs/api.md#custom-wi-fi-interfaces), [some options differ](docs/api.md#remaining-gaps)* | 🟡 | ✅ |
-| [Flash-backed profiles](docs/api.md#flash-storage)<br>*Opt in with `CONFIG_CEDARMAC_NVS=y`. Restart and reset verified in QEMU and on [two M5StickC Plus2 boards](docs/api.md#test-with-a-disposable-partition).* | ✅ | ✅ |
+| [Wi-Fi API](docs/api.md#api-inventory)<br>*89 of 89 baseline `esp_wifi.h` functions and [custom ESP-NETIF interfaces](docs/api.md#custom-wi-fi-interfaces). [Two optional calls](docs/idf-compatibility.md#conditional-wi-fi-calls) and the [AP client IPv4 lookup](docs/idf-compatibility.md#softap-client-addresses) are missing.* | 🟡 | ✅ |
+| [Flash-backed profiles](docs/api.md#flash-storage)<br>*Opt in with `CONFIG_CEDARMAC_NVS=y`. [Stock profiles need migration](docs/idf-compatibility.md#stored-profiles). Restart and reset verified in QEMU and on [two M5StickC Plus2 boards](docs/api.md#test-with-a-disposable-partition).* | ✅ | ✅ |
+
+The [ESP-IDF compatibility audit](docs/idf-compatibility.md) covers 18
+headers, 18 SDK examples and 23 configuration checks. The [porting guide](docs/integration.md#porting-an-existing-project)
+lists settings to review when switching drivers.
 
 CedarMAC also offers [two virtual SoftAP networks](docs/softap.md#two-virtual-softap-networks)
 in AP mode. Each has its own SSID, BSSID, keys and IPv4 DHCP server.

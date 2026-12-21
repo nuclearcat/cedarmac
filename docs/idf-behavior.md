@@ -68,7 +68,10 @@ code alone says little about a feature's working behavior.
 The ESP32 reference libraries lack a definition for `esp_wifi_get_csi_config()`
 despite its declaration. Two calls to this getter, stopped and started,
 are marked `SKIP` on stock and excluded from the 364 paired calls.
-The [API inventory](api.md#api-inventory) checks linked names separately.
+The [API inventory](api.md#api-inventory) checks definitions separately.
+The default comparison enables [CedarMAC NVS and CSI](../tests/idf_behavior/cedar.defaults).
+For applications using their own defaults, see the [SDK example builds](idf-compatibility.md#sdk-examples)
+and [configuration checks](idf-compatibility.md#configuration-checks).
 
 ## Events an application can observe
 

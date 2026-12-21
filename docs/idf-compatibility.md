@@ -1,0 +1,219 @@
+# ESP-IDF compatibility on the original ESP32
+
+**CedarMAC defines all 89 functions in the baseline `esp_wifi.h` build.**
+Applications that use other Wi-Fi headers or optional SDK settings need
+additional checks. Of 18 unmodified ESP-IDF examples, 10 built with CedarMAC
+using the examples' defaults. Two of those aborted during startup until
+[MBO was enabled](integration.md#porting-an-existing-project).
+
+These results cover CedarMAC `6384df7` and ESP-IDF v6.1.1 (`051e4c4`) on
+`esp32`. The runtime checks used ESP Emulator 1.6.0. For a port, check
+[project settings](integration.md#porting-an-existing-project), then
+[link coverage](#link-coverage), [profile acceptance](#configuration-checks)
+and [event behavior](idf-behavior.md#results) separately.
+
+## SDK examples
+
+All 18 projects built with stock ESP-IDF. Each used its own defaults, a
+fresh build directory and `IDF_COMPONENT_MANAGER=0`. The CedarMAC builds
+added the checkout's `components` directory. Paths below start at
+[ESP-IDF's examples directory](https://github.com/espressif/esp-idf/tree/v6.1.1/examples).
+
+| CedarMAC result | Count | Examples |
+| --- | ---: | --- |
+| Built | 6 | `wifi/getting_started/station`, `wifi/getting_started/softAP`, `wifi/fast_scan`, `wifi/scan`, `wifi/softap_sta`, `wifi/espnow` |
+| Built with a settings difference | 2 | `wifi/power_save` ignored `CONFIG_ESP_WIFI_SLP_IRAM_OPT`. `wifi/wifi_nvs_config` built even though [stored profiles](#stored-profiles) differ. |
+| Built, then aborted on startup | 2 | `wifi/roaming/roaming_11kvr`, `wifi/roaming/roaming_app` |
+| Failed to link until enabled | 1 | `wifi/smart_config` built with `CONFIG_CEDARMAC_SMARTCONFIG=y`, bringing the total to **11 of 18**. |
+| Failed to link | 5 | `wifi/wps`, `wifi/wps_softap_registrar`, `wifi/wifi_enterprise`, `wifi/wifi_eap_fast`, `mesh/internal_communication` |
+| Failed to compile | 2 | `wifi/wifi_aware/nan_publisher` and `wifi/wifi_aware/usd_publisher` lacked the configured NAN declarations. |
+
+Both roaming examples requested `sta.mbo_enabled`. With the examples'
+defaults, `esp_wifi_set_config()` returned `ESP_ERR_NOT_SUPPORTED` and
+`ESP_ERROR_CHECK` aborted. Enabling only `CONFIG_CEDARMAC_MBO=y` let
+`roaming_11kvr` return from `app_main` and `roaming_app` print
+`wifi_init_sta finished`, matching stock startup. This leaves live roaming
+untested. CedarMAC lacks the stock `CONFIG_ESP_WIFI_ENABLE_ROAMING_APP`
+option. The SmartConfig check ended at link time. The
+[DPP example](#wi-fi-easy-connect) was a separate test.
+
+## Link coverage
+
+Across 18 installed Wi-Fi and supplicant headers, the expanded builds
+exposed **301 distinct functions**. Stock linked 286 and CedarMAC linked
+132. They shared 131. Of the **155 stock-only functions**, 137 were
+still declared in the CedarMAC build, so a source file could compile and
+then fail to link. The other 18 declarations were the 17 NAN functions
+and the beacon sampling call.
+
+| Area | Stock-only functions | Scope |
+| --- | ---: | --- |
+| [ESP-MESH](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp-wifi-mesh.html) | 84 | 83 in `esp_mesh.h` and `esp_netif_create_default_wifi_mesh_netifs()` |
+| [Enterprise](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-security.html) | 24 | `esp_eap_client.h`, including station Enterprise enable and disable |
+| [Wi-Fi Aware](https://github.com/espressif/esp-idf/tree/v6.1.1/examples/wifi/wifi_aware) | 19 | 17 in `esp_nan.h` including experimental unsynchronized discovery, plus `esp_netif_create_default_wifi_nan()` and `esp_wifi_set_default_wifi_nan_handlers()` |
+| [Interface helpers](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/include/esp_wifi_netif.h) | 7 | Six driver and IPv6 helpers in `esp_wifi_netif.h` plus `esp_wifi_netif_set_static_neighbor()` with `CONFIG_LWIP_ND6_SUPPORT_STATIC_ENTRIES=y` |
+| WPS | 6 | `esp_wps.h` has enable, disable and start for the [station enrollee](https://github.com/espressif/esp-idf/tree/v6.1.1/examples/wifi/wps) and [SoftAP registrar](https://github.com/espressif/esp-idf/tree/v6.1.1/examples/wifi/wps_softap_registrar). |
+| [Wi-Fi Easy Connect](#wi-fi-easy-connect) | 6 | All six `esp_supp_dpp_*` functions in `esp_dpp.h` |
+| Supplicant utilities | 4 | `esp_supplicant_init()`, `esp_supplicant_deinit()` and `esp_supplicant_disable_pmk_caching()` in `esp_wpa.h`, plus `esp_supplicant_str_to_mac()` in `esp_supplicant_utils.h` |
+| [Conditional Wi-Fi calls](#conditional-wi-fi-calls) | 2 | Coexistence power management and beacon sampling in `esp_wifi.h` |
+| SmartConfig acknowledgments | 2 | `sc_send_ack_start()` and `sc_send_ack_stop()` in `smartconfig_ack.h` |
+| [SoftAP client addresses](#softap-client-addresses) | 1 | `esp_wifi_ap_get_sta_list_with_ip()` in `esp_wifi_ap_get_sta_list.h` |
+
+With the relevant options enabled, both drivers linked the nine station
+and AP helpers in `esp_wifi_default.h`, all 22 functions in `esp_now.h`,
+seven in `esp_smartconfig.h`, two each in `esp_rrm.h` and `esp_wnm.h`,
+and one in `esp_mbo.h`. Neither driver linked the 14 functions in
+`esp_wifi_he.h` on this chip. The totals include low-level helpers and
+exclude event bases, data objects, private headers and remote Wi-Fi.
+Counting functions gives extra weight to large interfaces such as mesh.
+
+### Conditional Wi-Fi calls
+
+| `esp_wifi.h` configuration | Declarations | Stock links | CedarMAC links | Shared |
+| --- | ---: | ---: | ---: | ---: |
+| [Baseline](api.md#api-inventory) | 89 | 88 | 89 | 88 |
+| Expanded | 91 | 90 | 89 | 88 |
+
+The declaration count combines both drivers' headers. Two options explain
+the increase on stock.
+
+- [Coexistence power management](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/include/esp_wifi.h#L1762-L1776)
+  with `CONFIG_ESP_COEX_POWER_MANAGEMENT=y` and the
+  [Classic Bluetooth settings](../tests/sdkconfig.classic.defaults) exposes
+  `esp_wifi_coex_pwr_configure()` in both builds. Only stock defines it.
+  The CedarMAC archive check reports **89 of 90** with this option.
+- [Beacon sampling](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/include/esp_wifi.h#L1890-L1902)
+  with `CONFIG_ESP_WIFI_SLP_BEACON_LOST_OPT=y` and
+  `CONFIG_ESP_WIFI_SLP_SAMPLE_BEACON_FEATURE=y` exposes
+  `esp_wifi_beacon_offset_sample_beacon()` on stock. CedarMAC lacks the
+  sampling option and the function.
+
+Only CedarMAC defines `esp_wifi_get_csi_config()` on this target. The
+SDK declares it, so the [behavior test](idf-behavior.md#results) skips
+two stock getter calls and compares 364 other calls.
+
+## Configuration checks
+
+The probe tried flash storage, switched to RAM and tested 22 profiles
+in APSTA before starting Wi-Fi. It checked the return codes of
+`esp_wifi_set_config()` and `esp_wifi_get_config()` and recorded selected
+fields. Each build repeated its results over three fresh boots. The cases
+deliberately exercise differences. Acceptance alone says nothing about
+authentication, traffic or how many clients can connect.
+
+| Build | Accepted out of 23 | Cases accepted |
+| --- | ---: | --- |
+| Stock with optional features | 23 | All cases |
+| CedarMAC application defaults | 7 | Station with WPA2, WPA3, 11k/v/r or all-channel retries. SoftAP with WPA2, WPA3 or mixed WPA2/WPA3. |
+| CedarMAC with NVS, MBO, RRM measurements and OWE for both roles | 11 | Adds flash storage, station MBO and both OWE profiles |
+| Same options plus [key sharing](api.md#sharing-pairwise-keys) | 12 | Adds a WPA2 SoftAP configured for eight clients |
+
+To reproduce the 11 accepted cases, use the [porting guide's settings](integration.md#porting-an-existing-project)
+for NVS, MBO, RRM measurements and OWE.
+The eight-client case returned `ESP_ERR_INVALID_ARG` until the build
+enabled `CONFIG_CEDARMAC_KEY_SPLIT=y` and the application set
+`cfg.espnow_max_encrypt_num = 2` before initialization.
+The remaining eleven cases returned `ESP_ERR_NOT_SUPPORTED`.
+
+| Role | Rejected settings |
+| --- | --- |
+| Station | Fast scan with `failure_retry_cnt = 2`, Transition Disable, an SAE H2E password identifier, SAE-PK only, WAPI-PSK, WPA2-Enterprise and DPP |
+| SoftAP | Transition Disable, BSS Max Idle, `wpa3_compatible_mode` and mixed WPA/WPA2 with TKIP and CCMP |
+
+Use `WIFI_ALL_CHANNEL_SCAN` for [nonzero retry counts](scan.md#candidate-retries).
+The AP's `wpa3_compatible_mode` flag is separate from ordinary
+[WPA2/WPA3 transition mode](api.md#wpa3-personal), which passed.
+
+### Stored profiles
+
+With a synthetic `nvs.net80211` station record, stock returned the saved
+profile on three clean boots. CedarMAC returned its defaults on all three
+boots with storage off and again with `CONFIG_CEDARMAC_NVS=y`. Both
+drivers returned `ESP_OK` from the getter. Check the actual profile.
+CedarMAC uses [its own record](api.md#flash-storage) in namespace
+`cedarmac` under key `wifi`. Plan for reprovisioning or an explicit
+application migration when changing drivers.
+
+### SoftAP client addresses
+
+CedarMAC provides `esp_wifi_ap_get_sta_list()`. The separate
+[IP lookup](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/include/esp_wifi_ap_get_sta_list.h)
+is missing. A test application compiled Espressif's
+[wifi_default_ap.c](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/src/wifi_default_ap.c)
+unchanged alongside CedarMAC and passed the [link check](../cmake/verify_wifi.cmake).
+Only that application included the helper. Three boots per driver agreed
+on these cases.
+
+| Input | Stock and temporary integration |
+| --- | --- |
+| Null input or output | `ESP_ERR_ESP_NETIF_INVALID_PARAMS` |
+| No default AP interface | `ESP_ERR_ESP_NETIF_IF_NOT_READY` |
+| Empty station list | `ESP_OK` with zero entries |
+| Unknown client | `ESP_OK` with the MAC copied and IPv4 address zero |
+
+Live DHCP leases and ARP fallback still need hardware checks. The SDK
+helper looks up `WIFI_AP_DEF` by name. A [second SoftAP](softap.md#configure-an-application)
+needs a separate lookup on `CEDARMAC_VIRTUAL_AP_IFKEY` (`CEDAR_AP_2`).
+
+## Wi-Fi Easy Connect
+
+An [802.11v transition request](api.md#bss-transition-management) can
+suggest a different BSSID. It carries no credentials for a new SSID.
+Wi-Fi Easy Connect uses the Device Provisioning Protocol (DPP) to deliver
+a profile. ESP-IDF v6.1.1 exposes the [enrollee API](https://github.com/espressif/esp-idf/blob/v6.1.1/components/wpa_supplicant/esp_supplicant/include/esp_dpp.h)
+for receiving profiles. Provisioning another device would require the
+proposed [CedarMAC configurator](../TODO.md#wi-fi-easy-connect-milestones).
+Both roles remain open in CedarMAC.
+
+- **Stock ESP32.** The link map placed the protocol, crypto and ESP-IDF
+  wrapper in the supplicant's [dpp.c](https://github.com/espressif/esp-idf/blob/v6.1.1/components/wpa_supplicant/src/common/dpp.c),
+  [dpp_crypto.c](https://github.com/espressif/esp-idf/blob/v6.1.1/components/wpa_supplicant/src/common/dpp_crypto.c)
+  and [esp_dpp.c](https://github.com/espressif/esp-idf/blob/v6.1.1/components/wpa_supplicant/esp_supplicant/src/esp_dpp.c).
+  `libnet80211.a` supplied action transmission, channel operations and
+  the driver notification for DPP configuration. All 29 lifecycle checks
+  passed on each of three boots. Initialization succeeded in STA and
+  APSTA. AP-only mode and duplicate initialization returned
+  `ESP_ERR_DPP_FAILURE`. QR bootstrap delivered `WIFI_EVENT_DPP_URI_READY`.
+  Listening before Wi-Fi start returned `ESP_ERR_INVALID_STATE`.
+- **Example build.** The unmodified [enrollee example](https://github.com/espressif/esp-idf/tree/v6.1.1/examples/wifi/wifi_easy_connect/dpp-enrollee)
+  reached listening on stock with its QR dependency available locally.
+  CedarMAC ignored `CONFIG_ESP_WIFI_DPP_SUPPORT` and failed to link all
+  five DPP functions the example calls. The separate probe also called
+  `esp_supp_dpp_stop_listen()`, accounting for the sixth missing function.
+- **Host library only.** Two instances of the pinned wpa_supplicant
+  2.12.2 with OpenSSL completed eight in-memory exchanges. Each QR
+  responder role handled WPA2-PSK, WPA3-SAE, two ordered profiles and
+  a native DPP Connector with Network Introduction. Neither ESP32 driver
+  participated. Phone provisioning and over-the-air joins remain untested.
+
+## How the checks were run
+
+For the baseline [archive check](../tests/idf_api_check.py), activate
+ESP-IDF v6.1.1 and run from the CedarMAC root with a fresh configuration.
+
+```sh
+idf.py -B build-api -D SDKCONFIG="$PWD/sdkconfig.api" \
+    -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.api.defaults" build
+python tests/idf_api_check.py build-api --missing
+```
+
+The [runtime comparison](idf-behavior.md#reproduce-without-boards)
+has its own defaults, including CedarMAC NVS and CSI. Five fresh boots
+per driver reproduced the baseline and combined AP/HT40 results.
+
+The expanded inventory was a separate audit. Both builds used the
+[Classic Bluetooth defaults](../tests/sdkconfig.classic.defaults), SoftAP,
+OWE for both roles, static IPv6 neighbors and coexistence power management.
+Stock enabled experimental features, both NAN modes, the WPS registrar,
+DPP, Enterprise, WAPI, roaming, CSI and beacon sampling. CedarMAC used the
+full API with NVS, SmartConfig, AirKiss, RRM measurements, MBO, virtual
+SoftAP and Bluetooth coexistence enabled.
+
+The audit used the Xtensa compiler's
+`-aux-info` output with each project's flags to identify external functions,
+then `xtensa-esp32-elf-nm` on the archives listed in each link map.
+Nine diagnostic links retained function addresses to check the predicted
+successes and failures. The shared set of 131 linked on both drivers.
+Requesting all 286 stock functions from CedarMAC left 155 unresolved.
+The [stock archive exclusion check](../cmake/verify_wifi.cmake) remained
+in force. The repository's baseline check covers a smaller set of headers.

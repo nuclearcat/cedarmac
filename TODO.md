@@ -10,6 +10,7 @@ tests beyond the numbered items.
 
 Check off each item after [verification](#verification-for-each-change).
 Keep the numbers stable so discussions can refer to this list. See the
+[ESP-IDF compatibility follow-ups](#esp-idf-compatibility-follow-ups),
 [Wi-Fi Easy Connect (DPP) milestones](#wi-fi-easy-connect-milestones),
 [power and connection milestones](#power-and-connection-milestones) and
 [community wishes](#implementing-community-wishes) for detailed test plans.
@@ -218,7 +219,7 @@ which ones to add to the numbered roadmap.
 - [x] [Dynamic carrier sense](docs/api.md#dynamic-carrier-sense)
 - [x] [Raw 802.11 transmission, rates and completion callback](docs/api.md#raw-80211-transmission)
 - [x] [Remain on channel and action frame requests](docs/api.md#off-channel-requests)
-- [x] [All 89 public ESP32 Wi-Fi functions](docs/api.md#api-inventory), including FTM compatibility calls
+- [x] [All 89 baseline `esp_wifi.h` functions](docs/api.md#api-inventory), including FTM compatibility calls
 
 ### 🧪 Hardware validation
 
@@ -266,12 +267,47 @@ which ones to add to the numbered roadmap.
 
 ---
 
+## ESP-IDF compatibility follow-ups
+
+The [v6.1.1 audit](docs/idf-compatibility.md) found 155 functions that
+linked only on stock, including six DPP functions. Item 4 covers the
+[runtime comparison](docs/idf-behavior.md#results). Track the wider
+application checks separately.
+
+- [ ] Add [`esp_wifi_ap_get_sta_list_with_ip()`](docs/idf-compatibility.md#softap-client-addresses)
+  for `WIFI_AP_DEF`. Repeat the emulator cases and verify a DHCP lease
+  and ARP fallback on hardware. Check that the second SoftAP's clients
+  stay on their own interface.
+- [ ] Add [SDK example](docs/idf-compatibility.md#sdk-examples) build
+  and startup tests. Report ignored settings. Check both roaming examples
+  with MBO off and on, SmartConfig with its own option, and stock NVS
+  profiles with CedarMAC persistence off and on. Preserve the separate
+  storage namespaces.
+- [ ] Extend the [API check](tests/idf_api_check.py) with a separate
+  feature-enabled build. Retain references through the final link. Check
+  [coexistence power management and beacon sampling](docs/idf-compatibility.md#conditional-wi-fi-calls)
+  and distinguish missing declarations from missing definitions.
+- [ ] Compare the [remaining interface and supplicant helpers](docs/idf-compatibility.md#link-coverage)
+  with stock. Record which applications need the low-level ESP-NETIF,
+  SmartConfig ACK and supplicant entry points.
+- [ ] Turn the [23 configuration cases](docs/idf-compatibility.md#configuration-checks)
+  into regression tests for return codes and readback. Track station
+  retries, SAE options, Transition Disable and AP BSS Max Idle separately.
+- [ ] Assess the WPS station enrollee and SoftAP registrar separately
+  using both stock examples. Keep [Enterprise under item 10](#-p1--applications-and-compatibility)
+  and [DPP under its own milestones](#wi-fi-easy-connect-milestones).
+- [ ] Assess Wi-Fi Aware synchronized discovery and experimental
+  unsynchronized discovery separately from the [ESP-MESH study](#feasibility-studies).
+
 ## Wi-Fi Easy Connect milestones
 
 Support both Device Provisioning Protocol (DPP) roles on the original
 ESP32 in one firmware, with one active session at a time. Keep the ESP-IDF
 v6.1.1 API for the **enrollee** that receives credentials. Give the optional
 **configurator** a separate CedarMAC API to provision other devices.
+The [initial checks](docs/idf-compatibility.md#wi-fi-easy-connect)
+covered stock enrollee startup and both roles in the upstream host library.
+CedarMAC still lacks all six ESP-IDF DPP entry points.
 
 - [ ] **DPP-1. Record the ESP-IDF reference.** Add a repeatable
   [behavior test](tests/idf_behavior) for all six `esp_supp_dpp_*` functions
@@ -724,8 +760,9 @@ temporary channel requests against ESP-IDF. Both boards also tested
 and local transmission between windows.
 [CSI reporting](docs/csi.md) supports the ESP-IDF configuration,
 enable and callback functions and the ESP32 first-word indicator.
-The [ESP-IDF application layer](docs/api.md) defines 89 of 89 public
-`esp_wifi.h` functions in the tested configuration. This includes the
+The [ESP-IDF application layer](docs/api.md) defines 89 of 89 baseline
+`esp_wifi.h` functions. [Two optional calls](docs/idf-compatibility.md#conditional-wi-fi-calls)
+remain missing. The baseline includes the
 SDK's no-op fast-connect cleanup call and four [FTM compatibility calls](docs/api.md#fine-timing-measurement).
 Ranging is unavailable on the original ESP32. The same test application
 on two M5StickC boards verified both APSTA links and a station reconnect
