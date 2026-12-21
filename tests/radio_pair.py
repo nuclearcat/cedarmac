@@ -68,6 +68,18 @@ def pair(cedar, stock):
     stock.request(b"P" + left)
 
 
+def frame_result(sender, receiver, token, kind, length, rate, stage, channel=6):
+    """Check the peer independently, then return sequence number and TX status."""
+    sent = sender.frame(f"T {token} {length} {kind}".encode())
+    got = receiver.frame(f"R {token}".encode())
+    # The callback reports the low byte of the body length. The peer
+    # reports the full length, including the 24-byte header.
+    if (sent[:5] != (token, (length - 24) & 255, rate, got[3], 0) or sent[5] not in (0, 1)
+            or got != (token, length, rate, sent[3], channel, 0)):
+        raise RuntimeError(f"{sender.name} {stage} expected rate {rate}, callback {sent}, peer {got}")
+    return sent[3], sent[5]
+
+
 def raw(sender, receiver):
     token = 0
     receiver.request(b"S 0")
@@ -76,12 +88,11 @@ def raw(sender, receiver):
         time.sleep(0.15)
         for kind, length in ((0, 32), (1, 1500), (2, 256)):
             token += 1
-            sent = sender.frame(f"T {token} {length} {kind}".encode())
-            got = receiver.frame(f"R {token}".encode())
-            if sent != (token, (length - 24) & 255, rate, got[3], 0, 0):
-                raise RuntimeError(f"{sender.name} callback {sent}, receiver {got}")
-            if got != (token, length, rate, sent[3], 6, 0) or (got[3] == 0x321) != (kind == 1):
-                raise RuntimeError(f"{sender.name} received frame mismatch {got}")
+            sequence, status = frame_result(sender, receiver, token, kind, length, rate, "raw")
+            if (sequence == 0x321) != (kind == 1):
+                raise RuntimeError(f"{sender.name} raw frame {token} unexpected sequence {sequence}")
+            if status:
+                raise RuntimeError(f"{sender.name} raw frame {token} received at rate {rate} but TX failed")
         print(f"PASS  {sender.name} raw action, broadcast and data at rate {rate}", flush=True)
     sender.request(b"Q")
     receiver.request(b"Q")
@@ -96,13 +107,9 @@ def rates(sender, receiver):
     def sample(stage, index):
         nonlocal token
         token += 1
-        # Same 256-byte unicast data fixture at every step. The sender's
-        # callback reports body length and the receiver reports total length.
-        sent = sender.frame(f"T {token} 256 2".encode())
-        got = receiver.frame(f"R {token}".encode())
-        rate = RATES[index]
-        if sent != (token, 232, rate, got[3], 0, 0) or got != (token, 256, rate, sent[3], 6, 0):
-            raise RuntimeError(f"{sender.name} {stage} expected rate {rate}, callback {sent}, peer {got}")
+        _, status = frame_result(sender, receiver, token, 2, 256, RATES[index], stage)
+        if status:
+            raise RuntimeError(f"{sender.name} {stage} frame {token} received but unconfirmed")
 
     for index in range(len(RATES)):
         # Three distinct rates expose both an immediate change and one
@@ -124,6 +131,36 @@ def rates(sender, receiver):
         sender.request(b"Q")
     receiver.request(b"Q")
     print(f"PASS  {sender.name} {token} peer rate checks across both setters and restart", flush=True)
+
+
+def confirmations(sender, receiver, channel):
+    """Count unconfirmed unicast frames only after validating each reception."""
+    receiver.request(b"S 0")
+    sender.request(b"S 2")
+    sender.request(b"I")
+    if channel != 6:
+        for board in (receiver, sender):
+            board.request(f"C {channel}".encode())
+    time.sleep(0.15)
+    lengths = (32, 60, 96, 128, 256, 512)
+    missed = dict.fromkeys(lengths, 0)
+    token = 0
+    for index in (1, 2, 3):
+        sender.set_rate(index)
+        for turn in range(4):
+            for length in (lengths if turn % 2 == 0 else reversed(lengths)):
+                for kind in (0, 2):  # Unicast action and data.
+                    token += 1
+                    _, status = frame_result(sender, receiver, token, kind, length,
+                                             RATES[index], "confirmation", channel)
+                    missed[length] += status
+                    time.sleep(0.020)
+    sender.request(b"Q")
+    receiver.request(b"Q")
+    failures = sum(missed.values())
+    print(f"{sender.name} channel {channel}, peer received {token}, confirmed {token - failures}, "
+          f"unconfirmed by frame length {missed}", flush=True)
+    return failures
 
 
 def visit(visitor, peer):
@@ -176,9 +213,16 @@ def visit(visitor, peer):
     peer.request(b"Q")
 
 
-def run(cedar, stock, case):
+def run(cedar, stock, case, channel=6):
     try:
         pair(cedar, stock)
+        if case == "confirmations":
+            missed = confirmations(cedar, stock, channel)
+            missed += confirmations(stock, cedar, channel)
+            if missed:
+                raise RuntimeError(f"{missed} peer-verified frames lacked TX confirmation")
+            print("PASS  Both senders confirmed every peer-verified frame", flush=True)
+            return
         for test in (raw, rates, visit):
             if case in ("all", test.__name__):
                 test(cedar, stock)
@@ -199,15 +243,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
-    parser.add_argument("--case", choices=("all", "raw", "rates", "visit"), default="all")
+    parser.add_argument("--case", choices=("all", "raw", "rates", "visit", "confirmations"),
+                        default="all", help="all runs raw, rates and visit")
+    parser.add_argument("--channel", type=int, choices=(1, 6, 11),
+                        help="fixed channel for the optional confirmations test (default 6)")
     args = parser.parse_args()
+    if args.channel is not None and args.case != "confirmations":
+        parser.error("--channel is only for --case confirmations")
     if Path(args.cedar).resolve() == Path(args.reference).resolve():
         parser.error("choose two distinct ports")
     with ExitStack() as stack:
         def board(port, name):
             return Radio(stack.enter_context(serial.Serial(port, 115200, timeout=0.25,
                                                             exclusive=True)), name)
-        run(board(args.cedar, "cedar"), board(args.reference, "idf"), args.case)
+        run(board(args.cedar, "cedar"), board(args.reference, "idf"), args.case, args.channel or 6)
 
 
 if __name__ == "__main__":

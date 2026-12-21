@@ -810,6 +810,8 @@ submitting another or changing channels.
   original length. As on the [reference ESP32](#two-board-radio-test),
   `data_len` holds the low eight bits of the body length after the
   24-byte header. Broadcast success confirms transmission only.
+  For unicast, a failed completion can occur even when the
+  [peer received the frame](idf-behavior.md#short-frame-confirmations).
 
 ### Off-channel requests
 
@@ -1208,6 +1210,12 @@ Run `--case visit` for the off-channel checks. The test
 compares a 500 ms stay on channel 6 with home channel 1, receives
 unicast and broadcast actions, checks replies, cancellation and
 completion events and repeats with the boards reversed.
+
+The optional `--case confirmations --channel 6` checks 144 unicast
+frames per direction. Choose channel 1, 6 or 11. It validates the
+payload and radio metadata before counting unconfirmed transmissions
+by length. Missing confirmations fail the test after both directions
+have run. The default run includes only `raw`, `rates` and `visit`.
 
 ## Two-board Wi-Fi test
 

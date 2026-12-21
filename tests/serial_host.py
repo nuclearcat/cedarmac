@@ -14,7 +14,7 @@ from footprint.run import summary as footprint_summary, trial as footprint_trial
 from wifi_pair import (Board as WifiBoard, BLE, CLASSIC, ap_agreements, ap_tx_agreements, check_agreements,
                        check_sleep_steps, roam, scan_join, sleep_snapshot, window_timing)
 from wpa3_station import results as sae_results, send_profile
-from radio_pair import Radio, rates as check_radio_rates
+from radio_pair import Radio, rates as check_radio_rates, run as run_radio
 
 
 class Log:
@@ -778,6 +778,8 @@ def check_rate_setters():
         # measurement must fail even if the other reports look correct.
         for target, index, bad in ((tx, 4, stopped), (tx, 8, "WIRE FRAME 3 232 27 42 0 0"),
                                    (tx, 10, "WIRE FRAME 4 232 18 42 0 1"),
+                                   (tx, 10, "WIRE FRAME 4 232 18 42 0 2"),
+                                   (rx, 4, "WIRE FRAME 4 256 18 42 1 0"),
                                    (rx, 4, f"WIRE FRAME 4 256 {start[0]} 42 6 0")):
             old, target[index] = target[index], bad
             try:
@@ -791,6 +793,31 @@ def check_rate_setters():
 
 check_rate_setters()
 print("PASS  Rate setter status, peer measurements, acknowledgments and restart behavior")
+
+
+def check_confirmations():
+    cedar, stock = Mock(ready=False), Mock(ready=False)
+    cedar.name, stock.name = "cedar", "idf"
+    output = StringIO()
+
+    def result(sender, receiver, token, kind, length, rate, stage, channel):
+        assert channel == 11 and kind in (0, 2) and rate in (11, 18, 27)
+        return token, int(sender is cedar and length == 32)
+
+    with patch("radio_pair.pair"), patch("radio_pair.time.sleep"), redirect_stdout(output), \
+            patch("radio_pair.frame_result", side_effect=result):
+        try:
+            run_radio(cedar, stock, "confirmations", 11)
+        except RuntimeError as err:
+            assert "24 peer-verified frames lacked TX confirmation" in str(err)
+        else:
+            raise AssertionError("unconfirmed transmissions were counted as successes")
+    assert "cedar channel 11, peer received 144, confirmed 120" in output.getvalue()
+    assert "idf channel 11, peer received 144, confirmed 144" in output.getvalue()
+
+
+check_confirmations()
+print("PASS  Short-frame check distinguishes receipt from TX confirmation in both directions")
 
 
 class SleepReply(Log):

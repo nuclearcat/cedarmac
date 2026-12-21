@@ -215,6 +215,33 @@ The [host test](../tests/idf_driver_test.c) changes the rate while a
 submission is pending. Its completion retains the original rate and the
 next frame uses the new one. The AP and station settings stay independent.
 
+#### Short-frame confirmations
+
+The [two-board radio test](api.md#two-board-radio-test) also checks
+whether a unicast TX callback reports success when the peer received
+the packet. Run `--case confirmations` separately from the rate checks.
+Each direction uses four repetitions of action and data frames at
+32, 60, 96, 128, 256 and 512 bytes at 6 Mbps, MCS 2 long GI and MCS 3
+short GI.
+
+Both M5StickCs used ESP-IDF v6.1.1. Each receiver verified all 144
+frames in every round. We repeated channel 6 after testing 1 and 11.
+
+| Channel | CedarMAC TX confirmed | Stock TX confirmed |
+| ---: | ---: | ---: |
+| 6 | 128/144 | 144/144 |
+| 1 | 144/144 | 144/144 |
+| 11 | 144/144 | 144/144 |
+| 6 again | 120/144 | 144/144 |
+
+All 40 unconfirmed frames were 128 bytes or shorter. The 32-byte
+action in `--case raw` also failed intermittently. In a separate check
+on channel 6, the stock peer received four copies of each of eight
+unconfirmed frames. In another round with the firmware swapped between
+boards, both senders confirmed all 144 frames. The cause remains open.
+Applications that retry after a failed callback should account for
+possible duplicates.
+
 ### Bandwidth preference
 
 Both bandwidth getters report a preference. Read `esp_wifi_get_home_channel()`
