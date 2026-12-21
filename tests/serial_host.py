@@ -16,7 +16,7 @@ from espnow_pair import Board, SIZES, pair
 from espnow_checks import delivery as now_delivery, schedule as now_schedule, search as now_search
 from footprint.run import summary as footprint_summary, trial as footprint_trial
 from wifi_pair import (Board as WifiBoard, BLE, CLASSIC, LinuxClassic, ap_agreements, ap_burst_report,
-                       ap_tx_agreements, check_agreements, check_sleep_steps, coexist, ht_bursts, roam,
+                       ap_tx_agreements, bluetooth_link, check_agreements, check_sleep_steps, coexist, ht_bursts, roam,
                        scan_join, sleep_snapshot, station_history, window_timing)
 from wpa3_station import results as sae_results, send_profile
 from radio_pair import Radio, rates as check_radio_rates, run as run_radio
@@ -687,22 +687,50 @@ for invalid in (b"1 " + receipt, b"121 " + receipt, b"66 " + receipt[1:], b"66 "
         raise AssertionError("invalid AP burst report accepted")
 print("PASS  Paired burst sequence map agrees with reply count and peak unanswered requests")
 
+
+def burst_samples():
+    samples = []
+    for policy in (0, 2, 2, 0):
+        samples += [Counter(), Counter(policy=policy, effective=policy, channel=6, rx_ba_window=8,
+                                       rx_ampdu=120, tx_ba_acked=80, naps=policy, buffered=policy)]
+    return samples
+
+
 for driver, short in (("cedar", "S"), ("idf", "p")):
     for interval, profile in ((10, "T"), (8, short)):
         station, ap = Mock(), Mock()
         station.name = driver
         ap.result.return_value = (1, 0, 0, 120)
         ap.wait.return_value = b"BURST 120 0 54 " + b"1" * 120
-        stats = []
-        for policy in (0, 2, 2, 0):
-            stats += [Counter(), Counter(policy=policy, effective=policy, channel=6, rx_ba_window=8,
-                                         rx_ampdu=120, tx_ba_acked=80, naps=policy, buffered=policy)]
-        with patch("wifi_pair.time.sleep"), patch("wifi_pair.burst_snapshot", side_effect=stats), \
+        with patch("wifi_pair.time.sleep"), patch("wifi_pair.burst_snapshot", side_effect=burst_samples()), \
                 redirect_stdout(StringIO()):
             ht_bursts(ap, station, listen_interval=interval)
         assert station.command.call_args_list[0].args[0] == profile
         assert ap.port.write.call_count == 4
 print("PASS  Both station drivers request the same listen interval across four HT20 trials")
+
+with patch.dict("sys.modules", {"serial": Mock(), "dbus": Mock()}):
+    import linux_burst
+
+    for host, interval, profile in ((None, 10, "T"), ("peer", 8, "S")):
+        station = Mock()
+        with patch.object(linux_burst, "wireless_ap"), patch.object(linux_burst.socket, "socket"), \
+                patch.object(linux_burst, "bluetooth_link") as client, \
+                patch.object(linux_burst, "echo", return_value=0), patch("time.sleep"), \
+                patch.object(linux_burst, "burst_snapshot", side_effect=burst_samples()), \
+                redirect_stdout(StringIO()):
+            linux_burst.run(station, "wlan0", 120, listen_interval=interval, classic_ssh=host)
+        assert station.command.call_args_list[0].args[0] == profile
+        if host:
+            client.assert_called_once_with("classic-burst", station, host)
+            link = client.return_value.__enter__.return_value
+            link.start.assert_called_once_with(station, None)
+            assert link.progress.call_count == link.check_burst.call_count == 4
+            link.continues.assert_called_once_with(station, None)
+            client.return_value.__exit__.assert_called_once()
+        else:
+            client.assert_not_called()
+print("PASS  Linux AP trials optionally check Classic progress during each burst and through shutdown")
 
 for link in (BLE, CLASSIC):
     with patch("wifi_pair.time.sleep"):
@@ -748,6 +776,15 @@ with patch("select.select", return_value=([peer.stdout], [], [])), \
 station.command.assert_called_once_with("@P", b"0123456789001122334455")
 peer.stdin.write.assert_called_once_with("06:01:23:45:67:89\n")
 assert not ap.mock_calls
+station.wait.return_value = b"CLASSIC 1 13 0"
+with redirect_stdout(StringIO()):
+    remote.check_burst(station, None, 8)
+    try:
+        remote.check_burst(station, None, 9)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("too few concurrent L2CAP echoes accepted")
 peer.poll.return_value = 1
 try:
     remote.progress(station, ap)
@@ -756,6 +793,28 @@ except RuntimeError:
 else:
     raise AssertionError("dead Linux peer accepted")
 print("PASS  Linux Classic client keeps its address and leaves AP Bluetooth idle")
+
+with patch("subprocess.Popen") as spawn, redirect_stdout(StringIO()) as log:
+    peer = spawn.return_value.__enter__.return_value
+    peer.returncode = 0
+    peer.communicate.return_value = ("VERIFIED 123\n", None)
+    try:
+        with bluetooth_link("classic-burst", station, "peer"):
+            raise RuntimeError("missing Wi-Fi replies")
+    except RuntimeError as error:
+        assert str(error) == "missing Wi-Fi replies"
+    else:
+        raise AssertionError("Wi-Fi failure hidden by successful Bluetooth traffic")
+    assert "Linux verified 123 numbered echoes" in log.getvalue()
+    peer.communicate.return_value = ("", None)
+    try:
+        with bluetooth_link("classic-burst", station, "peer"):
+            pass
+    except RuntimeError as error:
+        assert "did not confirm" in str(error)
+    else:
+        raise AssertionError("missing Linux Bluetooth result accepted")
+print("PASS  Linux echo totals survive a Wi-Fi failure and are required for a successful trial")
 
 
 def check_classic_setup():

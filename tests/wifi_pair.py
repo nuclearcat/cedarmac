@@ -1400,6 +1400,12 @@ class BluetoothProbe:
         self.status(server)
         return self.status(client)
 
+    def check_burst(self, server, client, before):
+        completed = self.progress(server, client) - before
+        print(f"{self.activity} during trial {completed}", flush=True)
+        if completed < 5:
+            raise RuntimeError(f"{self.protocol} stalled during HT traffic")
+
     def continues(self, server, client, seconds=4):
         # A connected flag can outlive a stalled controller until its
         # supervision timeout. Require continued application progress.
@@ -1448,6 +1454,12 @@ class LinuxClassic(BluetoothProbe):
         return self.status(self.station)
 
 
+def classic_ssh_host(value):
+    if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.@-]*", value):
+        raise argparse.ArgumentTypeError("expected an SSH host or user@host")
+    return value
+
+
 @contextmanager
 def bluetooth_link(case, station, ssh):
     if not ssh:
@@ -1473,10 +1485,13 @@ def bluetooth_link(case, station, ssh):
                 peer.kill()
                 peer.communicate()
                 raise RuntimeError("Linux Bluetooth peer did not stop")
-        verified = re.fullmatch(r"VERIFIED ([1-9]\d*)", output.strip())
+            # Keep the independent L2CAP result even when the Wi-Fi
+            # check raised an exception. Preserve the original failure.
+            verified = re.fullmatch(r"VERIFIED ([1-9]\d*)", output.strip())
+            if not peer.returncode and verified:
+                print(f"Linux verified {verified[1]} numbered echoes", flush=True)
         if peer.returncode or not verified:
             raise RuntimeError("Linux Bluetooth peer did not confirm the echoes")
-        print(f"Linux verified {verified[1]} numbered echoes", flush=True)
 
 
 def coexist(ap, station, link, case):
@@ -1852,10 +1867,7 @@ def ht_bursts(ap, station, rx_window=None, link=None, history=False, listen_inte
         count, ap_report = ap_burst_report(ap)
         time.sleep(0.15)
         if link:
-            current = link.progress(station, ap)
-            print(f"{link.activity} during trial {current - last}", flush=True)
-            if current - last < 5:
-                raise RuntimeError(f"{link.protocol} stalled during HT traffic")
+            link.check_burst(station, ap, last)
         if stock:
             print(f"HT20 {'max' if policy else 'off'} {count}/120, {ap_report}", flush=True)
             if count != 120:
@@ -2039,7 +2051,7 @@ def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=N
             priorities(reference, cedar, case)
         if case in ("ap-ampdu-idf", "ap-ampdu-both-idf", "ap-ht40-idf"):
             priorities(cedar, reference, case)
-        if case == "ht-burst":
+        if case in ("ht-burst", "ht-burst-idf"):
             ht_bursts(reference, cedar, rx_window, history=history, listen_interval=listen_interval)
         if case in ("ble-burst", "classic-burst", "classic-burst-idf"):
             with bluetooth_link(case, cedar, classic_ssh) as link:
@@ -2083,7 +2095,8 @@ def main():
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--reference", default="/dev/ttyUSB1")
     parser.add_argument("--case", choices=("ap", "hidden-ap", "hidden", "combined", "vendor", "live-roles",
-                                           "ap-start-events", "stats", "netif", "quality", "peer-stats", "ht-burst", "recorder", "wmm", "amsdu",
+                                           "ap-start-events", "stats", "netif", "quality", "peer-stats",
+                                           "ht-burst", "ht-burst-idf", "recorder", "wmm", "amsdu",
                                            "uapsd", "uapsd-legacy", "fragments", "fragments-idf",
                                            "multi-ba", "multi-ba-both", "ap-ampdu", "ap-ampdu-idf",
                                            "ap-ampdu-both", "ap-ampdu-both-idf",
@@ -2105,7 +2118,8 @@ def main():
                         default="all")
     parser.add_argument("--country-code", help="local two-letter country for --case country")
     parser.add_argument("--wifi-device", help="idle Linux NetworkManager Wi-Fi adapter for --case security-sort")
-    parser.add_argument("--classic-ssh", help="use a Linux Classic client over SSH instead of Bluetooth on the AP")
+    parser.add_argument("--classic-ssh", type=classic_ssh_host,
+                        help="use a Linux Classic client over SSH instead of Bluetooth on the AP")
     parser.add_argument("--rx-window", type=int, help="require this negotiated RX window in --case ht-burst")
     parser.add_argument("--listen-interval", type=int, choices=(8, 10),
                         help="station listen interval in beacons for a paired HT20 burst (default 10)")
@@ -2114,11 +2128,10 @@ def main():
     bursts = ("ht-burst", "ble-burst", "classic-burst")
     if args.history and args.case not in bursts:
         parser.error("--history needs a burst test with a CedarMAC station")
-    if args.listen_interval is not None and args.case not in (*bursts, "classic-burst-idf"):
+    if args.listen_interval is not None and args.case not in (*bursts, "classic-burst-idf", "ht-burst-idf"):
         parser.error("--listen-interval needs a paired HT20 burst test")
-    if args.classic_ssh is not None and (not args.case.startswith("classic") or
-                                         not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.@-]*", args.classic_ssh)):
-        parser.error("--classic-ssh needs a Classic case and an SSH host or user@host")
+    if args.classic_ssh is not None and not args.case.startswith("classic"):
+        parser.error("--classic-ssh needs a Classic case")
     if args.rx_window is not None and (args.case != "ht-burst" or not 1 <= args.rx_window <= 32):
         parser.error("--rx-window needs --case ht-burst and a value between 1 and 32")
     if args.case == "security-sort" and not args.wifi_device:
@@ -2134,7 +2147,7 @@ def main():
         paired = ("fragments", "uapsd", "uapsd-legacy", "ap-ampdu", "ap-ampdu-both", "ap-ht40", "ap-ht40-mixed", "ap-ht40-narrow",
                   "csa-cedar", "roam", "roam-busy", "roam-repeat", "mbo", "measurements", "rrm", "btm", "ft", "ft-sae", "ft-btm", "ibss")
         peer = "cedar" if args.case in paired else "idf"
-        stock_pair = ("light-sleep-idf", "timer-idf", "classic-idf", "classic-first-idf",
+        stock_pair = ("light-sleep-idf", "timer-idf", "ht-burst-idf", "classic-idf", "classic-first-idf",
                       "classic-burst-idf", "classic-stop-idf", "classic-idle-idf")
         first = "idf" if args.case in stock_pair else "cedar"
         run(board(args.cedar, first), board(args.reference, peer), args.case, args.country_code,

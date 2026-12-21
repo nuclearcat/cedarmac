@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compare laptop-originated HT20 bursts on a private Linux AP with one ESP32 station."""
 import argparse
+from contextlib import ExitStack
 import socket
 import subprocess
 import sys
@@ -11,17 +12,22 @@ import serial
 
 from ht_echo import echo
 from wifi_lab import STATION_LAN, wireless_ap
-from wifi_pair import Board, burst_delta, burst_snapshot, profiles, report_incident
+from wifi_pair import (Board, bluetooth_link, burst_delta, burst_snapshot, classic_ssh_host,
+                       profiles, report_incident)
 
 
-def trial(station, sock, policy, count, history):
+def trial(station, sock, policy, count, history, link=None):
     station.command("M" if policy else "M0")
     time.sleep(1.25)
     if history:
         station.command("TRF")
     before = burst_snapshot(station)
+    if link:
+        last = link.progress(station, None)
     lost = echo(sock, 6, count, extra_wait=1.024 if policy else 0)
     after = burst_snapshot(station)
+    if link:
+        link.check_burst(station, None, last)
     if history:
         report_incident(station)
     if (after["policy"] != policy or after["effective"] != policy or
@@ -36,24 +42,34 @@ def trial(station, sock, policy, count, history):
             (delta["naps"] > 0 and delta["buffered"] > 0 if policy else not delta["naps"]))
 
 
-def run(station, interface, count, history=False):
+def run(station, interface, count, history=False, listen_interval=10, classic_ssh=None):
     auth = profiles()
     station.boot()
-    with wireless_ap(interface, b"link-5-" + auth[:8], auth[32:], sae=False, local_ip=True):
-        station.command("T", auth)
+    with ExitStack() as stack:
+        stack.enter_context(wireless_ap(interface, b"link-5-" + auth[:8], auth[32:], sae=False, local_ip=True))
+        print(f"HT20 station listen interval {listen_interval} beacons", flush=True)
+        station.command("T" if listen_interval == 10 else "S", auth)
         station.command("TL")
         station.command("s")
         station.command("C")
         station.command("U")
+        link = None
+        if classic_ssh:
+            # The Linux AP sends only Wi-Fi traffic. Use a separate
+            # Classic client so the station is the only shared radio.
+            link = stack.enter_context(bluetooth_link("classic-burst", station, classic_ssh))
+            link.start(station, None)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_ICMP) as sock:
             sock.bind((str(STATION_LAN[1]), 0))
             sock.connect((str(STATION_LAN[2]), 0))
             # Complete the full comparison even when some replies go missing.
-            results = [trial(station, sock, policy, count, history) for policy in (0, 2, 2, 0)]
+            results = [trial(station, sock, policy, count, history, link) for policy in (0, 2, 2, 0)]
         station.command("U")
         station.command("TK")
         station.command("D")
         station.command("Q")
+        if link:
+            link.continues(station, None)
     if not all(results):
         raise RuntimeError("Missing traffic, aggregation or sleep evidence")
     print(f"PASS  {count * 4} laptop echoes on one HT20 association with sleep off and maximum")
@@ -64,6 +80,10 @@ def main():
     parser.add_argument("--cedar", default="/dev/ttyUSB0")
     parser.add_argument("--wifi-device", required=True, help="idle Linux NetworkManager Wi-Fi adapter")
     parser.add_argument("--count", default=120, type=int, help="requests per trial in six-request bursts")
+    parser.add_argument("--listen-interval", type=int, choices=(8, 10), default=10,
+                        help="station listen interval in beacons (default 10)")
+    parser.add_argument("--classic-ssh", type=classic_ssh_host,
+                        help="also check a Classic Bluetooth link to a separate Linux host")
     parser.add_argument("--history", action="store_true", help="freeze the station recorder on burst failures")
     args = parser.parse_args()
     if not 12 <= args.count <= 1200 or args.count % 6:
@@ -71,7 +91,7 @@ def main():
     with serial.Serial(args.cedar, 115200, timeout=0.25, exclusive=True) as port:
         station = Board(port, "cedar")
         try:
-            run(station, args.wifi_device, args.count, args.history)
+            run(station, args.wifi_device, args.count, args.history, args.listen_interval, args.classic_ssh)
         finally:
             if station.ready:
                 port.rts = True

@@ -62,13 +62,16 @@ def check_echo():
         assert echo(Replies(), 24, 7200, lambda: polls.append(1)) == 0
         assert len(polls) == 301
         assert echo(Replies("drop")) == 1
-        assert echo(Replies("drop"), count=12, extra_wait=1.024) == 1
+        with redirect_stdout(StringIO()) as report:
+            assert echo(Replies("drop"), count=12, extra_wait=1.024) == 1
+        assert "peak unanswered 7." in report.getvalue()
         a = Buffered()
         assert echo(a, count=12, poll=a.poll) == 1 and a.polls == 3
         b = Buffered()
         with redirect_stdout(StringIO()) as report:
             assert echo(b, count=12, poll=b.poll, extra_wait=1.024) == 0
         assert b.sends == 12 and b.polls == 4 and "1 late reply during" in report.getvalue()
+        assert "peak unanswered 6." in report.getvalue()
         polls.clear()
         assert echo(Replies(), count=12, poll=lambda: polls.append(1), extra_wait=1.024) == 0
         assert len(polls) == 3

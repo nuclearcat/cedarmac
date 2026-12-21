@@ -457,7 +457,9 @@ beacons, default 10) for `classic-burst-idf` and `classic-burst`.
 Earlier stock control runs used eight beacons and CedarMAC used ten.
 The stock control checks the same 480 replies and association.
 CedarMAC also checks the negotiated RX window, Block ACK, buffer
-drops and modem naps.
+drops and modem naps. The [Linux AP variant](sleep.md#linux-ap-burst-test)
+uses one ESP32 and two Linux hosts to change the AP while keeping the
+same Classic client.
 
 #### Wi-Fi shutdown and simultaneous traffic
 

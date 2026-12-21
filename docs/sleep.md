@@ -699,6 +699,11 @@ off, maximum, maximum and off in that order. Each trial requires all
 120 unique replies, evidence of aggregation in both directions and the
 expected sleep behavior.
 
+For a control with stock ESP-IDF on both boards, use `--case ht-burst-idf`
+with the station connected to the `--cedar` port. The AP measures the
+same 480 replies. The stock station lacks CedarMAC's aggregation and
+sleep counters.
+
 On two M5StickC Plus2 boards running ESP-IDF v6.1.1, three consecutive
 runs of this test on the driver based on `3b21a13` returned 720/720
 with sleep off and 720/720 with maximum sleep. The station reported
@@ -730,6 +735,22 @@ to use datagram ICMP sockets. Leave 192.168.5.0/24 free. For example,
 ```sh
 python3 tests/linux_burst.py --cedar /dev/ttyACM0 --wifi-device wlan0 --count 1200
 ```
+
+To isolate the ESP32 AP's buffering behavior, repeat the
+[Classic Bluetooth test](integration.md#linux-classic-client) on this AP
+with an ESP32 station and a separate Linux Bluetooth client. Leave the
+Wi-Fi interface on the local host and use SSH for the Bluetooth peer.
+Run with and without `--classic-ssh` at the same `--listen-interval`
+(8 or 10 beacons, default 10).
+
+```sh
+python3 tests/linux_burst.py --cedar /dev/ttyACM0 --wifi-device wlan0 \
+    --count 120 --listen-interval 10 --classic-ssh user@host
+```
+
+The client opens its L2CAP link after the station joins. Each trial
+requires at least five echoes on that link. After Wi-Fi shutdown,
+the test checks L2CAP progress every second for four more seconds.
 
 The temporary WPA2 AP and station use static addresses .1 and .2,
 without DHCP or a new default route. The test sends six laptop echo

@@ -39,6 +39,7 @@ def echo(sock, burst_size=6, count=TOTAL, poll=None, interval=None, extra_wait=0
     # The sleep check spaces individual requests over multiple DTIMs.
     gap = burst_size / 60 if interval is None else interval
     late = 0
+    peak = 0
     # Preserve the normal observation window. If replies are still
     # outstanding, allow one scheduled nap without sending any retries.
     for burst in range(bursts + 2):
@@ -61,6 +62,7 @@ def echo(sock, burst_size=6, count=TOTAL, poll=None, interval=None, extra_wait=0
                 sent[seq] = body
                 # Linux supplies the identifier and checksum on a ping socket.
                 sock.send(struct.pack("!BBHHH", 8, 0, 0, 0, seq) + body)
+            peak = max(peak, len(sent) - len(received))
         while (remaining := deadline - time.monotonic()) > 0:
             if not select.select([sock], [], [], remaining)[0]:
                 break
@@ -79,7 +81,8 @@ def echo(sock, burst_size=6, count=TOTAL, poll=None, interval=None, extra_wait=0
     if late:
         noun = "reply" if late == 1 else "replies"
         print(f"Received {late} late {noun} during the extra modem sleep interval")
-    print(f"Verified {len(received)} of {len(sent)} replies. Missing by payload size {dict(missing)}")
+    print(f"Verified {len(received)} of {len(sent)} replies, peak unanswered {peak}. "
+          f"Missing by payload size {dict(missing)}")
     if missing:
         print("First missing sequences", sorted(sent.keys() - received)[:24])
     if {len(sent[i]) for i in received} != set(SIZES):
