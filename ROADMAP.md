@@ -79,10 +79,11 @@ work with the station and SoftAP. [Independent ESP-NOW retries](docs/espnow.md#i
 let a ready peer use another peer's retry delay. The [station recorder](docs/api.md#station-incident-recorder)
 can retain the events leading up to a failure.
 
-**Pending hardware checks.** [APSTA](docs/softap.md#verification) passed
-with a phone and laptop. [IPv4 routing and NAT](docs/softap.md#ipv4-routing-and-nat)
-have software tests only and still need a physical client.
-[Other open tests](TODO.md#-hardware-validation)
-include four simultaneous clients and airtime sharing under sustained load.
+**Relay testing.** [APSTA with IPv4 NAT](docs/softap.md#ipv4-routing-and-nat)
+passed DNS and upstream pings before and after reconnecting. A separate
+[HTTPS OTA test](docs/softap.md#relay-management-and-ota) verified both
+rollback and a successful update. [Open hardware checks](TODO.md#-hardware-validation)
+include plain routing with a static return route, four simultaneous
+clients and airtime sharing under sustained load.
 
 [Back to CedarMAC](README.md) · [Features](FEATURES.md) · [Benchmarks](BENCHMARKS.md)

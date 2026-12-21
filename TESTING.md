@@ -19,6 +19,8 @@ different firmware revisions.
 | [ESP-IDF station example](docs/api.md#esp-idf-station-example) | An M5StickC ran Espressif’s unchanged station source with CedarMAC. It joined a second board’s stock WPA2 AP, reconnected after an AP restart and answered five pings on each connection. |
 | [WPA3 and WPA2](docs/api.md#wpa3-and-wpa2-joins) | Two M5StickCs swapped station and AP roles. The full run returned 180/180 pings across 12 SAE and six WPA2 joins. An earlier run lost one ping. |
 | [SoftAP and simultaneous station mode](docs/softap.md#verification) | A phone obtained a lease and opened the ESP32’s web page while the station answered 120/120 pings from a laptop. |
+| [APSTA with IPv4 NAT](docs/softap.md#ipv4-routing-and-nat) | A stock ESP32 client retained its DHCP address, resolved names and received 10/10 upstream gateway replies before and after the relay reconnected. |
+| [Relay management and OTA](docs/softap.md#relay-management-and-ota) | The relay received 64 KiB over TCP from the upstream LAN. A separate two-board HTTPS update test verified rollback and a confirmed reboot. |
 | [Client isolation](docs/softap.md#two-client-test) | Linux and a stock ESP32 joined a CedarMAC AP. Across four reconnect cycles, client-to-client pings followed the selected isolation policy. |
 | [Two SSIDs on one radio](docs/softap.md#openwrt-and-the-stock-esp32) | An OpenWrt client joined each SSID ten times while the stock ESP32 stayed reachable on the other network. |
 | [ESP-NOW](docs/espnow.md#payload-length-sweep) | Two boards exchanged every v2 payload length from 1 to 1,470 bytes in both directions, in cleartext and with CCMP. [All 5,880 deliveries passed](docs/cve-status.md#radio-tests). |
@@ -48,7 +50,7 @@ Traffic still crossed the radio. The [data](docs/openwrt-wake.csv) mark those tr
 ## Still to verify
 
 Open checks include [phone provisioning](docs/smartconfig.md#send-from-a-phone),
-[APSTA routing and NAT with a physical client](docs/softap.md#ipv4-routing-and-nat)
+[plain routing with a static return route](docs/softap.md#ipv4-routing-and-nat)
 and the [Ethernet bridge with two wired clients](docs/wds.md#volunteer-hardware-check).
 See the [hardware checklist](TODO.md#-hardware-validation) for more.
 

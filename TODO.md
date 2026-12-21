@@ -122,7 +122,7 @@ Keep the numbers stable so discussions can refer to this list. See the
   on an ESP32 with Ethernet, a compatible AP and two wired clients.
   The in-memory host test passes. Confirm simultaneous upstream DHCP leases,
   acknowledgments and gateway traffic before and after reconnecting.
-- [x] **24.** [Optional APSTA IPv4 routing and NAT](docs/softap.md#ipv4-routing-and-nat) through lwIP. The software packet test passed for isolation, routing and NAT. [Hardware check pending](#-hardware-validation).
+- [x] **24.** [Optional APSTA IPv4 routing and NAT](docs/softap.md#ipv4-routing-and-nat) through lwIP. A stock ESP32 client passed DHCP, DNS and upstream gateway checks through NAT before and after reconnect.
 - [ ] **25.** Verify [IBSS interoperability with Linux](docs/ibss.md#volunteer-hardware-check).
   [Two ESP32s](docs/ibss.md#two-esp32-boards) passed both startup orders
   and all 20 pings. The tested Linux ath12k adapter did not advertise IBSS.
@@ -258,7 +258,8 @@ which ones to add to the numbered roadmap.
 - [x] Test discovery, reconnect and modem sleep with a physical hidden AP
 - [ ] Test simultaneous encrypted ESP-NOW peers.
 - [x] Verified [SoftAP isolation](docs/softap.md#two-client-test) and opt-in forwarding with two physical clients.
-- [ ] Verify APSTA routing and NAT (item 24) with a physical client, including DNS, return traffic and an upstream reconnect.
+- [x] Verify [APSTA NAT](docs/softap.md#ipv4-routing-and-nat) with a physical client, including DNS, return traffic and an upstream reconnect.
+- [ ] Test plain IPv4 routing without NAT on hardware with a static return route on the upstream router.
 - [ ] Verify [HT40 and STBC CSI](docs/csi.md) on hardware. Compare
   subcarrier order and scaling with an independent receiver. Current live
   checks cover legacy OFDM and HT20.

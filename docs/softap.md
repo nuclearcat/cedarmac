@@ -529,11 +529,13 @@ APSTA keeps the two networks separate by default. CedarMAC honors
 [ESP-IDF's lwIP options](https://github.com/espressif/esp-idf/blob/v6.1.1/components/lwip/Kconfig#L259-L270)
 in both component and patched SDK builds. Leave IPv6 forwarding off.
 
-**Test coverage.** A phone reached the ESP32’s local page while the
-station exchanged traffic with its upstream network in the
-[APSTA hardware test](#verification). Forwarding between the two
-networks has passed only the QEMU packet test below. Routing and NAT
-still need a physical client.
+**Tested over the air.** A stock ESP-IDF station joined a CedarMAC
+M5StickC acting as a WPA2 access point and IPv4 NAT router. The client
+obtained a DHCP lease, resolved a DNS name and received 10/10 ping
+replies from the upstream gateway. We disconnected and rejoined the
+relay’s upstream station while the client stayed associated. The client
+kept its address, resolved a different name and received another 10/10
+replies. Plain routing with a static return route has software coverage.
 
 | Application | Configure under **Component config → LWIP** |
 | --- | --- |
@@ -582,6 +584,33 @@ during and after translation. To check plain routing, use
 Disable IPv4 forwarding too to verify isolation in both directions.
 
 </details>
+
+### Relay management and OTA
+
+The relay has its own DHCP lease on the upstream LAN. Read
+`event->ip_info.ip` from the `ip_event_got_ip_t` in
+`IP_EVENT_STA_GOT_IP`, or call `esp_netif_get_ip_info(sta, &info)`.
+Use the station MAC for a DHCP reservation. The SoftAP address is the
+gateway for downstream clients. NAT does not put those clients on the
+upstream subnet or forward LAN discovery broadcasts.
+
+In a separate test, a second ESP32 on the upstream LAN reached the
+relay’s station address on 5/5 pings and sent it 64 KiB over TCP.
+No port mapping was needed to reach the relay itself.
+
+An application can use [ESP-IDF HTTPS OTA](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/system/esp_https_ota.html)
+over the station link. Install an [OTA partition table and bootloader with rollback](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/system/ota.html)
+when first flashing over USB. The standalone example has no updater.
+Provision the Wi-Fi profile across boots and confirm the new image
+only after checking the connection and required services. Forwarding
+pauses while the relay reboots.
+
+On two isolated M5StickCs, the APSTA test application fetched an
+833,200-byte image over verified HTTPS from the other board. The 4 MiB
+relay had two 1,700 KiB app slots. A reset before confirmation restored
+the previous image. A second update passed its station, SoftAP and
+gateway checks, confirmed the image and booted it again. The test
+controller supplied disposable Wi-Fi settings over USB at each boot.
 
 ## Phone test
 

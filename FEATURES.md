@@ -9,7 +9,7 @@ for the setups, results and remaining hardware checks.
 
 | Feature and CedarMAC limits | CedarMAC | [IDF](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_wifi.html) |
 | --- | :---: | :---: |
-| [Station, SoftAP and APSTA](docs/softap.md)<br>*[Tested over the air](docs/softap.md#verification) on one shared channel, [four AP clients by default](docs/api.md#sharing-pairwise-keys). [Optional IPv4 routing and NAT](docs/softap.md#ipv4-routing-and-nat) have software tests only.* | ✅ | ✅ |
+| [Station, SoftAP and APSTA](docs/softap.md)<br>*One shared channel, [four AP clients by default](docs/api.md#sharing-pairwise-keys). [IPv4 NAT](docs/softap.md#ipv4-routing-and-nat) and [relay OTA with rollback](docs/softap.md#relay-management-and-ota) tested over the air.* | ✅ | ✅ |
 | [802.11b/g/n](docs/ht.md)<br>*Station and [SoftAP](docs/softap.md#ht40) HT20/HT40* | ✅ | ✅ |
 | [A-MPDU / A-MSDU](docs/ht.md#receive-path)<br>*Station supports up to [eight TX](docs/ht.md#multiple-transmit-agreements) and [two RX](docs/ht.md#two-receive-agreements) Block ACK agreements, plus [paired A-MSDU TX](docs/ht.md#transmit-a-msdus)* | 🟡 | ✅ |
 | [Active, passive and hidden scans](docs/scan.md)<br>*Optional directed probes* | ✅ | ✅ |
