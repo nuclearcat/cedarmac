@@ -382,7 +382,7 @@ python tests/wifi_pair.py --cedar /dev/ttyUSB0 --reference /dev/ttyUSB1 --case c
 python tests/wifi_pair.py --cedar /dev/ttyUSB0 --reference /dev/ttyUSB1 --case classic-first-idf
 
 # CedarMAC station and stock AP
-for test in classic classic-first classic-burst
+for test in classic classic-first classic-idle classic-burst classic-stop
 do
     python tests/wifi_pair.py --cedar /dev/ttyUSB0 --reference /dev/ttyUSB1 --case "$test"
 done
@@ -435,10 +435,18 @@ CedarMAC and drop the suffix.
 
 ```sh
 python tests/wifi_pair.py --cedar /dev/ttyUSB0 --reference /dev/ttyUSB1 \
+    --case classic-idle-idf --classic-ssh user@host
+python tests/wifi_pair.py --cedar /dev/ttyUSB0 --reference /dev/ttyUSB1 \
     --case classic-stop-idf --classic-ssh user@host
 python tests/wifi_pair.py --cedar /dev/ttyUSB0 --reference /dev/ttyUSB1 \
     --case classic-burst-idf --classic-ssh user@host
 ```
+
+`classic-idle` starts Bluetooth first, joins the AP with sleep off and
+leaves Wi-Fi quiet for eight seconds. It checks L2CAP progress every
+second, then checks the original association and DHCP lease before and
+after five pings. Continuous pings can conceal missed beacons by
+resetting the station's six-second inactivity timer.
 
 `classic-stop` checks progress for four seconds before disconnecting
 and four seconds after stopping the station. It isolates shutdown
@@ -479,7 +487,7 @@ For an ESP32 station with the built-in Bluedroid BR/EDR-only controller,
 enable `CONFIG_CEDARMAC_BT_COEX=y` under **CedarMAC Wi-Fi**. To reproduce
 the test, append [this defaults file](../tests/sdkconfig.coex.defaults)
 after `tests/sdkconfig.classic.defaults` on the CedarMAC station. Keep
-the reference build unchanged. Run `classic-first`, `classic`,
+the reference build unchanged. Run `classic-first`, `classic`, `classic-idle`,
 `classic-burst` and `classic-stop` with the Linux client above.
 
 This experimental option links ESP-IDF's proprietary `libcoexist.a`
@@ -508,6 +516,15 @@ One more burst attempt failed to open the Classic link, including its
 retry. The isolated shutdown test passed after one initial page retry.
 Both preceded the Linux teardown change below. Enabling the scheduler
 grew the test image with the recorder from 920,320 bytes to 933,616 bytes.
+
+Two later bursts on the same firmware returned 469/480 and 479/480.
+The recorder showed 11 skipped RX positions in the first run and one
+failed transmission in the second. A repeat of `classic-first` also
+missed a ping, and another failed to find the AP (reason 201).
+In an instrumented run both ping cycles passed even though the station
+heard only one beacon per cycle. With Wi-Fi idle it missed the AP's
+beacons for six seconds and disconnected (reason 200). The stock
+station passed `classic-idle-idf` with 132 Linux echoes.
 
 The measurements cover one numbered L2CAP echo stream and an HT20
 station on channel 6. Audio, multiple links, dual-mode Bluetooth,

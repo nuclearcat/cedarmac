@@ -15,7 +15,7 @@ from espnow_pair import Board, SIZES, pair
 from espnow_checks import delivery as now_delivery, schedule as now_schedule, search as now_search
 from footprint.run import summary as footprint_summary, trial as footprint_trial
 from wifi_pair import (Board as WifiBoard, BLE, CLASSIC, LinuxClassic, ap_agreements, ap_tx_agreements, check_agreements,
-                       check_sleep_steps, roam, scan_join, sleep_snapshot, station_history, window_timing)
+                       check_sleep_steps, coexist, roam, scan_join, sleep_snapshot, station_history, window_timing)
 from wpa3_station import results as sae_results, send_profile
 from radio_pair import Radio, rates as check_radio_rates, run as run_radio
 
@@ -685,6 +685,20 @@ for link in (BLE, CLASSIC):
             else:
                 raise AssertionError("invalid or stalled Bluetooth link accepted")
     print(f"PASS  Continued {link.activity} required after Wi-Fi stops")
+
+
+for name, profile, suffix in (("cedar", "T", ""), ("idf", "p", "-idf")):
+    station, ap, link = Mock(), Mock(), Mock()
+    station.name = name
+    events = []
+    station.command.side_effect = lambda op, *args: events.append(op)
+    link.start.side_effect = lambda *args: events.append("Classic") or 1
+    link.continues.side_effect = lambda *args, seconds=4: events.append(seconds) or 100
+    with redirect_stdout(StringIO()):
+        coexist(ap, station, link, "classic-idle" + suffix)
+    assert events == ["Classic", profile, "M0", "s", "C", 8, "TK", "U", "TK", "D", "Q", 4]
+    assert [c.args[0] for c in ap.command.call_args_list] == ["A", "L", "E", "Q"]
+print("PASS  Classic idle case leaves Wi-Fi quiet before checking lease and pings on both drivers")
 
 
 station, ap, peer = Mock(), Mock(), Mock()

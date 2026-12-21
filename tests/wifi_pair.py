@@ -1400,15 +1400,15 @@ class BluetoothProbe:
         self.status(server)
         return self.status(client)
 
-    def continues(self, server, client):
+    def continues(self, server, client, seconds=4):
         # A connected flag can outlive a stalled controller until its
         # supervision timeout. Require continued application progress.
         last = self.progress(server, client)
-        for _ in range(4):
+        for _ in range(seconds):
             time.sleep(1)
             current = self.progress(server, client)
             if current - last < 3:
-                raise RuntimeError(f"{self.protocol} stalled after Wi-Fi shutdown")
+                raise RuntimeError(f"{self.protocol} stopped making progress")
             last = current
         return last
 
@@ -1479,7 +1479,7 @@ def bluetooth_link(case, station, ssh):
         print(f"Linux verified {verified[1]} numbered echoes", flush=True)
 
 
-def coexist(ap, station, link, bluetooth_first, stop_only=False):
+def coexist(ap, station, link, case):
     def start_wifi():
         auth = profiles()
         ap.command("A", auth)
@@ -1491,6 +1491,7 @@ def coexist(ap, station, link, bluetooth_first, stop_only=False):
         station.command("C")
         ap.command("L")
 
+    bluetooth_first = "-first" in case or "-idle" in case
     if bluetooth_first:
         first = link.start(ap, station)
         start_wifi()
@@ -1498,7 +1499,23 @@ def coexist(ap, station, link, bluetooth_first, stop_only=False):
         start_wifi()
         first = link.start(ap, station)
 
-    if stop_only:
+    if "-idle" in case:
+        # Pings refresh the station's inactivity deadline even when it
+        # misses beacons. Leave Wi-Fi quiet past the six-second timeout.
+        link.continues(ap, station, seconds=8)
+        station.command("TK")
+        station.command("U")
+        station.command("TK")
+        station.command("D")
+        ap.command("E")
+        station.command("Q")
+        ap.command("Q")
+        last = link.continues(ap, station)
+        print(f"PASS  Wi-Fi retained its lease and answered after eight idle seconds, "
+              f"{last - first} {link.activity} through shutdown", flush=True)
+        return
+
+    if "-stop" in case:
         # Isolate shutdown from traffic loss on a simultaneous Wi-Fi link.
         link.continues(ap, station)
         station.command("D")
@@ -1990,9 +2007,9 @@ def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=N
         if case == "ap-timing":
             ap_timing(cedar, reference)
         if case in ("ble", "ble-first", "classic", "classic-first", "classic-idf", "classic-first-idf",
-                    "classic-stop", "classic-stop-idf"):
+                    "classic-stop", "classic-stop-idf", "classic-idle", "classic-idle-idf"):
             with bluetooth_link(case, cedar, classic_ssh) as link:
-                coexist(reference, cedar, link, "-first" in case, "-stop" in case)
+                coexist(reference, cedar, link, case)
         if case == "fragments":
             fragments(reference, cedar)
         if case == "fragments-idf":
@@ -2055,8 +2072,9 @@ def main():
                                            "ap-limit", "ap-multicast", "ap-timing", "key-split", "ibss",
                                            "multi-scan", "scan-connect", "ofdm", "strongest", "security-sort",
                                            "timer", "timer-idf", "ble", "ble-first", "ble-burst",
-                                           "classic", "classic-first", "classic-burst", "classic-stop",
+                                           "classic", "classic-first", "classic-burst", "classic-stop", "classic-idle",
                                            "classic-idf", "classic-first-idf", "classic-burst-idf", "classic-stop-idf",
+                                           "classic-idle-idf",
                                            "country", "power", "carrier", "pmf",
                                            "owe", "owe-station", "owe-ap",
                                            "wpa3", "wpa3-station", "wpa3-ap", "wpa3-cache", "wpa3-stress", "offchannel",
@@ -2093,7 +2111,7 @@ def main():
                   "csa-cedar", "roam", "roam-busy", "roam-repeat", "mbo", "measurements", "rrm", "btm", "ft", "ft-sae", "ft-btm", "ibss")
         peer = "cedar" if args.case in paired else "idf"
         stock_pair = ("light-sleep-idf", "timer-idf", "classic-idf", "classic-first-idf",
-                      "classic-burst-idf", "classic-stop-idf")
+                      "classic-burst-idf", "classic-stop-idf", "classic-idle-idf")
         first = "idf" if args.case in stock_pair else "cedar"
         run(board(args.cedar, first), board(args.reference, peer), args.case, args.country_code,
             args.wifi_device, args.rx_window, args.classic_ssh, args.history)
