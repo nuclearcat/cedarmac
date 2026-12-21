@@ -1,7 +1,8 @@
 # Feature comparison
 
 IDF refers to [Espressif’s stock driver](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-driver/overview.html)
-for the `esp32` target in ESP-IDF v6.1.1. Notes under each feature describe CedarMAC.
+for the `esp32` target in ESP-IDF v6.1.1. Both drivers run on the ESP32.
+Notes under each feature describe CedarMAC.
 
 ✅ Supported · 🟡 Partial · ❌ Missing
 
@@ -11,7 +12,7 @@ for the `esp32` target in ESP-IDF v6.1.1. Notes under each feature describe Ceda
 | [802.11b/g/n](docs/ht.md)<br>*Station and [SoftAP](docs/softap.md#ht40) HT20/HT40* | ✅ | ✅ |
 | [A-MPDU / A-MSDU](docs/ht.md#receive-path)<br>*Station supports up to [eight TX](docs/ht.md#multiple-transmit-agreements) and [two RX](docs/ht.md#two-receive-agreements) Block ACK agreements, plus [paired A-MSDU TX](docs/ht.md#transmit-a-msdus)* | 🟡 | ✅ |
 | [Active, passive and hidden scans](docs/scan.md)<br>*Optional directed probes* | ✅ | ✅ |
-| [SmartConfig](docs/smartconfig.md)<br>*Enable `CONFIG_CEDARMAC_SMARTCONFIG=y` for ESPTouch v1/v2, AirKiss and combined mode. Live phone verification pending.* | 🟡 | ✅ |
+| [SmartConfig](docs/smartconfig.md)<br>*Enable `CONFIG_CEDARMAC_SMARTCONFIG=y` for ESPTouch v1/v2, AirKiss and combined mode. Encrypted v2 passed with the [Linux sender](docs/smartconfig.md#send-from-linux) on hardware. Phone test pending.* | 🟡 | ✅ |
 | [Wi-Fi Easy Connect (DPP)](docs/idf-compatibility.md#wi-fi-easy-connect)<br>*Stock supports the QR enrollee. [Both CedarMAC roles are planned](TODO.md#wi-fi-easy-connect-milestones).* | ❌ | ✅ |
 | [WPS station enrollee and SoftAP registrar](docs/idf-compatibility.md#link-coverage) | ❌ | ✅ |
 | [Roaming](docs/scan.md#roaming)<br>*802.11k neighbors and [measurements](docs/scan.md#80211k-measurements), 11v BTM, 11r FT-PSK and FT-SAE. [Both SDK roaming examples](docs/idf-compatibility.md#sdk-examples) start with their original [2.4 GHz MBO](docs/api.md#multi-band-operation) settings.* | 🟡 | ✅ |
@@ -36,15 +37,15 @@ for the `esp32` target in ESP-IDF v6.1.1. Notes under each feature describe Ceda
 | [Wi-Fi and Bluetooth coexistence](docs/integration.md#bluetooth-le)<br>*One NimBLE link passed traffic and restart tests. With the [optional proprietary scheduler](docs/integration.md#optional-classic-scheduler), one laptop L2CAP link passed both startup orders. [Sustained Wi-Fi traffic](docs/sleep.md#matched-channel-tests) and [Classic on both boards](docs/integration.md#classic-on-both-esp32-boards) still have failures.* | 🟡 | ✅ |
 | [FTM ranging](docs/api.md#fine-timing-measurement)<br>*Compatibility calls only* | ❌ | ❌ |
 | [Wi-Fi API](docs/api.md#api-inventory)<br>*89 of 89 baseline `esp_wifi.h` functions, [custom interfaces](docs/api.md#custom-wi-fi-interfaces), [ESP-NETIF drivers](docs/api.md#low-level-wi-fi-drivers) and [AP client IPv4 lookup](docs/idf-compatibility.md#softap-client-addresses). [Two optional calls](docs/idf-compatibility.md#conditional-wi-fi-calls) remain missing.* | 🟡 | ✅ |
-| [Flash-backed profiles](docs/api.md#flash-storage)<br>*Opt in with `CONFIG_CEDARMAC_NVS=y`. [Stock profiles need migration](docs/idf-compatibility.md#stored-profiles). Restart and reset verified in QEMU and on [two M5StickC Plus2 boards](docs/api.md#test-with-a-disposable-partition).* | ✅ | ✅ |
+| [Flash-backed profiles](docs/api.md#flash-storage)<br>*Opt in with `CONFIG_CEDARMAC_NVS=y`. [Stock profiles need migration](docs/idf-compatibility.md#stored-profiles). Restart and reset verified on [two M5StickC Plus2 boards](docs/api.md#test-with-a-disposable-partition) and separately in QEMU.* | ✅ | ✅ |
 
 The [ESP-IDF compatibility audit](docs/idf-compatibility.md) covers
 [301 functions in 18 headers](tests/idf_compat/esp32.csv), 18 SDK examples
 and [23 configuration checks](tests/idf_profiles/esp32.csv). The [porting guide](docs/integration.md#porting-an-existing-project)
 lists settings to review when switching drivers.
 
-CedarMAC also offers [two virtual SoftAP networks](docs/softap.md#two-virtual-softap-networks)
-in AP mode. Each has its own SSID, BSSID, keys and IPv4 DHCP server.
+CedarMAC can host [two SoftAP networks on one ESP32 radio](docs/softap.md#two-virtual-softap-networks).
+Each has its own SSID, BSSID, keys and IPv4 DHCP server.
 Both use the same 20 MHz channel. The second AP occupies the station
 receiver, so an upstream Wi-Fi connection is unavailable.
 

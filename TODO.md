@@ -213,7 +213,7 @@ which ones to add to the numbered roadmap.
 - [x] [ESP-NOW temporary channels and switch-channel TX](docs/espnow.md#temporary-channels)
 - [x] [Channel State Information (CSI) reporting](docs/csi.md)
 - [x] [ESP-IDF `esp_wifi_*` compatibility layer](docs/api.md) for station, SoftAP, APSTA and null mode
-- [x] [SmartConfig](docs/smartconfig.md) with ESPTouch v1, v2, reserved data and optional mode 2 encryption. Verified on the host and in ESP Emulator.
+- [x] [SmartConfig](docs/smartconfig.md) with ESPTouch v1, v2, reserved data and optional mode 2 encryption. Encrypted v2 passed on two M5StickCs with a [Linux sender](docs/smartconfig.md#send-from-linux).
 - [x] [AirKiss and automatic ESPTouch v1/AirKiss selection](docs/smartconfig.md) with Tencent Cloud and Espressif sender fixtures. Both selections verified in ESP Emulator.
 - [x] [Country settings and 802.11d](docs/api.md#country-settings)
 - [x] [Transmit power control](docs/api.md#transmit-power)
@@ -242,6 +242,7 @@ which ones to add to the numbered roadmap.
     instrument. Repeat on a second pair of boards.
   - [ ] If short frames still stand out under light load, check ACK timing,
     receive recovery and automatic gain control on the sender.
+- [x] [Encrypted ESPTouch v2 from Linux](docs/smartconfig.md#laptop-and-two-esp32-boards) on a disposable WPA2 network. Check profile delivery, association, DHCP and receipt of the UDP acknowledgment on the laptop.
 - [ ] [SmartConfig](docs/smartconfig.md#verification) with a real phone and ESP32. Check AirKiss, ESPTouch v1, both combined-mode senders and encrypted v2 on a disposable WPA2 network. Verify DHCP, phone confirmation, cancellation, retry and APSTA on the AP’s channel.
 - [x] [NVS restart and reset](docs/api.md#test-with-a-disposable-partition) on two M5StickC Plus2 boards, with full and station-only firmware.
 - [x] Filled both SoftAP slots in a two-slot key split, including a sleeping client and group rekey (item 5).

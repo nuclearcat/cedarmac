@@ -1887,6 +1887,12 @@ Use `--rounds 6` to extend the home-channel test.
 
 ## Hardware results
 
+In the [ESPTouch v2 hardware test](smartconfig.md#laptop-and-two-esp32-boards),
+a Linux laptop sent an encrypted Wi-Fi profile over the air. One M5StickC
+ran the CedarMAC receiver and the other ran a stock ESP-IDF WPA2 access
+point. The receiver joined, obtained a DHCP lease and sent a UDP
+acknowledgment that reached the laptop.
+
 Two M5StickC Plus2 boards with ESP-IDF v6.1.1 ran the
 [live role test](#changing-roles-while-running) from `9a5e5d2` twice.
 The paired CedarMAC build used DFS and AP relay support with the

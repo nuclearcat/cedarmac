@@ -68,10 +68,13 @@ work with the station and SoftAP. [Independent ESP-NOW retries](docs/espnow.md#i
 let a ready peer use another peer's retry delay. The [station recorder](docs/api.md#station-incident-recorder)
 can retain the events leading up to a failure.
 
-**Hardware coverage.** The two-client test filled both configured slots
-and checked sleep delivery, group rekeying and slot reuse. APSTA routing
-and NAT passed in QEMU. [Further hardware checks](TODO.md#-hardware-validation)
-include four simultaneous clients, routing with a physical client and
-airtime sharing under sustained load.
+**ESP32 hardware tests.** The two-client test filled both configured slots
+and checked sleep delivery, group rekeying and slot reuse. Two M5StickCs
+and a Linux laptop completed [encrypted ESPTouch v2 provisioning](docs/smartconfig.md#laptop-and-two-esp32-boards)
+over the air.
+
+**Pending hardware checks.** APSTA routing and NAT have passed in QEMU
+and still need a physical client. [Other open tests](TODO.md#-hardware-validation)
+include four simultaneous clients and airtime sharing under sustained load.
 
 [Back to CedarMAC](README.md) · [Features](FEATURES.md) · [Benchmarks](BENCHMARKS.md)

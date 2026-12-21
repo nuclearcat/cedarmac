@@ -13,8 +13,10 @@ on 21 December 2026.
 
 We checked [which stock libraries provide these functions](docs/cve-status.md#build-evidence)
 and tested CedarMAC on the host and [two ESP32 boards](docs/cve-status.md#radio-tests).
-The radio tests cover ordinary operation. Encrypted ESPTouch v2 passed
-on the host and in the ESP32 emulator. A real phone test remains open.
+The radio tests cover ordinary operation. [Encrypted ESPTouch v2 passed
+on two physical M5StickCs](docs/smartconfig.md#laptop-and-two-esp32-boards).
+A Linux laptop sent the profile and received the UDP acknowledgment.
+Testing with a phone remains open.
 See the [verification limits](docs/cve-status.md#more-evidence-needed).
 
 The scope ends at the replaced Wi-Fi functions. It excludes silicon,
