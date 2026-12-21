@@ -221,7 +221,7 @@ static void observe(unsigned aid, const rx_mpdu_t *mpdu)
     }
 #ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
     if (phy.aggregate) {
-        unsigned tid = mpdu->bytes[HEADER] & 15;
+        unsigned tid = mpdu->bytes[data_address_end(mpdu->bytes)] & 15;
         if (!(reported[aid].aggregated & (1u << tid))) {
             reported[aid].aggregated |= 1u << tid;
             ESP_LOGI(TAG, "Client %u RX A-MPDU TID %u delivered MCS%u", aid, tid, phy.mcs);
@@ -482,7 +482,7 @@ static void complete(void)
         reported[meta.aid].qos = true;
         unsigned rate = tx_tenths_mbps(current.rate, meta.wide);
         ESP_LOGI(TAG, "Client %u acknowledged QoS data, TID %u, %u.%u Mbit/s",
-                 meta.aid, sent[HEADER] & 7, rate / 10, rate % 10);
+                 meta.aid, sent[data_address_end(sent)] & 7, rate / 10, rate % 10);
     }
     if (current.rate >= TX_HT && !reported[meta.aid].ht_tx) {
         reported[meta.aid].ht_tx = true;
@@ -873,6 +873,9 @@ esp_err_t softap_radio_prepare(void)
 {
 #ifdef CONFIG_CEDARMAC_IDF_API
     profile = make_profile(&idf.profiles[WIFI_IF_AP]);
+#ifdef CONFIG_CEDARMAC_AP_WDS
+    profile.wds = idf.ap_wds.count ? &idf.ap_wds : NULL;
+#endif
     memcpy(profile.mac, idf.mac[WIFI_IF_AP], 6);
     ESP_RETURN_ON_ERROR(idf_open_port(NET_PORT_AP), TAG, "Create AP interface");
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP

@@ -2268,6 +2268,61 @@ static void wds_commands(void)
 }
 #endif
 
+#ifdef CONFIG_CEDARMAC_AP_WDS
+static void ap_wds_commands(void)
+{
+    cedarmac_ap_wds_config_t cfg = {
+        .routes = {
+            {{2, 1, 0, 0, 0, 1}, {2, 2, 0, 0, 0, 1}},
+            {{2, 1, 0, 0, 0, 1}, {2, 2, 0, 0, 0, 2}},
+        },
+        .count = 2,
+    };
+    assert(call(IDF_INIT) == ESP_OK);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_STA) == ESP_OK);
+    assert(call(IDF_AP_WDS_CONFIG, .input = &cfg) == ESP_ERR_WIFI_MODE);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_AP) == ESP_OK);
+    assert(call(IDF_AP_WDS_CONFIG, .input = &cfg) == ESP_ERR_WIFI_SSID);
+    wifi_config_t c = {.ap = {.ssid = "bridge", .channel = 6}};
+    idf_profile_t p;
+    assert(idf_profile_prepare(WIFI_IF_AP, &c, &p) == ESP_OK);
+    assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &p,
+                .profile_generation = idf_profile_generation()) == ESP_OK);
+    assert(call(IDF_AP_WDS_CONFIG, .input = &cfg) == ESP_OK);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_STA) == ESP_ERR_WIFI_MODE);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == ESP_OK);
+    assert(call(IDF_SET_MAC, .input = cfg.routes[0].client) == ESP_ERR_WIFI_MAC);
+    assert(call(IDF_SET_MAC, .role = WIFI_IF_AP, .input = cfg.routes[0].station) == ESP_ERR_WIFI_MAC);
+    for (unsigned i = 0; i < 8; ++i) {
+        cedarmac_ap_wds_config_t bad = cfg;
+        switch (i) {
+        case 0: bad.count = 0; break;
+        case 1: bad.count = CEDARMAC_WDS_CLIENTS + 1; break;
+        case 2: bad.routes[1].station[0] |= 1; break;
+        case 3: memset(bad.routes[0].client, 0, 6); break;
+        case 4: memcpy(bad.routes[0].client, bad.routes[1].client, 6); break;
+        case 5: memcpy(bad.routes[1].station, bad.routes[0].client, 6); break;
+        case 6: memcpy(bad.routes[1].station, idf.mac[WIFI_IF_AP], 6); break;
+        case 7: memcpy(bad.routes[1].client, idf.mac[WIFI_IF_STA], 6); break;
+        }
+        assert(call(IDF_AP_WDS_CONFIG, .input = &bad) == ESP_ERR_INVALID_ARG);
+        assert(!memcmp(&idf.ap_wds, &cfg, sizeof(cfg)));
+    }
+    cfg.routes[0].client[5] = 3;
+    assert(idf.ap_wds.routes[0].client[5] == 1);
+    assert(call(IDF_START) == ESP_OK);
+    assert(call(IDF_AP_WDS_CONFIG) == ESP_ERR_WIFI_NOT_STOPPED);
+    assert(call(IDF_STOP) == ESP_OK && idf.ap_wds.count == 2);
+    assert(call(IDF_AP_WDS_CONFIG) == ESP_OK && !idf.ap_wds.count);
+    assert(call(IDF_AP_WDS_CONFIG, .input = &cfg) == ESP_OK);
+    assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &p,
+                .profile_generation = idf_profile_generation()) == ESP_OK && !idf.ap_wds.count);
+    idf_profile_clear(&p);
+    assert(call(IDF_DEINIT) == ESP_OK);
+    puts("PASS  SoftAP WDS route ownership, mode changes, address conflicts and profile replacement");
+}
+#endif
+
 #ifdef CONFIG_CEDARMAC_IBSS
 static void ibss_commands(void)
 {
@@ -2717,6 +2772,9 @@ int main(void)
     peer_visits();
 #ifdef CONFIG_CEDARMAC_WDS
     wds_commands();
+#endif
+#ifdef CONFIG_CEDARMAC_AP_WDS
+    ap_wds_commands();
 #endif
 #ifdef CONFIG_CEDARMAC_IBSS
     ibss_commands();

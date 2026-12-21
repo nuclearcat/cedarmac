@@ -21,6 +21,19 @@ static inline size_t data_address_end(const uint8_t *f)
     return 24;
 }
 
+// The AP checks the fourth address against its route table separately.
+// All four-address transmissions are between unicast radio peers.
+static inline bool ap_data_direction(const uint8_t *f, bool uplink)
+{
+    unsigned ds = f[1] & 3;
+#ifdef CONFIG_CEDARMAC_AP_WDS
+    if (ds == 3) {
+        return !(f[4] & 1);
+    }
+#endif
+    return ds == (uplink ? 1 : 2);
+}
+
 // A continuation has no second LLC/SNAP header. Its final piece can
 // consist of a single byte. Only unicast data can use this exception.
 static inline size_t data_min_body(const uint8_t *f)

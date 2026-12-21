@@ -383,6 +383,20 @@ static void ap_wmm(void)
         assert(REG(0x1260) == (0x07003c80u | (rate & 7) | ((rate & 8) << 28)));
     }
     puts("PASS  SoftAP HT20/40 unicast DMA, all MCS and guard intervals, key slot and normal ACK");
+#ifdef CONFIG_CEDARMAC_AP_WDS
+    tx_dma_t wds = {0};
+    tx_frame_t four = {p, 72, 16};
+    p[1] = 0x43;
+    p[24] = 0x3e; // Address 4 is neither the TID nor part of the CCMP header.
+    p[29] = 0xe0;
+    p[30] = 5;
+    p[35] = 0x60;
+    assert(!tx_dma_ap(&r, &wds, &four, WMAC_AP_INTERFACE, 4, false, 0, UINT32_MAX));
+    p[35] = 0x20;
+    assert(tx_dma_ap(&r, &wds, &four, WMAC_AP_INTERFACE, 4, false, 0, UINT32_MAX));
+    assert(REG(0xd1c) == initial[2] && p[24] == 0x3e && p[30] == 5);
+    puts("PASS  SoftAP WDS DMA selects QoS and CCMP fields following address 4");
+#endif
 }
 
 static void pair(void)
@@ -430,6 +444,15 @@ static void pair(void)
     assert(tx_dma_aggregate(&r, &tx, &tail, frames, 2, &link, false, 0));
     assert(tx.seq.qos[0] == 2 && !tx.seq.qos[2] && a[28] == 2 && b[28] == 2);
     puts("PASS  WDS aggregation and sequencing use the QoS field after address 4");
+#ifdef CONFIG_CEDARMAC_AP_WDS
+    tx = (tx_dma_t){0};
+    a[8] = b[8] = 2;
+    a[39] = b[39] = 0x20;
+    a[28] = 0x3e;
+    assert(wmac_set_ap_key(&r, WMAC_AP_INTERFACE, 4, a + 8, (uint8_t[16]){3}));
+    assert(tx_dma_ap_aggregate(&r, &tx, &tail, frames, 2, &link, WMAC_AP_INTERFACE, 4, 0));
+    assert(tx.busy[TXQ_AP] && a[28] == 0x3e && b[28] == 2);
+#endif
 #endif
 }
 

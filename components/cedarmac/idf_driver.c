@@ -1266,6 +1266,11 @@ static esp_err_t configure(idf_command_t *cmd)
             return ESP_ERR_WIFI_MAC;
         }
 #endif
+#ifdef CONFIG_CEDARMAC_AP_WDS
+        if (wds_ap_station(&idf.ap_wds, cmd->input)) {
+            return ESP_ERR_WIFI_MAC;
+        }
+#endif
         memcpy(idf.mac[role], cmd->input, 6);
         return ESP_OK;
     }
@@ -1312,6 +1317,9 @@ static esp_err_t configure(idf_command_t *cmd)
 #ifndef CONFIG_CEDARMAC_STA_ONLY
         if (role == WIFI_IF_AP) {
             ap_ft_local_clear(&idf.ft_local);
+#ifdef CONFIG_CEDARMAC_AP_WDS
+            idf.ap_wds = (cedarmac_ap_wds_config_t){0};
+#endif
         }
 #endif
         idf_profile_clear(&idf.profiles[role]);
@@ -1640,6 +1648,28 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
     case IDF_SC_ACK_STOP:
         return sc_command(cmd);
 #endif
+#ifdef CONFIG_CEDARMAC_AP_WDS
+    case IDF_AP_WDS_CONFIG: {
+        if (idf.started) {
+            return ESP_ERR_WIFI_NOT_STOPPED;
+        }
+        const cedarmac_ap_wds_config_t *cfg = cmd->input;
+        if (cfg) {
+            if (!idf_ap()) {
+                return ESP_ERR_WIFI_MODE;
+            }
+            if (!idf.profiles[WIFI_IF_AP].ssid[0]) {
+                return ESP_ERR_WIFI_SSID;
+            }
+            if (!wds_ap_valid(cfg, idf.mac[WIFI_IF_AP]) ||
+                wds_ap_station(cfg, idf.mac[WIFI_IF_STA])) {
+                return ESP_ERR_INVALID_ARG;
+            }
+        }
+        idf.ap_wds = cfg ? *cfg : (cedarmac_ap_wds_config_t){0};
+        return ESP_OK;
+    }
+#endif
 #ifdef CONFIG_CEDARMAC_WDS
     case IDF_WDS_CONFIG: {
         if (idf.started) {
@@ -1782,6 +1812,11 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
 #else
 #ifdef CONFIG_CEDARMAC_WDS
         if (idf.wds.count && cmd->value != WIFI_MODE_STA) {
+            return ESP_ERR_WIFI_MODE;
+        }
+#endif
+#ifdef CONFIG_CEDARMAC_AP_WDS
+        if (idf.ap_wds.count && !mode_ap(cmd->value)) {
             return ESP_ERR_WIFI_MODE;
         }
 #endif

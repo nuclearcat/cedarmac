@@ -14,3 +14,15 @@ typedef struct {
     void (*receive)(void *arg, const uint8_t *frame, size_t len);
     void *arg;
 } cedarmac_wds_config_t;
+
+// A station may serve several clients. Each downstream address belongs
+// to exactly one station. The station itself needs no extra entry.
+typedef struct {
+    uint8_t station[6];
+    uint8_t client[6];
+} cedarmac_ap_wds_route_t;
+
+typedef struct {
+    cedarmac_ap_wds_route_t routes[CEDARMAC_WDS_CLIENTS];
+    uint8_t count;
+} cedarmac_ap_wds_config_t;

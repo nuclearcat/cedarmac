@@ -10,6 +10,7 @@ struct hostapd_data;
 #include "ap_auth.h"
 #include "ap_owe.h"
 #include "frame_cipher.h"
+#include "data_header.h"
 #include "port.h"
 #include "wmac.h"
 
@@ -858,21 +859,22 @@ size_t ap_auth_encrypt(ap_auth_t *a, unsigned aid, uint8_t *f, size_t len,
                        size_t cap, uint8_t *slot)
 {
     peer_t *p = peer(a, aid);
-    if (len < 24 || (f[0] != 8 && f[0] != 0x88) || (f[1] & 3) != 2 ||
-        (f[0] == 0x88 && (!aid || len < 26 || (f[24] & 0x88))) ||
+    if (len < 24 || (f[0] != 8 && f[0] != 0x88) || !ap_data_direction(f, false) ||
+        len < data_header_size(f) ||
+        (f[0] == 0x88 && (!aid || (f[data_address_end(f)] & 0x88))) ||
         (aid ? !p || !ap_auth_ready(a, aid) || memcmp(f + 4, p->mac, 6) : !(f[4] & 1))) {
         return 0;
     }
     *slot = aid ? WMAC_PAIRWISE_SLOT + aid - 1 : a->group_id;
     struct temporal_key *k = aid ? &p->ptk : &a->gtk[a->group_id];
-    return ccmp_encrypt(&a->work, k, aid ? 0 : a->group_id, f, f[0] == 0x88 ? 26 : 24, len, cap);
+    return ccmp_encrypt(&a->work, k, aid ? 0 : a->group_id, f, data_header_size(f), len, cap);
 }
 
 const uint8_t *ap_auth_decrypt(ap_auth_t *a, unsigned aid, const uint8_t *f,
                                 size_t hdr, size_t *length, size_t stripped, bool commit)
 {
     peer_t *p = peer(a, aid);
-    if (!p || !ap_auth_ready(a, aid) || *length < 24 || (f[1] & 3) != 1 ||
+    if (!p || !ap_auth_ready(a, aid) || *length < 24 || !ap_data_direction(f, true) ||
         (f[0] & 0x0c) != 8 ||
         memcmp(f + 10, p->mac, 6)) {
         return NULL;

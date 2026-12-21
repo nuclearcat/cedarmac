@@ -56,6 +56,9 @@ typedef enum {
 #ifdef CONFIG_CEDARMAC_WDS
     IDF_WDS_CONFIG, IDF_WDS_TX,
 #endif
+#ifdef CONFIG_CEDARMAC_AP_WDS
+    IDF_AP_WDS_CONFIG,
+#endif
     IDF_SET_MODE, IDF_GET_MODE, IDF_STORAGE, IDF_SET_CONFIG, IDF_GET_CONFIG,
     IDF_SET_MAC, IDF_GET_MAC, IDF_SET_PROTOCOL, IDF_GET_PROTOCOL, IDF_SET_11B,
     IDF_SET_WIDTH, IDF_GET_WIDTH, IDF_SET_CHANNEL, IDF_GET_CHANNEL, IDF_GET_HOME, IDF_AP_SWITCH,
@@ -158,6 +161,9 @@ typedef struct {
 #endif
 #ifdef CONFIG_CEDARMAC_WDS
     cedarmac_wds_config_t wds;
+#endif
+#ifdef CONFIG_CEDARMAC_AP_WDS
+    cedarmac_ap_wds_config_t ap_wds;
 #endif
     bool started, connecting, connected, scanning, roaming;
 #ifdef CONFIG_CEDARMAC_NVS

@@ -874,6 +874,13 @@ esp_err_t idf_wds_queue(const uint8_t *frame, size_t len)
 }
 #endif
 
+#ifdef CONFIG_CEDARMAC_AP_WDS
+esp_err_t cedarmac_ap_wds_configure(const cedarmac_ap_wds_config_t *config)
+{
+    return submit((idf_command_t){.op = IDF_AP_WDS_CONFIG, .input = config});
+}
+#endif
+
 esp_err_t cedarmac_ap_set_isolation(bool isolated)
 {
     return set(IDF_AP_ISOLATION, isolated);

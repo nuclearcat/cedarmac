@@ -150,6 +150,16 @@ menu "CedarMAC Wi-Fi"
             and a receive callback before starting Wi-Fi. This requires
             an open or CCMP network and a separate Ethernet driver.
 
+    config CEDARMAC_AP_WDS
+        bool "Accept registered four-address stations on the SoftAP"
+        depends on CEDARMAC_WDS && !CEDARMAC_STA_ONLY
+        default n
+        help
+            Enable cedarmac_ap_wds_configure() for the primary SoftAP.
+            Register each downstream Ethernet address and its associated
+            Wi-Fi station while stopped. The AP does not learn addresses
+            from incoming frames. Leave disabled for ordinary clients.
+
     config CEDARMAC_IBSS
         bool "Experimental open ad-hoc networking (IBSS)"
         depends on CEDARMAC_IDF_API && !CEDARMAC_STA_ONLY

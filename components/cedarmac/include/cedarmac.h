@@ -77,6 +77,11 @@ esp_err_t cedarmac_wds_configure(const cedarmac_wds_config_t *config);
 // Queue a copy of an untagged Ethernet II frame from a registered client.
 // Call from task context outside the radio callback. ESP_OK means queued.
 esp_err_t cedarmac_wds_transmit(const void *frame, size_t length);
+#ifdef CONFIG_CEDARMAC_AP_WDS
+// Primary SoftAP only. Set after the AP profile, while stopped. Copies
+// the routes into RAM. Pass NULL or replace the AP profile to clear them.
+esp_err_t cedarmac_ap_wds_configure(const cedarmac_ap_wds_config_t *config);
+#endif
 #endif
 #ifdef CONFIG_CEDARMAC_KEY_SPLIT
 // Choose how many of ten pairwise keys belong to ESP-NOW before Wi-Fi

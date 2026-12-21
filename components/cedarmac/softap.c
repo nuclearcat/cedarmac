@@ -7,6 +7,9 @@
 #include "ie.h"
 #include "tx_control.h"
 #include "wmm.h"
+#ifdef CONFIG_CEDARMAC_AP_WDS
+#include "wds.h"
+#endif
 
 #include <stdlib.h>
 
@@ -120,6 +123,9 @@ struct softap {
     uint16_t channels;
     uint8_t country[6];
     bool hidden, wmm, ht20, disable_11b, ft, uapsd;
+#ifdef CONFIG_CEDARMAC_AP_WDS
+    const cedarmac_ap_wds_config_t *wds;
+#endif
 #ifdef CONFIG_CEDARMAC_AP_RELAY
     bool relay;
 #endif
@@ -191,6 +197,9 @@ softap_t *softap_create(const softap_config_t *cfg)
     }
 #endif
     if (!cfg || !unicast(cfg->mac) || !cfg->ssid || !cfg->ssid[0] ||
+#ifdef CONFIG_CEDARMAC_AP_WDS
+        (cfg->wds && !wds_ap_valid(cfg->wds, cfg->mac)) ||
+#endif
         !sta_in_channels(cfg->channels ? cfg->channels : STA_DEFAULT_CHANNELS, cfg->channel) ||
         !softap_timing_valid(cfg->beacon_interval, cfg->dtim_period, cfg->gtk_rekey_interval) ||
         (cfg->mobility_domain && (cfg->pwe ? cfg->pmk || !cfg->ft_local : !cfg->pmk)) ||
@@ -224,6 +233,9 @@ softap_t *softap_create(const softap_config_t *cfg)
         ap->beacon_us = (cfg->beacon_interval ? cfg->beacon_interval : SOFTAP_BEACON_TU) * 1024;
         ap->dtim_period = cfg->dtim_period ? cfg->dtim_period : 1;
         ap->hidden = cfg->hidden;
+#ifdef CONFIG_CEDARMAC_AP_WDS
+        ap->wds = cfg->wds;
+#endif
 #ifdef CONFIG_CEDARMAC_AP_RELAY
         ap->relay = cfg->relay;
 #endif
@@ -289,11 +301,24 @@ static client_t *find(softap_t *ap, const uint8_t *addr)
     return NULL;
 }
 
+// Management frames identify the radio peer directly. Only Ethernet
+// destinations may resolve to a station on behalf of another address.
+static client_t *destination(softap_t *ap, const uint8_t *addr)
+{
+#ifdef CONFIG_CEDARMAC_AP_WDS
+    const uint8_t *via = wds_ap_station(ap->wds, addr);
+    if (via) {
+        return find(ap, via);
+    }
+#endif
+    return find(ap, addr);
+}
+
 #ifdef CONFIG_CEDARMAC_AP_UAPSD
 static bool delivery_enabled(const client_t *c, const packet_t *p)
 {
     return p->kind == AP_PAYLOAD && p->bytes[0] == FC_QOS_DATA &&
-           (c->ht.uapsd & wmm_uapsd_bit(p->bytes[HEADER]));
+           (c->ht.uapsd & wmm_uapsd_bit(p->bytes[data_address_end(p->bytes)]));
 }
 #endif
 
@@ -1666,6 +1691,7 @@ static softap_tx_result_t send_ethernet(softap_t *ap, const uint8_t *eth, size_t
 typedef struct {
     softap_t *ap;
     client_t *client;
+    bool four;
 } ingress_t;
 
 static bool accepts(const ingress_t *in, const uint8_t *dest)
@@ -1675,7 +1701,7 @@ static bool accepts(const ingress_t *in, const uint8_t *dest)
     }
 #ifdef CONFIG_CEDARMAC_AP_RELAY
     if (in->ap->relay) {
-        const client_t *target = find(in->ap, dest);
+        const client_t *target = destination(in->ap, dest);
         return target && target->online && target != in->client;
     }
 #endif
@@ -1685,6 +1711,11 @@ static bool accepts(const ingress_t *in, const uint8_t *dest)
 static bool client_msdu(void *ctx, const dot11_msdu_t *m, bool commit)
 {
     const ingress_t *in = ctx;
+#ifdef CONFIG_CEDARMAC_AP_WDS
+    if (in->four && !wds_forwardable(m->dest, (m->llc[6] << 8) | m->llc[7])) {
+        return false;
+    }
+#endif
     if (!commit) {
         return accepts(in, m->dest);
     }
@@ -1717,7 +1748,7 @@ static void received(client_t *c, const uint8_t *f, int64_t now)
         c->service_left = 0;
     } else if (!c->service_left && c->ht.uapsd &&
                (f[0] == FC_QOS_DATA || f[0] == FC_QOS_NULL)) {
-        unsigned tid = f[HEADER] & 15;
+        unsigned tid = f[data_address_end(f)] & 15;
         uint16_t seq = le16(f + SEQUENCE);
         if ((c->ht.uapsd & wmm_uapsd_bit(tid)) &&
             !((f[1] & RETRY) && tid == c->trigger_tid && seq == c->trigger_seq)) {
@@ -1733,22 +1764,47 @@ static void received(client_t *c, const uint8_t *f, int64_t now)
 #endif
 }
 
+// Check the transmitter and its permitted Ethernet sources before
+// inserting an MPDU into a reorder window or advancing the pairwise PN.
+static bool uplink_allowed(const softap_t *ap, const client_t *c, const uint8_t *f, size_t len)
+{
+    if (!c || !c->associated || !ap_data_direction(f, true)) {
+        return false;
+    }
+#ifdef CONFIG_CEDARMAC_AP_WDS
+    if (f[1] & FROM_DS) {
+        if (!ap->wds || !c->online || (f[0] != FC_DATA && f[0] != FC_QOS_DATA) ||
+            len < data_header_size(f) ||
+            (f[0] == FC_QOS_DATA && (f[data_address_end(f)] & 0x80))) {
+            return false;
+        }
+        const uint8_t *via = wds_ap_station(ap->wds, f + HEADER);
+        return via && same(via, c->mac);
+    }
+#else
+    (void)ap;
+    (void)len;
+#endif
+    return true;
+}
+
 static unsigned receive_data(softap_t *ap, client_t *c, const rx_mpdu_t *frame, int64_t now,
                              bool reordered)
 {
     const uint8_t *f = frame->bytes;
     size_t len = frame->len;
-    ingress_t in = {ap, c};
+    ingress_t in = {ap, c, (f[1] & FROM_DS) != 0};
     bool qos = f[0] == FC_QOS_DATA || f[0] == FC_QOS_NULL;
     bool null = f[0] == FC_NULL || f[0] == FC_QOS_NULL;
-    size_t hdr = qos ? QOS_HEADER : HEADER;
-    if (!c || !c->associated || len < hdr || (f[1] & (TO_DS | FROM_DS)) != TO_DS ||
-        (qos && ((f[HEADER] & 8) || (!null && !c->wmm))) ||
+    size_t end = data_address_end(f);
+    size_t hdr = end + (qos ? 2 : 0);
+    if (len < hdr || !uplink_allowed(ap, c, f, len) ||
+        (qos && ((f[end] & 8) || (!null && !c->wmm))) ||
         (null && (len != hdr || (f[1] & PROTECTED))) ||
         !accepts(&in, f + ADDR3)) {
         return 0;
     }
-    bool aggregate = qos && (f[HEADER] & 0x80);
+    bool aggregate = qos && (f[end] & 0x80);
     if (aggregate && (null || !c->ht.mcs)) {
         return 0;
     }
@@ -1769,7 +1825,7 @@ static unsigned receive_data(softap_t *ap, client_t *c, const rx_mpdu_t *frame, 
     }
 #ifdef CONFIG_CEDARMAC_FRAGMENT
     if (fragmented(f)) {
-        unsigned stream = qos ? f[HEADER] & 7 : 16;
+        unsigned stream = qos ? f[end] & 7 : 16;
         uint16_t seq = le16(f + SEQUENCE);
         dot11_msdu_t part = {f + ADDR3, c->mac, body, n};
         if (((f[1] & RETRY) && (c->rx_seq[stream] >> 4) == (seq >> 4)) ||
@@ -1791,7 +1847,7 @@ static unsigned receive_data(softap_t *ap, client_t *c, const rx_mpdu_t *frame, 
         return 0;
     }
     if (!null && !aggregate && body[6] == 0x88 && body[7] == 0x8e) {
-        if (ap->auth && same(f + ADDR3, ap->mac) && encrypted == c->online) {
+        if (!in.four && ap->auth && same(f + ADDR3, ap->mac) && encrypted == c->online) {
 #ifdef CONFIG_CEDARMAC_FRAGMENT
             fragment_clear(&c->fragment);
 #endif
@@ -1809,12 +1865,12 @@ static unsigned receive_data(softap_t *ap, client_t *c, const rx_mpdu_t *frame, 
     if (null || !ap->deliver) {
         return 0;
     }
-    unsigned stream = qos ? f[HEADER] & 15 : 16;
+    unsigned stream = qos ? f[end] & 15 : 16;
     uint16_t seq = le16(f + SEQUENCE);
     if ((f[1] & RETRY) && seq == c->rx_seq[stream]) {
         return 0;
     }
-    dot11_msdu_t m = {f + ADDR3, c->mac, body, n};
+    dot11_msdu_t m = {f + ADDR3, in.four ? f + HEADER : c->mac, body, n};
     bool sent = aggregate ? dot11_amsdu(c->mac, body, n, client_msdu, &in)
                           : client_msdu(&in, &m, true);
     if (!sent) {
@@ -1849,14 +1905,14 @@ static unsigned reorder(softap_t *ap, client_t *c, rx_ba_t *ba, const rx_mpdu_t 
 {
     const uint8_t *f = frame->bytes;
     size_t n = frame->len;
-    if ((f[1] & (TO_DS | FROM_DS)) != TO_DS || n < QOS_HEADER + 8 ||
-        n > QOS_HEADER + CEDARMAC_MAX_AMSDU + 16 ||
-        (frame->phy.aggregate && (f[HEADER] & 0x80))) {
+    size_t hdr = data_header_size(f);
+    if (n < hdr + 8 || n > hdr + CEDARMAC_MAX_AMSDU + 16 ||
+        !uplink_allowed(ap, c, f, n) || (frame->phy.aggregate && (f[hdr - 2] & 0x80))) {
         return 0;
     }
     // Check integrity before buffering. The ordered release does the
     // final replay check and advances the per-TID packet number.
-    if (ap->auth ? !ap_auth_decrypt(ap->auth, c->aid, f, QOS_HEADER, &n, frame->stripped, false)
+    if (ap->auth ? !ap_auth_decrypt(ap->auth, c->aid, f, hdr, &n, frame->stripped, false)
                  : (f[1] & PROTECTED)) {
         return 0;
     }
@@ -2174,8 +2230,8 @@ unsigned softap_receive_phy(softap_t *ap, const uint8_t *f, size_t len, size_t s
             }
             rx_mpdu_t frame = {.bytes = f, .len = len, .stripped = stripped, .phy = phy};
 #ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
-            if (f[0] == FC_QOS_DATA && c && c->online && len >= QOS_HEADER) {
-                rx_ba_t *ba = agreement(ap, c, f[HEADER] & 15);
+            if (f[0] == FC_QOS_DATA && c && c->online && len >= data_header_size(f)) {
+                rx_ba_t *ba = agreement(ap, c, f[data_address_end(f)] & 15);
                 if (ba) {
                     return reorder(ap, c, ba, &frame, now);
                 }
@@ -2208,6 +2264,12 @@ unsigned softap_receive_phy(softap_t *ap, const uint8_t *f, size_t len, size_t s
                 }
             }
             if (f[0] == FC_AUTH) {
+#ifdef CONFIG_CEDARMAC_AP_WDS
+                const uint8_t *via = wds_ap_station(ap->wds, f + TA);
+                if (via && !same(via, f + TA)) {
+                    return 0; // Reserved Ethernet addresses cannot also join as radios.
+                }
+#endif
                 authenticate(ap, f, len, now);
             } else if (f[0] == FC_ASSOC_REQ || f[0] == FC_REASSOC_REQ) {
                 associate(ap, c, f, len, now);
@@ -2276,6 +2338,19 @@ static softap_tx_result_t queue_ethernet(softap_t *ap, client_t *c, const uint8_
         memcpy(frame + ADDR3, eth + 6, 6);
     }
 #endif
+#ifdef CONFIG_CEDARMAC_AP_WDS
+    if (c && ap->wds && wds_ap_station(ap->wds, c->mac)) {
+        if (!wds_forwardable(eth, (eth[12] << 8) | eth[13])) {
+            return SOFTAP_TX_DROPPED;
+        }
+        // RA selects the associated station's queue and pairwise key.
+        // Address 3 and 4 preserve the Ethernet destination and source.
+        frame[1] |= TO_DS;
+        memcpy(frame + ADDR3, eth, 6);
+        memcpy(p, eth + 6, 6);
+        p += 6;
+    }
+#endif
     if (qos) {
         put16(p, wmm_tid(eth, len));
         p += 2;
@@ -2325,7 +2400,7 @@ static bool ip_multicast(const uint8_t *eth, size_t len)
 static softap_tx_result_t send_ethernet(softap_t *ap, const uint8_t *eth, size_t len, unsigned origin)
 {
     if (!(eth[0] & 1)) {
-        client_t *c = find(ap, eth);
+        client_t *c = destination(ap, eth);
         return c && c->online && c->aid != origin ? queue_ethernet(ap, c, eth, len, origin) :
                SOFTAP_TX_DROPPED;
     }
@@ -2383,11 +2458,12 @@ static packet_t **select_packet(softap_t *ap, bool sleepers)
         // Preserve the advertised starting sequence while a response is
         // outstanding. Other priorities and clients can still make progress.
         if (c && !c->asleep && p->bytes[0] == FC_QOS_DATA &&
-            c->tx_ba[p->bytes[HEADER] & 7].state == BA_WAIT) {
+            c->tx_ba[p->bytes[data_address_end(p->bytes)] & 7].state == BA_WAIT) {
             continue;
         }
 #endif
-        wmm_ac_t ac = p->bytes[0] == FC_QOS_DATA ? wmm_class(p->bytes[HEADER]) : WMM_BEST_EFFORT;
+        wmm_ac_t ac = p->bytes[0] == FC_QOS_DATA ?
+                      wmm_class(p->bytes[data_address_end(p->bytes)]) : WMM_BEST_EFFORT;
         if (first == WMM_AC_COUNT) {
             first = ac;
         }
@@ -2487,7 +2563,7 @@ static size_t payload_tx(softap_t *ap, client_t *c, uint8_t *out, size_t len, so
 #ifdef CONFIG_CEDARMAC_AP_AIRTIME
     if (meta->aid) {
         meta->wire_len = len + STA_FCS;
-        meta->ac = out[0] == FC_QOS_DATA ? wmm_class(out[HEADER] & 7) : WMM_BEST_EFFORT;
+        meta->ac = out[0] == FC_QOS_DATA ? wmm_class(out[data_address_end(out)] & 7) : WMM_BEST_EFFORT;
     }
 #endif
     return dot11_end(out, out + len);
@@ -2539,7 +2615,7 @@ static size_t dequeue(softap_t *ap, packet_t **at, uint8_t *out, softap_tx_t *me
                 meta->wide = c->ht.secondary != 0;
                 if (c->wmm) {
 #ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
-                    meta->tid = out[HEADER] & 7;
+                    meta->tid = out[data_address_end(out)] & 7;
 #endif
                     tx_sequence(out, &c->sequences, 0);
                 }
@@ -2552,7 +2628,7 @@ static size_t dequeue(softap_t *ap, packet_t **at, uint8_t *out, softap_tx_t *me
                 pending = c->delivery_queued;
                 if (!--c->service_left || pending == 1) {
                     c->service_left = 0;
-                    out[HEADER] |= WMM_EOSP;
+                    out[data_address_end(out)] |= WMM_EOSP;
                 }
 #ifdef CONFIG_CEDARMAC_AP_STATS
                 ++c->stats.uapsd_releases;
@@ -2711,7 +2787,7 @@ size_t softap_next_member(softap_t *ap, const softap_tx_t *first, int64_t now,
     unsigned saved = ap->bypasses;
     packet_t **at = select_packet(ap, sleepers);
     if (!at || (*at)->kind != AP_PAYLOAD || (*at)->aid != c->aid ||
-        (*at)->bytes[0] != FC_QOS_DATA || (*at)->bytes[HEADER] != first->tid) {
+        (*at)->bytes[0] != FC_QOS_DATA || (*at)->bytes[data_address_end((*at)->bytes)] != first->tid) {
         ap->bypasses = saved;
         return 0;
     }

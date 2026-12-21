@@ -240,8 +240,25 @@ typedef enum { LEGACY_PEER, WMM_PEER, HT_PEER, HT_LONG_GI } peer_mode_t;
 enum {
     USE_RRM = 1, USE_BTM = 2, USE_FT = 4, REQUIRE_PMF = 8, DISABLE_PMF = 16,
     USE_SCAN = 32, USE_OWE = 64, FORCE_HT20 = 128, INTOLERANT = 256,
-    AP_UAPSD = 512, UAPSD_SHIFT = 10,
+    AP_UAPSD = 512, UAPSD_SHIFT = 10, USE_WDS = 1u << 16,
 };
+
+#ifdef CONFIG_CEDARMAC_AP_WDS
+static uint8_t wired[STA_MAX_ETHERNET];
+static size_t wired_len;
+
+static void deliver_wired(void *arg, const uint8_t *frame, size_t len)
+{
+    assert(arg == wired && !wired_len && len <= sizeof(wired));
+    memcpy(wired, frame, len);
+    wired_len = len;
+}
+
+static const cedarmac_wds_config_t bridge = {
+    .clients = {{0x3e, 2, 3, 4, 5, 1}, {0x3e, 2, 3, 4, 5, 2}},
+    .count = 2, .receive = deliver_wired, .arg = wired,
+};
+#endif
 
 #ifdef CONFIG_CEDARMAC_RRM_MEASUREMENTS
 static int8_t test_power(void)
@@ -259,6 +276,9 @@ static void join_named(softap_t *ap, station_t *s, const uint8_t *addr, int64_t 
                        const char *ssid)
 {
     assert(sta_init(s, addr, ssid, lab.channel));
+#ifdef CONFIG_CEDARMAC_AP_WDS
+    s->wds = options & USE_WDS ? &bridge : NULL;
+#endif
     s->rrm.enabled = options & USE_RRM;
 #ifdef CONFIG_CEDARMAC_MBO
     s->mbo.config = mbo_profile;
@@ -2793,6 +2813,106 @@ static void association_comeback(void)
     puts("PASS  PMF association comeback preserves a responsive peer and permits a fresh restart");
 }
 
+#ifdef CONFIG_CEDARMAC_AP_WDS
+static void ap_wds(bool secure, bool relay)
+{
+    const uint8_t key[32] = {3, 1, 4};
+    const uint8_t other[6] = {2, 1, 2, 3, 4, 99};
+    cedarmac_ap_wds_config_t routes = {.count = bridge.count};
+    for (unsigned i = 0; i < routes.count; ++i) {
+        memcpy(routes.routes[i].station, phone, 6);
+        memcpy(routes.routes[i].client, bridge.clients[i], 6);
+    }
+    softap_config_t cfg = lab;
+    cfg.wds = &routes;
+    cfg.pmk = secure ? key : NULL;
+    cfg.relay = relay;
+    cfg.wmm = cfg.ht20 = true;
+    softap_t *ap = softap_create(&cfg);
+    assert(ap);
+    station_t s, peer;
+    join_at(ap, &s, phone, 1000, cfg.pmk, HT_PEER, TX_CCK_1, USE_WDS);
+    if (secure) {
+        handshake(ap, &s, true);
+    }
+    join(ap, &peer, other, 2000, cfg.pmk);
+    if (secure) {
+        handshake(ap, &peer, true);
+    }
+    assert(!wired_len);
+    uint8_t eth[STA_MAX_ETHERNET] = {[12] = 8, [14] = 0x45, [15] = 0xc0};
+    for (unsigned i = 0; i <= bridge.count; ++i) {
+        const uint8_t *addr = i ? bridge.clients[i - 1] : phone;
+        memcpy(eth, lab.mac, 6);
+        memcpy(eth + 6, addr, 6);
+        size_t n = sta_encapsulate(&s, eth, sizeof(eth), uplink);
+        assert(n && (uplink[1] & 3) == 3 && same(uplink + HEADER, addr));
+        assert(!softap_receive(ap, uplink, 29 + STA_FCS, 0, 11000));
+        assert(!softap_receive(ap, uplink, 31 + STA_FCS, 0, 11000));
+        assert(softap_receive(ap, uplink, n, 0, 11000) == s.aid);
+        check_packet(eth, sizeof(eth));
+        uplink[1] |= RETRY;
+        assert(!softap_receive(ap, uplink, n, 0, 11000) && !delivered.bytes);
+        memcpy(eth, addr, 6);
+        memcpy(eth + 6, lab.mac, 6);
+        assert(softap_ethernet(ap, eth, sizeof(eth)) == SOFTAP_TX_QUEUED);
+        n = next(ap, 12000);
+        assert(n && (downlink[1] & 3) == 3 && meta.aid == s.aid && same(downlink + RA, phone));
+        assert(same(downlink + ADDR3, addr) && same(downlink + HEADER, lab.mac));
+        assert(downlink[0] == FC_QOS_DATA && downlink[30] == wmm_tid(eth, sizeof(eth)));
+        assert(!!(downlink[1] & PROTECTED) == secure);
+        assert(sta_receive(&s, downlink, n, 12) == STA_DATA);
+        if (i) {
+            assert(!delivered.bytes && wired_len == sizeof(eth) && !memcmp(eth, wired, wired_len));
+            wired_len = 0;
+        } else {
+            assert(!wired_len);
+            check_packet(eth, sizeof(eth));
+        }
+    }
+    // The route is pinned to the associated radio, even when another
+    // member of this BSS can send ordinary data with its own valid key.
+    peer.wds = &bridge;
+    memcpy(eth, lab.mac, 6);
+    memcpy(eth + 6, bridge.clients[0], 6);
+    size_t n = sta_encapsulate(&peer, eth, 64, uplink);
+    assert(n && !softap_receive(ap, uplink, n, 0, 13000) && !delivered.bytes);
+    peer.wds = NULL;
+    memcpy(eth, bridge.clients[1], 6);
+    memcpy(eth + 6, other, 6);
+    n = sta_encapsulate(&peer, eth, 64, uplink);
+    assert(n && softap_receive(ap, uplink, n, 0, 14000) == (relay ? peer.aid : 0));
+    n = next(ap, 14000);
+    assert(!!n == relay && !delivered.bytes);
+    if (relay) {
+        assert(sta_receive(&s, downlink, n, 14) == STA_DATA);
+        assert(wired_len == 64 && !memcmp(wired, eth, 64));
+        wired_len = 0;
+    }
+    memcpy(eth, other, 6);
+    memcpy(eth + 6, bridge.clients[0], 6);
+    n = sta_encapsulate(&s, eth, 64, uplink);
+    assert(n && softap_receive(ap, uplink, n, 0, 15000) == (relay ? s.aid : 0));
+    n = next(ap, 15000);
+    assert(!!n == relay);
+    if (relay) {
+        assert(sta_receive(&peer, downlink, n, 15) == STA_DATA);
+        check_packet(eth, 64);
+    }
+    memcpy(eth, bridge.clients[0], 6);
+    memcpy(eth + 6, lab.mac, 6);
+    eth[12] = 0x81;
+    assert(softap_ethernet(ap, eth, 64) == SOFTAP_TX_DROPPED);
+    eth[12] = 8;
+    assert(softap_disconnect(ap, s.aid));
+    assert(softap_ethernet(ap, eth, 64) == SOFTAP_TX_DROPPED);
+    sta_deinit(&s);
+    sta_deinit(&peer);
+    softap_destroy(ap);
+    personal_poll();
+}
+#endif
+
 static void secure(void)
 {
     const uint8_t pmk[32] = {1, 3, 5, 7, 9};
@@ -3981,6 +4101,12 @@ int main(void)
     isolation(true, true);
 #endif
     secure();
+#ifdef CONFIG_CEDARMAC_AP_WDS
+    ap_wds(false, false);
+    ap_wds(true, false);
+    ap_wds(true, true);
+    puts("PASS  SoftAP WDS full MTUs, management address, WPA2, source ownership and isolation");
+#endif
     sae_ap();
     enhanced_open();
     pmf_policy();

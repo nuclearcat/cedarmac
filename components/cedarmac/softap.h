@@ -44,6 +44,9 @@ typedef struct {
 #ifdef CONFIG_CEDARMAC_AP_RELAY
     bool relay;
 #endif
+#ifdef CONFIG_CEDARMAC_AP_WDS
+    const cedarmac_ap_wds_config_t *wds; // Immutable while the BSS is running.
+#endif
 #ifdef CONFIG_CEDARMAC_AP_AIRTIME
     int64_t (*clock_us)(void);
 #endif

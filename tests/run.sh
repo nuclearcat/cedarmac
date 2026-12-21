@@ -83,6 +83,7 @@ registers=(-DESP_PLATFORM -I"$tmp/driver" -include "$tmp/driver/mmio.h")
 "$cc" "${flags[@]}" "${upstream[@]}" "${registers[@]}" -c "$base/personal.c" -o "$tmp/personal_mac.o"
 station_keys=("$tmp/personal_mac.o" "$hardware/keys.c")
 ap_flags=(-DHOSTAPD -DCONFIG_NO_RADIUS -DCONFIG_CEDARMAC_AP_STATS=1 -DCONFIG_CEDARMAC_APSTA=1
+          -DCONFIG_CEDARMAC_AP_WDS=1
           -DCONFIG_CEDARMAC_KEY_SPLIT=1 -DCONFIG_CEDARMAC_VIRTUAL_AP=1)
 "$cc" "${flags[@]}" "${upstream[@]}" "${registers[@]}" "${ap_flags[@]}" \
     -c "$base/ap_auth.c" -o "$tmp/ap_auth_mac.o"
@@ -150,7 +151,8 @@ done
     "$driver"/{link_quality,rx_dma,tx_control}.c -o "$tmp/link_quality_test"
 "$tmp/link_quality_test"
 
-"$cc" "${flags[@]}" -Wall -Wextra tests/wmac_test.c "$hardware"/{wmac,keys}.c "$driver"/tx_dma.c "$driver"/tx_control.c \
+"$cc" "${flags[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_AP_WDS=1 \
+    tests/wmac_test.c "$hardware"/{wmac,keys}.c "$driver"/tx_dma.c "$driver"/tx_control.c \
     "$driver"/wmm.c -o "$tmp/wmac_test"
 "$tmp/wmac_test"
 
@@ -334,6 +336,7 @@ country=("$driver"/idf_country.c "$tmp/domains.o")
     -DCONFIG_CEDARMAC_STA_RECORDER=1 -DCONFIG_CEDARMAC_STA_RECORDS=8 "$driver"/idf_recorder.c \
     -DCONFIG_CEDARMAC_AP_AIRTIME=1 -DCONFIG_CEDARMAC_HT40=1 -DCONFIG_CEDARMAC_IDF_API=1 -DCONFIG_CEDARMAC_AP_STATS=1 \
     -DCONFIG_CEDARMAC_AP_RELAY=1 -DCONFIG_CEDARMAC_KEY_SPLIT=1 -DCONFIG_CEDARMAC_LINK_QUALITY=1 \
+    -DCONFIG_CEDARMAC_AP_WDS=1 \
     -DCONFIG_CEDARMAC_IDF_AP_START_EVENTS=1 -DCONFIG_CEDARMAC_AP_HT40=1 -DCONFIG_CEDARMAC_VIRTUAL_AP=1 \
     -DCONFIG_CEDARMAC_NVS=1 -DCONFIG_ESP_WIFI_NVS_ENABLED=1 -I"$idf/nvs_flash/include" \
     tests/idf_nvs_test.c "$driver"/idf_nvs.c \

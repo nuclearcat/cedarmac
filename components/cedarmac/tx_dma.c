@@ -160,11 +160,16 @@ static bool ap_valid(wmac_t *mac, const tx_frame_t *f, unsigned iface, unsigned 
     }
     bool qos = f->payload[0] == 0x88;
     bool group = f->payload[4] & 1;
-    if ((qos && (group || (f->payload[24] & ~(7 | WMM_EOSP)))) || (!qos && f->rate >= TX_HT)) {
+    if ((f->payload[1] & 3) == 3 && (!ap_data_direction(f->payload, false) ||
+        (!qos && f->payload[0] != 8) || f->len < data_header_size(f->payload) + 4)) {
+        return false;
+    }
+    if ((qos && (group || (f->payload[data_address_end(f->payload)] & ~(7 | WMM_EOSP)))) ||
+        (!qos && f->rate >= TX_HT)) {
         return false;
     }
     if (f->payload[1] & 0x40) {
-        size_t hdr = qos ? 26 : 24;
+        size_t hdr = data_header_size(f->payload);
         bool mgmt = f->payload[0] == 0xa0 || f->payload[0] == 0xc0 || f->payload[0] == 0xd0;
         if (mgmt) {
             if (group || (f->payload[1] & 3) || f->len < hdr + 22 || f->payload[hdr + 3] != 0x20) {
@@ -199,7 +204,7 @@ bool tx_dma_ap(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f,
 #endif
         tx_assign_sequence(f->payload, next);
     }
-    uint32_t access = qos ? wmm_access(f->payload[24] & 7, attempt, random)
+    uint32_t access = qos ? wmm_access(f->payload[data_address_end(f->payload)] & 7, attempt, random)
                           : tx_access(NULL, attempt, random);
     describe(&tx->head[TXQ_AP], f, NULL, 0);
     launch(mac, tx, TXQ_AP, f, access, wide && f->rate >= TX_HT, f->len,
@@ -251,7 +256,8 @@ static bool aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_fram
             f->payload[0] != 0x88 || ((f->payload[1] ^ frames[0].payload[1]) & 0x40)) {
             return false;
         }
-        if (ap && ((f->payload[1] & 3) != 2 || memcmp(f->payload + 4, frames[0].payload + 4, 6))) {
+        if (ap && (!ap_data_direction(f->payload, false) ||
+                   memcmp(f->payload + 4, frames[0].payload + 4, 6))) {
             return false;
         }
         // All members share one WMM sequence space. Never nest an
