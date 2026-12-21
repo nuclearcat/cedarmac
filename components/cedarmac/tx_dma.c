@@ -82,7 +82,10 @@ static void launch(wmac_t *r, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *f,
         settings |= 3u << 23;
     } else if (f->payload[1] & 0x40) {
         settings |= slot_id << 17;
-        settings |= iface << 23;
+        // Single-interface builds always use bank zero.
+        if (WMAC_AP_INTERFACE) {
+            settings |= iface << 23;
+        }
     }
     if (ht) {
         settings |= 1u << 25;
