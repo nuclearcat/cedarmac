@@ -416,15 +416,19 @@ Use `--classic-ssh user@host` to move the L2CAP client to a Linux
 computer. The AP then runs Wi-Fi alone. The station uses a temporary
 address and accepts only the Linux controller's address. The
 [client](../tests/classic_linux.py) checks the sequence and all 32
-bytes of every echo. It runs from memory over SSH and closes its
-socket when the test ends. It does not change adapter settings.
+bytes of every echo. It runs from memory over SSH. After verifying
+the first echo, it knows which test link to release on exit. It
+closes the socket, calls `bluetoothctl disconnect` for that temporary
+address only and checks `bluetoothctl devices Connected` before
+the boards reset. It does not change adapter settings or pair devices.
 The first connection can fail with `EHOSTDOWN` even on the stock
 station. The client reports that error and retries once with a new
 socket within the original 13-second budget. After the link opens,
 a disconnect, stall or incorrect echo fails the test.
 
 The host needs noninteractive SSH access, Python 3 with Bluetooth
-socket support, `bluetoothctl` and one powered BR/EDR controller. Use
+socket support, permission to disconnect the test link through
+`bluetoothctl` and one powered BR/EDR controller. Use
 the same two images and ports as above. Run the `-idf` cases first
 with the stock image on both boards, then switch the station to
 CedarMAC and drop the suffix.
@@ -502,13 +506,30 @@ and zero failed transmissions across the twelve trials.
 
 One more burst attempt failed to open the Classic link, including its
 retry. The isolated shutdown test passed after one initial page retry.
-These setup failures are tracked separately from data delivery. Enabling
-the scheduler grew the test image with the recorder from 920,320 bytes
-to 933,616 bytes.
+Both preceded the Linux teardown change below. Enabling the scheduler
+grew the test image with the recorder from 920,320 bytes to 933,616 bytes.
 
 The measurements cover one numbered L2CAP echo stream and an HT20
 station on channel 6. Audio, multiple links, dual-mode Bluetooth,
 SoftAP and simultaneous ESP-NOW traffic have not been validated.
+
+#### Repeated Linux connections
+
+Closing just the L2CAP socket and resetting the station left old
+Bluetooth ACL links on the laptop for about 20 seconds. Several
+test addresses could still appear connected at once. In a short
+setup test, each boot joined the Wi-Fi AP, opened a fresh Classic
+link from Linux, checked progress for 650 ms and closed the client.
+
+| Linux client cleanup before reset | First attempt | Connected after at most one retry |
+| --- | ---: | ---: |
+| Close the socket | 5/10 | 6/10 |
+| Close and wait four seconds | 10/10 | 10/10 |
+| Close and explicitly disconnect the test link | 10/10 | 10/10 |
+
+The last series took 2.18–2.29 seconds per connection from starting
+the SSH client to confirming the first echo. All three used the same
+station firmware and the standard Bluetooth page scan settings.
 
 ## Use a prebuilt library
 

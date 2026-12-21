@@ -4,10 +4,10 @@ from contextlib import redirect_stderr, redirect_stdout
 import csv
 import errno
 from io import StringIO
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from serial_test import monitor
-from classic_linux import connect as classic_connect
+from classic_linux import client as classic_client, connect as classic_connect
 from softap_serial import Check
 from serial_lines import read_port
 from monitor_serial import verify as verify_counts
@@ -751,6 +751,50 @@ def check_classic_setup():
 
 check_classic_setup()
 print("PASS  Classic retries only the first EHOSTDOWN within the original connect timeout")
+
+
+def check_classic_teardown():
+    target = "06:01:23:45:67:ab"
+    controller = "Controller AB:00:11:22:33:44 Test\n"
+    for case in ("good", "wrong", "late error", "stuck"):
+        sock = MagicMock()
+        sock.__enter__.return_value = sock
+        sock.send.side_effect = len
+
+        def echo(_):
+            if case == "wrong" or (case == "late error" and sock.send.call_count == 2):
+                return b"wrong"
+            return sock.send.call_args[0][0]
+
+        sock.recv.side_effect = echo
+        devices = "Device 06:00:11:22:33:44 Other\n"
+        if case == "stuck":
+            devices += f"Device {target.upper()} Test\n"
+        output = StringIO()
+        ready = ([1], [], [])
+        with patch("classic_linux.subprocess.check_output", side_effect=[controller, devices]), \
+                patch("classic_linux.connect", return_value=sock), \
+                patch("classic_linux.subprocess.run") as command, \
+                patch("classic_linux.sys.stdin", StringIO(target + "\n")), \
+                patch("classic_linux.select.select", side_effect=[ready, ([], [], []) if case == "late error" else ready]), \
+                redirect_stdout(output):
+            try:
+                classic_client()
+            except RuntimeError as error:
+                assert case != "good" and "VERIFIED" not in output.getvalue()
+                assert ("stayed connected" if case == "stuck" else "incorrect L2CAP echo") in str(error)
+            else:
+                assert case == "good" and output.getvalue().endswith("CONNECTED\nVERIFIED 1\n")
+            sock.__exit__.assert_called_once()
+            if case == "wrong":
+                command.assert_not_called()
+            else:
+                command.assert_called_once()
+                assert command.call_args[0][0] == ["bluetoothctl", "disconnect", target]
+
+
+check_classic_teardown()
+print("PASS  Linux releases only the verified Classic test link before board reset")
 
 
 for direct in (False, True):

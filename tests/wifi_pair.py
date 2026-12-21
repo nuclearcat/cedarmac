@@ -1466,7 +1466,9 @@ def bluetooth_link(case, station, ssh):
             yield LinuxClassic(station, peer)
         finally:
             try:
-                output, _ = peer.communicate(timeout=5)
+                # Allow the final echo and the targeted BlueZ disconnect
+                # to finish before the board's reset drops the radio.
+                output, _ = peer.communicate(timeout=12)
             except subprocess.TimeoutExpired:
                 peer.kill()
                 peer.communicate()
