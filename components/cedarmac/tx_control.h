@@ -73,6 +73,14 @@ unsigned tx_ampdu_retry(tx_ampdu_t *a, uint32_t frame_epoch, uint32_t link_epoch
 typedef struct {
     uint16_t legacy, qos[16];
 } tx_sequences_t;
+static inline void tx_assign_sequence(uint8_t *frame, uint16_t *next)
+{
+    frame[1] &= ~0x08;
+    frame[22] = (*next & 15) << 4;
+    frame[23] = *next >> 4;
+    *next = (*next + 1) & 0xfff;
+}
+
 void tx_sequence(uint8_t *frame, tx_sequences_t *sequences, unsigned attempt);
 uint32_t tx_contention(unsigned aifsn, unsigned min, unsigned max,
                        unsigned attempt, uint32_t random);

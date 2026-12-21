@@ -386,10 +386,7 @@ void tx_sequence(uint8_t *frame, tx_sequences_t *sequences, unsigned attempt)
     }
     uint16_t *next = frame[0] == 0x88 ? &sequences->qos[frame[data_address_end(frame)] & 15]
                                       : &sequences->legacy;
-    frame[1] &= ~0x08;
-    frame[22] = (*next & 15) << 4;
-    frame[23] = *next >> 4;
-    *next = (*next + 1) & 0xfff;
+    tx_assign_sequence(frame, next);
 }
 
 uint32_t tx_contention(unsigned aifsn, unsigned min, unsigned max,

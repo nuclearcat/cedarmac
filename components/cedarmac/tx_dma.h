@@ -29,7 +29,8 @@ typedef struct {
     bool busy[TXQ_COUNT];
     tx_sequences_t seq;
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
-    tx_sequences_t virtual_seq;
+    // Each recipient already owns its QoS counters in the AP client table.
+    uint16_t virtual_legacy;
 #endif
 } tx_dma_t;
 

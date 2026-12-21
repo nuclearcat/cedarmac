@@ -185,14 +185,16 @@ bool tx_dma_ap(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f,
     bool qos = f->payload[0] == 0x88;
     // Unicast QoS sequence numbers belong to the recipient and TID.
     // softap_next_tx assigned one before encryption. Only mark retries.
-    if (attempt || (!qos && !continuation(f->payload))) {
-        tx_sequences_t *seq = &tx->seq;
+    if (attempt) {
+        tx_sequence(f->payload, &tx->seq, attempt);
+    } else if (!qos && !continuation(f->payload)) {
+        uint16_t *next = &tx->seq.legacy;
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
         if (!iface) {
-            seq = &tx->virtual_seq;
+            next = &tx->virtual_legacy;
         }
 #endif
-        tx_sequence(f->payload, seq, attempt);
+        tx_assign_sequence(f->payload, next);
     }
     uint32_t access = qos ? wmm_access(f->payload[24] & 7, attempt, random)
                           : tx_access(NULL, attempt, random);

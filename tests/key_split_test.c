@@ -99,9 +99,33 @@ static void virtual_aps(void)
     puts("PASS  Dual SoftAP key allocation, GTK and PTK selectors, independent cleanup at every split");
 }
 
+static void virtual_sequences(void)
+{
+    assert(wmac_partition_aps(1));
+    tx_dma_t tx = {.seq.legacy = 17, .virtual_legacy = 4095};
+    _Alignas(4) uint8_t bytes[64] = {0x80, [4] = 0xff};
+    tx_frame_t frame = {bytes, sizeof(bytes), TX_CCK_1};
+    assert(tx_dma_ap(&mac, &tx, &frame, 0, 0, false, 0, 0));
+    assert(bytes[22] == 0xf0 && bytes[23] == 0xff && !tx.virtual_legacy && tx.seq.legacy == 17);
+    tx.busy[TXQ_AP] = false;
+    assert(tx_dma_ap(&mac, &tx, &frame, 0, 0, false, 1, 0));
+    assert(bytes[1] & 8);
+    assert(bytes[22] == 0xf0 && bytes[23] == 0xff && !tx.virtual_legacy && tx.seq.legacy == 17);
+    tx.busy[TXQ_AP] = false;
+    assert(tx_dma_ap(&mac, &tx, &frame, 1, 0, false, 0, 0));
+    assert(!(bytes[1] & 8) && bytes[22] == 0x10 && bytes[23] == 1);
+    assert(!tx.virtual_legacy && tx.seq.legacy == 18);
+    tx.busy[TXQ_AP] = false;
+    assert(tx_dma_ap(&mac, &tx, &frame, 0, 0, false, 0, 0));
+    assert(!bytes[22] && !bytes[23] && tx.virtual_legacy == 1 && tx.seq.legacy == 18);
+    assert(wmac_partition_aps(0));
+    puts("PASS  Two APs keep independent non-QoS sequence numbers through retry and wraparound");
+}
+
 int main(void)
 {
     assert(wmac_now_capacity() == 6 && wmac_ap_capacity() == 4);
+    virtual_sequences();
     for (unsigned now = 0; now <= sizeof(pool); ++now) {
         assert(wmac_partition_keys(now) && !wmac_partition_keys(11));
         unsigned ap = sizeof(pool) - now;
