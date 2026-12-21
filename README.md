@@ -23,6 +23,15 @@ Look for `CedarMAC link check passed`. Use `-B build-cedar` for subsequent
 
 [Application requirements](docs/integration.md#application-requirements) · [Prebuilt library](docs/integration.md#use-a-prebuilt-library) · [Standalone run](#standalone-run)
 
+### Integration and diagnostics
+
+- Keep your own [ESP-NETIF interfaces](docs/api.md#custom-wi-fi-interfaces) for station and SoftAP.
+- Enable [independent ESP-NOW retries](docs/espnow.md#independent-retries) so a silent peer does not hold up a ready peer during retry waits.
+- Use the [station recorder](docs/api.md#station-incident-recorder) to keep recent queue, memory and radio events in RAM through a disconnect.
+- For [Classic Bluetooth](docs/integration.md#optional-classic-scheduler), the experimental scheduler uses ESP-IDF's proprietary `libcoexist.a`. It is off by default. Tests cover one L2CAP link alongside Wi-Fi station traffic.
+
+See the [roadmap](ROADMAP.md) for verified features and open hardware checks.
+
 ## Patch ESP-IDF (optional)
 
 <details>

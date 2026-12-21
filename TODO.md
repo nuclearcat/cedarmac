@@ -24,7 +24,8 @@ Keep the numbers stable so discussions can refer to this list. The
   2,400/2,400 in each mode despite 793 waits at maximum sleep. Repeat that
   comparison on the original external AP. Record
   ESP-NETIF drops, TX queue waits, missed acknowledgments and skipped receive
-  positions for each burst. The [station recorder](docs/api.md#station-incident-recorder)
+  positions for each burst. Include `rx_nomem` for frames lost before
+  ESP-NETIF. The [station recorder](docs/api.md#station-incident-recorder)
   can freeze on the first failure. The [core affinity results](docs/sleep.md#core-affinity)
   do not establish a scheduling cause.
 - [ ] **3.** Complete the [14 open Wi-Fi verification checks](docs/cve-status.md#more-evidence-needed)
@@ -49,12 +50,15 @@ Keep the numbers stable so discussions can refer to this list. The
 - [ ] **6.** **Deferred** — Package the [Arduino library and WiFiMulti integration](https://github.com/nuclearcat/cedarmac/issues/13).
   Test visible and hidden networks, one-pass discovery and reconnects.
 - [ ] **7.** Resolve [Classic Bluetooth coexistence](docs/integration.md#classic-bluetooth).
-  [One BLE link](docs/integration.md#bluetooth-le) passed Wi-Fi restarts and
-  1,440/1,440 burst echoes. With Classic, hardware arbitration returned
-  96/480 Wi-Fi echoes. The [optional ESP-IDF scheduler](docs/integration.md#optional-classic-scheduler)
-  passed both startup orders twice, Wi-Fi shutdown and 1,440/1,440
-  replies across three established Linux links. Resolve intermittent
-  initial connection failures and check the two-board Classic peer.
+  - [x] Keep the Linux L2CAP link active through Wi-Fi shutdown. Release
+    the verified test connection before resetting the board.
+  - [x] Check both startup orders and eight seconds of idle Wi-Fi with the
+    [optional ESP-IDF scheduler](docs/integration.md#optional-classic-scheduler).
+    Six boots with a separate Wi-Fi-only ESP32 AP returned
+    [2,880/2,880 replies](docs/integration.md#classic-interoperability-results).
+  - [ ] Resolve [loss during sustained traffic](docs/sleep.md#classic-bluetooth-burst-comparison)
+    with sleep off and maximum sleep. Track the TX Block ACK agreement,
+    failed transmissions, queue timeouts and receive allocation failures.
 - [x] **8.** [Deep sleep with fast reconnection](docs/sleep.md#timer-sleep-and-reconnection) and a fallback scan after channel changes.
 - [x] **9.** [Manual light sleep with station restart](docs/sleep.md#timer-sleep-and-reconnection) on wake.
 - [ ] **10.** Add WPA2/WPA3-Enterprise station authentication with 802.1X/EAP.
@@ -162,6 +166,8 @@ which ones to add to the numbered roadmap.
 ### 🧩 [Modes and APIs](#operating-modes-and-apis)
 
 - [x] Station mode with ESP-NETIF and lwIP
+- [x] [Custom ESP-NETIF station and SoftAP interfaces](docs/api.md#custom-wi-fi-interfaces) with manual and automatic lifecycle handling
+- [x] [Station incident recorder](docs/api.md#station-incident-recorder) with selectable triggers, counters and a bounded RAM history
 - [x] Standalone SoftAP with WPA2, DHCP and an optional HTTP test page
 - [x] SoftAP per-client rate selection
 - [x] [Station WMM queues and traffic priorities](docs/ht.md#station-priorities)
@@ -185,11 +191,13 @@ which ones to add to the numbered roadmap.
 ### 🧪 Hardware validation
 
 - [ ] Investigate [unconfirmed short frames](docs/idf-behavior.md#short-frame-confirmations) on one M5StickC.
-  - [ ] Run `--case confirmations` on channels 1, 6 and 11. Record channel
-    occupancy and noise floor during each run. Count peer receipt and TX
-    confirmation separately by frame length and direction.
-  - [ ] Alternate CedarMAC and stock on the same sender. Keep the peer,
-    board positions and rates fixed. Repeat with a second pair of boards.
+  - [x] Run `--case confirmations --report FILE` on channels 1, 6 and 11.
+    Count peer receipt, duplicate copies and TX confirmations separately
+    by frame length and direction. Record noise floor and callback time.
+  - [x] Swap the two firmware images and check both directions on all three channels.
+  - [ ] Measure channel occupancy during each run. Alternate the driver on
+    one sender with the same receiver, positions and rates. Repeat with a
+    second pair of boards.
   - [ ] If short frames still stand out under light load, check ACK timing,
     receive recovery and automatic gain control on the sender.
 - [ ] [SmartConfig](docs/smartconfig.md#verification) with a real phone and ESP32. Check AirKiss, ESPTouch v1, both combined-mode senders and encrypted v2 on a disposable WPA2 network. Verify DHCP, phone confirmation, cancellation, retry and APSTA on the AP’s channel.
@@ -596,7 +604,8 @@ For links that need smaller MPDUs, the station and SoftAP can
 [fragment and reassemble unicast data](docs/ht.md#fragmentation-and-reassembly).
 Enabling transmit fragmentation turns off transmit aggregation.
 
-- Recheck [Classic Bluetooth setup and traffic](docs/integration.md#optional-classic-scheduler) with both peers.
+See [Classic Bluetooth](docs/integration.md#classic-interoperability-results)
+for the simultaneous Wi-Fi and L2CAP results and the remaining work in item 7.
 
 See [HT negotiation and aggregation](docs/ht.md) and
 [radio behavior and measurements](docs/radio.md).

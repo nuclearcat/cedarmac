@@ -7,7 +7,7 @@ open and the Arduino package is deferred. The numbers below match the
 | Priority | Completed | Remaining |
 | --- | --- | --- |
 | **P0** Production readiness | #1 NVS profiles · [#4 ESP-IDF behavior comparison](docs/idf-behavior.md#priorities) · [#5 Two-client SoftAP](docs/softap.md#two-client-test) | [#2 HT20 burst loss with maximum modem sleep](docs/sleep.md#packet-loss-after-joining) · [#3 Security verification (14 open checks)](SECURITY.md) |
-| **P1** Applications | #8 Deep sleep with fast reconnect · #9 Manual light sleep · #11 Enhanced Open · [#12 AP timing and rekeying](docs/softap.md#ap-timing) · [#13 Connection retries and AP selection](docs/scan.md#candidate-retries) | [#7 Classic Bluetooth setup and repeatability](docs/integration.md#optional-classic-scheduler) · #10 WPA2/WPA3-Enterprise · [#6 Arduino and WiFiMulti](https://github.com/nuclearcat/cedarmac/issues/13) (deferred) |
+| **P1** Applications | #8 Deep sleep with fast reconnect · #9 Manual light sleep · #11 Enhanced Open · [#12 AP timing and rekeying](docs/softap.md#ap-timing) · [#13 Connection retries and AP selection](docs/scan.md#candidate-retries) | [#7 Sustained Wi-Fi traffic with Classic Bluetooth](docs/integration.md#classic-interoperability-results) · #10 WPA2/WPA3-Enterprise · [#6 Arduino and WiFiMulti](https://github.com/nuclearcat/cedarmac/issues/13) (deferred) |
 | **P2** MAC, power saving and roaming | #14 Multiple Block ACK agreements · [#15 Configurable RX windows](docs/ht.md#receive-window-size) · #16 Paired A-MSDU TX<br>[#17 WMM queues](docs/ht.md#station-priorities) · [#18 U-APSD](docs/sleep.md#u-apsd) · #19 SoftAP HT40 and A-MPDU<br>[#20 FT-SAE](docs/scan.md#ft-sae) · #21 802.11k measurements and MBO · [#22 Unicast fragmentation](docs/ht.md#fragmentation-and-reassembly) | None |
 | **P3** Networking | [#24 APSTA routing and NAT](docs/softap.md#ipv4-routing-and-nat) · [#27 Client limits and airtime scheduling](docs/softap.md#per-client-downlink-limits-and-airtime) · [#28 Multicast to unicast](docs/softap.md#multicast-to-unicast) · [#29 Optional station protocols](docs/integration.md#station-protocol-costs) | [#23 WDS with two wired clients](docs/wds.md#volunteer-hardware-check) · [#25 Linux IBSS interoperability](docs/ibss.md#volunteer-hardware-check) · #26 Multiple virtual SoftAP SSIDs |
 
@@ -23,6 +23,18 @@ returned 720/720 replies with sleep off and 720/720 with maximum sleep.
 The [Linux AP retest](docs/sleep.md#retest-with-wmm-and-dfs) returned
 2,400/2,400 in each mode with no queue or ESP-NETIF drops.
 Packet loss on the original external AP remains unexplained.
+
+**Classic Bluetooth.** The [experimental scheduler](docs/integration.md#optional-classic-scheduler)
+uses ESP-IDF's proprietary `libcoexist.a` and is off by default. With one
+Linux L2CAP client and a separate ESP32 AP, both startup orders passed
+and [six burst runs](docs/integration.md#classic-interoperability-results)
+returned 2,880/2,880 Wi-Fi replies. The [long Linux AP test](docs/sleep.md#classic-bluetooth-burst-comparison)
+still lost replies with sleep off.
+
+**Driver integration.** [Custom ESP-NETIF interfaces](docs/api.md#custom-wi-fi-interfaces)
+work with the station and SoftAP. [Independent ESP-NOW retries](docs/espnow.md#independent-retries)
+let a ready peer use another peer's retry delay. The [station recorder](docs/api.md#station-incident-recorder)
+can retain the events leading up to a failure.
 
 **Hardware coverage.** The two-client test filled both configured slots
 and checked sleep delivery, group rekeying and slot reuse. APSTA routing
