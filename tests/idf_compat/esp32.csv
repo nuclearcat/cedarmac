@@ -139,8 +139,8 @@ esp_smartconfig.h,esp_smartconfig_get_version,linked,linked
 esp_smartconfig.h,esp_smartconfig_set_type,linked,linked
 esp_smartconfig.h,esp_smartconfig_start,linked,linked
 esp_smartconfig.h,esp_smartconfig_stop,linked,linked
-smartconfig_ack.h,sc_send_ack_start,linked,declared only
-smartconfig_ack.h,sc_send_ack_stop,linked,declared only
+smartconfig_ack.h,sc_send_ack_start,linked,linked
+smartconfig_ack.h,sc_send_ack_stop,linked,linked
 esp_rrm.h,esp_rrm_is_rrm_supported_connection,linked,linked
 esp_rrm.h,esp_rrm_send_neighbor_report_request,linked,linked
 esp_wnm.h,esp_wnm_is_btm_supported_connection,linked,linked

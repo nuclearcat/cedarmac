@@ -1636,6 +1636,8 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
     case IDF_SC_TYPE:
     case IDF_SC_FAST:
     case IDF_SC_RESERVED:
+    case IDF_SC_ACK_START:
+    case IDF_SC_ACK_STOP:
         return sc_command(cmd);
 #endif
 #ifdef CONFIG_CEDARMAC_WDS

@@ -22,7 +22,7 @@ def declared(build, sdk, wifi):
     # Retain line markers to count each SDK header independently.
     headers = {h: sdk / "components/esp_wifi/include" / h
                for h in ("esp_wifi.h", "esp_wifi_default.h", "esp_wifi_ap_get_sta_list.h",
-                         "esp_now.h", "esp_smartconfig.h")}
+                         "esp_now.h", "esp_smartconfig.h", "smartconfig_ack.h")}
     for name in ("esp_rrm.h", "esp_wnm.h"):
         headers[name] = sdk / "components/wpa_supplicant/esp_supplicant/include" / name
     source = subprocess.check_output(
@@ -36,7 +36,8 @@ def declared(build, sdk, wifi):
             active = f.name if f.name in headers and f.resolve() == headers[f.name].resolve() else None
         elif active:
             lines[active].append(line)
-    names = {h: set(re.findall(r"\b(esp_\w+)\s*\(", "\n".join(body))) for h, body in lines.items()}
+    names = {h: set(re.findall(r"\b((?:esp_|sc_send_ack_)\w+)\s*\(", "\n".join(body)))
+             for h, body in lines.items()}
     if "esp_wifi_init" not in names["esp_wifi.h"] or not all(names.values()):
         raise SystemExit("Check that IDF_PATH matches the SDK used for this build.")
     return names
@@ -48,7 +49,8 @@ def provided(build, driver):
     if not archive.is_file():
         archive = build / "esp-idf/cedarmac/libcedarmac.a"
     symbols = subprocess.check_output(["xtensa-esp32-elf-nm", "--defined-only", str(archive)], text=True)
-    return set(re.findall(r"\bT (esp_(?:wifi|netif|now|rrm|wnm|smartconfig|esptouch)_\w+)$", symbols, re.M))
+    return set(re.findall(r"\bT ((?:esp_(?:wifi|netif|now|rrm|wnm|smartconfig|esptouch)|sc_send_ack)_\w+)$",
+                          symbols, re.M))
 
 
 def main():
@@ -66,7 +68,7 @@ def main():
     sdk = headers.pop("esp_wifi.h")
     config = json.loads((args.build / "config/sdkconfig.json").read_text())
     if not config.get("CEDARMAC_SMARTCONFIG"):
-        if headers.pop("esp_smartconfig.h") & actual:
+        if (headers.pop("esp_smartconfig.h") | headers.pop("smartconfig_ack.h")) & actual:
             raise SystemExit("SmartConfig was linked despite being disabled")
     if config.get("CEDARMAC_STA_ONLY"):
         if headers.pop("esp_now.h") & actual:

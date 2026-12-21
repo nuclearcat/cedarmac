@@ -4,6 +4,7 @@
 #include "esp_event.h"
 #include "esp_netif.h"
 #include "esp_smartconfig.h"
+#include "smartconfig_ack.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
@@ -174,9 +175,24 @@ static void observe(void *arg, esp_event_base_t base, int32_t id, void *data)
     if (id == SC_EVENT_SCAN_DONE) {
         atomic_store(&inject, true);
     } else if (id == SC_EVENT_GOT_SSID_PSWD) {
-        const smartconfig_event_got_ssid_pswd_t *e = data;
+        smartconfig_event_got_ssid_pswd_t *e = data;
         assert(e->type == sender && e->bssid_set);
         assert(e->token == senders[sender][secure].token);
+        assert(sc_send_ack_start(e->type, e->token, NULL) == ESP_ERR_INVALID_ARG);
+        assert(sc_send_ack_start(e->type, e->token ^ 1, e->cellphone_ip) == ESP_ERR_INVALID_ARG);
+        assert(sc_send_ack_start(SC_TYPE_ESPTOUCH_AIRKISS, e->token, e->cellphone_ip) == ESP_ERR_INVALID_ARG);
+        if (sender == SC_TYPE_ESPTOUCH) {
+            uint8_t other[4];
+            memcpy(other, e->cellphone_ip, 4);
+            other[3] ^= 1;
+            assert(sc_send_ack_start(e->type, e->token, other) == ESP_ERR_INVALID_ARG);
+            ESP_ERROR_CHECK(sc_send_ack_start(e->type, e->token, e->cellphone_ip));
+        } else if (sender == SC_TYPE_ESPTOUCH_V2 || continuing) {
+            sc_send_ack_stop();
+            sc_send_ack_stop();
+            ESP_ERROR_CHECK(sc_send_ack_start(e->type, e->token, e->cellphone_ip));
+            ESP_ERROR_CHECK(sc_send_ack_start(e->type, e->token, e->cellphone_ip));
+        }
         if (sender == SC_TYPE_ESPTOUCH_V2) {
             uint8_t reserved[33];
             ESP_ERROR_CHECK(esp_smartconfig_get_rvd_data(reserved, sizeof(reserved)));
@@ -245,6 +261,8 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
     ESP_ERROR_CHECK(esp_wifi_start());
+    sc_send_ack_stop();
+    assert(sc_send_ack_start(SC_TYPE_ESPTOUCH, 0, (uint8_t[4]){0}) == ESP_ERR_INVALID_STATE);
     wifi_scan_config_t scan = {.channel = 1, .ssid = (uint8_t *)"fixture"};
     ESP_ERROR_CHECK(esp_wifi_scan_start(&scan, true));
     wifi_ap_record_t record;

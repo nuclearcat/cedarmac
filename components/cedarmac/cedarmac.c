@@ -1104,10 +1104,10 @@ static void deliver_airkiss(sta_ethernet_t eth)
 }
 
 // Keep ordinary station delivery unchanged outside AirKiss confirmation.
-void idf_radio_airkiss_done(void)
+void idf_radio_airkiss_listen(bool enable)
 {
-    if (sta.deliver == deliver_airkiss) {
-        sta.deliver = deliver;
+    if (sta.deliver == deliver_airkiss || sta.deliver == deliver) {
+        sta.deliver = enable ? deliver_airkiss : deliver;
     }
 }
 #endif

@@ -42,8 +42,10 @@ The [settings check](../tools/check_wifi_config.py) still reports
 stock `CONFIG_ESP_WIFI_ENABLE_ROAMING_APP` is also absent and SoftAP
 stays compiled in despite `CONFIG_ESP_WIFI_SOFTAP_SUPPORT=n`.
 Copying a stock configuration preserves the two roaming feature settings
-while keeping CedarMAC profiles in RAM. The SmartConfig example check
-ended at link time. The [DPP example](#wi-fi-easy-connect) was separate.
+while keeping CedarMAC profiles in RAM. The [SmartConfig example](smartconfig.md#verification)
+reached `Scan done` on stock and on CedarMAC with SmartConfig enabled,
+including an ESPTouch-only build. The [DPP example](#wi-fi-easy-connect)
+was separate.
 
 ## Link coverage
 
@@ -56,7 +58,7 @@ tests these results without calling the functions.
 
 Across 18 installed Wi-Fi and supplicant headers, the expanded builds
 exposed **301 distinct functions**. Stock linked 286 and CedarMAC linked
-133. They shared 132. Of the **154 stock-only functions**, 136 were
+135. They shared 134. Of the **152 stock-only functions**, 134 were
 still declared in the CedarMAC build, so a source file could compile and
 then fail to link. The other 18 declarations were the 17 NAN functions
 and the beacon sampling call.
@@ -71,12 +73,12 @@ and the beacon sampling call.
 | [Wi-Fi Easy Connect](#wi-fi-easy-connect) | 6 | All six `esp_supp_dpp_*` functions in `esp_dpp.h` |
 | Supplicant utilities | 4 | `esp_supplicant_init()`, `esp_supplicant_deinit()` and `esp_supplicant_disable_pmk_caching()` in `esp_wpa.h`, plus `esp_supplicant_str_to_mac()` in `esp_supplicant_utils.h` |
 | [Conditional Wi-Fi calls](#conditional-wi-fi-calls) | 2 | Coexistence power management and beacon sampling in `esp_wifi.h` |
-| SmartConfig acknowledgments | 2 | `sc_send_ack_start()` and `sc_send_ack_stop()` in `smartconfig_ack.h` |
 
 With the relevant options enabled, both drivers linked the nine station
 and AP helpers in `esp_wifi_default.h`, the [client IPv4 lookup](#softap-client-addresses)
 in `esp_wifi_ap_get_sta_list.h`, all 22 functions in `esp_now.h`,
-seven in `esp_smartconfig.h`, two each in `esp_rrm.h` and `esp_wnm.h`,
+seven in `esp_smartconfig.h`, both [SmartConfig ACK helpers](smartconfig.md#controlling-replies)
+in `smartconfig_ack.h`, two each in `esp_rrm.h` and `esp_wnm.h`,
 and one in `esp_mbo.h`. Neither driver linked the 14 functions in
 `esp_wifi_he.h` on this chip. The totals include low-level helpers and
 exclude event bases, data objects, private headers and remote Wi-Fi.

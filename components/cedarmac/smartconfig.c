@@ -10,7 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { SURVEY, SEARCH, LOCKED, DELIVER, ACK, FINISHED };
+enum { SURVEY, SEARCH, LOCKED, DELIVER, ACK, ACK_STOPPED, FINISHED };
 enum { SWEEP_MS = 120, LOCK_MS = 10000, ACK_COUNT = 30 };
 
 typedef struct {
@@ -91,6 +91,41 @@ static esp_err_t release_radio(void)
     return tune(idf.home);
 }
 
+static void cancel_ack(void)
+{
+#ifdef CONFIG_CEDARMAC_AIRKISS
+    if (sc_airkiss_pending()) {
+        idf_radio_airkiss_listen(false);
+    }
+#endif
+    sc_ack_cancel();
+}
+
+// The decoded event already arms a single reply stream. A matching explicit
+// start must neither reset its counter nor redirect it to another phone.
+static esp_err_t start_ack(const sc_ack_t *ack)
+{
+    if (!session || (session->phase != ACK && session->phase != ACK_STOPPED)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    const sc_ack_t *current = &session->ack;
+    if (ack->type != current->type || ack->token != current->token ||
+        (ack->type == SC_TYPE_ESPTOUCH && memcmp(ack->phone, current->phone, sizeof(ack->phone)))) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (session->phase == ACK_STOPPED) {
+        session->sent = 0;
+        session->deadline = 0;
+        session->phase = ACK;
+#ifdef CONFIG_CEDARMAC_AIRKISS
+        if (sc_airkiss_pending()) {
+            idf_radio_airkiss_listen(true);
+        }
+#endif
+    }
+    return ESP_OK;
+}
+
 esp_err_t sc_stop(void)
 {
     esp_err_t err = ESP_OK;
@@ -98,12 +133,7 @@ esp_err_t sc_stop(void)
         if (sc_listening()) {
             err = release_radio();
         }
-#ifdef CONFIG_CEDARMAC_AIRKISS
-        if (sc_airkiss_pending()) {
-            idf_radio_airkiss_done();
-        }
-#endif
-        sc_ack_cancel();
+        cancel_ack();
         wipe(session, sizeof(*session));
         free(session);
         session = NULL;
@@ -158,6 +188,14 @@ esp_err_t sc_command(const idf_command_t *cmd)
         return start(cmd->input);
     case IDF_SC_STOP:
         return sc_stop();
+    case IDF_SC_ACK_START:
+        return start_ack(cmd->input);
+    case IDF_SC_ACK_STOP:
+        if (session && session->phase == ACK) {
+            cancel_ack();
+            session->phase = ACK_STOPPED;
+        }
+        return ESP_OK;
     case IDF_SC_TYPE:
         if (session) {
             return ESP_FAIL;
@@ -300,7 +338,7 @@ static void acknowledge(session_t *s, int64_t now, const uint8_t *ap)
         if (sc_post(SC_EVENT_SEND_ACK_DONE, NULL, 0, s->log)) {
 #ifdef CONFIG_CEDARMAC_AIRKISS
             if (s->ack.type == SC_TYPE_AIRKISS) {
-                idf_radio_airkiss_done();
+                idf_radio_airkiss_listen(false);
             }
 #endif
             s->phase = FINISHED;
@@ -316,7 +354,7 @@ static void acknowledge(session_t *s, int64_t now, const uint8_t *ap)
 void sc_tick(int64_t now, const uint8_t *connected_ap)
 {
     session_t *s = session;
-    if (!s || s->phase == FINISHED) {
+    if (!s || s->phase >= ACK_STOPPED) {
         return;
     }
     if (s->phase == ACK) {

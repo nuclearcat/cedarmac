@@ -16,6 +16,6 @@ bool sc_post(smartconfig_event_t event, const void *data, size_t size, bool log)
 #ifdef CONFIG_CEDARMAC_AIRKISS
 // Radio task only. The station still delivers each datagram to lwIP.
 bool sc_airkiss_pending(void);
-void idf_radio_airkiss_done(void);
+void idf_radio_airkiss_listen(bool enable);
 void sc_airkiss_reply_to(const uint8_t *ethernet, size_t size, const uint8_t ap[6]);
 #endif

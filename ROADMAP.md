@@ -19,7 +19,7 @@ With [AP compatibility](tests/idf_behavior/ap-compat.defaults) and the
 All four different return codes involved the [full transmit-rate setter](docs/idf-behavior.md#transmit-rate-on-hardware).
 
 **Application compatibility.** The [broader audit](docs/idf-compatibility.md)
-now counts 154 stock-only functions across 18 headers, including 103 for
+now counts 152 stock-only functions across 18 headers, including 103 for
 ESP-MESH and Wi-Fi Aware. [Default AP client IPv4 lookup](docs/idf-compatibility.md#softap-client-addresses)
 passed the DHCP and ARP checks in the emulator. Ten of 18 SDK examples
 built with their own defaults, including [both roaming examples](docs/idf-compatibility.md#sdk-examples)

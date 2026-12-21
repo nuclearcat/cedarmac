@@ -269,7 +269,7 @@ which ones to add to the numbered roadmap.
 
 ## ESP-IDF compatibility follow-ups
 
-The [v6.1.1 comparison](docs/idf-compatibility.md) has 154 functions that
+The [v6.1.1 comparison](docs/idf-compatibility.md) has 152 functions that
 link only on stock, including six DPP functions. Item 4 covers the
 [runtime comparison](docs/idf-behavior.md#results). Track the wider
 application checks separately.
@@ -287,16 +287,20 @@ application checks separately.
   unmodified defaults, compare startup with stock and reproduce the
   original rejection with MBO off. Preserve RAM storage when copying a
   stock configuration with NVS enabled.
-- [ ] Extend [example tests](docs/idf-compatibility.md#sdk-examples) to
-  SmartConfig with its own option and stock NVS profiles with CedarMAC
-  persistence off and on. Preserve the separate storage namespaces.
+- [x] Boot the [SDK SmartConfig example](docs/smartconfig.md#verification)
+  to the scan event on both drivers with CedarMAC SmartConfig enabled.
+- [ ] Check [stock NVS profiles](docs/idf-compatibility.md#stored-profiles)
+  with CedarMAC persistence off and on. Preserve the separate storage
+  namespaces.
 - [x] Supplement the [baseline archive check](tests/idf_api_check.py)
   with [stock and CedarMAC links](tests/idf_compat/run.py) across 18
   headers. Check the final ELF and distinguish missing declarations from
   missing definitions in the [301-function inventory](tests/idf_compat/esp32.csv).
+- [x] Expose [SmartConfig ACK start and stop](docs/smartconfig.md#controlling-replies).
+  Check cancellation, restart and repeated starts in the same session.
 - [ ] Compare the [remaining interface and supplicant helpers](docs/idf-compatibility.md#link-coverage)
-  with stock. Record which applications need the low-level ESP-NETIF,
-  SmartConfig ACK and supplicant entry points.
+  with stock. Record which applications need the low-level ESP-NETIF
+  and supplicant entry points.
 - [ ] Turn the [23 configuration cases](docs/idf-compatibility.md#configuration-checks)
   into regression tests for return codes and readback. Track station
   retries, SAE options, Transition Disable and AP BSS Max Idle separately.

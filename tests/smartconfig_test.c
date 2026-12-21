@@ -25,12 +25,16 @@ bool idf_now_busy(void) { return false; }
 void idf_radio_listen(bool enable) { monitor = enable; }
 
 #ifdef CONFIG_CEDARMAC_AIRKISS
-static unsigned restored;
+static unsigned restored, resumed;
 static bool direct;
-void idf_radio_airkiss_done(void)
+void idf_radio_airkiss_listen(bool enable)
 {
     assert(sc_airkiss_pending());
-    ++restored;
+    if (enable) {
+        ++resumed;
+    } else {
+        ++restored;
+    }
 }
 #endif
 
@@ -97,6 +101,9 @@ static void receive(const uint16_t *p, size_t count, uint8_t channel, uint8_t er
 int main(void)
 {
     smartconfig_start_config_t cfg = SMARTCONFIG_START_CONFIG_DEFAULT();
+    sc_ack_t ack = {0};
+    assert(call(IDF_SC_ACK_STOP) == ESP_OK);
+    assert(call(IDF_SC_ACK_START, .input = &ack) == ESP_ERR_INVALID_STATE);
     assert(esp_esptouch_set_timeout(14) == ESP_ERR_INVALID_ARG);
     assert(esp_esptouch_set_timeout(15) == ESP_OK);
     assert(esp_esptouch_set_timeout(255) == ESP_OK);
@@ -118,6 +125,8 @@ int main(void)
     assert(call(IDF_SC_START, .input = &cfg) == ESP_ERR_WIFI_STATE);
     idf.connected = false;
     assert(call(IDF_SC_START, .input = &cfg) == ESP_OK && monitor && idf.scanning);
+    assert(call(IDF_SC_ACK_START, .input = &ack) == ESP_ERR_INVALID_STATE);
+    assert(call(IDF_SC_ACK_STOP) == ESP_OK && monitor && idf.scanning);
     assert(call(IDF_SC_START, .input = &cfg) == ESP_FAIL);
     assert(call(IDF_SC_TYPE, .value = SC_TYPE_ESPTOUCH) == ESP_FAIL);
     tick(0, NULL);
@@ -147,13 +156,29 @@ int main(void)
     tick(403, NULL);
     assert(posts[SC_EVENT_GOT_SSID_PSWD] == 1 && !monitor && !idf.scanning);
     assert(!strcmp((char *)settings.ssid, "cedar.test"));
+    ack = (sc_ack_t){.type = settings.type, .token = settings.token};
+    memcpy(ack.phone, settings.cellphone_ip, 4);
+    ack.phone[3] ^= 1;
+    assert(call(IDF_SC_ACK_START, .input = &ack) == ESP_ERR_INVALID_ARG);
+    ack.phone[3] ^= 1;
+    tick(410, settings.bssid);
+    assert(acks == 1);
+    assert(call(IDF_SC_ACK_STOP) == ESP_OK && call(IDF_SC_ACK_STOP) == ESP_OK);
+    tick(550, settings.bssid);
+    assert(!acks && !posts[SC_EVENT_SEND_ACK_DONE]);
+    assert(call(IDF_SC_ACK_START, .input = &ack) == ESP_OK);
     tick(600, NULL);
     tick(800, (const uint8_t[6]){2,0,0,0,0,9});
     assert(!acks);
     for (unsigned i = 0; i < 31; ++i) {
         tick(1000 + i * 100, settings.bssid);
+        if (i == 10) {
+            assert(call(IDF_SC_ACK_START, .input = &ack) == ESP_OK);
+        }
     }
     assert(acks == 30 && posts[SC_EVENT_SEND_ACK_DONE] == 1);
+    assert(call(IDF_SC_ACK_START, .input = &ack) == ESP_ERR_INVALID_STATE);
+    puts("PASS SmartConfig explicit ACK stop, restart, duplicate start and stale event rejection");
     assert(call(IDF_SC_START, .input = &cfg) == ESP_FAIL);
     assert(sc_stop() == ESP_OK && sc_stop() == ESP_OK);
     puts("PASS SmartConfig station reservation, ordered events, queue retry and ACK lifetime");
@@ -206,6 +231,7 @@ int main(void)
     tick(72900, NULL);
     assert(posts[SC_EVENT_GOT_SSID_PSWD] == 1 && settings.type == SC_TYPE_ESPTOUCH_V2);
     assert(!strcmp((char *)settings.password, "only-a-test"));
+    assert(call(IDF_SC_ACK_STOP) == ESP_OK);
     assert(call(IDF_SC_RESERVED, .out = extra, .value = 65) == ESP_ERR_INVALID_SIZE);
     memset(extra, 0xcc, sizeof(extra));
     assert(call(IDF_SC_RESERVED, .out = extra, .value = 3) == ESP_OK);
@@ -269,8 +295,12 @@ int main(void)
     }
     receive(air_open, sizeof(air_open) / sizeof(*air_open), 1, 0);
     tick(85361, NULL);
-    assert(sc_airkiss_pending() && sc_stop() == ESP_OK);
+    assert(sc_airkiss_pending() && call(IDF_SC_ACK_STOP) == ESP_OK);
     assert(!sc_airkiss_pending() && restored == 2 && !acks);
+    ack = (sc_ack_t){.type = settings.type, .token = settings.token};
+    assert(call(IDF_SC_ACK_START, .input = &ack) == ESP_OK && resumed == 1);
+    assert(sc_airkiss_pending() && sc_stop() == ESP_OK);
+    assert(!sc_airkiss_pending() && restored == 3 && !acks);
     puts("PASS AirKiss reply address validation, broadcast fallback and cancellation");
 
     // An incomplete AirKiss enrollment must release its lock so ESPTouch

@@ -12,6 +12,8 @@
 #include "esp_rrm.h"
 #ifdef CONFIG_CEDARMAC_SMARTCONFIG
 #include "smartconfig.h"
+#include "smartconfig_ack.h"
+#include "esptouch_ack.h"
 #endif
 #ifdef CONFIG_CEDARMAC_MBO
 #include "esp_mbo.h"
@@ -556,6 +558,21 @@ esp_err_t esp_smartconfig_start(const smartconfig_start_config_t *config)
 esp_err_t esp_smartconfig_stop(void) { return run(IDF_SC_STOP); }
 esp_err_t esp_smartconfig_set_type(smartconfig_type_t type) { return set(IDF_SC_TYPE, type); }
 esp_err_t esp_smartconfig_fast_mode(bool enable) { return set(IDF_SC_FAST, enable); }
+
+esp_err_t sc_send_ack_start(smartconfig_type_t type, uint8_t token, uint8_t *cellphone_ip)
+{
+    if (!cellphone_ip) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    sc_ack_t ack = {.type = type, .token = token};
+    memcpy(ack.phone, cellphone_ip, sizeof(ack.phone));
+    return submit((idf_command_t){.op = IDF_SC_ACK_START, .input = &ack});
+}
+
+void sc_send_ack_stop(void)
+{
+    (void)run(IDF_SC_ACK_STOP);
+}
 
 esp_err_t esp_smartconfig_get_rvd_data(uint8_t *data, uint8_t len)
 {

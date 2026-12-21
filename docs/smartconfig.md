@@ -6,10 +6,9 @@ in C. The feature is off by default. It adds no dependency on
 `libsmartconfig.a`.
 
 For the [stock ESP-IDF example](idf-compatibility.md#sdk-examples),
-enable `CONFIG_CEDARMAC_SMARTCONFIG=y` in the full build. All seven
-`esp_smartconfig.h` functions linked. The separate `smartconfig_ack.h`
-helpers `sc_send_ack_start()` and `sc_send_ack_stop()` are unavailable.
-Provisioning with a real phone still needs verification.
+enable `CONFIG_CEDARMAC_SMARTCONFIG=y` in the full build. This provides
+all seven `esp_smartconfig.h` functions and both [acknowledgment helpers](#controlling-replies)
+in `smartconfig_ack.h`. Provisioning with a real phone still needs verification.
 
 | Phone mode | CedarMAC |
 | --- | --- |
@@ -122,6 +121,27 @@ plus the SDK’s 45-second offset and restarts discovery. Use a separate
 application timer for a hard limit. Set `esp_smartconfig_fast_mode(true)`
 before starting to shorten channel dwell from 200 to 100 ms.
 
+## Controlling replies
+
+Replies start automatically. Most applications only need
+`esp_smartconfig_start()` and `esp_smartconfig_stop()`. For code using
+[`smartconfig_ack.h`](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/include/smartconfig_ack.h),
+call `sc_send_ack_start(e->type, e->token, e->cellphone_ip)` from
+`SC_EVENT_GOT_SSID_PSWD` using the received event. A matching explicit
+start reuses the active sender and keeps its progress.
+
+`sc_send_ack_stop()` cancels the replies without ending the session or
+clearing v2 reserved data. It is safe to repeat. A matching start after
+cancellation arms a fresh set of 30 replies. Stop the whole session with
+`esp_smartconfig_stop()` when finished. A reply already submitted to
+the network stack may still leave the interface.
+
+CedarMAC requires a pending or cancelled acknowledgment in the current
+session. With Wi-Fi initialized, a start before the settings event or
+after completion returns `ESP_ERR_INVALID_STATE`. A null address, changed
+type or token, or a different v1 destination returns `ESP_ERR_INVALID_ARG`.
+The v2 and AirKiss destinations follow the rules above.
+
 ## Verification
 
 Run the [host tests](../tests/esptouch_test.c) and the
@@ -131,8 +151,13 @@ Neither command opens a serial port.
 
 ```sh
 ./tests/run.sh
-python tests/smartconfig/run.py --emu /path/to/esp-emu
+python tests/smartconfig/run.py --emu /path/to/esp-emu --sdk-example
 ```
+
+The optional `--sdk-example` check requires an unmodified ESP-IDF
+checkout. It boots `wifi/smart_config` on stock and on CedarMAC with
+`CONFIG_CEDARMAC_SMARTCONFIG=y`. Both reach `Scan done`. The SDK
+example receives no profile during this check.
 
 The tests supply synthetic phone frames using packet sizes from
 [Espressif’s Android sender](https://github.com/EspressifApp/EsptouchForAndroid/tree/370face1de6f22bfd9fc70abfc9e31d13c228d56)
@@ -140,7 +165,14 @@ and [Tencent Cloud’s AirKiss sender](https://www.npmjs.com/package/qcloud-iote
 The virtual ESP32 exercises AirKiss, v1, encrypted v2 and both outcomes
 of combined mode on each network.
 The open AP covers DHCP, event order and UDP replies, including AirKiss
-with and without a continuing phone transmission. The WPA2 AP covers
-key installation and association. The emulator’s protected receive trailers
+with and without a continuing phone transmission. Each of five runs
+produced 30 broadcasts and one completion event. Three also produced
+30 direct replies. The [host tests](../tests/smartconfig_test.c) cover
+stopping midstream, restarting, repeated starts and stale events. A
+separate stock check posted synthetic settings events on three boots.
+For v1, v2 and AirKiss, start returned `ESP_OK` with the event data and
+`ESP_ERR_INVALID_ARG` with a null address. Repeated stops completed.
+The WPA2 AP covers key installation and association. The emulator’s
+protected receive trailers
 differ from ESP32 DMA, so WPA2 DHCP and phone confirmation still need a
 [hardware test](../TODO.md#-hardware-validation).
