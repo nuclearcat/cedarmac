@@ -1208,6 +1208,14 @@ static void receive_mpdu(rx_phy_t phy, const uint8_t *payload,
 #ifdef WITH_SOFTAP
     // Wildcard probes can match only the first receiver even when both
     // BSSIDs are active. The AP validates the addresses and SSID itself.
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+    if (idf_dual_ap()) {
+        if ((phy.interfaces & 3) || payload[0] == FC_PROBE_REQ) {
+            softap_radio_receive(phy, payload, len, stripped);
+        }
+        return;
+    }
+#endif
     if ((phy.interfaces & 2) || payload[0] == FC_PROBE_REQ) {
         softap_radio_receive(phy, payload, len, stripped);
     }

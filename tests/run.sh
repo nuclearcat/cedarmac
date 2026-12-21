@@ -87,6 +87,8 @@ authenticator=("$src"/ap/{wpa_auth,wpa_auth_ie,wpa_auth_ft,pmksa_cache_auth}.c
     "$base/ap_auth.c" "$tmp"/{ap_owe,ieee802_11}.o "${authenticator[@]}" \
     "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections,--wrap=os_get_reltime,--wrap=clock_gettime -o "$tmp/softap_test"
 "$tmp/softap_test"
+"$cc" "${flags[@]}" -Wall -Wextra tests/virtual_ap_test.c "$driver"/virtual_ap.c -o "$tmp/virtual_ap"
+"$tmp/virtual_ap"
 
 "$cc" "${flags[@]}" "${upstream[@]}" -DHOSTAPD -DCONFIG_NO_RADIUS -DCONFIG_TESTING_OPTIONS \
     -I"$base" tests/personal_test.c "${station[@]}" \
@@ -307,7 +309,7 @@ country=("$driver"/idf_country.c "$tmp/domains.o")
     -DCONFIG_CEDARMAC_STA_RECORDER=1 -DCONFIG_CEDARMAC_STA_RECORDS=8 "$driver"/idf_recorder.c \
     -DCONFIG_CEDARMAC_AP_AIRTIME=1 -DCONFIG_CEDARMAC_HT40=1 -DCONFIG_CEDARMAC_IDF_API=1 -DCONFIG_CEDARMAC_AP_STATS=1 \
     -DCONFIG_CEDARMAC_AP_RELAY=1 -DCONFIG_CEDARMAC_KEY_SPLIT=1 -DCONFIG_CEDARMAC_LINK_QUALITY=1 \
-    -DCONFIG_CEDARMAC_IDF_AP_START_EVENTS=1 -DCONFIG_CEDARMAC_AP_HT40=1 \
+    -DCONFIG_CEDARMAC_IDF_AP_START_EVENTS=1 -DCONFIG_CEDARMAC_AP_HT40=1 -DCONFIG_CEDARMAC_VIRTUAL_AP=1 \
     -DCONFIG_CEDARMAC_NVS=1 -DCONFIG_ESP_WIFI_NVS_ENABLED=1 -I"$idf/nvs_flash/include" \
     tests/idf_nvs_test.c "$driver"/idf_nvs.c \
     -DCONFIG_CEDARMAC_IBSS=1 -DCONFIG_CEDARMAC_MULTI_SCAN=1 -DCONFIG_CEDARMAC_SCAN_CONNECT=1 \

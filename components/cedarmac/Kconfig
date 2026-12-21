@@ -127,6 +127,17 @@ menu "CedarMAC Wi-Fi"
             default remains four AP clients and six ESP-NOW peers.
             This reserves space for up to ten AP clients in an AP build.
 
+    config CEDARMAC_VIRTUAL_AP
+        bool "Allow a second SoftAP SSID on the same channel"
+        depends on CEDARMAC_IDF_API && !CEDARMAC_STA_ONLY && LWIP_IPV4
+        default n
+        help
+            Call cedarmac_ap_set_virtual in AP mode to use the station
+            receiver for a second BSSID. Both networks share a 20 MHz
+            channel and beacon interval. Each has its own client table,
+            authenticator and IPv4 DHCP server. The second profile stays
+            in RAM. A simultaneous station requires the same receiver.
+
     config CEDARMAC_WDS
         bool "Experimental four-address station for Ethernet bridging"
         depends on CEDARMAC_IDF_API

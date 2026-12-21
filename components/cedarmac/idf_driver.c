@@ -155,7 +155,7 @@ wifi_bandwidth_t idf_bandwidth(wifi_interface_t role)
         }
 #endif
 #if defined(CONFIG_CEDARMAC_AP_HT40) && !defined(CONFIG_CEDARMAC_STA_ONLY)
-        if (role == WIFI_IF_AP) {
+        if (role == WIFI_IF_AP && !idf_dual_ap()) {
             uint8_t primary = idf.profiles[role].config.ap.channel;
             if (!primary || ht_secondary(primary, idf.channels)) {
                 return WIFI_BW40;
@@ -249,6 +249,9 @@ static void clear(void)
 #endif
     atomic_fetch_add(&profile_generation, 1);
     idf_profile_clear(&idf.profiles[0]);
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+    idf_profile_clear(&idf.virtual_ap);
+#endif
 #ifndef CONFIG_CEDARMAC_STA_ONLY
     ap_ft_local_clear(&idf.ft_local);
     idf_profile_clear(&idf.profiles[1]);
@@ -711,6 +714,11 @@ static int64_t tsf_time(wifi_interface_t role)
     }
 #endif
     if (role == WIFI_IF_AP) {
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+        if (idf_dual_ap()) {
+            return now - idf.ap_tsf_origin;
+        }
+#endif
         return idf_ap() ? now : 0;
     }
     if (role != WIFI_IF_STA || !idf.connected || !association.synchronized ||
@@ -834,6 +842,9 @@ static esp_err_t key_split(const idf_command_t *cmd)
     if (idf.started || idf_now_busy()) {
         return ESP_ERR_WIFI_NOT_STOPPED;
     }
+    if (idf_dual_ap()) {
+        return ESP_ERR_WIFI_STATE;
+    }
     unsigned now = cmd->value;
     idf_profile_t *ap = &idf.profiles[WIFI_IF_AP];
     if (now > WMAC_SHARED_KEYS || (idf_ap() && !fits(ap, WMAC_SHARED_KEYS - now))) {
@@ -841,6 +852,48 @@ static esp_err_t key_split(const idf_command_t *cmd)
     }
     wmac_partition_keys(now);
     adjust_limit(ap);
+    return ESP_OK;
+}
+#endif
+
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+static esp_err_t set_virtual_ap(const idf_command_t *cmd)
+{
+    if (idf.started) {
+        return ESP_ERR_WIFI_NOT_STOPPED;
+    }
+    const idf_profile_t *second = cmd->input;
+    if (!second) {
+        idf_profile_clear(&idf.virtual_ap);
+        return ESP_OK;
+    }
+    if (cmd->profile_generation != idf_profile_generation()) {
+        return ESP_ERR_WIFI_STATE;
+    }
+    if (idf.mode != WIFI_MODE_AP) {
+        return ESP_ERR_WIFI_MODE;
+    }
+    const idf_profile_t *first = &idf.profiles[WIFI_IF_AP];
+    if (!first->ssid[0] || !strcmp(first->ssid, second->ssid)) {
+        return ESP_ERR_WIFI_SSID;
+    }
+    if (idf.requested_width[WIFI_IF_AP] == WIFI_BW40) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    const wifi_ap_config_t *a = &first->config.ap, *b = &second->config.ap;
+    // IF0 contributes its own PTK. Only subsequent clients need slots
+    // from the primary AP pool. Neither profile may silently lose slots.
+    unsigned primary = first->auth == WIFI_AUTH_OPEN ? 0 : a->max_connection;
+    unsigned extra = second->auth == WIFI_AUTH_OPEN ? 0 : b->max_connection - 1;
+    if (!b->max_connection || b->max_connection > WMAC_AP_CLIENTS || primary + extra > wmac_ap_capacity() ||
+        (b->channel && b->channel != a->channel) ||
+        (b->beacon_interval && b->beacon_interval != a->beacon_interval)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    idf_profile_clear(&idf.virtual_ap);
+    idf.virtual_ap = *second;
+    idf.virtual_ap.config.ap.channel = a->channel;
+    idf.virtual_ap.config.ap.beacon_interval = a->beacon_interval;
     return ESP_OK;
 }
 #endif
@@ -1211,7 +1264,8 @@ static esp_err_t configure(idf_command_t *cmd)
         *(wifi_config_t *)cmd->out = idf.profiles[role].config;
         return ESP_OK;
     case IDF_SET_CONFIG: {
-        if (busy || cmd->profile_generation != idf_profile_generation()) {
+        if (busy || (role == WIFI_IF_AP && idf_dual_ap()) ||
+            cmd->profile_generation != idf_profile_generation()) {
             return ESP_ERR_WIFI_STATE;
         }
         const idf_profile_t *profile = cmd->input;
@@ -1279,8 +1333,8 @@ static esp_err_t configure(idf_command_t *cmd)
         }
         if (cmd->value != WIFI_BW20
 #ifdef CONFIG_CEDARMAC_AP_HT40
-            && !(cmd->value == WIFI_BW40 && idf.mode == WIFI_MODE_AP && idf.protocol[role] == HT &&
-                 idf_country_ht40(&idf.country))
+            && !(cmd->value == WIFI_BW40 && idf.mode == WIFI_MODE_AP && !idf_dual_ap() &&
+                 idf.protocol[role] == HT && idf_country_ht40(&idf.country))
 #endif
 #ifdef CONFIG_CEDARMAC_HT40
             && !(cmd->value == WIFI_BW40 && idf.mode == WIFI_MODE_STA && idf.protocol[role] == HT &&
@@ -1595,6 +1649,9 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
 #ifdef CONFIG_CEDARMAC_KEY_SPLIT
     case IDF_KEY_SPLIT: return key_split(cmd);
 #endif
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+    case IDF_AP_VIRTUAL: return set_virtual_ap(cmd);
+#endif
     case IDF_INIT:
     case IDF_DEINIT:
     case IDF_RESTORE: {
@@ -1708,6 +1765,9 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
             return ESP_ERR_WIFI_MODE;
         }
 #endif
+        if (idf_dual_ap() && cmd->value != WIFI_MODE_AP) {
+            return ESP_ERR_WIFI_MODE;
+        }
         if (idf.started && idf.mode != (wifi_mode_t)cmd->value) {
             return change_running_mode(cmd);
         }
@@ -2023,6 +2083,9 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         if (idf.mode != WIFI_MODE_AP) {
             return ESP_ERR_WIFI_MODE;
         }
+        if (idf_dual_ap()) {
+            return ESP_ERR_NOT_SUPPORTED;
+        }
         if (!sta_in_channels(idf.channels, cmd->value) || cmd->value == idf.home) {
             return ESP_ERR_INVALID_ARG;
         }
@@ -2056,6 +2119,11 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
             idf_visit_secondary() : idf.connected ? association.ap.second : ap_second();
         return ESP_OK;
 #ifndef CONFIG_CEDARMAC_STA_ONLY
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+    case IDF_VIRTUAL_CLIENTS:
+    case IDF_VIRTUAL_DEAUTH:
+        return idf_dual_ap() ? idf_virtual_clients(cmd->out, cmd->input) : ESP_ERR_WIFI_MODE;
+#endif
     case IDF_DISCONNECT_CLIENT:
         return idf_ap() ? idf_disconnect_client(cmd->value) : ESP_ERR_WIFI_MODE;
     case IDF_CLIENTS:

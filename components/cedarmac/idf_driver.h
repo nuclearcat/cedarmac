@@ -49,6 +49,9 @@ typedef enum {
 #ifdef CONFIG_CEDARMAC_KEY_SPLIT
     IDF_KEY_SPLIT,
 #endif
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+    IDF_AP_VIRTUAL, IDF_VIRTUAL_CLIENTS, IDF_VIRTUAL_DEAUTH,
+#endif
 #ifdef CONFIG_CEDARMAC_WDS
     IDF_WDS_CONFIG, IDF_WDS_TX,
 #endif
@@ -127,6 +130,10 @@ typedef struct {
 #else
     idf_profile_t profiles[2];
     struct ap_ft_local *ft_local; // Owned by this AP profile, never written to NVS.
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+    idf_profile_t virtual_ap; // RAM only, never a third ESP-IDF role.
+    int64_t ap_tsf_origin;
+#endif
 #endif
 #ifdef CONFIG_CEDARMAC_LINK_QUALITY
     cedarmac_link_quality_t quality;
@@ -193,6 +200,15 @@ static inline void idf_width_after_mode(uint8_t widths[2], wifi_mode_t mode)
 static inline bool idf_station(void)
 {
     return mode_sta(idf.mode);
+}
+
+static inline bool idf_dual_ap(void)
+{
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+    return idf.virtual_ap.ssid[0] != 0;
+#else
+    return false;
+#endif
 }
 
 static inline bool idf_ap(void)
@@ -278,6 +294,9 @@ void idf_radio_finish_mode(wifi_mode_t other, bool applied);
 void idf_ap_netif_start(void);
 bool idf_probe(const uint8_t *frame, size_t len);
 esp_err_t idf_clients(wifi_sta_list_t *list, const uint8_t *mac, uint16_t *aid);
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+esp_err_t idf_virtual_clients(wifi_sta_list_t *list, const uint8_t *disconnect);
+#endif
 esp_err_t idf_disconnect_client(uint16_t aid);
 void idf_radio_inactive(wifi_interface_t role, unsigned seconds);
 void idf_radio_stats(idf_stats_t *snapshot);

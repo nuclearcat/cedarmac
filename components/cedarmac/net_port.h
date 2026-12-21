@@ -61,6 +61,10 @@ void net_port_close(net_port_t *port);
 esp_err_t net_port_detach(net_port_t *port);
 esp_err_t net_port_attach(net_port_t *port, net_role_t role, esp_netif_t *iface, const uint8_t mac[6]);
 esp_err_t net_port_open(net_port_t *port, net_role_t role, const uint8_t mac[6]);
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+esp_err_t net_port_open_virtual(net_port_t *port, const uint8_t mac[6], esp_netif_t *primary,
+                                esp_netif_ip_info_t *primary_ip, esp_netif_ip_info_t *second_ip);
+#endif
 // The caller frees the returned packet after consuming its contents.
 net_packet_t *net_port_take(net_port_t *port);
 net_packet_t *net_port_take_data(net_port_t *port, const wmm_edca_t *edca, int tid);

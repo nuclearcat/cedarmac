@@ -64,6 +64,9 @@ if(CONFIG_CEDARMAC_MODEM_SLEEP OR CONFIG_CEDARMAC_ESPNOW OR CONFIG_CEDARMAC_BT_C
 endif()
 
 if(CONFIG_CEDARMAC_IDF_API)
+    if(CONFIG_CEDARMAC_VIRTUAL_AP)
+        list(APPEND role virtual_ap.c)
+    endif()
     if(CONFIG_CEDARMAC_BT_COEX)
         list(APPEND role idf_coex.c)
     endif()

@@ -88,6 +88,18 @@ esp_err_t cedarmac_get_key_split(unsigned *ap_keys, unsigned *espnow_keys);
 // esp_wifi_start. Disabling isolation requires CONFIG_CEDARMAC_AP_RELAY.
 esp_err_t cedarmac_ap_set_isolation(bool isolated);
 esp_err_t cedarmac_ap_get_isolation(bool *isolated);
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+#include "esp_wifi_types.h"
+#define CEDARMAC_VIRTUAL_AP_IFKEY "CEDAR_AP_2"
+// Configure a second SSID after the primary AP, while stopped in WIFI_MODE_AP.
+// Zero channel and beacon interval inherit the primary settings. Zero client
+// limit selects one. Stop/start keeps the RAM profile. NULL removes it.
+esp_err_t cedarmac_ap_set_virtual(const wifi_config_t *config);
+// Standard ESP-IDF AP operations and events refer to the primary BSS only.
+esp_err_t cedarmac_ap_get_virtual_sta_list(wifi_sta_list_t *list);
+// Disconnect one client by address, or all clients on the second BSS with NULL.
+esp_err_t cedarmac_ap_deauth_virtual_sta(const uint8_t mac[6]);
+#endif
 #ifdef CONFIG_CEDARMAC_STA_RECORDER
 #include <stddef.h>
 #include "cedarmac_recorder.h"

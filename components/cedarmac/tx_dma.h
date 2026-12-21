@@ -28,6 +28,9 @@ typedef struct {
     mac_desc_t head[TXQ_COUNT];
     bool busy[TXQ_COUNT];
     tx_sequences_t seq;
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+    tx_sequences_t virtual_seq;
+#endif
 } tx_dma_t;
 
 typedef struct {

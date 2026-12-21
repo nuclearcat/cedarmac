@@ -2567,6 +2567,76 @@ static void scan_connect(void)
 }
 #endif
 
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+esp_err_t idf_virtual_clients(wifi_sta_list_t *list, const uint8_t *disconnect)
+{
+    assert(idf_dual_ap() && idf.mode == WIFI_MODE_AP && idf.started);
+    if (list) {
+        list->num = 1;
+    }
+    return disconnect ? ESP_ERR_NOT_FOUND : ESP_OK;
+}
+
+static void virtual_ap_commands(void)
+{
+    assert(call(IDF_INIT) == ESP_OK);
+    unsigned generation = idf_profile_generation();
+    idf_profile_t a = {.ssid = "first", .auth = WIFI_AUTH_WPA2_PSK,
+                       .config.ap = {.channel = 6, .max_connection = 3, .beacon_interval = 200}};
+    idf_profile_t b = {.ssid = "second", .auth = WIFI_AUTH_WPA2_PSK,
+                       .pmk = {7}, .config.ap.max_connection = 2};
+    idf_command_t set = {.op = IDF_AP_VIRTUAL, .input = &b, .profile_generation = generation};
+    assert(idf_dispatch(&set) == ESP_ERR_WIFI_MODE);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_AP) == ESP_OK);
+    assert(idf_dispatch(&set) == ESP_ERR_WIFI_SSID);
+    assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &a, .profile_generation = generation) == ESP_OK);
+    assert(call(IDF_AP_VIRTUAL, .input = &a, .profile_generation = generation) == ESP_ERR_WIFI_SSID);
+    b.config.ap.channel = 1;
+    assert(idf_dispatch(&set) == ESP_ERR_INVALID_ARG);
+    b.config.ap.channel = 0;
+    b.config.ap.beacon_interval = 100;
+    assert(idf_dispatch(&set) == ESP_ERR_INVALID_ARG);
+    b.config.ap.beacon_interval = 0;
+    b.config.ap.max_connection = 3;
+    assert(idf_dispatch(&set) == ESP_ERR_INVALID_ARG && !idf_dual_ap());
+    b.config.ap.max_connection = 2;
+    assert(idf_dispatch(&set) == ESP_OK && idf_dual_ap());
+    assert(idf.virtual_ap.config.ap.channel == 6 && idf.virtual_ap.config.ap.beacon_interval == 200);
+    b.config.ap.channel = 11;
+    b.pmk[0] = 0;
+    assert(idf_dispatch(&set) == ESP_ERR_INVALID_ARG && idf.virtual_ap.pmk[0] == 7);
+    assert(call(IDF_SET_CONFIG, .role = WIFI_IF_AP, .input = &a,
+                .profile_generation = generation) == ESP_ERR_WIFI_STATE);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == ESP_ERR_WIFI_MODE);
+    assert(call(IDF_KEY_SPLIT, .value = 9) == ESP_ERR_WIFI_STATE);
+    assert(call(IDF_SET_WIDTH, .role = WIFI_IF_AP, .value = WIFI_BW40) == ESP_ERR_NOT_SUPPORTED);
+    wifi_sta_list_t list;
+    for (int cycle = 0; cycle < 2; ++cycle) {
+        assert(call(IDF_START) == ESP_OK && idf.home == 6 && idf_dual_ap());
+        idf.ap_tsf_origin = clock_us;
+        clock_us += 51200;
+        int64_t tsf;
+        assert(call(IDF_GET_TSF, .role = WIFI_IF_AP, .out = &tsf) == ESP_OK && tsf == 51200);
+        assert(call(IDF_AP_VIRTUAL) == ESP_ERR_WIFI_NOT_STOPPED);
+        assert(call(IDF_SET_MODE, .value = WIFI_MODE_STA) == ESP_ERR_WIFI_MODE);
+        assert(call(IDF_AP_SWITCH, .value = 1) == ESP_ERR_NOT_SUPPORTED);
+        assert(call(IDF_VIRTUAL_CLIENTS, .out = &list) == ESP_OK && list.num == 1);
+        assert(call(IDF_VIRTUAL_DEAUTH, .input = bssid) == ESP_ERR_NOT_FOUND);
+        assert(call(IDF_VIRTUAL_DEAUTH) == ESP_OK);
+        assert(call(IDF_STOP) == ESP_OK);
+    }
+    assert(call(IDF_AP_VIRTUAL) == ESP_OK && !idf_dual_ap() && !idf.virtual_ap.pmk[0]);
+    assert(call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == ESP_OK);
+    assert(call(IDF_START) == ESP_OK && call(IDF_VIRTUAL_CLIENTS, .out = &list) == ESP_ERR_WIFI_MODE);
+    assert(call(IDF_STOP) == ESP_OK && call(IDF_SET_MODE, .value = WIFI_MODE_AP) == ESP_OK);
+    b.config.ap.channel = 6;
+    assert(idf_dispatch(&set) == ESP_OK && call(IDF_RESTORE) == ESP_OK && !idf_dual_ap());
+    assert(idf_dispatch(&set) == ESP_ERR_WIFI_STATE);
+    assert(call(IDF_DEINIT) == ESP_OK);
+    puts("PASS  Virtual AP profile, channel, capacity, client commands, restart, removal and station exclusion");
+}
+#endif
+
 int main(void)
 {
     lifecycle();
@@ -2597,6 +2667,9 @@ int main(void)
 #endif
 #ifdef CONFIG_CEDARMAC_KEY_SPLIT
     key_allocations();
+#endif
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+    virtual_ap_commands();
 #endif
 #ifdef CONFIG_CEDARMAC_SCAN_CONNECT
     scan_connect();

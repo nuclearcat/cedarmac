@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "net_port.h"
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+#include "cedarmac.h"
+#endif
 #include "station.h"
 #include "esp_timer.h"
 #include <stdlib.h>
@@ -233,6 +236,55 @@ esp_err_t net_port_attach(net_port_t *port, net_role_t role, esp_netif_t *iface,
     return ESP_OK;
 }
 
+static esp_err_t create_netif(net_port_t *port, net_role_t role, const uint8_t mac[6],
+                              esp_netif_inherent_config_t *settings, const esp_netif_netstack_config_t *stack)
+{
+    memcpy(settings->mac, mac, sizeof(settings->mac));
+    const esp_netif_config_t config = {.base = settings, .stack = stack};
+    esp_netif_t *iface = esp_netif_new(&config);
+    if (!iface) {
+        return ESP_ERR_NO_MEM;
+    }
+    esp_err_t err = net_port_attach(port, role, iface, mac);
+    if (err != ESP_OK) {
+        esp_netif_destroy(iface);
+        return err;
+    }
+    if (role == NET_PORT_STA) {
+        err = esp_netif_set_hostname(port->iface, settings->if_desc);
+    }
+    if (err != ESP_OK) {
+        net_port_close(port);
+    }
+    return err;
+}
+
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+esp_err_t net_port_open_virtual(net_port_t *port, const uint8_t mac[6], esp_netif_t *primary,
+                                esp_netif_ip_info_t *primary_ip, esp_netif_ip_info_t *second_ip)
+{
+    esp_err_t err = esp_netif_get_ip_info(primary, primary_ip);
+    if (err != ESP_OK) {
+        return err;
+    }
+    *second_ip = (esp_netif_ip_info_t){
+        .ip.addr = ESP_IP4TOADDR(192, 168, 5, 1),
+        .gw.addr = ESP_IP4TOADDR(192, 168, 5, 1),
+        .netmask.addr = ESP_IP4TOADDR(255, 255, 255, 0),
+    };
+    uint32_t common = primary_ip->netmask.addr & second_ip->netmask.addr;
+    if (!primary_ip->ip.addr || !((primary_ip->ip.addr ^ second_ip->ip.addr) & common)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    esp_netif_inherent_config_t settings = ESP_NETIF_INHERENT_DEFAULT_WIFI_AP();
+    settings.if_key = CEDARMAC_VIRTUAL_AP_IFKEY;
+    settings.if_desc = "cedarmac-ap2";
+    settings.ip_info = second_ip;
+    settings.route_prio = 0;
+    return create_netif(port, NET_PORT_AP, mac, &settings, ESP_NETIF_NETSTACK_DEFAULT_WIFI_AP);
+}
+#endif
+
 esp_err_t net_port_open(net_port_t *port, net_role_t role, const uint8_t mac[6])
 {
     if (!port || !mac || (role != NET_PORT_STA && role != NET_PORT_AP)) {
@@ -253,22 +305,5 @@ esp_err_t net_port_open(net_port_t *port, net_role_t role, const uint8_t mac[6])
         return ESP_ERR_NOT_SUPPORTED;
 #endif
     }
-    memcpy(settings.mac, mac, sizeof(settings.mac));
-    const esp_netif_config_t config = {.base = &settings, .stack = stack};
-    esp_netif_t *iface = esp_netif_new(&config);
-    if (!iface) {
-        return ESP_ERR_NO_MEM;
-    }
-    esp_err_t err = net_port_attach(port, role, iface, mac);
-    if (err != ESP_OK) {
-        esp_netif_destroy(iface);
-        return err;
-    }
-    if (role == NET_PORT_STA) {
-        err = esp_netif_set_hostname(port->iface, settings.if_desc);
-    }
-    if (err != ESP_OK) {
-        net_port_close(port);
-    }
-    return err;
+    return create_netif(port, role, mac, &settings, stack);
 }

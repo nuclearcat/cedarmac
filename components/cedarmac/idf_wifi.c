@@ -871,7 +871,7 @@ esp_err_t cedarmac_ap_switch_channel(unsigned channel)
     return submit((idf_command_t){.op = IDF_AP_SWITCH, .value = channel});
 }
 
-esp_err_t esp_wifi_set_config(wifi_interface_t role, wifi_config_t *config)
+static esp_err_t set_profile(idf_op_t op, wifi_interface_t role, const wifi_config_t *config)
 {
     unsigned generation = idf_profile_generation();
     if (!atomic_load(&worker)) {
@@ -883,12 +883,47 @@ esp_err_t esp_wifi_set_config(wifi_interface_t role, wifi_config_t *config)
     idf_profile_t prepared;
     esp_err_t err = idf_profile_prepare(role, config, &prepared);
     if (err == ESP_OK) {
-        err = submit((idf_command_t){.op = IDF_SET_CONFIG, .role = role, .input = &prepared,
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+        if (op == IDF_AP_VIRTUAL) {
+            // The radio task resolves inherited values against the live profile.
+            prepared.config.ap.channel = config->ap.channel;
+            prepared.config.ap.beacon_interval = config->ap.beacon_interval;
+            if (!config->ap.max_connection) {
+                prepared.config.ap.max_connection = 1;
+            }
+        }
+#endif
+        err = submit((idf_command_t){.op = op, .role = role, .input = &prepared,
                                      .profile_generation = generation});
     }
     idf_profile_clear(&prepared);
     return err;
 }
+
+esp_err_t esp_wifi_set_config(wifi_interface_t role, wifi_config_t *config)
+{
+    return set_profile(IDF_SET_CONFIG, role, config);
+}
+
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+esp_err_t cedarmac_ap_set_virtual(const wifi_config_t *config)
+{
+    return config ? set_profile(IDF_AP_VIRTUAL, WIFI_IF_AP, config) : run(IDF_AP_VIRTUAL);
+}
+
+esp_err_t cedarmac_ap_get_virtual_sta_list(wifi_sta_list_t *list)
+{
+    return get(IDF_VIRTUAL_CLIENTS, list);
+}
+
+esp_err_t cedarmac_ap_deauth_virtual_sta(const uint8_t mac[6])
+{
+    if (mac && !idf_unicast(mac)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return submit((idf_command_t){.op = IDF_VIRTUAL_DEAUTH, .input = mac});
+}
+#endif
 
 esp_err_t esp_wifi_get_config(wifi_interface_t role, wifi_config_t *config)
 {
