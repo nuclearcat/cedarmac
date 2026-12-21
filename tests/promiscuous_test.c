@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <zlib.h>
 
@@ -13,6 +14,18 @@ static wmac_t mac;
 static unsigned called[4], wakes, last;
 static wifi_pkt_rx_ctrl_t last_info;
 static uint8_t vector[RX_MAX_PPDU + 2];
+static unsigned allocations;
+static bool fail_alloc, stop_during_alloc;
+
+void *__real_calloc(size_t count, size_t size);
+void *__wrap_calloc(size_t count, size_t size)
+{
+    ++allocations;
+    if (stop_during_alloc) {
+        promiscuous_radio(NULL);
+    }
+    return fail_alloc ? NULL : __real_calloc(count, size);
+}
 
 static void wake(void)
 {
@@ -78,9 +91,14 @@ static void configuration(void)
     assert(esp_wifi_set_promiscuous_filter(&f) == ESP_ERR_INVALID_ARG);
     assert(esp_wifi_set_promiscuous_ctrl_filter(&f) == ESP_ERR_INVALID_ARG);
     assert(esp_wifi_set_promiscuous_rx_cb(count) == ESP_OK);
+    assert(!allocations);
+    fail_alloc = true;
+    assert(esp_wifi_set_promiscuous(true) == ESP_ERR_NO_MEM && !promiscuous_enabled());
+    fail_alloc = false;
     assert(!wakes && esp_wifi_set_promiscuous(true) == ESP_OK && wakes == 1);
     assert(esp_wifi_get_promiscuous(&active) == ESP_OK && active);
     assert(esp_wifi_set_promiscuous(true) == ESP_OK && wakes == 1);
+    assert(allocations == 2);
     promiscuous_sync(&mac);
     WMAC_REG(&before, 0xe4) = 0xf0e0;
     assert(!memcmp(&before, &mac, sizeof(mac)));
@@ -202,6 +220,34 @@ static void local(rx_phy_t phy, const uint8_t *frame, size_t length, size_t stri
     interfaces = phy.interfaces;
 }
 
+static void disable_in_callback(void *buf, wifi_promiscuous_pkt_type_t type)
+{
+    assert(type == WIFI_PKT_MGMT);
+    assert(esp_wifi_set_promiscuous(false) == ESP_OK);
+    assert(((wifi_promiscuous_pkt_t *)buf)->rx_ctrl.sig_len == 48);
+}
+
+static void buffer_lifetime(void)
+{
+    assert(!promiscuous_enabled() && allocations == 2);
+    filters(WIFI_PROMIS_FILTER_MASK_MGMT, 0);
+    assert(esp_wifi_set_promiscuous_rx_cb(disable_in_callback) == ESP_OK);
+    assert(esp_wifi_set_promiscuous(true) == ESP_OK && allocations == 3);
+    one(0x80, 48, 0, 0);
+    assert(!promiscuous_enabled());
+    // Reuse the pending buffer until the worker sees a disable.
+    assert(esp_wifi_set_promiscuous(true) == ESP_OK && allocations == 3);
+    assert(esp_wifi_set_promiscuous(false) == ESP_OK);
+    promiscuous_sync(&mac);
+    stop_during_alloc = true;
+    assert(esp_wifi_set_promiscuous(true) == ESP_ERR_WIFI_NOT_STARTED);
+    stop_during_alloc = false;
+    assert(!promiscuous_enabled() && allocations == 4);
+    promiscuous_radio(wake);
+    assert(esp_wifi_set_promiscuous(true) == ESP_OK && allocations == 5);
+    puts("PASS  Callback buffer allocation failure, deferred release and stop during allocation");
+}
+
 static void isolation(void)
 {
     uint8_t *v = setup();
@@ -235,6 +281,7 @@ int main(void)
     configuration();
     basic();
     aggregate();
+    buffer_lifetime();
     isolation();
     promiscuous_radio(NULL);
     assert(!promiscuous_enabled() && esp_wifi_set_promiscuous(true) == ESP_ERR_WIFI_NOT_STARTED);

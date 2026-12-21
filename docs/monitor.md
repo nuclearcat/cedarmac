@@ -50,6 +50,13 @@ The [implementation](../components/cedarmac/promiscuous.c) is local.
 | `esp_wifi_set_promiscuous_filter`, `esp_wifi_get_promiscuous_filter` | Default to management and data. Select MPDU or A-MPDU for more specific data filtering. |
 | `esp_wifi_set_promiscuous_ctrl_filter`, `esp_wifi_get_promiscuous_ctrl_filter` | Also enable `WIFI_PROMIS_FILTER_MASK_CTRL` in the main filter. The default subtype mask is zero. |
 
+Enabling delivery allocates one callback buffer (4,124 bytes on the
+test ESP32). If allocation fails, `esp_wifi_set_promiscuous(true)`
+returns `ESP_ERR_NO_MEM` and delivery stays disabled. The radio task
+reuses this buffer across frames. It releases the buffer when it
+applies a disable request or stops, after any callback has returned.
+Re-enabling before it applies the change reuses the allocation.
+
 Keep callbacks short. The high-priority radio task calls
 `wifi_promiscuous_cb_t` once per selected MPDU. Treat the buffer as
 read-only. Its lifetime ends when the callback returns. A setter can

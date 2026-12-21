@@ -196,7 +196,7 @@ EOF
 "$tmp/station_sleep"
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_PROMISCUOUS=1 \
     -DCONFIG_CEDARMAC_APSTA=1 tests/promiscuous_test.c "$driver"/{promiscuous,rx_info,rx_dma}.c \
-    "$hardware"/{wmac,keys}.c -lz -o "$tmp/promiscuous"
+    "$hardware"/{wmac,keys}.c -pthread -Wl,--wrap=calloc -lz -o "$tmp/promiscuous"
 "$tmp/promiscuous"
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_CSI=1 \
     tests/csi_test.c "$driver"/{csi,rx_services,rx_info,rx_dma}.c \
