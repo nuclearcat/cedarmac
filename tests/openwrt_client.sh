@@ -102,8 +102,15 @@ echo "UP $n"
 while read -r -t 95 action; do
     case "$action" in
         ping)
-            ping -4 -q -I "$dev" -c 5 -s 960 -i 1 -w 8 "$gateway" >"$tmp/ping" 2>&1 || fail ping
-            grep -q '5 packets transmitted, 5 packets received' "$tmp/ping" || fail loss
+            # With a deadline BusyBox also exits nonzero on partial loss.
+            status=0
+            ping -4 -q -I "$dev" -c 5 -s 960 -i 1 -w 8 "$gateway" >"$tmp/ping" 2>&1 || status=$?
+            replies=$(awk '/^5 packets transmitted, [0-5] packets received/ { print $4 }' "$tmp/ping")
+            case "$replies" in
+                [0-4]) echo "LOSS $replies"; exit 1;;
+                5) [ "$status" = 0 ] || fail ping;;
+                *) fail ping;;
+            esac
             echo PONG;;
         stats)
             echo "RX $(cat "$sys/statistics/rx_packets") $(cat "$sys/statistics/rx_bytes")";;

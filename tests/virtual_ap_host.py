@@ -75,6 +75,12 @@ for replies in (b"ROUTES 192.168.5.0/24\n", b"ROUTES\nFAIL channel\n",
     fail(session, replies)
 fail(lambda: session(success, status=1))
 try:
+    session(success.replace(b"PONG", b"LOSS 4"))
+except RuntimeError as error:
+    assert "4/5 gateway ping replies" in str(error)
+else:
+    raise AssertionError("OpenWrt partial loss accepted")
+try:
     session(success, abort=True)
 except KeyboardInterrupt:
     pass

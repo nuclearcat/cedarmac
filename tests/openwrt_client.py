@@ -34,6 +34,8 @@ class OpenWrt:
         line = self.peer.stdout.readline().decode("ascii", "replace").strip()
         if not line:
             raise RuntimeError("OpenWrt station exited early")
+        if re.fullmatch(r"LOSS [0-4]", line):
+            raise RuntimeError(f"OpenWrt received {line[-1]}/5 gateway ping replies")
         if re.fullmatch(r"FAIL [a-zA-Z]+", line):
             raise RuntimeError(f"OpenWrt station failed during {line[5:]}")
         return line
