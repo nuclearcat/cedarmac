@@ -19,6 +19,8 @@ FILES = (
     "components/cedarmac/include/cedarmac_ap.h",
     "components/cedarmac/include/cedarmac_ibss.h",
     "components/cedarmac/include/cedarmac_link.h",
+    "components/cedarmac/include/cedarmac_mbo.h",
+    "components/cedarmac/include/cedarmac_measurement.h",
     "components/cedarmac/include/cedarmac_now.h",
     "components/cedarmac/include/cedarmac_recorder.h",
     "components/cedarmac/include/cedarmac_scan.h",
