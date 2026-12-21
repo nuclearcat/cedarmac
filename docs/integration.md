@@ -409,6 +409,36 @@ network interface without a queue or interface drop. The Wi-Fi
 transmitter reported missed acknowledgements. These results rule out
 relying on the BLE result for Classic Bluetooth.
 
+### Linux Classic client
+
+Use `--classic-ssh user@host` to move the L2CAP client to a Linux
+computer. The AP then runs Wi-Fi alone. The station uses a temporary
+address and accepts only the Linux controller's address. The
+[client](../tests/classic_linux.py) checks the sequence and all 32
+bytes of every echo. It runs from memory over SSH and closes its
+socket when the test ends. It does not change adapter settings.
+
+The host needs noninteractive SSH access, Python 3 with Bluetooth
+socket support, `bluetoothctl` and one powered BR/EDR controller. Use
+the same two images and ports as above. Run the `-idf` cases first
+with the stock image on both boards, then switch the station to
+CedarMAC and drop the suffix.
+
+```sh
+python tests/wifi_pair.py --cedar /dev/ttyUSB0 --reference /dev/ttyUSB1 \
+    --case classic-stop-idf --classic-ssh user@host
+python tests/wifi_pair.py --cedar /dev/ttyUSB0 --reference /dev/ttyUSB1 \
+    --case classic-burst-idf --classic-ssh user@host
+```
+
+`classic-stop` checks progress for four seconds before disconnecting
+and four seconds after stopping the station. It isolates shutdown
+from the simultaneous ping checks in `classic` and `classic-first`.
+`classic-burst` records Wi-Fi delivery and L2CAP progress independently.
+The stock control checks the same 480 replies and association.
+CedarMAC also checks the negotiated RX window, Block ACK, buffer
+drops and modem naps.
+
 ## Use a prebuilt library
 
 Extract `cedarmac-package.zip` and set `CEDAR` to the extracted directory.

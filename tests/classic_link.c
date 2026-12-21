@@ -109,24 +109,39 @@ static void on_l2cap(esp_bt_l2cap_cb_event_t event, esp_bt_l2cap_cb_param_t *p)
     }
 }
 
+static bool address_bytes(uint8_t *dest, const char *hex, size_t n)
+{
+    const char *digits = "0123456789abcdef";
+    for (size_t i = 0; i < n; ++i) {
+        const char *hi = strchr(digits, hex[2 * i]);
+        const char *lo = strchr(digits, hex[2 * i + 1]);
+        if (!hi || !lo) {
+            return false;
+        }
+        dest[i] = (hi - digits) * 16 + (lo - digits);
+    }
+    return true;
+}
+
 static esp_err_t start(const char *cmd)
 {
-    if (started || strlen(cmd) != 11) {
+    if (started) {
         return ESP_ERR_INVALID_STATE;
     }
     client = *cmd == 'C';
     esp_bd_addr_t local = {client ? 2 : 6};
-    const char *digits = "0123456789abcdef";
-    for (unsigned i = 0; i < 5; ++i) {
-        const char *hi = strchr(digits, cmd[1 + 2 * i]);
-        const char *lo = strchr(digits, cmd[2 + 2 * i]);
-        if (!hi || !lo) {
-            return ESP_ERR_INVALID_ARG;
-        }
-        local[i + 1] = (hi - digits) * 16 + (lo - digits);
+    size_t len = strlen(cmd);
+    // Two boards derive complementary addresses from the same suffix.
+    // A Linux client keeps its own address, supplied to the server only.
+    if ((len != 11 && (client || len != 23)) || !address_bytes(local + 1, cmd + 1, 5)) {
+        return ESP_ERR_INVALID_ARG;
     }
-    memcpy(peer, local, sizeof(peer));
-    peer[0] ^= 4;
+    if (len == 11) {
+        memcpy(peer, local, sizeof(peer));
+        peer[0] ^= 4;
+    } else if (!address_bytes(peer, cmd + 11, sizeof(peer))) {
+        return ESP_ERR_INVALID_ARG;
+    }
     started = true;
     esp_bt_controller_config_t controller = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
     esp_bluedroid_config_t host = BT_BLUEDROID_INIT_CONFIG_DEFAULT();

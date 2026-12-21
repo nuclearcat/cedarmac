@@ -11,7 +11,7 @@ from monitor_serial import verify as verify_counts
 from espnow_pair import Board, SIZES, pair
 from espnow_checks import delivery as now_delivery, search as now_search
 from footprint.run import summary as footprint_summary, trial as footprint_trial
-from wifi_pair import (Board as WifiBoard, BLE, CLASSIC, ap_agreements, ap_tx_agreements, check_agreements,
+from wifi_pair import (Board as WifiBoard, BLE, CLASSIC, LinuxClassic, ap_agreements, ap_tx_agreements, check_agreements,
                        check_sleep_steps, roam, scan_join, sleep_snapshot, window_timing)
 from wpa3_station import results as sae_results, send_profile
 from radio_pair import Radio, rates as check_radio_rates, run as run_radio
@@ -671,6 +671,27 @@ for link in (BLE, CLASSIC):
             else:
                 raise AssertionError("invalid or stalled Bluetooth link accepted")
     print(f"PASS  Continued {link.activity} required after Wi-Fi stops")
+
+
+station, ap, peer = Mock(), Mock(), Mock()
+peer.stdout.readline.side_effect = ["CONTROLLER 001122334455\n", "CONNECTED\n"]
+peer.poll.return_value = None
+station.wait.return_value = b"CLASSIC 1 1 0"
+remote = LinuxClassic(station, peer)
+with patch("select.select", return_value=([peer.stdout], [], [])), \
+        patch("wifi_pair.secrets.token_hex", return_value="0123456789"):
+    assert remote.start(ap, station) == 1
+station.command.assert_called_once_with("@P", b"0123456789001122334455")
+peer.stdin.write.assert_called_once_with("06:01:23:45:67:89\n")
+assert not ap.mock_calls
+peer.poll.return_value = 1
+try:
+    remote.progress(station, ap)
+except RuntimeError:
+    pass
+else:
+    raise AssertionError("dead Linux peer accepted")
+print("PASS  Linux Classic client keeps its address and leaves AP Bluetooth idle")
 
 
 for direct in (False, True):
