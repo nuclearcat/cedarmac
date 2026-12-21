@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "now.h"
 #include "now_key.h"
+#include "rx_dma.h"
+#include "rx_services.h"
 #include "esp_wifi.h"
 #include <assert.h>
 #include <stdio.h>
@@ -11,10 +13,16 @@
 
 static const uint8_t sta[] = {2, 1, 2, 3, 4, 5}, ap[] = {2, 1, 2, 3, 4, 6};
 static const uint8_t plain[] = {2, 7, 7, 7, 7, 1}, secure[] = {2, 7, 7, 7, 7, 2};
-static wmac_t mac;
+_Static_assert(ESP_NOW_MAX_DATA_LEN == 250 && ESP_NOW_MAX_DATA_LEN_V2 == 1470,
+               "ESP32 ESP-NOW v1 and v2 payload limits");
+_Static_assert(sizeof(((now_message_t *)0)->data) >= ESP_NOW_MAX_DATA_LEN_V2,
+               "Both receiver layouts must hold a full v2 payload");
+wmac_t test_mac;
+static rx_queue_t rx;
 static unsigned notified, sent, failed, received;
 static _Alignas(4) uint8_t frame[NOW_MAX_WIRE];
-static uint8_t payload[1470];
+static uint8_t payload[ESP_NOW_MAX_DATA_LEN_V2];
+static size_t expected_len = sizeof(payload), expected_wire;
 static wifi_pkt_rx_ctrl_t ctrl = {.channel = 6, .rssi = -40};
 
 static void wake(void)
@@ -46,8 +54,59 @@ static void on_receive(const esp_now_recv_info_t *info, const uint8_t *data, int
     esp_now_peer_num_t num;
     assert(esp_now_get_peer_num(&num) == ESP_OK);
     assert(info->rx_ctrl->channel == 6 && info->rx_ctrl->rssi == -40);
-    assert(len == sizeof(payload) && !memcmp(data, payload, sizeof(payload)));
+    if (expected_wire) {
+        assert(info->rx_ctrl->sig_len == expected_wire);
+    }
+    assert(len > 0 && (size_t)len == expected_len && expected_len <= sizeof(payload));
+    assert(!memcmp(data, payload, expected_len));
     ++received;
+}
+
+// Complete one descriptor as the ESP32 would. The four-byte status
+// word takes the place of the FCS. A hardware-verified MIC is absent.
+static void deliver(size_t n, size_t stripped)
+{
+    expected_wire = n + stripped + 4;
+    size_t total = RX_PREFIX + ((expected_wire + 3) & ~(size_t)3) - stripped;
+    assert(expected_wire <= NOW_MAX_WIRE && total <= RX_BUFFER_SIZE);
+    mac_desc_t *d = rx.head;
+    assert(dma_idle(d));
+    uint8_t *b = d->buffer;
+    memset(b, 0, total);
+    b[0] = 96 + ctrl.rssi;
+    b[3] = 0x10;
+    b[RX_PREFIX] = expected_wire;
+    b[RX_PREFIX + 1] = expected_wire >> 8;
+    memcpy(b + RX_PREFIX + 4, frame, n);
+    d->control = DMA_OWNED | DMA_END | dma_counts(RX_BUFFER_SIZE, total);
+    size_t len;
+    uint8_t *bytes;
+    assert(rx_collect(&rx, &bytes, &len) == 1 && bytes == b && len == total);
+    unsigned before = received;
+    rx_services_read(&bytes, &len, ctrl.channel, 0);
+    assert(received == before + 1);
+    assert(!rx_rearm(&rx, 1));
+    expected_wire = 0;
+}
+
+static void receive_lengths(void)
+{
+    for (unsigned version = 1; version <= 2; ++version) {
+        size_t limit = version == 1 ? ESP_NOW_MAX_DATA_LEN : ESP_NOW_MAX_DATA_LEN_V2;
+        for (size_t len = 1; len <= limit; ++len) {
+            size_t n = now_encode(frame, NOW_FRAME, plain, sta, now_oui,
+                                  (version << 16) | len, payload, len);
+            assert(n);
+            if (version == 1) {
+                // A v1 message has a single element with version 1.
+                frame[NOW_HEADER + NOW_ACTION + NOW_IE - 1] = 1;
+            }
+            expected_len = len;
+            deliver(n, 0);
+        }
+    }
+    expected_len = sizeof(payload);
+    puts("PASS  ESP-NOW DMA to callback for every v1 and v2 payload length");
 }
 
 static void keys(void)
@@ -142,7 +201,7 @@ static void windows(void)
     unsigned calls = notified;
     assert(esp_now_set_wake_window(20) == ESP_OK && !now_continuous() && notified > calls);
     assert(esp_now_init() == ESP_OK && !now_continuous());
-    now_keys(&mac);
+    now_keys(&test_mac);
     now_plan_t p = now_schedule(1000);
     assert(p.start && !p.until && p.edge == 21000);
     assert(now_schedule(21000).until == 96000);
@@ -151,7 +210,7 @@ static void windows(void)
     assert(esp_now_send(plain, payload, 8) == ESP_OK);
     assert(!now_schedule(22000).until);
     now_tx_t tx;
-    assert(now_take(&mac, frame, &tx) && tx.len && now_can_retry());
+    assert(now_take(&test_mac, frame, &tx) && tx.len && now_can_retry());
     assert(!now_schedule(23000).until);
     now_complete(&tx, true);
     assert(now_schedule(24000).until == 96000);
@@ -186,7 +245,7 @@ static void queue(void)
     now_home(6, true, false);
     assert(esp_now_send(plain, payload, 1) == ESP_ERR_ESPNOW_IF);
     now_home(6, true, true);
-    now_keys(&mac);
+    now_keys(&test_mac);
     for (unsigned n = 0; n < 8; ++n) {
         uint8_t copy = n;
         assert(esp_now_send(plain, &copy, 1) == ESP_OK);
@@ -197,7 +256,7 @@ static void queue(void)
     assert(esp_now_del_peer(plain) == ESP_ERR_INVALID_STATE);
     now_tx_t tx;
     for (unsigned n = 0; n < 8; ++n) {
-        assert(now_take(&mac, frame, &tx));
+        assert(now_take(&test_mac, frame, &tx));
         assert(tx.len == 44 && frame[39] == n && !memcmp(frame + 10, ap, 6));
         assert(tx.rate == WIFI_PHY_RATE_24M && tx.iface == WMAC_AP_INTERFACE);
         assert(esp_now_deinit() == ESP_ERR_INVALID_STATE && now_can_retry());
@@ -207,7 +266,7 @@ static void queue(void)
         }
         now_complete(&tx, n != 7);
     }
-    assert(!now_take(&mac, frame, &tx) && sent == 8 && failed == 1);
+    assert(!now_take(&test_mac, frame, &tx) && sent == 8 && failed == 1);
     now_home(6, true, true);
     p = peer(now_broadcast, false);
     assert(esp_now_add_peer(&p) == ESP_OK);
@@ -215,11 +274,11 @@ static void queue(void)
     assert(esp_now_set_pmk((uint8_t[16]){1, 2, 3, 4}) == ESP_OK);
     assert(esp_now_add_peer(&p) == ESP_OK);
     assert(esp_now_send(NULL, payload, sizeof(payload)) == ESP_OK);
-    assert(!now_take(&mac, frame, &tx));
-    now_keys(&mac);
-    assert(wmac_now_key_matches(&mac, 0, 0, secure));
+    assert(!now_take(&test_mac, frame, &tx));
+    now_keys(&test_mac);
+    assert(wmac_now_key_matches(&test_mac, 0, 0, secure));
     for (unsigned n = 0; n < 3; ++n) {
-        assert(now_take(&mac, frame, &tx));
+        assert(now_take(&test_mac, frame, &tx));
         assert(tx.len == (n == 2 ? NOW_MAX_WIRE : NOW_MAX_WIRE - 16));
         assert(tx.key_slot == (n == 2 ? 0 : WMAC_NOW_CLEAR));
         now_complete(&tx, true);
@@ -259,33 +318,34 @@ static void receive_with_pmf(const esp_now_peer_info_t *p)
     assert(EVP_CIPHER_CTX_ctrl(ccm, EVP_CTRL_CCM_GET_TAG, 8, frame + n + 8));
     EVP_CIPHER_CTX_free(ccm);
     n += 16;
-    assert(!now_receive(&mac, frame, n, 0, &ctrl));
-    wmac_enable_pmf(&mac, 0);
-    assert(wmac_software_mgmt(&mac, 0) && !wmac_software_mgmt(&mac, 1));
-    assert(!now_receive(&mac, frame, n - 8, 8, &ctrl));
+    assert(!now_receive(&test_mac, frame, n, 0, &ctrl));
+    wmac_enable_pmf(&test_mac, 0);
+    assert(wmac_software_mgmt(&test_mac, 0) && !wmac_software_mgmt(&test_mac, 1));
+    assert(!now_receive(&test_mac, frame, n - 8, 8, &ctrl));
     frame[n - 1] ^= 1;
-    assert(!now_receive(&mac, frame, n, 0, &ctrl) && received == 4);
+    assert(!now_receive(&test_mac, frame, n, 0, &ctrl) && received == 4);
     frame[n - 1] ^= 1;
-    assert(now_receive(&mac, frame, n, 0, &ctrl) && received == 5);
-    assert(!now_receive(&mac, frame, n, 0, &ctrl) && received == 5);
-    wmac_clear_keys(&mac);
-    assert(!wmac_software_mgmt(&mac, 0));
+    deliver(n, 0);
+    assert(!now_receive(&test_mac, frame, n, 0, &ctrl) && received == 5);
+    wmac_clear_keys(&test_mac);
+    assert(!wmac_software_mgmt(&test_mac, 0));
     puts("PASS  ESP-NOW with PMF verifies a 1470-byte message before delivery and replay tracking");
 }
 #endif
 
 static void receive(void)
 {
+    rx_queue_init(&rx);
     assert(esp_now_register_recv_cb(on_receive) == ESP_OK);
     size_t n = now_encode(frame, NOW_FRAME, plain, sta, now_oui, 1, payload, sizeof(payload));
-    assert(now_receive(&mac, frame, n, 0, &ctrl));
-    assert(!now_receive(&mac, frame, n, 0, &ctrl));
+    assert(now_receive(&test_mac, frame, n, 0, &ctrl));
+    assert(!now_receive(&test_mac, frame, n, 0, &ctrl));
     n = now_encode(frame, NOW_FRAME, plain, now_broadcast, now_oui, 2, payload, sizeof(payload));
-    assert(now_receive(&mac, frame, n, 0, &ctrl));
+    assert(now_receive(&test_mac, frame, n, 0, &ctrl));
     n = now_encode(frame, NOW_FRAME, plain, secure, now_oui, 3, payload, sizeof(payload));
-    assert(!now_receive(&mac, frame, n, 0, &ctrl));
+    assert(!now_receive(&test_mac, frame, n, 0, &ctrl));
     n = now_encode(frame, NOW_FRAME, secure, sta, now_oui, 1, payload, sizeof(payload));
-    assert(!now_receive(&mac, frame, n, 0, &ctrl));
+    assert(!now_receive(&test_mac, frame, n, 0, &ctrl));
     // Model only verified hardware completions. No integrity trailer is
     // present in a decrypted ESP32 descriptor.
     memmove(frame + 32, frame + 24, n - 24);
@@ -294,28 +354,29 @@ static void receive(void)
     frame[24] = 1;
     frame[27] = 0xe0;
     n += 8;
-    assert(!now_receive(&mac, frame, n, 0, &ctrl));
-    assert(now_receive(&mac, frame, n, 8, &ctrl));
-    assert(!now_receive(&mac, frame, n, 8, &ctrl));
+    assert(!now_receive(&test_mac, frame, n, 0, &ctrl));
+    deliver(n, 8);
+    assert(!now_receive(&test_mac, frame, n, 8, &ctrl));
     esp_now_peer_info_t p;
     assert(esp_now_get_peer(secure, &p) == ESP_OK);
     assert(esp_now_mod_peer(&p) == ESP_OK);
-    now_keys(&mac);
-    assert(!now_receive(&mac, frame, n, 8, &ctrl));
+    now_keys(&test_mac);
+    assert(!now_receive(&test_mac, frame, n, 8, &ctrl));
     frame[24] = 2;
     frame[32] ^= 1;
-    assert(!now_receive(&mac, frame, n, 8, &ctrl));
+    assert(!now_receive(&test_mac, frame, n, 8, &ctrl));
     frame[32] ^= 1;
-    assert(now_receive(&mac, frame, n, 8, &ctrl));
+    assert(now_receive(&test_mac, frame, n, 8, &ctrl));
     assert(received == 4);
 #ifndef CONFIG_CEDARMAC_NOW_ONLY
     receive_with_pmf(&p);
 #endif
+    receive_lengths();
     assert(esp_now_unregister_recv_cb() == ESP_OK);
     assert(esp_now_unregister_send_cb() == ESP_OK);
     assert(esp_now_deinit() == ESP_OK);
-    now_keys(&mac);
-    assert(!WMAC_REG(&mac, 0x814) && !now_active());
+    now_keys(&test_mac);
+    assert(!WMAC_REG(&test_mac, 0x814) && !now_active());
     puts("PASS  ESP-NOW receive address checks, clear duplicates, protected integrity and replay state");
 }
 
@@ -328,10 +389,10 @@ static void visits(void)
     };
     assert(!now_visit_pending(&v));
     assert(esp_now_set_wake_window(0) == ESP_OK);
-    now_keys(&mac);
+    now_keys(&test_mac);
     assert(now_schedule(1000).until == INT64_MAX);
     assert(esp_now_remain_on_channel(&r) == ESP_OK && r.op_id);
-    now_keys(&mac);
+    now_keys(&test_mac);
     assert(!now_schedule(2000).until);
     assert(now_visit_pending(&v) && v.id == r.op_id && v.home == 6 && v.channel == 11);
     assert(esp_now_deinit() == ESP_ERR_INVALID_STATE);
@@ -357,7 +418,7 @@ static void visits(void)
     r.sec_channel = WIFI_SECOND_CHAN_BELOW;
     assert(esp_now_remain_on_channel(&r) == ESP_ERR_INVALID_ARG);
     assert(esp_now_del_peer(plain) == ESP_OK);
-    now_keys(&mac);
+    now_keys(&test_mac);
     assert(now_schedule(3000).until == INT64_MAX);
     puts("PASS  Standalone ESP-NOW channel reservation, cancellation race and home-channel restoration");
 }
@@ -366,7 +427,7 @@ static void visits(void)
 int main(void)
 {
     keys();
-    wmac_configure(&mac);
+    wmac_configure(&test_mac);
     for (unsigned i = 0; i < sizeof(payload); ++i) {
         payload[i] = i * 29;
     }

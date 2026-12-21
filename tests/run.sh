@@ -356,9 +356,14 @@ for capacity in 1 33 256; do
         -pthread -lcrypto -Wl,--gc-sections -o "$tmp/now_capacity"
     "$tmp/now_capacity"
 done
+# The shared dispatcher leaves the CSI and monitor callback parameters unused here.
+"$cc" "${flags[@]}" "${wifi[@]}" -DCONFIG_CEDARMAC_ESPNOW=1 -I"$tmp/driver" \
+    -Wall -Wextra -Wno-unused-parameter -c "$driver/rx_services.c" -o "$tmp/rx_services.o"
 for mode in APSTA NOW_ONLY; do
     "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra "-DCONFIG_CEDARMAC_${mode}=1" \
-        tests/now_test.c "$driver"/{now,now_frame,now_window}.c "$hardware"/{wmac,keys}.c \
+        -DCONFIG_CEDARMAC_ESPNOW=1 -I"$tmp/driver" -include "$tmp/driver/mmio.h" \
+        tests/now_test.c "$driver"/{now,now_frame,now_window,now_radio,rx_dma,rx_info}.c "$tmp/rx_services.o" \
+        "$hardware"/{wmac,keys}.c \
         "$tmp"/{now_key.o,aes-wrap.o,aes-encblock.o,cedarmac_wpa.a} -pthread -lcrypto -Wl,--gc-sections -o "$tmp/now"
     "$tmp/now"
 done
