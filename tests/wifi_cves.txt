@@ -1,0 +1,29 @@
+# ESP32 Wi-Fi functions implemented in place of ESP-IDF binaries.
+# Selected from Espressif notices on 21 December 2026. See docs/cve-status.md.
+
+# ESP-NOW receive — GHSA-hqhh-cp47-fv5g
+CVE-2025-52471
+
+# 802.11 fragmentation and aggregation — AR2021-003
+CVE-2020-24586
+CVE-2020-24587
+CVE-2020-24588
+CVE-2020-26146
+CVE-2020-26147
+
+# 802.11 fragment delivery — AR2023-008
+CVE-2020-26142
+
+# Wi-Fi association — AR2020-002
+CVE-2020-12638
+
+# Key installation — CERT VU#228519, driver side only
+CVE-2017-13077
+CVE-2017-13078
+CVE-2017-13079
+CVE-2017-13080
+CVE-2017-13081
+CVE-2017-13082
+
+# ESPTouch v2 — GHSA-wm57-466g-mhrr
+CVE-2024-53845

@@ -43,11 +43,11 @@ Keep the numbers stable so discussions can refer to this list. See the
   ESP-NETIF. The [station recorder](docs/api.md#station-incident-recorder)
   can freeze on the first failure. The [core affinity results](docs/sleep.md#core-affinity)
   do not establish a scheduling cause.
-- [x] **3.** Check the [14 Wi-Fi software controls](docs/cve-status.md#software-controls-checked)
-  and update [security status](SECURITY.md). Host tests covered ESP-NOW,
-  protected connections, key lifetimes, aggregation and [reassembly](docs/ht.md#fragmentation-and-reassembly)
-  on and off. [Four ESP32 builds](docs/cve-status.md#build-evidence) passed.
-  [Device checks](#-hardware-validation) remain open.
+- [x] **3.** Check [the Wi-Fi functions CedarMAC replaces](SECURITY.md).
+  The [register](docs/cve-status.md) covers 15 CVE references across the MAC,
+  driver key installation, ESP-NOW and SmartConfig. Host tests passed.
+  [Five CedarMAC builds and two stock ESP-IDF builds](docs/cve-status.md#build-evidence)
+  confirmed which libraries provide the functions.
 - [x] **4.** Resolve or document the [ESP-IDF v6.1.1 differences in priority order](docs/idf-behavior.md#priorities).
   Recheck the [saved comparison](tests/idf_behavior/esp32.txt) after each change.
   - [x] [Measure both rate setters on hardware](docs/idf-behavior.md#transmit-rate-on-hardware), including a restart without setting a new rate.
@@ -224,10 +224,9 @@ which ones to add to the numbered roadmap.
 
 ### 🧪 Hardware validation
 
-- [ ] Compare each product’s chip revision, bootloader and provisioning
-  records with the [five device advisories](docs/cve-status.md#device-check).
-- [ ] Verify radio delivery, key changes and protected traffic with the
-  shipping firmware and hardware. See the [limits of the host checks](docs/cve-status.md#more-evidence-needed).
+- [x] Verify [protected traffic on two ESP32 boards](docs/cve-status.md#radio-tests),
+  including key renewal, roaming, fragmentation, aggregation and every
+  supported ESP-NOW v2 payload length. See the [verification limits](docs/cve-status.md#more-evidence-needed).
 - [ ] Reproduce the intermittent [OpenWrt join failures](docs/openwrt.md#test-setup)
   with Bluetooth off. Record the connection phase and disconnect reason
   on cold starts with each driver. Count failures before DHCP separately
