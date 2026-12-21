@@ -417,6 +417,10 @@ address and accepts only the Linux controller's address. The
 [client](../tests/classic_linux.py) checks the sequence and all 32
 bytes of every echo. It runs from memory over SSH and closes its
 socket when the test ends. It does not change adapter settings.
+The first connection can fail with `EHOSTDOWN` even on the stock
+station. The client reports that error and retries once with a new
+socket within the original 13-second budget. After the link opens,
+a disconnect, stall or incorrect echo fails the test.
 
 The host needs noninteractive SSH access, Python 3 with Bluetooth
 socket support, `bluetoothctl` and one powered BR/EDR controller. Use

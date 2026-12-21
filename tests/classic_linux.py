@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Linux end of wifi_pair.py's single-peer Classic Bluetooth test."""
+import errno
 import re
 import select
 import socket
@@ -7,6 +8,23 @@ import struct
 import subprocess
 import sys
 import time
+
+
+def connect(target):
+    # The first page sometimes times out even on the stock control. Keep
+    # both attempts within the old setup budget, before sending any data.
+    deadline = time.monotonic() + 13
+    for attempt in range(2):
+        sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_SEQPACKET, socket.BTPROTO_L2CAP)
+        try:
+            sock.settimeout(max(0.01, deadline - time.monotonic()))
+            sock.connect((target, 0x1001))
+            return sock
+        except OSError as error:
+            sock.close()
+            if attempt or error.errno != errno.EHOSTDOWN or time.monotonic() >= deadline:
+                raise
+            print("Classic peer: first page failed (EHOSTDOWN), retrying once", file=sys.stderr, flush=True)
 
 
 def client():
@@ -21,9 +39,7 @@ def client():
     if not re.fullmatch(r"06(?::[0-9a-f]{2}){5}", target):
         raise RuntimeError("invalid test address")
 
-    with socket.socket(socket.AF_BLUETOOTH, socket.SOCK_SEQPACKET, socket.BTPROTO_L2CAP) as sock:
-        sock.settimeout(13)
-        sock.connect((target, 0x1001))
+    with connect(target) as sock:
         sock.settimeout(2.5)
         deadline = time.monotonic() + 160
         seq = 0

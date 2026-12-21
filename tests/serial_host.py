@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Exercise the serial milestones without a board or pyserial."""
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import csv
+import errno
 from io import StringIO
 from unittest.mock import Mock, patch
 
 from serial_test import monitor
+from classic_linux import connect as classic_connect
 from softap_serial import Check
 from serial_lines import read_port
 from monitor_serial import verify as verify_counts
@@ -704,6 +706,51 @@ except RuntimeError:
 else:
     raise AssertionError("dead Linux peer accepted")
 print("PASS  Linux Classic client keeps its address and leaves AP Bluetooth idle")
+
+
+def check_classic_setup():
+    target = "06:01:23:45:67:89"
+    for errors in ([], [errno.EHOSTDOWN], [errno.EHOSTDOWN] * 2, [errno.ECONNREFUSED]):
+        first, second = Mock(), Mock()
+        for sock, code in zip((first, second), errors):
+            sock.connect.side_effect = OSError(code, "test")
+        log = StringIO()
+        # Host tests also run on platforms without Bluetooth sockets.
+        with patch("classic_linux.socket") as api, redirect_stderr(log), \
+                patch("classic_linux.time.monotonic", side_effect=[0, 0, 5, 5]):
+            api.socket.side_effect = [first, second]
+            try:
+                result = classic_connect(target)
+            except OSError as error:
+                assert len(errors) == 2 or errors == [errno.ECONNREFUSED]
+                assert error.errno == errors[-1]
+            else:
+                assert not errors or errors == [errno.EHOSTDOWN]
+                assert result is (second if errors else first)
+                result.close.assert_not_called()
+            retry = errors[:1] == [errno.EHOSTDOWN]
+            assert api.socket.call_count == 1 + retry
+            assert bool(log.getvalue()) == retry
+            first.connect.assert_called_once_with((target, 0x1001))
+            if errors:
+                first.close.assert_called_once()
+            if retry:
+                second.settimeout.assert_called_once_with(8)
+                second.connect.assert_called_once_with((target, 0x1001))
+            if len(errors) == 2:
+                second.close.assert_called_once()
+    with patch("classic_linux.socket") as api, patch("classic_linux.time.monotonic", side_effect=[0, 0, 13]):
+        api.socket.return_value.connect.side_effect = OSError(errno.EHOSTDOWN, "late")
+        try:
+            classic_connect(target)
+        except OSError as error:
+            assert error.errno == errno.EHOSTDOWN and api.socket.call_count == 1
+        else:
+            raise AssertionError("Classic exceeded its initial connection deadline")
+
+
+check_classic_setup()
+print("PASS  Classic retries only the first EHOSTDOWN within the original connect timeout")
 
 
 for direct in (False, True):
