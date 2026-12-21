@@ -82,10 +82,11 @@ def main():
         for name in sorted(sdk - actual):
             print(name)
     # Keep the inventory usable when adding functions or updating ESP-IDF.
-    doc = Path(__file__).resolve().parents[1] / "docs/api.md"
+    root = Path(__file__).resolve().parents[1]
+    doc = root / "docs/api.md"
     text = doc.read_text()
     coverage = f"{len(actual)} of {len(sdk)}"
-    for path in (doc, doc.parents[1] / "README.md", doc.parents[1] / "TODO.md"):
+    for path in (doc, root / "FEATURES.md", root / "TODO.md"):
         if coverage not in path.read_text():
             raise SystemExit(f"Update {path.name} to report {coverage} Wi-Fi functions")
     missing = len(sdk - actual)
