@@ -94,7 +94,8 @@ for fragments in on off; do
         -I"$base" tests/softap_test.c "$hardware"/keys.c \
         "$driver"/softap.c "$driver"/wmm.c "$driver"/rx_dma.c "$driver"/link_quality.c "${station[@]}" \
         "$base/ap_auth.c" "$tmp"/{ap_owe,ieee802_11}.o "${authenticator[@]}" \
-        "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections,--wrap=os_get_reltime,--wrap=clock_gettime -o "$tmp/softap_test"
+        "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections,--wrap=os_get_reltime,--wrap=clock_gettime \
+        -Wl,--wrap=ap_auth_start -o "$tmp/softap_test"
     "$tmp/softap_test"
 done
 "$cc" "${flags[@]}" -Wall -Wextra tests/virtual_ap_test.c "$driver"/virtual_ap.c -o "$tmp/virtual_ap"
@@ -105,6 +106,9 @@ done
     "${authenticator[@]}" \
     "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections -o "$tmp/personal_test"
 "$tmp/personal_test"
+"$cc" "${flags[@]}" "${upstream[@]}" -I"$base" -Wall -Wextra -Wno-unused-parameter \
+    tests/key_state_test.c "$tmp/cedarmac_wpa.a" -lcrypto -Wl,--gc-sections -o "$tmp/key_state"
+"$tmp/key_state"
 
 for window in 8 16 32; do
     agreements=()

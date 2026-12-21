@@ -22,6 +22,15 @@ static sta_ethernet_t delivered;
 static unsigned online, left;
 static sta_tim_t tim;
 
+// Count calls into the authenticator independently of port-open events.
+static unsigned auth_starts;
+bool __real_ap_auth_start(ap_auth_t *ap, unsigned aid);
+bool __wrap_ap_auth_start(ap_auth_t *ap, unsigned aid)
+{
+    ++auth_starts;
+    return __real_ap_auth_start(ap, aid);
+}
+
 static unsigned softap_receive(softap_t *ap, const uint8_t *f, size_t len, size_t stripped, int64_t now)
 {
     return softap_receive_phy(ap, f, len, stripped, (rx_phy_t){0}, now);
@@ -2179,7 +2188,18 @@ static void periodic_rotation(void)
         assert(ap);
         station_t s;
         join(ap, &s, phone, 1000, cfg.pmk);
+        personal_t *security = s.security;
+        softap_client_t client;
+        unsigned aid = s.aid;
+        assert(security && s.phase == STA_SECURING && !personal_ready(security));
+        assert(softap_client(ap, aid, &client) && client.associated && !client.online);
+        uint8_t ip[64] = {[12] = 8};
+        memcpy(ip, lab.mac, 6);
+        memcpy(ip + 6, phone, 6);
+        assert(!sta_encapsulate(&s, ip, sizeof(ip), uplink));
         handshake(ap, &s, true);
+        assert(s.security == security && personal_ready(security) && personal_has_ptk(security));
+        assert(softap_client(ap, aid, &client) && client.online);
         exchange(ap, &s, 6000);
         for (unsigned period = 1; period <= 2; ++period) {
             unsigned slot = meta.key_slot;
@@ -2204,6 +2224,8 @@ static void periodic_rotation(void)
             } else {
                 assert(!len);
             }
+            assert(s.security == security && personal_ready(security) && personal_has_ptk(security));
+            assert(softap_client(ap, aid, &client) && client.online);
             exchange(ap, &s, us + 3000);
             assert((meta.key_slot != slot) == (test != 0));
 #ifdef CONFIG_CEDARMAC_AP_STATS
@@ -2211,11 +2233,16 @@ static void periodic_rotation(void)
             assert(after.group_generation == before.group_generation + test);
 #endif
         }
+        assert(softap_disconnect(ap, aid) && !softap_client(ap, aid, &client));
+        assert(sta_link_lost(&s, 20) == STA_DISCONNECTED);
+        assert(s.security == security && !personal_ready(security) && !personal_has_ptk(security));
+        assert(!sta_encapsulate(&s, ip, sizeof(ip), uplink));
         softap_destroy(ap);
         sta_deinit(&s);
         timer_seconds = 0;
     }
     puts("PASS  Configured AP group rotation repeats at 60 seconds and stays off at zero");
+    puts("PASS  WPA2 data ports open after authorization, stay protected through renewal and close on link loss");
 }
 
 static unsigned advance_sec;
@@ -3463,15 +3490,17 @@ static void complete_ft(station_t *s, softap_t *target, int64_t ms, ft_test_t te
         softap_tick(target, ms * 1000);
         assert(next(target, ms * 1000) && downlink[0] == FC_BEACON);
     }
+    unsigned starts = auth_starts;
     softap_receive(target, uplink, len, 0, ms * 1000);
     n = next(target, ms * 1000);
     assert(n && downlink[0] == FC_REASSOC_RESP);
     if (test == FT_LATE) {
-        assert(le16(downlink + HEADER + 2) && online == before);
+        assert(le16(downlink + HEADER + 2) && online == before && auth_starts == starts);
         assert(sta_receive(s, downlink, n, ms) == STA_REJECTED);
         return;
     }
     assert(!le16(downlink + HEADER + 2) && online == before + 1);
+    assert(auth_starts == starts + 1);
     if (test == FT_NO_ASSOC_IES) {
         assert(sta_receive(s, downlink, HEADER + 6 + STA_FCS, ms) == STA_KEY_FAILED);
         return;
@@ -3490,13 +3519,15 @@ static void complete_ft(station_t *s, softap_t *target, int64_t ms, ft_test_t te
     put16(uplink + SEQUENCE, 0x30);
     softap_receive(target, uplink, len, 0, ms * 1000 + 100);
     assert(next(target, ms * 1000 + 100) == n && !memcmp(original, downlink, n - STA_FCS));
-    assert(online == before + 1);
+    assert(online == before + 1 && auth_starts == starts + 1);
     assert(sta_receive(s, downlink, n, ms) == STA_CONNECTED);
     assert(personal_ready(s->security) && s->fast_transition && s->ht.mcs && !s->reassociating);
     softap_client_t client;
     assert(softap_client(target, s->aid, &client) && client.ft == CEDARMAC_FT_HANDOFF);
     assert(!up && !next(target, ms * 1000));
+    uint32_t generation = s->tx_epoch;
     assert(sta_receive(s, downlink, n, ms) == STA_IDLE);
+    assert(s->tx_epoch == generation && personal_ready(s->security));
     exchange(target, s, (ms + 1) * 1000);
 }
 
