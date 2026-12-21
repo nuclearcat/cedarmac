@@ -712,8 +712,9 @@ restart clears the list.
 
 ### Link and beacon measurements
 
-Set `CONFIG_CEDARMAC_RRM_MEASUREMENTS=y` on the CedarMAC roles that
-participate. A station also needs `config.sta.rm_enabled = true` at
+Set `CONFIG_CEDARMAC_RRM_MEASUREMENTS=y` or its ESP-IDF alias
+`CONFIG_ESP_WIFI_RRM_SUPPORT=y` on participating roles.
+A station also needs `config.sta.rm_enabled = true` at
 association. A SoftAP can request a report from an authorized client
 that advertised the requested measurement. It needs no neighbor list.
 
@@ -745,7 +746,8 @@ RSNI estimate and returns 255 for that field.
 
 ### Multi-Band Operation
 
-Enable `CONFIG_CEDARMAC_MBO=y`. The original ESP32 has a single 2.4 GHz
+Enable `CONFIG_CEDARMAC_MBO=y` or its ESP-IDF alias
+`CONFIG_ESP_WIFI_MBO_SUPPORT=y`. The original ESP32 has a single 2.4 GHz
 radio. CedarMAC handles channel preferences, AP admission and BSS
 transitions within this band. It advertises no cellular data capability.
 

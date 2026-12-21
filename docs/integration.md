@@ -58,23 +58,32 @@ aliases and treats an absent switch as off. It skips strings, including
 SSIDs and passwords. A matching switch alone cannot verify runtime behavior.
 
 Review warnings about unknown settings and check the resulting
-`sdkconfig.cedar`. Copying a stock `sdkconfig` can leave a feature off
-even when the project builds. In the [ESP-IDF v6.1.1 examples](idf-compatibility.md#sdk-examples),
-both roaming applications linked and then aborted at `esp_wifi_set_config()`.
+`sdkconfig.cedar`. CedarMAC accepts the SDK names for MBO and radio
+measurements through `components/esp_wifi/sdkconfig.rename`. Each pair
+uses one switch. Both [ESP-IDF roaming examples](idf-compatibility.md#sdk-examples)
+now start with their own defaults. For a project previously configured
+with CedarMAC, check the saved values or use a fresh configuration.
 
 | Application requirement | CedarMAC setting or action |
 | --- | --- |
-| `sta.mbo_enabled` or stock `CONFIG_ESP_WIFI_MBO_SUPPORT` | Enable [`CONFIG_CEDARMAC_MBO=y`](api.md#multi-band-operation). This let both roaming examples start. |
-| 802.11k/v/r | Set [`sta.rm_enabled`](api.md#neighbor-reports), [`sta.btm_enabled`](api.md#bss-transition-management) and [`sta.ft_enabled`](api.md#fast-transitions) as needed. Enable `CONFIG_CEDARMAC_RRM_MEASUREMENTS=y` for [link and beacon measurements](api.md#link-and-beacon-measurements). |
+| `sta.mbo_enabled` | `CONFIG_ESP_WIFI_MBO_SUPPORT=y` enables [`CONFIG_CEDARMAC_MBO`](api.md#multi-band-operation) for 2.4 GHz. |
+| 802.11k measurements | `CONFIG_ESP_WIFI_RRM_SUPPORT=y` enables `CONFIG_CEDARMAC_RRM_MEASUREMENTS` for [link and serving-BSS beacon measurements](api.md#link-and-beacon-measurements). |
+| 802.11k/v/r | Set [`sta.rm_enabled`](api.md#neighbor-reports), [`sta.btm_enabled`](api.md#bss-transition-management) and [`sta.ft_enabled`](api.md#fast-transitions) as needed. |
 | [SmartConfig](smartconfig.md) | Enable `CONFIG_CEDARMAC_SMARTCONFIG=y` in the full build. The stock `wifi/smart_config` example otherwise fails to link. |
 | [Persistent profiles](api.md#flash-storage) | Enable `CONFIG_CEDARMAC_NVS=y` and initialize NVS. `CONFIG_ESP_WIFI_NVS_ENABLED=y` alone leaves profiles in RAM. Reprovision or migrate profiles explicitly. CedarMAC uses `cedarmac/wifi` and leaves stock `nvs.net80211` settings alone. |
 | [Enhanced Open](api.md#enhanced-open) | Use the SDK options `CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA=y` and `CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP=y` for the roles you need. |
 
-The stock `CONFIG_ESP_WIFI_11KV_SUPPORT`, `CONFIG_ESP_WIFI_11R_SUPPORT`,
-`CONFIG_ESP_WIFI_RRM_SUPPORT`, `CONFIG_ESP_WIFI_WNM_SUPPORT` and
-`CONFIG_ESP_WIFI_SCAN_CACHE` defaults in the roaming examples have no
-effect here. CedarMAC also lacks `CONFIG_ESP_WIFI_ENABLE_ROAMING_APP`.
-Review [how the application initiates a roam](api.md#request-a-roam).
+`CONFIG_ESP_WIFI_11KV_SUPPORT`, `CONFIG_ESP_WIFI_WNM_SUPPORT` and
+`CONFIG_ESP_WIFI_11R_SUPPORT` let applications guard their own code.
+These switches leave negotiation to the station profile. A station-only
+build that omits FT also disables the 11r switch. To enable measurements
+explicitly, set the RRM switch even when 11k/v is enabled.
+
+CedarMAC lacks the stock `CONFIG_ESP_WIFI_SCAN_CACHE` and
+`CONFIG_ESP_WIFI_ENABLE_ROAMING_APP`. Review [how the application initiates
+a roam](api.md#request-a-roam). `CONFIG_ESP_WIFI_SOFTAP_SUPPORT=n` alone
+keeps the full CedarMAC build. For a smaller image, check the
+[station-only restrictions](#station-only-build) first.
 
 Check conditional compilation too. CedarMAC leaves `CONFIG_ESP_WIFI_ENABLED`
 undefined. For example, the [ESP-IDF console](https://github.com/espressif/esp-idf/blob/v6.1.1/examples/system/console/advanced/main/console_example_main.c#L105-L107)

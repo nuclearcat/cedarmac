@@ -14,7 +14,7 @@ for the `esp32` target in ESP-IDF v6.1.1. Notes under each feature describe Ceda
 | [SmartConfig](docs/smartconfig.md)<br>*Enable `CONFIG_CEDARMAC_SMARTCONFIG=y` for ESPTouch v1/v2, AirKiss and combined mode. Live phone verification pending.* | 🟡 | ✅ |
 | [Wi-Fi Easy Connect (DPP)](docs/idf-compatibility.md#wi-fi-easy-connect)<br>*Stock supports the QR enrollee. [Both CedarMAC roles are planned](TODO.md#wi-fi-easy-connect-milestones).* | ❌ | ✅ |
 | [WPS station enrollee and SoftAP registrar](docs/idf-compatibility.md#link-coverage) | ❌ | ✅ |
-| [Roaming](docs/scan.md#roaming)<br>*802.11k neighbors and [measurements](docs/scan.md#80211k-measurements), 11v BTM, 11r FT-PSK and FT-SAE. [Both SDK roaming examples](docs/idf-compatibility.md#sdk-examples) need [2.4 GHz MBO](docs/api.md#multi-band-operation) enabled to start.* | 🟡 | ✅ |
+| [Roaming](docs/scan.md#roaming)<br>*802.11k neighbors and [measurements](docs/scan.md#80211k-measurements), 11v BTM, 11r FT-PSK and FT-SAE. [Both SDK roaming examples](docs/idf-compatibility.md#sdk-examples) start with their original [2.4 GHz MBO](docs/api.md#multi-band-operation) settings.* | 🟡 | ✅ |
 | Open, WPA and WPA2-Personal<br>*Legacy WPA on station only* | ✅ | ✅ |
 | [WPA3-Personal](docs/api.md#wpa3-personal)<br>*Station and SoftAP, SAE group 19, WPA2/WPA3 transition mode* | ✅ | ✅ |
 | [Protected management frames](docs/api.md#protected-management-frames)<br>*Optional or required, CCMP and BIP-CMAC-128* | ✅ | ✅ |

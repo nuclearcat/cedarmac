@@ -10,6 +10,7 @@ sys.path.insert(0, str(root / "tools"))
 from package_idf import FILES
 
 assert "tools/check_wifi_config.py" in FILES, "Missing ESP-IDF Wi-Fi configuration checker"
+assert "components/esp_wifi/sdkconfig.rename" in FILES, "Missing ESP-IDF Wi-Fi option mappings"
 
 headers = root / "components/cedarmac/include"
 pending = [headers / "cedarmac.h"]

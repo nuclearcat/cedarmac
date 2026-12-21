@@ -1,0 +1,4 @@
+# Share one switch per feature between SDK applications and CedarMAC.
+# Flash storage always requires the CedarMAC option.
+CONFIG_ESP_WIFI_MBO_SUPPORT CONFIG_CEDARMAC_MBO
+CONFIG_ESP_WIFI_RRM_SUPPORT CONFIG_CEDARMAC_RRM_MEASUREMENTS

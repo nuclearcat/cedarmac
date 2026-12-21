@@ -283,11 +283,13 @@ application checks separately.
 - [x] [Compare stock Wi-Fi settings](tools/check_wifi_config.py) with a
   configured CedarMAC build. Report ignored booleans and mismatches in
   both directions without logging application strings.
-- [ ] Add [SDK example](docs/idf-compatibility.md#sdk-examples) build
-  and startup tests. Check both roaming examples
-  with MBO off and on, SmartConfig with its own option, and stock NVS
-  profiles with CedarMAC persistence off and on. Preserve the separate
-  storage namespaces.
+- [x] Start [both SDK roaming examples](tests/idf_compat/roaming.py) with
+  unmodified defaults, compare startup with stock and reproduce the
+  original rejection with MBO off. Preserve RAM storage when copying a
+  stock configuration with NVS enabled.
+- [ ] Extend [example tests](docs/idf-compatibility.md#sdk-examples) to
+  SmartConfig with its own option and stock NVS profiles with CedarMAC
+  persistence off and on. Preserve the separate storage namespaces.
 - [x] Supplement the [baseline archive check](tests/idf_api_check.py)
   with [stock and CedarMAC links](tests/idf_compat/run.py) across 18
   headers. Check the final ELF and distinguish missing declarations from

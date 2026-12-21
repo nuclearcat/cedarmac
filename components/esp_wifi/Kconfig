@@ -29,6 +29,33 @@ config ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP
 config ESP_WIFI_NVS_ENABLED
     bool
 
+# Application guards only. Profile fields control negotiation, and the
+# implementation of each supported API stays available to existing callers.
+config ESP_WIFI_11KV_SUPPORT
+    bool "Expose 802.11k/v support to application code"
+    depends on CEDARMAC_IDF_API
+    default y if CEDARMAC_MBO || CEDARMAC_RRM_MEASUREMENTS
+    help
+        Enable application code guarded by ESP_WIFI_11KV_SUPPORT.
+        Set rm_enabled and btm_enabled on the station profile as needed.
+        Link and beacon measurements require CEDARMAC_RRM_MEASUREMENTS.
+
+config ESP_WIFI_WNM_SUPPORT
+    bool "Expose BSS transition support to application code"
+    depends on ESP_WIFI_11KV_SUPPORT
+    default y
+    help
+        Enable code guarded by ESP_WIFI_WNM_SUPPORT. CedarMAC supports
+        BSS transition management. This does not enable BSS Max Idle.
+
+config ESP_WIFI_11R_SUPPORT
+    bool "Expose fast transitions to application code"
+    depends on CEDARMAC_IDF_API && !CEDARMAC_STA_NO_FT
+    default n
+    help
+        Enable code guarded by ESP_WIFI_11R_SUPPORT. Set ft_enabled on
+        the station profile to negotiate fast transitions.
+
 config ESP_WIFI_STA_DISCONNECTED_PM_ENABLE
     bool "Allow ESP-NOW modem sleep on a disconnected station"
     depends on CEDARMAC_IDF_API && CEDARMAC_MODEM_SLEEP && CEDARMAC_ESPNOW

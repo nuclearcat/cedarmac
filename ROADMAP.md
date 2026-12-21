@@ -21,9 +21,10 @@ All four different return codes involved the [full transmit-rate setter](docs/id
 **Application compatibility.** The [broader audit](docs/idf-compatibility.md)
 now counts 154 stock-only functions across 18 headers, including 103 for
 ESP-MESH and Wi-Fi Aware. [Default AP client IPv4 lookup](docs/idf-compatibility.md#softap-client-addresses)
-passed the DHCP and ARP checks in the emulator. Ten of 18 SDK examples built with their own
-defaults. Enabling SmartConfig added one and enabling MBO let both
-roaming examples start. The [compatibility follow-ups](TODO.md#esp-idf-compatibility-follow-ups)
+passed the DHCP and ARP checks in the emulator. Ten of 18 SDK examples
+built with their own defaults, including [both roaming examples](docs/idf-compatibility.md#sdk-examples)
+that now start with the SDK's MBO setting. Enabling SmartConfig added
+one. The [compatibility follow-ups](TODO.md#esp-idf-compatibility-follow-ups)
 and [Wi-Fi Easy Connect milestones](TODO.md#wi-fi-easy-connect-milestones)
 sit outside the 29 numbered items.
 

@@ -28,6 +28,7 @@ FILES = (
     "components/cedarmac/include/neighbor.h",
     "components/esp_wifi/CMakeLists.txt",
     "components/esp_wifi/Kconfig",
+    "components/esp_wifi/sdkconfig.rename",
     "components/esp_wifi/include/esp_wifi.h",
     "cmake/abi.cmake",
     "cmake/integration.cmake",

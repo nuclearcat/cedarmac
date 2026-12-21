@@ -3,12 +3,12 @@
 **CedarMAC defines all 89 functions in the baseline `esp_wifi.h` build.**
 Applications that use other Wi-Fi headers or optional SDK settings need
 additional checks. Of 18 unmodified ESP-IDF examples, 10 built with CedarMAC
-using the examples' defaults. Two of those aborted during startup until
-[MBO was enabled](integration.md#porting-an-existing-project).
+using the examples' defaults. Both roaming examples now start with their
+[stock MBO and RRM settings](integration.md#porting-an-existing-project).
 
 The initial audit used CedarMAC `6384df7` and ESP-IDF v6.1.1 (`051e4c4`)
-on `esp32`. The link counts and runtime comparison include the subsequent
-SoftAP address helper. Runtime checks used ESP Emulator 1.6.0. For a port, check
+on `esp32`. Follow-up tests cover the SoftAP address helper and the
+roaming settings. Runtime checks used ESP Emulator 1.6.0. For a port, check
 [project settings](integration.md#porting-an-existing-project), then
 [link coverage](#link-coverage), [profile acceptance](#configuration-checks)
 and [event behavior](idf-behavior.md#results) separately.
@@ -24,19 +24,26 @@ added the checkout's `components` directory. Paths below start at
 | --- | ---: | --- |
 | Built | 6 | `wifi/getting_started/station`, `wifi/getting_started/softAP`, `wifi/fast_scan`, `wifi/scan`, `wifi/softap_sta`, `wifi/espnow` |
 | Built with a settings difference | 2 | `wifi/power_save` ignored `CONFIG_ESP_WIFI_SLP_IRAM_OPT`. `wifi/wifi_nvs_config` built even though [stored profiles](#stored-profiles) differ. |
-| Built, then aborted on startup | 2 | `wifi/roaming/roaming_11kvr`, `wifi/roaming/roaming_app` |
+| Built and reached stock startup milestones | 2 | `wifi/roaming/roaming_11kvr`, `wifi/roaming/roaming_app` |
 | Failed to link until enabled | 1 | `wifi/smart_config` built with `CONFIG_CEDARMAC_SMARTCONFIG=y`, bringing the total to **11 of 18**. |
 | Failed to link | 5 | `wifi/wps`, `wifi/wps_softap_registrar`, `wifi/wifi_enterprise`, `wifi/wifi_eap_fast`, `mesh/internal_communication` |
 | Failed to compile | 2 | `wifi/wifi_aware/nan_publisher` and `wifi/wifi_aware/usd_publisher` lacked the configured NAN declarations. |
 
-Both roaming examples requested `sta.mbo_enabled`. With the examples'
-defaults, `esp_wifi_set_config()` returned `ESP_ERR_NOT_SUPPORTED` and
-`ESP_ERROR_CHECK` aborted. Enabling only `CONFIG_CEDARMAC_MBO=y` let
-`roaming_11kvr` return from `app_main` and `roaming_app` print
-`wifi_init_sta finished`, matching stock startup. This leaves live roaming
-untested. CedarMAC lacks the stock `CONFIG_ESP_WIFI_ENABLE_ROAMING_APP`
-option. The SmartConfig check ended at link time. The
-[DPP example](#wi-fi-easy-connect) was a separate test.
+The [roaming test](../tests/idf_compat/roaming.py) builds the SDK sources
+and defaults unchanged. On three fresh boots of each driver, `roaming_11kvr`
+returned from `app_main` and `roaming_app` printed `wifi_init_sta finished`.
+Both request `sta.mbo_enabled`. Overriding `CONFIG_CEDARMAC_MBO=n`
+reproduced the original failure on all six control boots. In each case
+`esp_wifi_set_config()` returned `ESP_ERR_NOT_SUPPORTED` and the example
+aborted. This test ends before association or a live roam.
+
+The [settings check](../tools/check_wifi_config.py) still reports
+`CONFIG_ESP_WIFI_SCAN_CACHE` for both projects. In `roaming_app`, the
+stock `CONFIG_ESP_WIFI_ENABLE_ROAMING_APP` is also absent and SoftAP
+stays compiled in despite `CONFIG_ESP_WIFI_SOFTAP_SUPPORT=n`.
+Copying a stock configuration preserves the two roaming feature settings
+while keeping CedarMAC profiles in RAM. The SmartConfig example check
+ended at link time. The [DPP example](#wi-fi-easy-connect) was separate.
 
 ## Link coverage
 
@@ -211,6 +218,14 @@ python tests/idf_api_check.py build-api --missing
 The [runtime comparison](idf-behavior.md#reproduce-without-boards)
 has its own defaults, including CedarMAC NVS and CSI. Five fresh boots
 per driver reproduced the baseline and combined AP/HT40 results.
+
+With ESP Emulator on `PATH`, verify the two roaming examples, the
+copied settings and the MBO-off controls. Use `--emu` to pass another
+path to the emulator.
+
+```sh
+python tests/idf_compat/roaming.py --repeat 3
+```
 
 Run the [expanded link check](../tests/idf_compat/run.py) from the same
 directory with an unmodified ESP-IDF checkout. It builds both drivers in
