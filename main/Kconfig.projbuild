@@ -17,19 +17,24 @@ config CEDARMAC_IBSS_EXAMPLE_CREATE
     default n
 
 choice CEDARMAC_SC_EXAMPLE_PROTOCOL
-    prompt "SmartConfig example phone protocol"
-    depends on CEDARMAC_AIRKISS
+    prompt "SmartConfig example protocol"
+    depends on CEDARMAC_SMARTCONFIG
     default CEDARMAC_SC_EXAMPLE_V1
     help
-        Select the phone app for main/smartconfig_example.c. All three
-        choices send settings without encryption. Use a disposable network.
+        Choose a sender for main/smartconfig_example.c. Only ESPTouch v2
+        encrypts the password. Use a disposable network for lab tests.
 
     config CEDARMAC_SC_EXAMPLE_V1
         bool "ESPTouch v1"
 
+    config CEDARMAC_SC_EXAMPLE_V2
+        bool "Encrypted ESPTouch v2 with a temporary setup key over USB"
+
     config CEDARMAC_SC_EXAMPLE_AIRKISS
         bool "AirKiss"
+        depends on CEDARMAC_AIRKISS
 
     config CEDARMAC_SC_EXAMPLE_COMBINED
         bool "ESPTouch v1 or AirKiss"
+        depends on CEDARMAC_AIRKISS
 endchoice

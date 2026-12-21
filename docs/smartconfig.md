@@ -1,7 +1,12 @@
 # SmartConfig on ESP32
 
-Use a phone on the target 2.4 GHz network to provision a disconnected
-station. CedarMAC implements [ESP-IDF’s SmartConfig API](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_smartconfig.html)
+**[Tested on two physical M5StickCs](#laptop-and-two-esp32-boards).**
+A Linux laptop sent encrypted ESPTouch v2 settings over Wi-Fi and received
+the UDP acknowledgment after the ESP32 joined the WPA2 network.
+
+Use a [Linux laptop](#send-from-linux) or a phone on the target 2.4 GHz
+network to provision a disconnected ESP32. CedarMAC implements
+[ESP-IDF’s SmartConfig API](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/network/esp_smartconfig.html)
 in C. The feature is off by default. It adds no dependency on
 `libsmartconfig.a`.
 
@@ -10,7 +15,7 @@ enable `CONFIG_CEDARMAC_SMARTCONFIG=y` in the full build. This provides
 all seven `esp_smartconfig.h` functions and both [acknowledgment helpers](#controlling-replies)
 in `smartconfig_ack.h`. Provisioning with a real phone still needs verification.
 
-| Phone mode | CedarMAC |
+| Sender mode | CedarMAC |
 | --- | --- |
 | ESPTouch v1 | Supported for IPv4 |
 | ESPTouch v2 | Plain or encrypted with mode 2, up to 64 bytes of reserved data |
@@ -34,9 +39,44 @@ idf.py -B build-smartconfig -D SDKCONFIG="$PWD/sdkconfig.smartconfig" \
     -D CEDARMAC_IDF_APP="$PWD/main/smartconfig_example.c" build
 ```
 
-The example defaults to **ESPTouch v1**. For **AirKiss** or
-**ESPTouch v1 or AirKiss**, run `idf.py -B build-smartconfig menuconfig`,
-select **SmartConfig example phone protocol** and save.
+The default is **ESPTouch v1**. To change it, run
+`idf.py -B build-smartconfig menuconfig`, select **SmartConfig example
+protocol** and save. Flashing replaces the application on the selected board.
+
+### Send from Linux
+
+Select **Encrypted ESPTouch v2 with a temporary setup key over USB**
+(`CONFIG_CEDARMAC_SC_EXAMPLE_V2=y`). Flash the example and leave the
+serial monitor closed.
+
+```sh
+idf.py -B build-smartconfig -p /dev/ttyUSB0 flash
+python3 tools/esptouch_v2.py -i wlan0 -p /dev/ttyUSB0
+```
+
+Replace `wlan0` and the port with your Wi-Fi interface and ESP32.
+Connect the laptop to the target 2.4 GHz WPA2-Personal AP first. The
+[sender](../tools/esptouch_v2.py) needs `iw` and the Python packages
+`cryptography` and `pyserial`. It reads the current SSID and BSSID from
+`iw` and prompts for the Wi-Fi passphrase with echo disabled. It never
+reads stored passwords or changes your Wi-Fi connection.
+
+The sender resets the example and supplies a fresh 16-character setup
+key over a trusted USB cable. Wi-Fi carries the profile. ESPTouch v2
+encrypts the password with a fresh IV. The SSID remains visible. Keep
+serial captures private. The example uses RAM and waits for a new
+setup key after each reset.
+
+Look for `Received ESPTouch v2 acknowledgment`. In USB mode the sender
+requires both the board's completion message and a UDP reply on the
+selected interface. AP client isolation can prevent that reply.
+For a receiver that already has its own setup key, omit `-p` and
+enter the matching 16-byte key at the second hidden prompt. In that
+mode only the UDP reply is available.
+
+### Send from a phone
+
+Select **ESPTouch v1**, **AirKiss** or **ESPTouch v1 or AirKiss**.
 
 1. Flash the selected test board with `idf.py -B build-smartconfig -p PORT flash monitor`.
 2. Connect the phone to a 2.4 GHz test AP. Within 90 seconds, start setup
@@ -79,7 +119,7 @@ In ESP-IDF v6.1.1’s `wifi/smart_config` example built for ESP32 with
 image from 593,568 to 594,976 bytes (+1,408). IRAM, static DRAM and the 616-byte
 SmartConfig session allocation were unchanged. Other builds can differ.
 
-For encrypted v2, select **mode 2** in the phone app. Pass the matching
+For encrypted v2, use **mode 2** on the sender. Pass the matching
 16 nonzero key bytes from your application’s secure storage.
 
 ```c
@@ -95,7 +135,7 @@ static esp_err_t begin_setup(char key[16])
 
 The driver copies the key during start. It rejects missing or short keys,
 plaintext fallback and the [legacy fixed-IV format](https://github.com/espressif/esp-idf/security/advisories/GHSA-wm57-466g-mhrr).
-The phone controls IV generation. The protocol does not authenticate the
+The sender controls IV generation. The protocol does not authenticate the
 sender. Apply your own policy before joining or saving a profile.
 
 | Event | Application action |
@@ -144,6 +184,31 @@ The v2 and AirKiss destinations follow the rules above.
 
 ## Verification
 
+### Laptop and two ESP32 boards
+
+On 21 December 2026 a Linux laptop sent an encrypted ESPTouch v2 profile
+to a CedarMAC M5StickC. A second M5StickC ran a stock ESP-IDF v6.1.1
+WPA2 SoftAP. The receiver joined, obtained an IPv4 address by DHCP and
+finished sending replies. The laptop received the UDP acknowledgment.
+Both confirmations arrived about 16 seconds after the receiver started
+listening. The network and setup key were disposable.
+
+In one early trial the receiver heard the channel 6 AP on channel 5
+and lost data blocks.
+Once the guide identifies an AP, the receiver now checks its beacons and
+probe responses for the primary channel. It keeps decoded blocks when
+retuning. The [radio model](../tests/smartconfig_test.c) covers both data
+directions and verifies that APSTA stays on the SoftAP channel.
+
+The [offline sender test](../tests/esptouch_sender_test.py) compares all
+155 UDP lengths with an [Android test vector](../tests/esptouch_vectors.h).
+
+```sh
+python3 tests/esptouch_sender_test.py
+```
+
+### Host and emulator
+
 Run the [host tests](../tests/esptouch_test.c) and the
 [emulator test](../tests/smartconfig/main/app.c) with
 [ESP Emulator 1.6.0](https://github.com/espressif/esp-emulator/releases/tag/v1.6.0).
@@ -172,7 +237,7 @@ stopping midstream, restarting, repeated starts and stale events. A
 separate stock check posted synthetic settings events on three boots.
 For v1, v2 and AirKiss, start returned `ESP_OK` with the event data and
 `ESP_ERR_INVALID_ARG` with a null address. Repeated stops completed.
-The WPA2 AP covers key installation and association. The emulator’s
-protected receive trailers
-differ from ESP32 DMA, so WPA2 DHCP and phone confirmation still need a
-[hardware test](../TODO.md#-hardware-validation).
+The emulated WPA2 AP covers key installation and association. Its
+protected receive trailers differ from ESP32 DMA. The laptop test above
+verified WPA2 DHCP on hardware. Setup with a [physical phone](../TODO.md#-hardware-validation)
+remains open.
