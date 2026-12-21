@@ -19,6 +19,7 @@
 #endif
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#include "esp_wifi_ap_get_sta_list.h"
 #if defined(CONFIG_CEDARMAC_MBO) || defined(CONFIG_ESP_WIFI_MBO_SUPPORT)
 #include "esp_mbo.h"
 #define PAIR_MBO
@@ -1240,9 +1241,12 @@ static esp_err_t client(void)
     ap_auth_path = 0;
 #endif
     wifi_sta_list_t list;
+    wifi_sta_mac_ip_list_t ips;
     uint16_t aid;
     if (esp_wifi_ap_get_sta_list(&list) != ESP_OK || list.num != 1 ||
-        !list.sta[0].phy_11n || esp_wifi_ap_get_sta_aid(list.sta[0].mac, &aid) != ESP_OK || !aid) {
+        !list.sta[0].phy_11n || esp_wifi_ap_get_sta_aid(list.sta[0].mac, &aid) != ESP_OK || !aid ||
+        esp_wifi_ap_get_sta_list_with_ip(&list, &ips) != ESP_OK || ips.num != 1 ||
+        memcmp(ips.sta[0].mac, list.sta[0].mac, 6) || ips.sta[0].ip.addr != client_ip) {
         return ESP_FAIL;
     }
 #ifdef CONFIG_CEDARMAC_AP_STATS

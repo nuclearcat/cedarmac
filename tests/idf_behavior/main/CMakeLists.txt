@@ -1,4 +1,4 @@
-idf_component_register(SRCS "app.c" PRIV_REQUIRES esp_wifi esp_netif esp_event nvs_flash)
+idf_component_register(SRCS "app.c" PRIV_REQUIRES esp_wifi esp_netif esp_event lwip nvs_flash)
 
 if(CONFIG_CEDARMAC_IDF_API)
     idf_component_get_property(cedar_dir cedarmac COMPONENT_DIR)

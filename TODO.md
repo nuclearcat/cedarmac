@@ -269,15 +269,17 @@ which ones to add to the numbered roadmap.
 
 ## ESP-IDF compatibility follow-ups
 
-The [v6.1.1 audit](docs/idf-compatibility.md) found 155 functions that
-linked only on stock, including six DPP functions. Item 4 covers the
+The [v6.1.1 comparison](docs/idf-compatibility.md) has 154 functions that
+link only on stock, including six DPP functions. Item 4 covers the
 [runtime comparison](docs/idf-behavior.md#results). Track the wider
 application checks separately.
 
-- [ ] Add [`esp_wifi_ap_get_sta_list_with_ip()`](docs/idf-compatibility.md#softap-client-addresses)
-  for `WIFI_AP_DEF`. Repeat the emulator cases and verify a DHCP lease
-  and ARP fallback on hardware. Check that the second SoftAP's clients
-  stay on their own interface.
+- [x] Add [`esp_wifi_ap_get_sta_list_with_ip()`](docs/idf-compatibility.md#softap-client-addresses)
+  for `WIFI_AP_DEF`. Compare DHCP precedence, ARP fallback and unknown
+  addresses with ESP-IDF in the emulator. Check second-AP isolation.
+- [ ] Run the [two-board test](docs/api.md#two-board-wi-fi-test) with
+  client IPv4 lookup on hardware. Verify the DHCP event address, then
+  use a static-IP client to check ARP fallback and repeat with two SSIDs.
 - [ ] Add [SDK example](docs/idf-compatibility.md#sdk-examples) build
   and startup tests. Report ignored settings. Check both roaming examples
   with MBO off and on, SmartConfig with its own option, and stock NVS

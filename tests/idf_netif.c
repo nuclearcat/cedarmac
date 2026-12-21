@@ -3,11 +3,16 @@
 #include "esp_event.h"
 #include "esp_netif.h"
 #include "esp_wifi.h"
+#include "esp_wifi_ap_get_sta_list.h"
 #include "esp_wifi_default.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include <stdio.h>
 #include <string.h>
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+#include "ap_client_fixture.h"
+#include "cedarmac.h"
+#endif
 
 #define CHECK(condition) ESP_ERROR_CHECK((condition) ? ESP_OK : ESP_FAIL)
 static EventGroupHandle_t events;
@@ -70,8 +75,41 @@ static void station(void)
     CHECK(!esp_netif_get_handle_from_ifkey("TEST_STA"));
 }
 
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+static void guest_lease(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    ip_event_assigned_ip_to_client_t *event = data;
+    CHECK(event->esp_netif == arg && event->ip.addr == ESP_IP4TOADDR(192, 168, 5, 2));
+    xEventGroupSetBits(events, BIT1);
+}
+
+static void guest_addresses(void)
+{
+    esp_netif_t *guest = esp_netif_get_handle_from_ifkey(CEDARMAC_VIRTUAL_AP_IFKEY);
+    CHECK(guest);
+    wifi_sta_list_t clients = {.num = 2};
+    uint8_t mac[] = {2, 0, 0, 0, 0, 1};
+    memcpy(clients.sta[0].mac, mac, sizeof(mac));
+    mac[5] = 2;
+    memcpy(clients.sta[1].mac, mac, sizeof(mac));
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_ASSIGNED_IP_TO_CLIENT, guest_lease, guest));
+    request_test_lease(guest, 5, clients.sta[0].mac);
+    CHECK(xEventGroupWaitBits(events, BIT1, pdTRUE, pdTRUE, pdMS_TO_TICKS(3000)) & BIT1);
+    ESP_ERROR_CHECK(esp_event_handler_unregister(IP_EVENT, IP_EVENT_ASSIGNED_IP_TO_CLIENT, guest_lease));
+    cache_test_address(guest, clients.sta[1].mac, ESP_IP4TOADDR(192, 168, 5, 223));
+    wifi_sta_mac_ip_list_t ips;
+    ESP_ERROR_CHECK(esp_wifi_ap_get_sta_list_with_ip(&clients, &ips));
+    CHECK(ips.num == 2 && !ips.sta[0].ip.addr && !ips.sta[1].ip.addr);
+    puts("NETIF second AP lease and ARP isolated");
+}
+#endif
+
 static void access_point(void)
 {
+    wifi_sta_list_t clients = {0};
+    wifi_sta_mac_ip_list_t ips = {.num = -1};
+    CHECK(esp_wifi_ap_get_sta_list_with_ip(&clients, &ips) == ESP_ERR_ESP_NETIF_IF_NOT_READY);
+    CHECK(ips.num == -1);
 #ifdef CONFIG_CEDARMAC_STA_ONLY
     esp_netif_inherent_config_t base = ESP_NETIF_INHERENT_DEFAULT_WIFI_STA();
     CHECK(!esp_netif_create_wifi(WIFI_IF_AP, &base));
@@ -105,6 +143,8 @@ static void access_point(void)
     ESP_ERROR_CHECK(esp_wifi_set_default_wifi_ap_handlers());
     ESP_ERROR_CHECK(esp_wifi_start());
     CHECK(esp_netif_is_netif_up(ap));
+    // A custom AP key must never be used in place of WIFI_AP_DEF.
+    CHECK(esp_wifi_ap_get_sta_list_with_ip(&clients, &ips) == ESP_ERR_ESP_NETIF_IF_NOT_READY);
     ESP_ERROR_CHECK(esp_wifi_stop());
     ESP_ERROR_CHECK(esp_wifi_deinit());
     ESP_ERROR_CHECK(esp_wifi_clear_default_wifi_driver_and_handlers(ap));
@@ -114,6 +154,27 @@ static void access_point(void)
     CHECK(ap && esp_netif_get_io_driver(ap));
     esp_netif_destroy_default_wifi(ap);
     CHECK(!esp_netif_get_handle_from_ifkey(base.if_key));
+    ap = esp_netif_create_default_wifi_ap();
+    CHECK(ap);
+    clients.num = -1;
+    CHECK(esp_wifi_ap_get_sta_list_with_ip(&clients, &ips) == ESP_ERR_ESP_NETIF_INVALID_PARAMS);
+    clients.num = ESP_WIFI_MAX_CONN_NUM + 1;
+    CHECK(esp_wifi_ap_get_sta_list_with_ip(&clients, &ips) == ESP_ERR_ESP_NETIF_INVALID_PARAMS);
+    CHECK(ips.num == -1);
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+    ESP_ERROR_CHECK(esp_wifi_init(&init));
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &profile));
+    wifi_config_t guest = {.ap = {.ssid = "second", .max_connection = 1}};
+    ESP_ERROR_CHECK(cedarmac_ap_set_virtual(&guest));
+    ESP_ERROR_CHECK(esp_wifi_start());
+    guest_addresses();
+    ESP_ERROR_CHECK(esp_wifi_stop());
+    ESP_ERROR_CHECK(esp_wifi_deinit());
+#endif
+    esp_netif_destroy_default_wifi(ap);
+    clients.num = 0;
+    CHECK(esp_wifi_ap_get_sta_list_with_ip(&clients, &ips) == ESP_ERR_ESP_NETIF_IF_NOT_READY);
     puts("NETIF manual and default AP actions");
 #endif
 }

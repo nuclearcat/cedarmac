@@ -42,32 +42,33 @@ and the [40 MHz preference](../tests/idf_behavior/ht40.defaults).
 
 | Observation | Default | AP options | Prefer HT40 | Both |
 | --- | ---: | ---: | ---: | ---: |
-| Calls made on both drivers | 364 | 364 | 364 | 364 |
-| Same return and selected outputs | 347 | 350 | 357 | 360 |
+| Calls made on both drivers | 371 | 371 | 371 | 371 |
+| Same return and selected outputs | 354 | 357 | 364 | 367 |
 | Different return codes | 4 | 4 | 4 | 4 |
 | Same return code, different outputs | 13 | 10 | 3 | 0 |
-| Stages with events on either driver | 31 | 31 | 31 | 31 |
-| Same event sequence and selected fields | 24 | 26 | 25 | 27 |
+| Stages with events on either driver | 32 | 32 | 32 | 32 |
+| Same event sequence and selected fields | 25 | 27 | 26 | 28 |
 | Same event order, different fields | 5 | 5 | 4 | 4 |
 | Different event counts or order | 2 | 0 | 2 | 0 |
 
-The probe retains the original 319 paired calls and 22 event stages. Starting
-at `save20`, 45 more calls and nine event stages check saved settings,
-restarts and rate setters. Both event-count differences occur in these
-additional cases.
+The probe retains the original 319 paired calls and 22 event stages.
+Seven more calls and one event stage check [SoftAP client addresses](idf-compatibility.md#softap-client-addresses).
+Starting at `save20`, 45 calls and nine event stages check saved settings,
+restarts and rate setters. Both event-count differences occur after `save20`.
 
-With both sets of options, all 31 event sequences matched. The four
+With both sets of options, all 32 event sequences matched. The four
 field differences concern the secondary channel in or after APSTA.
 All four return-code differences came from `esp_wifi_config_80211_tx()`.
 
-The application exercised 89 Wi-Fi functions on CedarMAC and 88 on stock.
-Of the 88 shared functions, 4 differed in the default build. Several
+The application exercised 90 Wi-Fi functions on CedarMAC and 89 on stock,
+including the address helper declared separately from `esp_wifi.h`.
+Of the 89 shared functions, 4 differed in the default build. Several
 calls exercise the same function in different states. Matching an error
 code alone says little about a feature's working behavior.
 
 The ESP32 reference libraries lack a definition for `esp_wifi_get_csi_config()`
 despite its declaration. Two calls to this getter, stopped and started,
-are marked `SKIP` on stock and excluded from the 364 paired calls.
+are marked `SKIP` on stock and excluded from the 371 paired calls.
 The [API inventory](api.md#api-inventory) checks definitions separately.
 The default comparison enables [CedarMAC NVS and CSI](../tests/idf_behavior/cedar.defaults).
 For applications using their own defaults, see the [SDK example builds](idf-compatibility.md#sdk-examples)
@@ -82,7 +83,8 @@ callback ran before the initiating call returned.
 In the saved trace, `HOME` lists the old and new primary/secondary
 channel pairs. `SCAN_DONE` gives status and result count. `STA_CONNECTED`
 gives channel, authentication mode, association ID and SSID length.
-`STA_DISCONNECTED` gives the reason code.
+`STA_DISCONNECTED` gives the reason code. `AP_LEASE 1` means that the
+DHCP server assigned the expected address to the synthetic client.
 
 | Action | ESP-IDF v6.1.1 | CedarMAC |
 | --- | --- | --- |
@@ -95,6 +97,7 @@ gives channel, authentication mode, association ID and SSID length.
 | Disconnect explicitly | STA_DISCONNECTED → NETIF_DOWN | Same |
 | Stop while connected | STA_DISCONNECTED → STA_STOP → NETIF_DOWN | Same |
 | Start SoftAP on channel 6 with default width | HOME_CHANNEL_CHANGE → AP_START → NETIF_UP | Same order, different secondary channel |
+| Request a lease on the local SoftAP interface | ASSIGNED_IP_TO_CLIENT | Same address |
 | Start a 20 MHz SoftAP on channel 6 after STA | HOME_CHANNEL_CHANGE twice → AP_START → NETIF_UP | HOME_CHANNEL_CHANGE once → AP_START → NETIF_UP |
 | Restart that SoftAP on the same channel | HOME_CHANNEL_CHANGE twice → AP_START | AP_START |
 | Start APSTA with both interfaces set to 20 MHz | HOME_CHANNEL_CHANGE → STA_START → HOME_CHANNEL_CHANGE → AP_START | Same order and fields |

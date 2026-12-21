@@ -214,6 +214,9 @@ after.channel esp_wifi_get_channel ESP_ERR_WIFI_NOT_INIT(12289)
 after.home esp_wifi_get_home_channel ESP_ERR_WIFI_NOT_INIT(12289)
 after.power esp_wifi_get_max_tx_power ESP_ERR_WIFI_NOT_INIT(12289)
 after.monitor esp_wifi_get_promiscuous ESP_ERR_WIFI_NOT_INIT(12289)
+addresses.no_clients esp_wifi_ap_get_sta_list_with_ip ESP_ERR_ESP_NETIF_INVALID_PARAMS(20481)
+addresses.no_output esp_wifi_ap_get_sta_list_with_ip ESP_ERR_ESP_NETIF_INVALID_PARAMS(20481)
+addresses.no_ap esp_wifi_ap_get_sta_list_with_ip ESP_ERR_ESP_NETIF_IF_NOT_READY(20482)
 radio.init esp_wifi_init ESP_OK(0)
 radio.ram esp_wifi_set_storage ESP_OK(0)
 radio.mode esp_wifi_set_mode ESP_OK(0)
@@ -309,9 +312,14 @@ softap.mode esp_wifi_set_mode ESP_OK(0)
 softap.config esp_wifi_set_config ESP_OK(0)
 softap.start esp_wifi_start ESP_OK(0)
 EVENT softap HOME 1,0,6,1 > AP_START > NETIF_UP | HOME 1,0,6,0 > AP_START > NETIF_UP
+softap_running.clients esp_wifi_ap_get_sta_list ESP_OK(0) 0
+softap_running.addresses esp_wifi_ap_get_sta_list_with_ip ESP_OK(0) 0
+softap_running.unknown esp_wifi_ap_get_sta_list_with_ip ESP_OK(0) 15,15,15
+softap_running.resolved esp_wifi_ap_get_sta_list_with_ip ESP_OK(0) 3,1,1,1
 softap_running.again esp_wifi_start ESP_OK(0)
 softap_running.connect esp_wifi_connect ESP_ERR_WIFI_MODE(12293)
 softap_running.scan esp_wifi_scan_start ESP_FAIL(-1)
+EVENT softap_running AP_LEASE 1
 softap_stop.stop esp_wifi_stop ESP_OK(0)
 EVENT softap_stop AP_STOP
 dual.mode esp_wifi_set_mode ESP_OK(0)

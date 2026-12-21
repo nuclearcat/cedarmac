@@ -5,6 +5,7 @@
 #include "wifi_rate.h"
 #include "cedarmac.h"
 #include "esp_event.h"
+#include "esp_wifi_ap_get_sta_list.h"
 #include "esp_wifi_default.h"
 #include "esp_log.h"
 #include "esp_mac.h"
@@ -28,6 +29,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include <stdatomic.h>
+#include <string.h>
 
 ESP_EVENT_DEFINE_BASE(WIFI_EVENT);
 
@@ -418,6 +420,48 @@ esp_err_t esp_wifi_clear_default_wifi_driver_and_handlers(void *iface)
 void esp_netif_destroy_default_wifi(void *iface)
 {
     clear_port(iface, true);
+}
+
+esp_err_t esp_wifi_ap_get_sta_list_with_ip(const wifi_sta_list_t *clients, wifi_sta_mac_ip_list_t *out)
+{
+    if (!clients || !out) {
+        return ESP_ERR_ESP_NETIF_INVALID_PARAMS;
+    }
+    const int count = clients->num;
+    if (count < 0 || count > ESP_WIFI_MAX_CONN_NUM) {
+        return ESP_ERR_ESP_NETIF_INVALID_PARAMS;
+    }
+    // An implicit AP interface can disappear on stop. Keep it alive through
+    // both ESP-NETIF lookups, including when the caller holds an old list.
+    SemaphoreHandle_t lock;
+    esp_err_t err = lock_ports(&lock);
+    if (err != ESP_OK) {
+        return err;
+    }
+    esp_netif_t *ap = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");
+    if (!ap) {
+        xSemaphoreGive(lock);
+        return ESP_ERR_ESP_NETIF_IF_NOT_READY;
+    }
+
+    out->num = count;
+    for (int i = 0; i < count; ++i) {
+        esp_netif_pair_mac_ip_t *pair = &out->sta[i];
+        memcpy(pair->mac, clients->sta[i].mac, sizeof(pair->mac));
+        pair->ip.addr = 0;
+    }
+    err = esp_netif_dhcps_get_clients_by_mac(ap, count, out->sta);
+    if (err == ESP_OK || err == ESP_ERR_NOT_SUPPORTED) {
+        // Keep DHCP leases authoritative. A cache miss leaves the address zero.
+        for (int i = 0; i < count; ++i) {
+            if (!out->sta[i].ip.addr) {
+                esp_netif_arp_get_client_by_mac(ap, &out->sta[i]);
+            }
+        }
+        err = ESP_OK;
+    }
+    xSemaphoreGive(lock);
+    return err;
 }
 
 esp_err_t idf_open_port(net_role_t role)

@@ -143,10 +143,10 @@ esp_netif_t *other = esp_netif_get_handle_from_ifkey(CEDARMAC_VIRTUAL_AP_IFKEY);
   disconnect all clients on that SSID. With `CONFIG_CEDARMAC_AP_STATS`,
   `cedarmac_ap_get_virtual_peer_stats(mac, &stats)` reads one client's
   counters. Association IDs can repeat across networks.
-- Track IPv4 leases by interface and MAC address. The stock
-  [client address helper](idf-compatibility.md#softap-client-addresses)
-  uses `WIFI_AP_DEF` and is absent from CedarMAC. For the second network
-  use the `CEDARMAC_VIRTUAL_AP_IFKEY` interface shown above.
+- Track IPv4 leases by interface and MAC address. The
+  [client address helper](api.md#softap-client-addresses) uses `WIFI_AP_DEF`.
+  To query DHCP leases or the ARP cache on the second network, pass
+  `other` from the example above to the ESP-NETIF lookup functions.
 - The first valid call allocates the second profile. If it returns
   `ESP_ERR_NO_MEM`, the primary AP remains usable. Replacing the profile
   reuses its allocation. Stop Wi-Fi and call `cedarmac_ap_set_virtual(NULL)`

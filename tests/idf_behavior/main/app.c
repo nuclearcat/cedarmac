@@ -6,10 +6,12 @@
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_wifi.h"
+#include "esp_wifi_ap_get_sta_list.h"
 #include "nvs_flash.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "freertos/semphr.h"
+#include "../../ap_client_fixture.h"
 
 // IDF 6.1.1 declares this getter but its ESP32 archives lack the definition.
 #pragma weak esp_wifi_get_csi_config
@@ -18,7 +20,7 @@ static const char *phase;
 static SemaphoreHandle_t drained;
 static ESP_EVENT_DEFINE_BASE(FENCE);
 static EventGroupHandle_t events;
-enum { SCANNED = BIT0, ONLINE = BIT1, OFFLINE = BIT2 };
+enum { SCANNED = BIT0, ONLINE = BIT1, OFFLINE = BIT2, LEASE = BIT3 };
 
 static void observe(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
@@ -30,6 +32,10 @@ static void observe(void *arg, esp_event_base_t base, int32_t id, void *data)
         if (id == IP_EVENT_STA_GOT_IP) {
             puts("EVENT GOT_IP");
             xEventGroupSetBits(events, ONLINE);
+        } else if (id == IP_EVENT_ASSIGNED_IP_TO_CLIENT) {
+            ip_event_assigned_ip_to_client_t *lease = data;
+            printf("EVENT AP_LEASE %d\n", lease->ip.addr == ESP_IP4TOADDR(192, 168, 4, 2));
+            xEventGroupSetBits(events, LEASE);
         } else if (id == IP_EVENT_NETIF_UP) {
             puts("EVENT NETIF_UP");
         } else if (id == IP_EVENT_NETIF_DOWN) {
@@ -86,7 +92,7 @@ static void stage(const char *next)
         ESP_ERROR_CHECK(esp_event_post(FENCE, 0, NULL, 0, pdMS_TO_TICKS(2000)));
         ESP_ERROR_CHECK(xSemaphoreTake(drained, pdMS_TO_TICKS(2000)) ? ESP_OK : ESP_ERR_TIMEOUT);
     }
-    xEventGroupClearBits(events, SCANNED | ONLINE | OFFLINE);
+    xEventGroupClearBits(events, SCANNED | ONLINE | OFFLINE | LEASE);
     phase = next;
     printf("STAGE %s\n", phase);
 }
@@ -415,8 +421,53 @@ static void station(void)
     wait_for(ONLINE);
 }
 
+static void client_addresses(esp_netif_t *ap)
+{
+    wifi_sta_list_t clients = {0};
+    wifi_sta_mac_ip_list_t ips;
+    memset(&ips, 0xff, sizeof(ips));
+    if (!ap) {
+        TRY(no_clients, esp_wifi_ap_get_sta_list_with_ip(NULL, &ips));
+        TRY(no_output, esp_wifi_ap_get_sta_list_with_ip(&clients, NULL));
+        TRY(no_ap, esp_wifi_ap_get_sta_list_with_ip(&clients, &ips));
+        return;
+    }
+    READ(clients, esp_wifi_ap_get_sta_list(&clients), "%d", clients.num);
+    READ(addresses, esp_wifi_ap_get_sta_list_with_ip(&clients, &ips), "%d", ips.num);
+
+    // The caller supplies the list. Preserve its order and clear stale IPs
+    // even for a full list of addresses absent from both DHCP and ARP.
+    clients.num = ESP_WIFI_MAX_CONN_NUM;
+    for (int i = 0; i < clients.num; ++i) {
+        clients.sta[i].mac[0] = 2;
+        clients.sta[i].mac[5] = i + 1;
+    }
+    esp_err_t err = esp_wifi_ap_get_sta_list_with_ip(&clients, &ips);
+    unsigned copied = 0, unknown = 0;
+    for (int i = 0; i < clients.num; ++i) {
+        copied += !memcmp(ips.sta[i].mac, clients.sta[i].mac, 6);
+        unknown += ips.sta[i].ip.addr == 0;
+    }
+    char fields[48];
+    snprintf(fields, sizeof(fields), "%d,%u,%u", ips.num, copied, unknown);
+    result("unknown", "esp_wifi_ap_get_sta_list_with_ip", err, fields);
+
+    // One conflicting ARP entry, one ARP-only address and one unknown.
+    clients.num = 3;
+    request_test_lease(ap, 4, clients.sta[0].mac);
+    wait_for(LEASE);
+    cache_test_address(ap, clients.sta[0].mac, ESP_IP4TOADDR(192, 168, 4, 222));
+    cache_test_address(ap, clients.sta[1].mac, ESP_IP4TOADDR(192, 168, 4, 223));
+    memset(&ips, 0xff, sizeof(ips));
+    READ(resolved, esp_wifi_ap_get_sta_list_with_ip(&clients, &ips), "%d,%d,%d,%d",
+         ips.num, ips.sta[0].ip.addr == ESP_IP4TOADDR(192, 168, 4, 2),
+         ips.sta[1].ip.addr == ESP_IP4TOADDR(192, 168, 4, 223), ips.sta[2].ip.addr == 0);
+}
+
 static void radio(void)
 {
+    stage("addresses");
+    client_addresses(NULL);
     esp_netif_t *sta = esp_netif_create_default_wifi_sta();
     esp_netif_t *ap = esp_netif_create_default_wifi_ap();
     ESP_ERROR_CHECK(sta && ap ? ESP_OK : ESP_ERR_NO_MEM);
@@ -444,6 +495,7 @@ static void radio(void)
     TRY(config, esp_wifi_set_config(WIFI_IF_AP, &profile));
     TRY(start, esp_wifi_start());
     stage("softap_running");
+    client_addresses(ap);
     TRY(again, esp_wifi_start());
     TRY(connect, esp_wifi_connect());
     TRY(scan, esp_wifi_scan_start(NULL, false));

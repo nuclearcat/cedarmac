@@ -6,8 +6,9 @@ additional checks. Of 18 unmodified ESP-IDF examples, 10 built with CedarMAC
 using the examples' defaults. Two of those aborted during startup until
 [MBO was enabled](integration.md#porting-an-existing-project).
 
-These results cover CedarMAC `6384df7` and ESP-IDF v6.1.1 (`051e4c4`) on
-`esp32`. The runtime checks used ESP Emulator 1.6.0. For a port, check
+The initial audit used CedarMAC `6384df7` and ESP-IDF v6.1.1 (`051e4c4`)
+on `esp32`. The link counts and runtime comparison include the subsequent
+SoftAP address helper. Runtime checks used ESP Emulator 1.6.0. For a port, check
 [project settings](integration.md#porting-an-existing-project), then
 [link coverage](#link-coverage), [profile acceptance](#configuration-checks)
 and [event behavior](idf-behavior.md#results) separately.
@@ -41,7 +42,7 @@ option. The SmartConfig check ended at link time. The
 
 Across 18 installed Wi-Fi and supplicant headers, the expanded builds
 exposed **301 distinct functions**. Stock linked 286 and CedarMAC linked
-132. They shared 131. Of the **155 stock-only functions**, 137 were
+133. They shared 132. Of the **154 stock-only functions**, 136 were
 still declared in the CedarMAC build, so a source file could compile and
 then fail to link. The other 18 declarations were the 17 NAN functions
 and the beacon sampling call.
@@ -57,10 +58,10 @@ and the beacon sampling call.
 | Supplicant utilities | 4 | `esp_supplicant_init()`, `esp_supplicant_deinit()` and `esp_supplicant_disable_pmk_caching()` in `esp_wpa.h`, plus `esp_supplicant_str_to_mac()` in `esp_supplicant_utils.h` |
 | [Conditional Wi-Fi calls](#conditional-wi-fi-calls) | 2 | Coexistence power management and beacon sampling in `esp_wifi.h` |
 | SmartConfig acknowledgments | 2 | `sc_send_ack_start()` and `sc_send_ack_stop()` in `smartconfig_ack.h` |
-| [SoftAP client addresses](#softap-client-addresses) | 1 | `esp_wifi_ap_get_sta_list_with_ip()` in `esp_wifi_ap_get_sta_list.h` |
 
 With the relevant options enabled, both drivers linked the nine station
-and AP helpers in `esp_wifi_default.h`, all 22 functions in `esp_now.h`,
+and AP helpers in `esp_wifi_default.h`, the [client IPv4 lookup](#softap-client-addresses)
+in `esp_wifi_ap_get_sta_list.h`, all 22 functions in `esp_now.h`,
 seven in `esp_smartconfig.h`, two each in `esp_rrm.h` and `esp_wnm.h`,
 and one in `esp_mbo.h`. Neither driver linked the 14 functions in
 `esp_wifi_he.h` on this chip. The totals include low-level helpers and
@@ -90,7 +91,7 @@ the increase on stock.
 
 Only CedarMAC defines `esp_wifi_get_csi_config()` on this target. The
 SDK declares it, so the [behavior test](idf-behavior.md#results) skips
-two stock getter calls and compares 364 other calls.
+two stock getter calls and compares 371 other calls.
 
 ## Configuration checks
 
@@ -136,24 +137,27 @@ application migration when changing drivers.
 
 ### SoftAP client addresses
 
-CedarMAC provides `esp_wifi_ap_get_sta_list()`. The separate
-[IP lookup](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/include/esp_wifi_ap_get_sta_list.h)
-is missing. A test application compiled Espressif's
-[wifi_default_ap.c](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/src/wifi_default_ap.c)
-unchanged alongside CedarMAC and passed the [link check](../cmake/verify_wifi.cmake).
-Only that application included the helper. Three boots per driver agreed
-on these cases.
+Use [`esp_wifi_ap_get_sta_list_with_ip()`](api.md#softap-client-addresses)
+with the default AP interface. The [SDK contract](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/include/esp_wifi_ap_get_sta_list.h)
+selects `WIFI_AP_DEF`. The [same application](../tests/idf_behavior/main/app.c)
+compares CedarMAC with [Espressif's implementation](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/src/wifi_default_ap.c).
 
-| Input | Stock and temporary integration |
+| Input | Stock and CedarMAC |
 | --- | --- |
 | Null input or output | `ESP_ERR_ESP_NETIF_INVALID_PARAMS` |
 | No default AP interface | `ESP_ERR_ESP_NETIF_IF_NOT_READY` |
 | Empty station list | `ESP_OK` with zero entries |
-| Unknown client | `ESP_OK` with the MAC copied and IPv4 address zero |
+| 15 unknown clients, prefilled output | `ESP_OK` with all MAC addresses in order and all IPv4 addresses zero |
+| DHCP lease and a different cached address for the same MAC | The DHCP lease wins |
+| ARP entry only | The cached address wins |
 
-Live DHCP leases and ARP fallback still need hardware checks. The SDK
-helper looks up `WIFI_AP_DEF` by name. A [second SoftAP](softap.md#configure-an-application)
-needs a separate lookup on `CEDARMAC_VIRTUAL_AP_IFKEY` (`CEDAR_AP_2`).
+The [emulator fixture](../tests/ap_client_fixture.h) sends a DHCP request
+to the AP's own lwIP server over loopback and sets two static ARP entries.
+The [interface test](api.md#interface-checks) also verified that neither a
+lease nor an ARP entry on `CEDAR_AP_2` appears on `WIFI_AP_DEF`.
+CedarMAC rejects counts outside 0–`ESP_WIFI_MAX_CONN_NUM` before writing
+the output. The [two-board test](../tests/wifi_pair.c) now compares the
+lookup with the client's lease event. Hardware verification is pending.
 
 ## Wi-Fi Easy Connect
 
@@ -213,7 +217,7 @@ The audit used the Xtensa compiler's
 `-aux-info` output with each project's flags to identify external functions,
 then `xtensa-esp32-elf-nm` on the archives listed in each link map.
 Nine diagnostic links retained function addresses to check the predicted
-successes and failures. The shared set of 131 linked on both drivers.
-Requesting all 286 stock functions from CedarMAC left 155 unresolved.
+successes and failures. The shared set of 132 linked on both drivers.
+Requesting all 286 stock functions from CedarMAC left 154 unresolved.
 The [stock archive exclusion check](../cmake/verify_wifi.cmake) remained
 in force. The repository's baseline check covers a smaller set of headers.

@@ -9,7 +9,8 @@ the SDK's types, function signatures and events. Check the
 [coverage of optional calls and other headers](idf-compatibility.md#link-coverage)
 before relying on this count.
 The [interface helpers](#custom-wi-fi-interfaces) also cover the nine
-station and AP functions in `esp_wifi_default.h`.
+station and AP functions in `esp_wifi_default.h` and the separate
+[client IPv4 lookup](#softap-client-addresses) in `esp_wifi_ap_get_sta_list.h`.
 For applications that only join a network, the
 [station-only build](integration.md#station-only-build) keeps the
 `esp_wifi.h` entry points and removes the other roles and ESP-NOW.
@@ -158,7 +159,11 @@ cloud services or install firmware.
 Run the [lifecycle test](../tests/idf_netif.c) only in ESP Emulator
 1.6.0. It uses the [virtual receive adapter](idf-behavior.md#reproduce-without-boards)
 for the open test AP. Expect two DHCP leases, interface reuse and
-`NETIF PASS`. The full build also checks manual and automatic AP startup.
+`NETIF PASS`. The full build also checks manual and automatic AP startup,
+custom AP keys and invalid station list lengths. Append
+`;sdkconfig.virtual-ap.defaults` to the defaults list in a fresh build
+to check that a synthetic DHCP lease and ARP entry on the second AP stay
+out of the primary AP's results. Look for `NETIF second AP lease and ARP isolated`.
 
 ```sh
 idf.py -B build-netif -D SDKCONFIG="$PWD/sdkconfig.netif" \
@@ -231,9 +236,8 @@ busy AP and a final station join on the same radio start.
   and [configurable beacon, DTIM and group renewal intervals](softap.md#ap-timing).
   Protected networks use CCMP. Use `esp_wifi_ap_get_sta_aid()` to find
   an associated client's ID. An ID of zero in `esp_wifi_deauth_sta()`
-  disconnects all clients of this local AP. `esp_wifi_ap_get_sta_list()`
-  lists associated stations. The separate [client IPv4 lookup](idf-compatibility.md#softap-client-addresses)
-  is unavailable.
+  disconnects all clients of this local AP. See [SoftAP client addresses](#softap-client-addresses)
+  to match stations to their IPv4 addresses.
 - To host [two SSIDs](softap.md#two-virtual-softap-networks) on the same
   channel, enable `CONFIG_CEDARMAC_VIRTUAL_AP` and set `WIFI_MODE_AP`.
   Configure the primary AP with `esp_wifi_set_config()` and the second
@@ -248,6 +252,30 @@ busy AP and a final station join on the same radio start.
   that request. A stale submission returns `ESP_ERR_WIFI_STATE`. Clear
   application copies as well. A credential compiled into
   an application remains readable from the firmware.
+
+### SoftAP client addresses
+
+Include `esp_wifi_ap_get_sta_list.h` alongside `esp_wifi.h`. For the
+default AP, take a snapshot of the associated stations, then look up
+their addresses on `WIFI_AP_DEF`.
+
+```c
+wifi_sta_list_t clients;
+wifi_sta_mac_ip_list_t addresses;
+ESP_ERROR_CHECK(esp_wifi_ap_get_sta_list(&clients));
+ESP_ERROR_CHECK(esp_wifi_ap_get_sta_list_with_ip(&clients, &addresses));
+```
+
+The output preserves the supplied MAC addresses and their order. A DHCP
+lease takes precedence over an ARP cache entry. A zero `ip.addr` means
+the address is unknown, which can happen before the client obtains a
+lease. A client list can go stale between calls. Refresh it when stations
+join or leave.
+
+The helper returns `ESP_ERR_ESP_NETIF_IF_NOT_READY` without `WIFI_AP_DEF`.
+For a custom AP key or the [second SoftAP](softap.md#configure-an-application),
+use the correct ESP-NETIF handle with `esp_netif_dhcps_get_clients_by_mac()`
+and `esp_netif_arp_get_client_by_mac()`. See the [comparison with ESP-IDF](idf-compatibility.md#softap-client-addresses).
 
 ### Flash storage
 
