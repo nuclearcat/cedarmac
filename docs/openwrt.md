@@ -8,8 +8,8 @@ missing replies and failed checks.
 
 In a [separate recovery test](#recovery-after-a-failed-wake), a
 shorter retry after a simulated wake failure improved delivery
-from 2,790/3,600 to 3,600/3,600. The baseline below used the
-previous policy.
+from 2,790/3,600 to 3,600/3,600. [Ordinary traffic](#ordinary-traffic-after-the-change)
+still lost replies. The baseline below used the previous policy.
 
 With maximum sleep, 214 of CedarMAC's 350 missing replies
 immediately preceded a group of 64 replies, consistent
@@ -400,3 +400,58 @@ counts consecutive missing replies from sequence zero.
 `first_reply_ms` measures time to the first reply. The other columns
 follow the [baseline definitions](#reading-the-measurements) and
 [power-save counters](api.md#diagnostics).
+
+### Ordinary traffic after the change
+
+We then ran eight more boots of the patched image with `--count 1200`
+and no simulated failures. The last four boots used twelve requests
+per burst, twice each at ten and eight beacons. At eight beacons,
+five such bursts fit in 819.2 ms, or 60 requests on the nominal
+schedule. At ten beacons, six bursts fit, or 72 requests.
+
+The columns from “Lost before 64” through p95 cover maximum sleep only.
+[Wake failures and early retries](api.md#diagnostics) count notifications
+without confirmation and the subset that scheduled an early retry.
+
+| Beacons | Classic | Burst | Off | Maximum | Lost before 64 | Wake failures | Early retries | p95 ms | L2CAP |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | Off | 6 | 2,398/2,400 | 2,392/2,400 | 0 | 3 | 0 | 748.5 | — |
+| 10 | Off | 6 | 2,399/2,400 | 2,389/2,400 | 8 | 3 | 1 | 947.1 | — |
+| 8 | On | 6 | 2,386/2,400 | 2,397/2,400 | 0 | 2 | 0 | 754.7 | 763 |
+| 10 | On | 6 | 2,386/2,400 | 2,389/2,400 | 2 | 3 | 0 | 953.3 | 768 |
+| 8 | Off | 12 | 4,798/4,800 | 4,776/4,800 | 0 | 2 | 0 | 724.5 | — |
+| 10 | Off | 12 | 4,800/4,800 | 4,759/4,800 | 40 | 1 | 0 | 953.8 | — |
+
+At six requests per burst, the four patched runs returned
+19,136/19,200 Wi-Fi replies across both policies. The same four
+settings in the [baseline](#matched-runs) returned 19,129/19,200.
+We ran each setting once per version at different times, with an
+AP reboot between versions. These totals do not establish a general
+improvement in delivery.
+
+With Classic and sleep off, 22 of the 28 losses occurred on the first
+request of a burst. The two Classic links carried 1,531 verified L2CAP
+echoes and stayed up through Wi-Fi shutdown. The six-request trials
+recorded 11 unconfirmed wakes and one early retry. A wake can also
+be requested by local traffic or after a failed entry into power save.
+
+One ten-beacon Wi-Fi-only boot reported a connection failure (reason
+205) before the six-request trials. It joined on a fresh boot.
+
+With twelve requests per burst at ten beacons, 40 of the 41 missing
+replies at maximum sleep came in groups of eight followed by 64
+replies. The station recorded no early retry or skipped receive
+position in these trials. The AP reported no failed transmissions.
+
+At eight beacons, 4,776 of 4,800 replies arrived at maximum sleep.
+All 24 losses came from two entire bursts, sequences 360–371 and
+792–803 in boot 18, trial 3. The AP reported 24 failed transmissions
+and the station skipped 24 receive positions. Neither a missed
+beacon nor a failed wake was recorded in that trial.
+The station recorded 68.4 s with the PHY off at eight beacons and
+72.9 s at ten. Both settings used the same nominal request rate.
+
+Across the eight boots the station returned 38,269/38,400 Wi-Fi
+replies and all 80 gateway pings. No run passed the zero-loss check.
+None of the 4,897 waits for TX queue space expired. No allocation
+failures, TX queue drops or ESP-NETIF drops were recorded.

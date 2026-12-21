@@ -31,6 +31,9 @@ Keep the numbers stable so discussions can refer to this list. The
   twelve requests per burst at ten beacons and Bluetooth off.
   A [single early wake retry](docs/openwrt.md#recovery-after-a-failed-wake)
   recovered all 3,600 replies in trials with simulated failures.
+  The [ordinary traffic retest](docs/openwrt.md#ordinary-traffic-after-the-change)
+  still lost entire bursts at eight beacons. Check AP transmission
+  failures against skipped receive positions separately from buffering.
   Check the power-save buffer and delivery timing on the original
   external AP. Record `wake_failed`, `tim_retries`, ESP-NETIF drops,
   TX queue waits, missed acknowledgments and skipped receive positions
@@ -219,6 +222,10 @@ which ones to add to the numbered roadmap.
 
 ### 🧪 Hardware validation
 
+- [ ] Reproduce the intermittent [OpenWrt join failures](docs/openwrt.md#test-setup)
+  with Bluetooth off. Record the connection phase and disconnect reason
+  on cold starts with each driver. Count failures before DHCP separately
+  from losses during traffic.
 - [ ] Investigate [unconfirmed short frames](docs/idf-behavior.md#short-frame-confirmations) on one M5StickC.
   - [x] Run `--case confirmations --report FILE` on channels 1, 6 and 11.
     Count peer receipt, duplicate copies and TX confirmations separately

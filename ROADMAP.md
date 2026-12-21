@@ -31,6 +31,9 @@ replies went missing and the last 64 arrived together. This fits the AP's
 The station now retries once after 10 ms if its first wake notification
 fails with unicast waiting. In the [controlled test](docs/openwrt.md#recovery-after-a-failed-wake)
 delivery improved from 2,790/3,600 to 3,600/3,600 after simulated failures.
+[Repeating the ordinary six-request bursts](docs/openwrt.md#ordinary-traffic-after-the-change)
+returned 19,136/19,200 across both Bluetooth settings, compared with
+19,129/19,200 before the change.
 Packet loss on the original external AP remains unexplained.
 
 **Classic Bluetooth.** The [experimental scheduler](docs/integration.md#optional-classic-scheduler)
