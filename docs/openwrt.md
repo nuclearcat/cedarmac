@@ -1,13 +1,30 @@
 # HT20 and Classic Bluetooth on OpenWrt
 
-In the first 16 completed runs CedarMAC returned 28,786/28,880 Wi-Fi
-replies. Stock ESP-IDF returned 28,872/28,880. Every Classic L2CAP
-link continued through Wi-Fi shutdown. The [trial data](openwrt-ht20.csv)
-include missed replies and failed checks.
+Across 36 completed runs on one ESP32, CedarMAC returned
+76,444/76,880 Wi-Fi replies and stock ESP-IDF returned 76,837/76,880.
+Both drivers kept all eight of their Classic Bluetooth links active
+through Wi-Fi shutdown. The [trial data](openwrt-ht20.csv) include
+missing replies and failed checks.
 
-Several losses during maximum sleep fit the AP's
-[power-save queue limit](#buffering-during-maximum-sleep). With
-Classic active, Wi-Fi also lost replies while the modem stayed awake.
+With maximum sleep, 214 of CedarMAC's 350 missing replies
+immediately preceded a group of 64 replies, consistent
+with [buffering at the AP](#buffering-during-maximum-sleep). With
+Classic active and sleep off, losses concentrated on the
+[first request of each burst](#where-replies-went-missing-with-classic).
+No CedarMAC trial recorded a TX queue timeout, allocation failure
+or ESP-NETIF drop.
+
+| Bluetooth | Sleep | Requests per driver | CedarMAC replies | ESP-IDF replies |
+| --- | --- | ---: | ---: | ---: |
+| Off | Off | 21,620 | 21,610 | 21,617 |
+| Off | Maximum | 21,620 | 21,396 | 21,582 |
+| Classic | Off | 16,820 | 16,744 | 16,818 |
+| Classic | Maximum | 16,820 | 16,694 | 16,820 |
+
+The totals cover both series, including spaced requests. With Classic,
+Linux verified 5,848 numbered L2CAP echoes for CedarMAC and 5,922
+for stock. Only one CedarMAC run and eight stock runs passed every
+check, including the gateway pings and all four traffic trials.
 
 ## Test setup
 
@@ -19,7 +36,7 @@ kept its existing configuration and shared the channel with other traffic.
 A separate Linux laptop running BlueZ 5.85 initiated the
 [Classic L2CAP link](integration.md#linux-classic-client).
 
-The firmware was built at `6ee445b`. Follow the
+Both series used the firmware from `6ee445b`. Follow the
 [existing AP instructions](sleep.md#existing-wpa2-ap-burst-test) with
 `--channel 1`. Both images used dynamic frequency scaling, a 160 MHz
 maximum, a 100 Hz FreeRTOS tick and a 16-packet
@@ -35,10 +52,11 @@ drivers checked the policy and channel. CedarMAC also counted naps
 and buffered unicast indications. Stock only reports the requested policy.
 No external power measurements were taken.
 
-One Wi-Fi-only CedarMAC boot with eight beacons timed out during
-the four-way handshake (reason 15), before DHCP or any traffic
-trial. A new boot with the same settings joined. The failed join
-is separate from the measurements below.
+Two Wi-Fi-only CedarMAC boots failed to join before any traffic trial.
+One at eight beacons timed out in the four-way handshake (reason 15).
+The other at ten beacons reported a connection failure (reason 205)
+before the second twelve-request run. Both joined on a fresh boot
+with the same settings. The tables include only completed runs.
 
 ## Matched runs
 
@@ -63,6 +81,10 @@ the test even when the other checks pass.
 | ESP-IDF | 8 | On | 2,398 | 63.7 | 2,400 | 63.6 | 10 | 772 |
 | CedarMAC | 10 | On | 2,388 | 52.7 | 2,388 | 964.9 | 10 | 780 |
 | ESP-IDF | 10 | On | 2,400 | 61.9 | 2,400 | 61.8 | 10 | 767 |
+
+In the first series of 16 runs, including the spaced requests below,
+CedarMAC returned 28,786/28,880 Wi-Fi replies. Stock ESP-IDF returned
+28,872/28,880.
 
 At eight and ten beacons, CedarMAC returned 19,129/19,200 Wi-Fi
 replies versus 19,192/19,200 for stock. With Classic active, the
@@ -168,14 +190,114 @@ that group. The longest individual PHY-off interval was 810 ms.
 There were no recorded missed beacons or skipped receive positions.
 The extra delay needs investigation.
 
+## Changing burst size
+
+We repeated the ten-beacon test with `--count 1200` and different
+values of `--burst-size`. The wired sender used the same sequence of
+payload sizes and the same nominal rate of 60 requests per second.
+For each driver, two three-request runs bracketed the repeat at six
+requests, with and without Classic. We added four- and twelve-request
+controls with Bluetooth off to allow more idle time between bursts.
+
+| Burst | Time between bursts | Most requests in 1,024 ms at this rate |
+| ---: | ---: | ---: |
+| 3 | 50 ms | 63 |
+| 4 | 66.7 ms | 64 |
+| 6 | 100 ms | 66 |
+| 12 | 200 ms | 72 |
+
+These are counts for the nominal schedule. Delayed delivery and other
+traffic can change how many packets wait at the AP. In particular,
+50 ms is the [idle period](../components/cedarmac/power_save.c) that
+CedarMAC requires after activity before it starts to sleep. A new
+three-request burst can keep the station awake.
+
+Each row below covers two boots, including the first series for the
+six-request case. Each policy column counts replies out of 4,800.
+The last three columns cover only the four maximum-sleep trials.
+“Lost before 64” counts missing replies directly preceding a group
+of 64 as [defined below](#reading-the-measurements). PHY-off time
+is the sum in seconds across the four trials, including the wait
+for late replies.
+
+| Station | Classic | Burst | Off | Maximum | Lost before 64 | p95 ms | PHY off (s) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CedarMAC | Off | 3 | 4,799 | 4,793 | 0 | 20.0 | 9.2 |
+| CedarMAC | Off | 4 | 4,795 | 4,784 | 0 | 952.0 | 70.0 |
+| CedarMAC | Off | 6 | 4,799 | 4,780 | 20 | 960.0 | 75.4 |
+| CedarMAC | Off | 12 | 4,799 | 4,627 | 172 | 930.9 | 73.0 |
+| ESP-IDF | Off | 3 | 4,800 | 4,793 | 0 | 94.2 | — |
+| ESP-IDF | Off | 4 | 4,800 | 4,789 | 0 | 921.7 | — |
+| ESP-IDF | Off | 6 | 4,800 | 4,792 | 0 | 916.3 | — |
+| ESP-IDF | Off | 12 | 4,798 | 4,789 | 0 | 942.5 | — |
+| CedarMAC | On | 3 | 4,760 | 4,719 | 0 | 808.5 | 30.6 |
+| CedarMAC | On | 6 | 4,783 | 4,784 | 14 | 959.3 | 70.7 |
+| ESP-IDF | On | 3 | 4,800 | 4,800 | 0 | 58.3 | — |
+| ESP-IDF | On | 6 | 4,800 | 4,800 | 0 | 60.8 | — |
+
+### Delivery and time asleep
+
+With Bluetooth off and six requests per burst, all 20 missing replies
+at maximum sleep preceded groups of 64. With twelve requests the same
+pattern accounted for 172 of 173 losses. Neither setting recorded an
+AP transmission failure or a skipped receive position in these trials.
+
+Six of the twelve-request groups lost eight replies each, consistent
+with 72 queued requests. The other two lost 56 and 68. In boot 24,
+trial 2, replies 600–655 were missing. Replies 656–719 arrived
+1,881–1,925 ms after request 600. The longest PHY-off interval was
+1,014 ms. The [station recorder](api.md#station-incident-recorder)
+showed one transmission without confirmation after a nap in each
+of the two trials with a long gap. The recorder did not identify
+the frame type.
+
+The three-request trials with Bluetooth off lost seven replies at
+maximum sleep, with no group of 64 following the losses. The PHY
+was off for just 9.2 s across the four trials, compared with 70.0 s
+for four requests per burst. With Classic active the three-request
+runs lost 121 of 9,600 replies across both policies, versus 33
+for six requests. Smaller bursts did not consistently improve delivery.
+Stock lost 11 of 4,800 with twelve requests at maximum sleep and
+Bluetooth off. None of the stock losses met the grouping rule in
+either series. We have no comparable stock PHY-off data.
+
+### Where replies went missing with Classic
+
+Across both series with Classic active and sleep off, CedarMAC lost
+66 of 3,600 replies to first requests and eight of 13,200 replies to
+later requests. The first-position losses occurred at all eight
+payload sizes. Spaced requests are excluded from this comparison.
+In the trials with a Bluetooth-off control at the same interval and
+burst size, 57 of 2,800 first replies went missing with Classic and
+three of 2,800 without it. Stock ESP-IDF with Classic lost zero of
+3,600 first replies and two of 13,200 later replies.
+
+Of those 66 bursts, one lost every reply. In the other 65 the
+first reply to any later request arrived 104–172 ms after the burst
+started. CedarMAC skipped 66 receive positions, including 25 on
+[reorder timeout](../components/cedarmac/rx_window.h). OpenWrt counted
+88 failed transmissions. With Bluetooth off, all eight bursts that
+lost their first reply also waited over 100 ms for the next one,
+even with zero receive skips and zero AP transmission failures.
+These are trial totals. A delay alone does not identify which
+direction lost a packet.
+
+For [coexistence testing](integration.md#optional-classic-scheduler),
+check receive timing around the start of a burst alongside AP retries
+and the station's reorder counters. The measurements do not establish
+whether the scheduler, air traffic or another factor caused a particular
+loss.
+
 ## Reading the measurements
 
 The [trial data](openwrt-ht20.csv) use one row per trial. The first
-series compares listen intervals. Boot numbers give the order of completed runs.
+series compares listen intervals and the second varies the number
+of requests per burst. Boot numbers give the order of completed runs.
 Trials 1 and 4 use sleep off. Trials 2 and 3 use maximum sleep.
-Each boot checks one association. For this comparison we also
-recorded monotonic send and receive times, and read AP counters
-over SSH. The standard runner reports the trial results on the console.
+Each boot checks one association. We recorded monotonic send and
+receive times and read counters from the AP over SSH. For a new
+run, add [`--timings run.csv`](sleep.md#existing-wpa2-ap-burst-test)
+to save sender timings. Collect AP counters separately.
 
 - `classic` is 1 for a Linux L2CAP client. `l2cap_trial` measures
   progress at the ESP32 during the trial. `l2cap_run` records the

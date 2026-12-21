@@ -26,7 +26,10 @@ Keep the numbers stable so discussions can refer to this list. The
   returned 14,400/14,400 on each AP with Bluetooth off. On
   [OpenWrt](docs/openwrt.md#buffering-during-maximum-sleep), groups of
   missing replies preceded 64 successful replies with no queue timeouts
-  or ESP-NETIF drops. Check the AP's power-save buffer and the timing of
+  or ESP-NETIF drops. [Varying burst size](docs/openwrt.md#delivery-and-time-asleep)
+  at a fixed rate reproduced this pattern for 172 of 173 losses with
+  twelve requests per burst at ten beacons and Bluetooth off.
+  Check the AP's power-save buffer and the timing of
   delivery after wake on the original external AP. Record
   ESP-NETIF drops, TX queue waits, missed acknowledgments and skipped receive
   positions for each burst. Include `rx_nomem` for frames lost before
@@ -73,8 +76,10 @@ Keep the numbers stable so discussions can refer to this list. The
   - [ ] Resolve Wi-Fi join and traffic failures when both boards share
     their radios. Keep the L2CAP initiator fixed between comparisons.
     Require two Wi-Fi cycles, the idle check and the burst tests.
-  - [ ] Trace how traffic builds up with Classic and sleep off. Check
-    the first request of each burst against AP retries and receive gaps.
+  - [x] Measure [loss by burst position](docs/openwrt.md#where-replies-went-missing-with-classic)
+    with sleep off. In the matched controls, 57 of 2,800 first replies
+    went missing with Classic and three without it.
+  - [ ] Trace how traffic builds up with Classic and sleep off.
     Correlate AP submission times with station delivery bursts, receive
     allocation failures and TX queue timeouts. Track lost receive positions at
     maximum sleep separately. Check Block ACKs in both directions.

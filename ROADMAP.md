@@ -24,8 +24,10 @@ The [Linux AP retest](docs/sleep.md#retest-with-wmm-and-dfs) returned
 2,400/2,400 in each mode with no queue or ESP-NETIF drops.
 On [OpenWrt with Bluetooth off](docs/openwrt.md#matched-runs), CedarMAC
 returned 4,798/4,800 with sleep off and 4,780/4,800 at maximum sleep.
-The [timing of the missing replies](docs/openwrt.md#buffering-during-maximum-sleep)
-points to AP buffering in several trials.
+In the [burst-size comparison](docs/openwrt.md#changing-burst-size),
+the sender saw six groups of 72 requests where the first eight
+replies went missing and the last 64 arrived together. This fits the AP's
+[64-frame buffer](docs/openwrt.md#buffering-during-maximum-sleep).
 Packet loss on the original external AP remains unexplained.
 
 **Classic Bluetooth.** The [experimental scheduler](docs/integration.md#optional-classic-scheduler)
@@ -38,7 +40,9 @@ on Linux with Classic active. With Bluetooth off it returned all 14,400
 on each AP. Most losses occurred with modem sleep off. On the
 [OpenWrt AP](docs/openwrt.md#matched-runs) with Classic active at eight
 and ten beacons, CedarMAC returned 9,551/9,600 and stock Wi-Fi returned
-9,598/9,600. Both drivers kept the L2CAP link active.
+9,598/9,600. Both drivers kept the L2CAP link active. In both OpenWrt
+series combined, the [first request of a burst](docs/openwrt.md#where-replies-went-missing-with-classic)
+accounted for 66 of 74 missing replies with Classic active and sleep off.
 [Classic on both ESP32 boards](docs/integration.md#classic-on-both-esp32-boards)
 also exposed join failures and a dependence on which board opened the link.
 
