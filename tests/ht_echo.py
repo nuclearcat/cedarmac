@@ -84,7 +84,8 @@ def echo(sock, burst_size=6, count=TOTAL, poll=None, interval=None, extra_wait=0
             delays.append((arrived - sent_at[seq]) * 1000)
             if burst > bursts:
                 late += 1
-    missing = Counter(len(sent[i]) for i in sent.keys() - received)
+    missing_sequences = sorted(sent.keys() - received)
+    missing = Counter(len(sent[i]) for i in missing_sequences)
     if late:
         noun = "reply" if late == 1 else "replies"
         print(f"Received {late} late {noun} during the extra modem sleep interval")
@@ -95,7 +96,10 @@ def echo(sock, burst_size=6, count=TOTAL, poll=None, interval=None, extra_wait=0
         p95 = delays[ceil(len(delays) * 0.95) - 1]
         print(f"Reply time in ms, median {median(delays):.2f}, p95 {p95:.2f}, max {delays[-1]:.2f}")
     if missing:
-        print("First missing sequences", sorted(sent.keys() - received)[:24])
+        print("First missing sequences", missing_sequences[:24])
+        if burst_size > 1:
+            positions = Counter(seq % burst_size for seq in missing_sequences)
+            print("Missing replies by burst position (zero-based)", dict(sorted(positions.items())))
     if (require_all_sizes or not missing) and {len(sent[i]) for i in received} != set(SIZES):
         raise RuntimeError("No valid reply for at least one payload size")
     return len(sent) - len(received)

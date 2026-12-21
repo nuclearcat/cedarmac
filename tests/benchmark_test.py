@@ -93,6 +93,15 @@ def check_echo():
         with redirect_stdout(StringIO()) as report:
             assert echo(Replies("drop"), count=12, extra_wait=1.024) == 1
         assert "peak unanswered 7." in report.getvalue()
+        # Position counts include losses beyond the first 24 sequence numbers.
+        class DropFirst(Replies):
+            def send(self, packet):
+                if int.from_bytes(packet[6:8], "big") % 3:
+                    super().send(packet)
+
+        with redirect_stdout(StringIO()) as report:
+            assert echo(DropFirst(), burst_size=3, count=90) == 30
+        assert "Missing replies by burst position (zero-based) {0: 30}" in report.getvalue()
         a = Buffered()
         assert echo(a, count=12, poll=a.poll) == 1 and a.polls == 3
         b = Buffered()

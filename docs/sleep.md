@@ -867,7 +867,9 @@ beacons. For a latency comparison, use 1 to listen at each beacon or
 The sender reports the median, 95th percentile (nearest rank) and
 maximum round-trip time of verified replies. It matches sequence
 numbers even when the order changes. Missing replies count as loss
-and have no latency sample.
+and have no latency sample. For burst traffic the sender also groups
+all missing replies by position within a burst. Position 0 is the
+first request, regardless of which payload size it used.
 
 The test checks the pinned BSSID, channel, HT20 negotiation, WPA2 and
 one DHCP lease. It uses a directly connected private IPv4 address for
