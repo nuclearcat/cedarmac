@@ -61,6 +61,12 @@ Keep the numbers stable so discussions can refer to this list. The
   - [x] Compare [sustained traffic on three channels](docs/sleep.md#matched-channel-tests)
     with the same station and two Wi-Fi-only APs. Include stock ESP-IDF
     with Classic and CedarMAC with Bluetooth off as controls.
+  - [x] Run [Classic on both ESP32 boards](docs/integration.md#classic-on-both-esp32-boards)
+    with the station and the AP each initiating L2CAP. Repeat with two
+    stock images.
+  - [ ] Resolve Wi-Fi join and traffic failures when both boards share
+    their radios. Keep the L2CAP initiator fixed between comparisons.
+    Require two Wi-Fi cycles, the idle check and the burst tests.
   - [ ] Trace how traffic builds up with Classic and sleep off. Correlate
     AP submission times with station delivery bursts, receive allocation
     failures and TX queue timeouts. Track lost receive positions at

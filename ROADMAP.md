@@ -32,6 +32,8 @@ returned 2,880/2,880 Wi-Fi replies. In [longer runs across three channels](docs/
 CedarMAC returned 14,394/14,400 replies on the ESP32 AP and 14,247/14,400
 on Linux with Classic active. With Bluetooth off it returned all 14,400
 on each AP. Most losses occurred with modem sleep off.
+[Classic on both ESP32 boards](docs/integration.md#classic-on-both-esp32-boards)
+also exposed join failures and a dependence on which board opened the link.
 
 **Driver integration.** [Custom ESP-NETIF interfaces](docs/api.md#custom-wi-fi-interfaces)
 work with the station and SoftAP. [Independent ESP-NOW retries](docs/espnow.md#independent-retries)

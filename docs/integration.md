@@ -337,6 +337,12 @@ Wi-Fi-first run recorded 323 successful reads, the BLE-first runs
 recorded 343, 346 and 339. The burst tests returned 1,440 of 1,440
 echoes with 34–37 reads during each 120-request trial. The link
 remained connected without a failed GATT read.
+
+After the [Classic shutdown change](#wi-fi-shutdown-and-simultaneous-traffic),
+a repeat at `5cb26cf` completed 350 reads with BLE first and 316 with
+Wi-Fi first. All 480 Wi-Fi replies arrived during the burst test,
+with 35–36 reads per trial. This build used hardware arbitration.
+
 This covers one BLE connection at a modest request rate. It does
 not establish audio performance, sustained throughput, scan latency
 or support for Classic Bluetooth.
@@ -347,8 +353,9 @@ On the original ESP32, use the [optional scheduler](#optional-classic-scheduler)
 for experiments with one BR/EDR link and a Wi-Fi station. The
 [hardware results](#classic-interoperability-results) include a Linux
 Bluetooth client and separate Wi-Fi AP. Sustained Wi-Fi traffic can
-still lose replies. The tests cover direct L2CAP echo, with no audio
-or serial port profile.
+still lose replies. With [Classic on both ESP32 boards](#classic-on-both-esp32-boards)
+even Wi-Fi association can fail. The tests cover direct L2CAP echo,
+with no audio or serial port profile.
 
 The [Classic test](../tests/classic_link.c) opens a direct Bluedroid
 L2CAP channel between the two test boards. The client sends a 32-byte
@@ -568,6 +575,54 @@ verified 130 echoes through the idle test and 68 through the shutdown
 test. None of the twelve CedarMAC links across these checks, the six
 paired bursts and the two long Linux AP runs needed a page retry.
 
+In [longer tests on channels 1, 6 and 11](sleep.md#matched-channel-tests)
+the laptop verified 2,364 echoes with the ESP32 AP and 2,131 with
+the Linux AP. The Classic link kept moving even when Wi-Fi lost
+replies. Check each transport independently.
+
+With the [station-only build](../tests/sdkconfig.pair-sta.defaults)
+and the same Linux client, one Bluetooth-first test stalled after
+13 echoes. Two repeats passed with 314 and 315 verified echoes.
+Wi-Fi first passed with 295, the idle test with 131 and shutdown
+with 67. At eight beacons the station returned 480/480 Wi-Fi replies.
+At ten it returned 474/480, skipped six receive positions in one
+maximum-sleep trial and received no aggregates in the last two trials.
+
+#### Classic on both ESP32 boards
+
+Here the ESP-IDF AP was also the station's Bluetooth peer. Both
+M5StickC Plus2 boards ran ESP-IDF v6.1.1. The station ran stock Wi-Fi
+or full CedarMAC at `5cb26cf` with the Classic scheduler and no recorder.
+Use the [two-board tests](#classic-bluetooth) at `26ec59c` with
+`--classic-client ap` or `--classic-client station`. The Wi-Fi roles
+stay fixed. Each run starts from a reset.
+
+On channel 6, when the AP initiated L2CAP, stock completed both
+Wi-Fi cycles starting Bluetooth first (285 echoes) and Wi-Fi first
+(241 echoes). It also passed the idle test (106 echoes). With the
+station initiating, stock failed a Wi-Fi join in all six attempts
+across the same three cases, sometimes on the second cycle.
+
+CedarMAC failed all three cases with the AP initiating. The
+Bluetooth-first test stalled after ten echoes. Starting Wi-Fi first
+returned four of five pings and the idle test failed to join.
+With the station initiating, both attempts at each case failed
+during association or pings. The separate station shutdown test
+passed on both drivers, with 49 echoes on CedarMAC and 53 on stock.
+
+At ten beacons with the AP initiating on channel 6, CedarMAC returned
+337/480 Wi-Fi replies and 321/480 on repeat. It recorded 928 and
+926 retries respectively and closed its TX Block ACK agreement both
+times. Stock returned 480/480. With the station initiating, both
+drivers' tests ended early when the AP could not submit a complete
+burst on time.
+
+At eight beacons the stock control returned 480/480 with the AP
+initiating and 113/480 with the station initiating. In the latter
+run L2CAP verified 23 echoes per trial even as Wi-Fi returned 84,
+29, 0 and 0 replies. The CedarMAC runs ended early. The AP hit its
+submission limit in both directions and a repeat lost Classic traffic.
+
 #### Initial scheduler results
 
 On two M5StickC Plus2 boards with a Wi-Fi-only ESP-IDF AP and a Linux
@@ -601,9 +656,9 @@ respectively. With a Wi-Fi-only AP logging reply times, it returned
 Bluetooth off. The scheduler increased the image with the recorder
 from 920,320 to 934,080 bytes.
 
-The measurements cover one numbered L2CAP echo stream and an HT20
-station on channel 6. Audio, multiple links, dual-mode Bluetooth,
-SoftAP and simultaneous ESP-NOW traffic have not been validated.
+These initial measurements used one numbered L2CAP echo stream and an
+HT20 station on channel 6. Audio, multiple links, dual-mode Bluetooth,
+CedarMAC SoftAP and simultaneous ESP-NOW traffic remain untested.
 
 #### Repeated Linux connections
 
