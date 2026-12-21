@@ -52,10 +52,13 @@ in application order.
 python "$CEDAR/tools/check_wifi_config.py" build-cedar sdkconfig.defaults
 ```
 
-The checker prints differences for `CONFIG_ESP_WIFI_*` boolean settings
-and exits with status 1 when it finds any. It follows the SDK's generated
-aliases and treats an absent switch as off. It skips strings, including
-SSIDs and passwords. A matching switch alone cannot verify runtime behavior.
+The checker compares `CONFIG_ESP_WIFI_*` booleans and
+`CONFIG_ESP_COEX_POWER_MANAGEMENT`. It exits with status 1 for a settings
+difference. It follows the SDK's generated aliases and treats an absent
+switch as off. It skips strings, including SSIDs and passwords.
+When coexistence power management is enabled, a separate advisory
+flags the missing `esp_wifi_coex_pwr_configure()` definition even if the
+switch matches. This advisory alone leaves the exit status at zero.
 
 Review warnings about unknown settings and check the resulting
 `sdkconfig.cedar`. CedarMAC accepts the SDK names for MBO and radio
@@ -72,6 +75,7 @@ with CedarMAC, check the saved values or use a fresh configuration.
 | [SmartConfig](smartconfig.md) | Enable `CONFIG_CEDARMAC_SMARTCONFIG=y` in the full build. The stock `wifi/smart_config` example otherwise fails to link. |
 | [Persistent profiles](api.md#flash-storage) | Enable `CONFIG_CEDARMAC_NVS=y` and initialize NVS. `CONFIG_ESP_WIFI_NVS_ENABLED=y` alone leaves profiles in RAM. Reprovision or migrate profiles explicitly. CedarMAC uses `cedarmac/wifi` and leaves stock `nvs.net80211` settings alone. |
 | [Enhanced Open](api.md#enhanced-open) | Use the SDK options `CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA=y` and `CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP=y` for the roles you need. |
+| [Beacon resampling or coexistence power control](idf-compatibility.md#conditional-wi-fi-calls) | Use stock ESP-IDF if the application requires either function. Check the generated configuration for resampling even when the example builds. |
 
 `CONFIG_ESP_WIFI_11KV_SUPPORT`, `CONFIG_ESP_WIFI_WNM_SUPPORT` and
 `CONFIG_ESP_WIFI_11R_SUPPORT` let applications guard their own code.

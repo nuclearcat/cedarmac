@@ -308,6 +308,14 @@ application checks separately.
 - [x] Check [23 configuration cases](docs/idf-compatibility.md#configuration-checks)
   in [four builds](tests/idf_profiles/run.py). Compare each return code
   and the fields read back after successful profile changes.
+- [x] Check the [two conditional Wi-Fi calls](docs/idf-compatibility.md#conditional-wi-fi-calls)
+  in the expanded link test. Record stock return codes and verify which
+  [power-save example](tests/idf_compat/power_save.py) retains resampling.
+- [ ] Implement coexistence power control and measure its effect with
+  Classic Bluetooth and Wi-Fi active. Compare both settings against stock.
+- [ ] Implement beacon sampling, the unstable-offset event and resampling.
+  Check event thresholds and sleep timing on hardware with controlled
+  beacon loss before advertising the SDK options.
 - [ ] Address station fast-scan retries, SAE options, Transition Disable
   and AP BSS Max Idle separately. Keep the [profile expectations](tests/idf_profiles/esp32.csv)
   aligned with each verified change.

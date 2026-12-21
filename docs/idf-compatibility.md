@@ -24,7 +24,7 @@ added the checkout's `components` directory. Paths below start at
 | CedarMAC result | Count | Examples |
 | --- | ---: | --- |
 | Built | 6 | `wifi/getting_started/station`, `wifi/getting_started/softAP`, `wifi/fast_scan`, `wifi/scan`, `wifi/softap_sta`, `wifi/espnow` |
-| Built with a settings difference | 2 | `wifi/power_save` ignored `CONFIG_ESP_WIFI_SLP_IRAM_OPT`. `wifi/wifi_nvs_config` built even though [stored profiles](#stored-profiles) differ. |
+| Built with a settings difference | 2 | `wifi/power_save` ignored `CONFIG_ESP_WIFI_SLP_IRAM_OPT`. See also [optional beacon sampling](#conditional-wi-fi-calls). `wifi/wifi_nvs_config` built even though [stored profiles](#stored-profiles) differ. |
 | Built and reached stock startup milestones | 2 | `wifi/roaming/roaming_11kvr`, `wifi/roaming/roaming_app` |
 | Failed to link until enabled | 1 | `wifi/smart_config` built with `CONFIG_CEDARMAC_SMARTCONFIG=y`, bringing the total to **11 of 18**. |
 | Failed to link | 5 | `wifi/wps`, `wifi/wps_softap_registrar`, `wifi/wifi_enterprise`, `wifi/wifi_eap_fast`, `mesh/internal_communication` |
@@ -127,11 +127,35 @@ the increase on stock.
   [Classic Bluetooth settings](../tests/sdkconfig.classic.defaults) exposes
   `esp_wifi_coex_pwr_configure()` in both builds. Only stock defines it.
   The CedarMAC archive check reports **89 of 90** with this option.
+  The [Classic scheduler](integration.md#optional-classic-scheduler)
+  arbitrates radio access. It provides no runtime switch for this
+  power policy. Guarding a call with the SDK option alone can still
+  cause a link failure.
 - [Beacon sampling](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/include/esp_wifi.h#L1890-L1902)
   with `CONFIG_ESP_WIFI_SLP_BEACON_LOST_OPT=y` and
   `CONFIG_ESP_WIFI_SLP_SAMPLE_BEACON_FEATURE=y` exposes
-  `esp_wifi_beacon_offset_sample_beacon()` on stock. CedarMAC lacks the
-  sampling option and the function.
+  `esp_wifi_beacon_offset_sample_beacon()` on stock. The [sampling
+  option](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/Kconfig#L533-L545)
+  also requires enhanced light sleep to be off. CedarMAC lacks both
+  Wi-Fi options and the sampler. It does not emit the unstable-offset
+  event.
+
+**A successful build can omit resampling.** The [SDK power-save
+example](https://github.com/espressif/esp-idf/blob/v6.1.1/examples/wifi/power_save/main/power_save.c#L60-L67)
+calls the sampler on `WIFI_EVENT_STA_BEACON_OFFSET_UNSTABLE` when
+`CONFIG_EXAMPLE_POWER_SAVE_RESAMPLE=y`. Requesting all three switches
+on top of the example's defaults produced two successful builds. Only
+stock retained the sampler in the ELF. CedarMAC dropped both Wi-Fi
+settings, so the [example option](https://github.com/espressif/esp-idf/blob/v6.1.1/examples/wifi/power_save/main/Kconfig.projbuild#L148-L150)
+also stayed off. Applications that require either optional API still
+need the stock driver.
+
+On three fresh emulator boots the [stock reference](../tests/idf_compat/main/power.c)
+returned `ESP_OK` for both coexistence power settings after initialization
+and again after DHCP. Sampling returned `ESP_ERR_WIFI_NOT_INIT` before
+initialization, `ESP_ERR_WIFI_NOT_STARTED` before start and after stop,
+and `ESP_OK` after DHCP. These results cover call acceptance. The test
+does not measure power consumption, Bluetooth traffic or beacon timing.
 
 Only CedarMAC defines `esp_wifi_get_csi_config()` on this target. The
 SDK declares it, so the [behavior test](idf-behavior.md#results) skips
@@ -271,6 +295,14 @@ path to the emulator.
 
 ```sh
 python tests/idf_compat/roaming.py --repeat 3
+```
+
+Build the [power-save example](../tests/idf_compat/power_save.py) with
+resampling requested and check both ELF files. Include `--emu` to run
+the separate stock reference with Classic Bluetooth support compiled in.
+
+```sh
+python tests/idf_compat/power_save.py --emu esp-emu
 ```
 
 Run the [expanded link check](../tests/idf_compat/run.py) from the same

@@ -1,3 +1,8 @@
+if(CEDARMAC_POWER_REFERENCE)
+    idf_component_register(SRCS "power.c" PRIV_REQUIRES esp_wifi esp_event esp_netif bt)
+    return()
+endif()
+
 idf_component_register(SRCS "probe.c" PRIV_REQUIRES esp_wifi wpa_supplicant esp_event esp_netif lwip nvs_flash bt)
 
 # GCC records external declarations and their original source headers.

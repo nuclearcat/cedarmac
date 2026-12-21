@@ -12,6 +12,10 @@ ESP-NOW defaults to continuous reception. [Scheduled windows](espnow.md#schedule
 let an ESP-NOW peer share the station's sleep schedule or sleep between
 windows without joining an AP.
 
+The stock [beacon sampling and coexistence power APIs](idf-compatibility.md#conditional-wi-fi-calls)
+remain unavailable. In particular, the SDK's `wifi/power_save` example
+can build with its resampling path disabled even when requested.
+
 ## Select a schedule
 
 Enable `CONFIG_CEDARMAC_MODEM_SLEEP` in menuconfig. It defaults to off.

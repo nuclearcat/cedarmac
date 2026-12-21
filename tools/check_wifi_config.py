@@ -5,15 +5,17 @@ import argparse
 from pathlib import Path
 import re
 
+SWITCH = r"CONFIG_ESP_(?:WIFI_[A-Z0-9_]+|COEX_POWER_MANAGEMENT)"
+
 
 def compare(requests, header):
     # Read boolean settings only. Application options such as ESP_WIFI_SSID
     # and ESP_WIFI_PASSWORD share this prefix and must stay out of reports.
     wanted = {}
     for line in requests.splitlines():
-        if m := re.fullmatch(r"(CONFIG_ESP_WIFI_[A-Z0-9_]+)=([yn])", line.strip()):
+        if m := re.fullmatch(rf"({SWITCH})=([yn])", line.strip()):
             wanted[m[1]] = m[2]
-        elif m := re.fullmatch(r"# (CONFIG_ESP_WIFI_[A-Z0-9_]+) is not set", line.strip()):
+        elif m := re.fullmatch(rf"# ({SWITCH}) is not set", line.strip()):
             wanted[m[1]] = "n"
     # sdkconfig.h includes the SDK's compatibility aliases. sdkconfig.json
     # contains only the new names, which would hide successful mappings.
@@ -39,10 +41,13 @@ def main():
         differences = compare(requests, header)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
+    if re.search(r"^#define CONFIG_ESP_COEX_POWER_MANAGEMENT 1$", header, re.M):
+        print("CONFIG_ESP_COEX_POWER_MANAGEMENT=y exposes esp_wifi_coex_pwr_configure(). "
+              "CedarMAC has no definition for this call.")
     if differences:
         print("\n".join(differences))
         raise SystemExit(1)
-    print("No differences in requested ESP_WIFI boolean settings.")
+    print("No differences in the requested Wi-Fi boolean settings.")
 
 
 if __name__ == "__main__":
