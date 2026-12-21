@@ -62,11 +62,15 @@ static const char *TAG = "cedarmac-ap";
 static net_port_t port;
 static softap_t *ap;
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
-static softap_t *second, *sender;
-static net_port_t second_port;
-static esp_netif_ip_info_t primary_ip, second_ip;
-static bool second_started;
-static int8_t second_rssi[SOFTAP_MAX_CLIENTS + 1];
+// This state owns a live interface. The saved profile has a longer
+// lifetime and survives failed starts as well as normal radio stops.
+static struct virtual_radio {
+    softap_t *bss, *sender;
+    net_port_t port;
+    esp_netif_ip_info_t primary_ip, ip;
+    int8_t rssi[SOFTAP_MAX_CLIENTS + 1];
+    bool started;
+} *second;
 #endif
 static esp_timer_handle_t beacon_alarm;
 static int64_t next_report;
@@ -144,7 +148,7 @@ static void lease(void *ctx, esp_event_base_t base, int32_t id, void *data)
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
 static bool local_frame(const net_port_t *net, const uint8_t *bytes, size_t len, bool incoming)
 {
-    const esp_netif_ip_info_t *ip = net == &port ? &primary_ip : &second_ip;
+    const esp_netif_ip_info_t *ip = net == &port ? &second->primary_ip : &second->ip;
     return virtual_ap_local(bytes, len, ip->ip.addr, ip->netmask.addr, incoming);
 }
 
@@ -152,13 +156,13 @@ static void second_event(softap_event_t event, unsigned aid)
 {
     // ESP-IDF's AP events lack a BSSID. Keep those events primary-only.
     if (event == AP_ASSOCIATED) {
-        second_rssi[aid] = rx_rssi;
+        second->rssi[aid] = rx_rssi;
     }
 }
 
 static void second_observe(unsigned aid, const rx_mpdu_t *mpdu)
 {
-    second_rssi[aid] = (3 * second_rssi[aid] + mpdu->phy.rssi) / 4;
+    second->rssi[aid] = (3 * second->rssi[aid] + mpdu->phy.rssi) / 4;
 }
 #endif
 
@@ -184,7 +188,7 @@ static void deliver(sta_ethernet_t eth)
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
 static void second_deliver(sta_ethernet_t eth)
 {
-    deliver_to(&second_port, eth);
+    deliver_to(&second->port, eth);
 }
 
 #ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
@@ -252,7 +256,7 @@ void softap_radio_receive(rx_phy_t phy, const uint8_t *f, size_t len, size_t str
         // checks both addresses and the requested SSID before replying.
         bool probe = len && f[0] == FC_PROBE_REQ;
         if ((phy.interfaces & 1) || probe) {
-            softap_receive_phy(second, f, len, stripped, phy, now);
+            softap_receive_phy(second->bss, f, len, stripped, phy, now);
         }
         if (!(phy.interfaces & 2) && !probe) {
             return;
@@ -327,7 +331,7 @@ static void drain_net(softap_t *bss, net_port_t *net)
 static softap_t *tx_owner(void)
 {
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
-    return sender;
+    return second ? second->sender : ap;
 #else
     return ap;
 #endif
@@ -495,7 +499,7 @@ static void pump(int64_t now)
     size_t len;
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
     if (second) {
-        len = softap_pair_next(ap, second, &sender, now, frame, &meta);
+        len = softap_pair_next(ap, second->bss, &second->sender, now, frame, &meta);
     } else
 #endif
     {
@@ -528,8 +532,8 @@ static void pump(int64_t now)
         ++beacons;
         int64_t deadline = softap_next_beacon(ap);
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
-        if (second && softap_next_beacon(second) < deadline) {
-            deadline = softap_next_beacon(second);
+        if (second && softap_next_beacon(second->bss) < deadline) {
+            deadline = softap_next_beacon(second->bss);
         }
 #endif
         esp_timer_stop(beacon_alarm);
@@ -561,7 +565,7 @@ void idf_ap_country(void)
     softap_set_country(ap, idf.channels, country);
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
     if (second) {
-        softap_set_country(second, idf.channels, country);
+        softap_set_country(second->bss, idf.channels, country);
     }
 #endif
 }
@@ -607,13 +611,13 @@ esp_err_t idf_clients(wifi_sta_list_t *list, const uint8_t *mac, uint16_t *aid)
 esp_err_t idf_virtual_clients(wifi_sta_list_t *list, const uint8_t *disconnect)
 {
     if (list) {
-        return clients(second, second_rssi, list, NULL, NULL);
+        return clients(second->bss, second->rssi, list, NULL, NULL);
     }
     uint16_t aid = 0;
-    if (disconnect && clients(second, second_rssi, NULL, disconnect, &aid) != ESP_OK) {
+    if (disconnect && clients(second->bss, second->rssi, NULL, disconnect, &aid) != ESP_OK) {
         return ESP_ERR_NOT_FOUND;
     }
-    return softap_disconnect(second, aid) ? ESP_OK : ESP_ERR_INVALID_ARG;
+    return softap_disconnect(second->bss, aid) ? ESP_OK : ESP_ERR_INVALID_ARG;
 }
 #endif
 
@@ -622,7 +626,7 @@ void softap_radio_inactive(uint16_t seconds)
     softap_set_inactive(ap, seconds);
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
     if (second) {
-        softap_set_inactive(second, seconds);
+        softap_set_inactive(second->bss, seconds);
     }
 #endif
 }
@@ -704,10 +708,10 @@ esp_err_t idf_ap_peer_stats(unsigned aid, cedarmac_ap_stats_t *out)
 esp_err_t idf_virtual_peer_stats(const uint8_t mac[6], cedarmac_ap_stats_t *out)
 {
     uint16_t aid;
-    if (clients(second, second_rssi, NULL, mac, &aid) != ESP_OK) {
+    if (clients(second->bss, second->rssi, NULL, mac, &aid) != ESP_OK) {
         return ESP_ERR_NOT_FOUND;
     }
-    return softap_peer_stats(second, aid, out) ? ESP_OK : ESP_ERR_NOT_FOUND;
+    return softap_peer_stats(second->bss, aid, out) ? ESP_OK : ESP_ERR_NOT_FOUND;
 }
 #endif
 
@@ -756,21 +760,22 @@ void softap_radio_stop(void)
         beacon_alarm = NULL;
     }
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
-    if (second_started) {
-        esp_netif_action_stop(second_port.iface, NULL, 0, NULL);
-        second_started = false;
-    }
     if (second) {
-        softap_destroy(second);
+        if (second->started) {
+            esp_netif_action_stop(second->port.iface, NULL, 0, NULL);
+        }
+        if (second->bss) {
+            softap_destroy(second->bss);
+        }
+        if (wmac_bss_capacity(0)) {
+            wmac_filter(ESP32_WMAC, NULL, NULL);
+            wmac_clear_ap_keys(ESP32_WMAC, 0);
+        }
+        second->port.worker = NULL;
+        net_port_close(&second->port);
+        free(second);
         second = NULL;
     }
-    if (wmac_bss_capacity(0)) {
-        wmac_filter(ESP32_WMAC, NULL, NULL);
-        wmac_clear_ap_keys(ESP32_WMAC, 0);
-    }
-    second_port.worker = NULL;
-    net_port_close(&second_port);
-    sender = NULL;
 #endif
     if (ap) {
         if (netif_started) {
@@ -867,8 +872,12 @@ esp_err_t softap_radio_prepare(void)
     ESP_RETURN_ON_ERROR(idf_open_port(NET_PORT_AP), TAG, "Create AP interface");
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
     if (idf_dual_ap()) {
-        ESP_RETURN_ON_ERROR(net_port_open_virtual(&second_port, idf.mac[WIFI_IF_STA], port.iface,
-                                                  &primary_ip, &second_ip), TAG, "Create second AP interface");
+        second = calloc(1, sizeof(*second));
+        if (!second) {
+            return ESP_ERR_NO_MEM;
+        }
+        ESP_RETURN_ON_ERROR(net_port_open_virtual(&second->port, idf.mac[WIFI_IF_STA], port.iface,
+                                                  &second->primary_ip, &second->ip), TAG, "Create second AP interface");
     }
 #endif
 #else
@@ -937,20 +946,21 @@ static esp_err_t start_second(void)
 #ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
     cfg.configure_ba = second_ba;
 #endif
-    second = softap_create(&cfg);
-    if (!second) {
+    second->sender = ap;
+    second->bss = softap_create(&cfg);
+    if (!second->bss) {
         return ESP_FAIL;
     }
-    second_port.worker = port.worker;
-    esp_netif_action_start(second_port.iface, NULL, 0, NULL);
-    second_started = true;
+    second->port.worker = port.worker;
+    esp_netif_action_start(second->port.iface, NULL, 0, NULL);
+    second->started = true;
     esp_netif_dhcp_status_t status;
-    ESP_RETURN_ON_ERROR(esp_netif_dhcps_get_status(second_port.iface, &status), TAG, "Check second DHCP server");
+    ESP_RETURN_ON_ERROR(esp_netif_dhcps_get_status(second->port.iface, &status), TAG, "Check second DHCP server");
     ESP_RETURN_ON_FALSE(status == ESP_NETIF_DHCP_STARTED, ESP_FAIL, TAG, "Start second DHCP server");
     unsigned tu = profile.beacon_interval ? profile.beacon_interval : SOFTAP_BEACON_TU;
     idf.virtual_ap->tsf_origin = esp_timer_get_time();
     wmac_pair_tsf(ESP32_WMAC, tu * 1024u / 2);
-    return softap_pair_start(ap, second, idf.virtual_ap->tsf_origin) ? ESP_OK : ESP_ERR_INVALID_STATE;
+    return softap_pair_start(ap, second->bss, idf.virtual_ap->tsf_origin) ? ESP_OK : ESP_ERR_INVALID_STATE;
 }
 #endif
 
@@ -996,8 +1006,7 @@ esp_err_t softap_radio_start(uint8_t channel)
         return ESP_FAIL;
     }
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
-    sender = ap;
-    if (idf_dual_ap()) {
+    if (second) {
         ESP_RETURN_ON_ERROR(start_second(), TAG, "Start second AP");
         wmac_filter(ESP32_WMAC, idf.mac[WIFI_IF_STA], idf.mac[WIFI_IF_STA]);
     }
@@ -1027,14 +1036,14 @@ void softap_radio_service(void)
     drain_net(ap, &port);
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
     if (second) {
-        drain_net(second, &second_port);
+        drain_net(second->bss, &second->port);
     }
 #endif
     int64_t now = esp_timer_get_time();
     softap_tick(ap, now);
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
     if (second) {
-        softap_tick(second, now);
+        softap_tick(second->bss, now);
     }
 #endif
 #ifdef CONFIG_CEDARMAC_AP_HT40

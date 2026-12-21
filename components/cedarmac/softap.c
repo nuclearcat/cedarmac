@@ -156,10 +156,8 @@ struct softap {
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
     int64_t tsf_origin;
 #endif
-    uint8_t dtim_period, dtim_origin;
-    int64_t switch_at;
-    uint8_t target;
-    int64_t inactive_us;
+    uint8_t dtim_period, dtim_origin, target;
+    int64_t switch_at, inactive_us;
     uint32_t epoch;
 #ifdef CONFIG_CEDARMAC_FRAGMENT_TX
     uint16_t fragment_threshold;
