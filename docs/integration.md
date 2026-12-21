@@ -343,6 +343,13 @@ or support for Classic Bluetooth.
 
 ## Classic Bluetooth
 
+On the original ESP32, use the [optional scheduler](#optional-classic-scheduler)
+for experiments with one BR/EDR link and a Wi-Fi station. The
+[hardware results](#classic-interoperability-results) include a Linux
+Bluetooth client and separate Wi-Fi AP. Sustained Wi-Fi traffic can
+still lose replies. The tests cover direct L2CAP echo, with no audio
+or serial port profile.
+
 The [Classic test](../tests/classic_link.c) opens a direct Bluedroid
 L2CAP channel between the two test boards. The client sends a 32-byte
 numbered test message about ten times per second. Both ends check
@@ -513,6 +520,43 @@ uses the existing wake timer, preserves earlier ESP-NOW deadlines and
 skips periods spent in modem sleep. Waking the modem makes a separate
 25 ms request. Wi-Fi shutdown releases the outstanding requests and
 its scheduler reference. Bluetooth keeps its own reference.
+
+#### Classic interoperability results
+
+Two M5StickC Plus2 boards ran ESP-IDF v6.1.1 on channel 6. One was a
+Wi-Fi-only AP. The other ran the station and one BR/EDR link to a
+Linux laptop. Every boot used the same four 120-request trials, with
+sleep off, maximum, maximum and off. The laptop checked each numbered
+L2CAP echo. The full CedarMAC build included the station recorder.
+
+| Station | Listen interval | Boots | Sleep off | Maximum sleep | Peak unanswered at maximum sleep | L2CAP echoes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ESP-IDF | 10 | 1 | 240/240 | 240/240 | 6–12 | 206 |
+| ESP-IDF | 8 | 1 | 240/240 | 240/240 | 6–11 | 206 |
+| CedarMAC before `d8d06fe` | 10 | 3 | 720/720 | 719/720 | 60–66 | 637 |
+| CedarMAC before `d8d06fe` | 8 | 3 | 720/720 | 720/720 | 48–54 | 638 |
+| CedarMAC at `d8d06fe` | 10 | 3 | 720/720 | 720/720 | 60–66 | 646 |
+| CedarMAC at `d8d06fe` | 8 | 3 | 720/720 | 720/720 | 50–54 | 641 |
+
+Allocating the [callback buffer](monitor.md#application-interface)
+on demand freed 4,112 bytes of static RAM in this application. The
+one missing request in the earlier build coincided with `rx_nomem 1`.
+The next six boots returned all 2,880 replies with no allocation
+failures. The [longer Linux AP comparison](sleep.md#classic-bluetooth-burst-comparison)
+still encountered memory pressure with sleep off.
+
+With Bluetooth off, the stock station had 54–60 requests outstanding
+at ten beacons and 48 at eight. With Bluetooth on, its peak fell to
+12. The stock tests read back the requested policy and channel. The
+time that the modem actually spent asleep is unknown. CedarMAC
+recorded naps and buffered delivery in every maximum-sleep trial.
+
+The same CedarMAC station returned all 60 pings across four Wi-Fi
+cycles. The Linux client verified 320 L2CAP echoes with Classic
+started first and 301 with Wi-Fi started first. In separate checks it
+verified 130 echoes through the idle test and 68 through the shutdown
+test. None of the twelve CedarMAC links across these checks, the six
+paired bursts and the two long Linux AP runs needed a page retry.
 
 #### Initial scheduler results
 

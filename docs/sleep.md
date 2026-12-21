@@ -820,6 +820,42 @@ with the same traffic and both sleep settings. Both test runners now
 separate skips caused by a Block Ack Request from reorder timeouts
 when the station firmware supplies those counters.
 
+### Classic Bluetooth burst comparison
+
+For each row, the same M5StickC Plus2 station joined a Linux ath12k
+AP on channel 6. A second Linux computer ran one Classic L2CAP link
+throughout. Run the [Linux AP test](#linux-ap-burst-test) with
+`--count 1200` and `--classic-ssh`. Each association carries two trials
+per power policy. The peak counts unanswered requests observed by the
+sender. It includes replies in flight. The L2CAP count covers both
+policies and the shutdown check.
+
+| Station | Beacons | Sleep off | Maximum sleep | Peak off / max | L2CAP echoes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Stock ESP-IDF v6.1.1 | 10 | 2,400/2,400 | 2,400/2,400 | 6 / 6 | 725 |
+| Stock ESP-IDF v6.1.1 | 8 | 2,400/2,400 | 2,400/2,400 | 6 / 12 | 738 |
+| CedarMAC station-only | 10 | 2,398/2,400 | 2,400/2,400 | 55 / 66 | 698 |
+| CedarMAC station-only | 8 | 2,399/2,400 | 2,399/2,400 | 26 / 57 | 708 |
+| Full CedarMAC before `d8d06fe` | 10 | 2,397/2,400 | 2,397/2,400 | 27 / 71 | 709 |
+| Full CedarMAC before `d8d06fe` | 8 | 2,399/2,400 | 2,400/2,400 | 16 / 54 | 708 |
+| Full CedarMAC at `d8d06fe` | 10 | 2,400/2,400 | 2,400/2,400 | 30 / 66 | 710 |
+| Full CedarMAC at `d8d06fe` | 8 | 2,344/2,400 | 2,400/2,400 | 129 / 57 | 651 |
+
+The CedarMAC images used the [Classic scheduler](integration.md#optional-classic-scheduler)
+and the station recorder. The full build at `d8d06fe` had 798 queue
+waits at ten beacons with maximum sleep. None timed out. At eight
+beacons the first sleep-off trial missed two replies. The station
+recorded no new TX Block ACKs in the next three trials. Both
+maximum-sleep trials delivered all replies and failed the separate
+aggregation check. The last sleep-off trial missed 54 replies, with
+41 receive allocation failures and five TX queue timeouts.
+
+These results show why counting replies alone can miss a change in
+the transmit path. They do not isolate the effect of the listen
+interval. The results on the [ESP-IDF AP](integration.md#classic-interoperability-results)
+also differ. The earlier losses on the external AP still need a
+comparison on that network.
+
 ### Core affinity
 
 With the longer station HT retry chain in `6fc9d9e`, repeat the Linux

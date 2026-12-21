@@ -55,6 +55,10 @@ supplicant archives from the firmware. The separate
 [ESP-NOW reference peer](tests/espnow_peer/) runs Espressif's standard
 Wi-Fi stack on a second board for interoperability testing.
 
+The experimental [Classic Bluetooth scheduler](docs/integration.md#optional-classic-scheduler)
+links the installed SDK's proprietary `libcoexist.a` for radio arbitration.
+`CONFIG_CEDARMAC_BT_COEX` is off by default.
+
 - ESP-IDF and ESP32 PHY support © 2015–2026 Espressif Systems (Shanghai) CO LTD.
 - The API build compiles the [regulatory data](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/regulatory/esp_wifi_regulatory.c)
   from the installed SDK, © 2025–2026 Espressif Systems (Shanghai) CO LTD, Apache-2.0.
