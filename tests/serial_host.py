@@ -5,7 +5,7 @@ from contextlib import redirect_stderr, redirect_stdout
 import argparse
 import csv
 import errno
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, Mock, patch
@@ -16,6 +16,7 @@ from softap_serial import Check
 from serial_lines import read_port
 from monitor_serial import verify as verify_counts
 from espnow_pair import Board, SIZES, pair
+from espnow_openwrt import Router, exchange as openwrt_exchange
 from espnow_checks import delivery as now_delivery, schedule as now_schedule, search as now_search
 from footprint.run import summary as footprint_summary, trial as footprint_trial
 from wifi_pair import (Board as WifiBoard, BLE, CLASSIC, LinuxClassic, ap_agreements, ap_burst_report,
@@ -81,6 +82,40 @@ def check_sae_console():
 
 
 check_sae_console()
+
+
+@patch("espnow_openwrt.time.sleep", lambda _: None)
+@patch("espnow_openwrt.secrets.randbelow", lambda _: 0)
+def check_openwrt_now():
+    def trial(rx, status, reply):
+        port = Console(["PAIR COMMAND 0", "PAIR COMMAND 0", "PAIR RX " + rx,
+                        "PAIR COMMAND 0", "PAIR TX " + status, "PAIR COMMAND 0"])
+        board = Board(port, "idf")
+        board.channel = 6
+        process = Mock(stdin=BytesIO())
+        chunks = [b"MONITOR shared 1\nREA", b"DY 020102030405\nQUEUED 4\n", reply]
+        with patch("espnow_openwrt.os.read", side_effect=chunks), \
+             patch("espnow_openwrt.select.select", return_value=([1], [], [])), \
+             redirect_stdout(StringIO()) as out:
+            openwrt_exchange(board, Router(process), 1, [4])
+        assert process.stdin.getvalue() == b"01244b6e\n"
+        assert port.received == b"C01\nB020102030405\nT020004\nD\n"
+        return out.getvalue()
+
+    good = b"RX 0227486d\n"
+    assert "0/1 ESP32 sends ACKed" in trial("1 1 4 0", "0", good)
+    assert "1/1 ESP32 sends ACKed" in trial("1 1 4 0", "1", good)
+    for rx, reply in [("0 1 4 0", good), ("1 1 4 1", good), ("1 1 4 0", b""),
+                      ("1 1 4 0", b"RX 0227486c\n"), ("1 1 4 0", b"QUEUED 4\n")]:
+        try:
+            trial(rx, "1", reply)
+        except RuntimeError:
+            continue
+        raise AssertionError("OpenWrt accepted a missing or incorrect application delivery")
+    print("PASS  OpenWrt ESP-NOW requires both payloads and counts MAC ACKs separately")
+
+
+check_openwrt_now()
 
 
 @patch("footprint.run.time.sleep", lambda _: None)

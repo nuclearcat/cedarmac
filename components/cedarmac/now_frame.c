@@ -7,7 +7,7 @@ const uint8_t now_broadcast[6] = {255, 255, 255, 255, 255, 255};
 
 enum {
     ACTION_FRAME = 0xd0, CATEGORY = 127, VENDOR = 221, ESPNOW = 4,
-    MORE = 0x10, MAX_CHUNK = ESP_NOW_MAX_IE_DATA_LEN,
+    MORE = 0x10,
 };
 
 bool now_header(const uint8_t *f, size_t len)
@@ -23,10 +23,10 @@ size_t now_encode(uint8_t *out, size_t capacity, const uint8_t source[6],
                   const uint8_t dest[6], const uint8_t oui[3], uint32_t random,
                   const uint8_t *data, size_t length)
 {
-    if (!out || !source || !dest || !oui || !data || !length || length > ESP_NOW_MAX_DATA_LEN_V2) {
+    if (!out || !source || !dest || !oui || !data || !length || length > NOW_MAX_DATA) {
         return 0;
     }
-    size_t elements = (length + MAX_CHUNK - 1) / MAX_CHUNK;
+    size_t elements = (length + NOW_MAX_CHUNK - 1) / NOW_MAX_CHUNK;
     size_t total = NOW_HEADER + NOW_ACTION + elements * NOW_IE + length;
     if (capacity < total) {
         return 0;
@@ -44,7 +44,7 @@ size_t now_encode(uint8_t *out, size_t capacity, const uint8_t source[6],
     }
     p += NOW_ACTION;
     while (length) {
-        size_t part = length > MAX_CHUNK ? MAX_CHUNK : length;
+        size_t part = length > NOW_MAX_CHUNK ? NOW_MAX_CHUNK : length;
         p[0] = VENDOR;
         p[1] = 5 + part;
         memcpy(p + 2, oui, 3);
@@ -77,7 +77,7 @@ bool now_decode(const uint8_t *body, size_t length, const uint8_t oui[3], now_me
             return false;
         }
         size_t part = p[1] - 5;
-        if (part > left - NOW_IE || part > ESP_NOW_MAX_DATA_LEN_V2 - copied) {
+        if (part > left - NOW_IE || part > NOW_MAX_DATA - copied) {
             return false;
         }
         left -= NOW_IE + part;

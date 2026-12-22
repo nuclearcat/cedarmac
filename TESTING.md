@@ -25,6 +25,7 @@ different firmware revisions.
 | [Client isolation](docs/softap.md#two-client-test) | Linux and a stock ESP32 joined a CedarMAC AP. Across four reconnect cycles, client-to-client pings followed the selected isolation policy. |
 | [Two SSIDs on one radio](docs/softap.md#openwrt-and-the-stock-esp32) | An OpenWrt client joined each SSID ten times while the stock ESP32 stayed reachable on the other network. |
 | [ESP-NOW](docs/espnow.md#payload-length-sweep) | Two boards exchanged every v2 payload length from 1 to 1,470 bytes in both directions, in cleartext and with CCMP. [All 5,880 deliveries passed](docs/cve-status.md#radio-tests). |
+| [ESP-NOW with OpenWrt](docs/espnow-openwrt.md) | One ESP32 exchanged clear unicast messages with a Linux userspace peer while the router kept its AP running. The router received the payloads even when the ESP32 reported missing MAC ACKs. |
 | [Channel state information](docs/csi.md#two-board-test) | Two M5StickCs passed 80 encrypted CSI test cases. HT40 and STBC layouts have host coverage only. |
 | [Ad-hoc Wi-Fi](docs/ibss.md#two-esp32-boards) | Two M5StickCs took turns creating the network and returned all 20 pings. Interoperability with Linux is still open. |
 | [SmartConfig](docs/smartconfig.md#laptop-and-two-esp32-boards) | A Linux laptop sent encrypted ESPTouch v2 settings over Wi-Fi. The receiving M5StickC joined the other board’s WPA2 AP, got a lease and acknowledged the laptop over UDP. |

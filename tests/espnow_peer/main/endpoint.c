@@ -23,6 +23,9 @@ typedef struct {
     uint8_t src[6], dest[6];
     bool sent, valid;
     unsigned len, id, rate;
+#ifdef CEDARMAC_NOW_PING_PEER
+    uint8_t ping[12];
+#endif
 #ifdef CONFIG_CEDARMAC_CSI
     unsigned csi;
 #endif
@@ -76,6 +79,11 @@ static void received(const esp_now_recv_info_t *info, const uint8_t *data, int l
 #endif
     memcpy(event.src, info->src_addr, 6);
     memcpy(event.dest, info->des_addr, 6);
+#ifdef CEDARMAC_NOW_PING_PEER
+    if (len == sizeof(event.ping) && !memcmp(data, "PING", 4)) {
+        memcpy(event.ping, data, sizeof(event.ping));
+    }
+#endif
     for (unsigned i = 0; i < event.len; ++i) {
         if (data[i] != pattern(event.id, i)) {
             event.valid = false;
@@ -377,6 +385,12 @@ void now_test_endpoint(const char *name, const uint8_t local[6], unsigned channe
     ESP_ERROR_CHECK(esp_now_init());
     ESP_ERROR_CHECK(esp_now_register_recv_cb(received));
     ESP_ERROR_CHECK(esp_now_register_send_cb(sent));
+#ifdef CEDARMAC_NOW_PING_PEER
+    // Optional bench responder for the OpenWrt tool. Keep all peer and
+    // transmit state in this task, including sends without a MAC ACK.
+    ESP_ERROR_CHECK(bind_peer(CEDARMAC_NOW_PING_PEER));
+    bool replying = false;
+#endif
     uint32_t version;
     ESP_ERROR_CHECK(esp_now_get_version(&version));
     printf("PAIR READY %s %u %u ", name, (unsigned)version, channel);
@@ -396,9 +410,25 @@ void now_test_endpoint(const char *name, const uint8_t local[6], unsigned channe
         while (xQueueReceive(reports, &ev, 0) == pdTRUE) {
             if (ev.sent && pending) {
                 pending = false;
+#ifdef CEDARMAC_NOW_PING_PEER
+                if (replying) {
+                    replying = false;
+                    continue;
+                }
+#endif
                 ev.valid &= !memcmp(ev.dest, group ? broadcast : peer, 6);
                 printf("PAIR TX %u\n", ev.valid);
             } else if (!ev.sent && paired && !memcmp(ev.src, peer, 6)) {
+#ifdef CEDARMAC_NOW_PING_PEER
+                if (ev.ping[0] && !encrypted && !group && !memcmp(ev.dest, local, 6)) {
+                    if (!pending) {
+                        ev.ping[1] = 'O';
+                        replying = esp_now_send(peer, ev.ping, sizeof(ev.ping)) == ESP_OK;
+                        pending = replying;
+                    }
+                    continue;
+                }
+#endif
                 ev.valid &= !memcmp(ev.dest, group ? broadcast : local, 6);
                 printf("PAIR RX %u %u %u %u", ev.valid, ev.id, ev.len, ev.rate);
 #ifdef CONFIG_CEDARMAC_CSI

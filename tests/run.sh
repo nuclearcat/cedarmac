@@ -236,9 +236,16 @@ EOF
     tests/csi_test.c "$driver"/{csi,rx_services,rx_info,rx_dma}.c \
     "$hardware"/{wmac,keys}.c -pthread -o "$tmp/csi"
 "$tmp/csi"
-"$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/now_frame_test.c "$driver"/now_frame.c \
+"$cc" "${flags[@]}" -Wall -Wextra tests/now_frame_test.c "$driver"/now_frame.c \
     -o "$tmp/now_frame"
 "$tmp/now_frame"
+"$cc" "${flags[@]}" -Wall -Wextra -Itools/espnow tests/espnow_monitor_test.c \
+    tools/espnow/monitor.c "$driver"/now_frame.c -o "$tmp/espnow_monitor"
+"$tmp/espnow_monitor"
+if [[ $(uname -s) == Linux ]]; then
+    "$cc" "${flags[@]}" -Wall -Wextra tools/espnow/{espnow,monitor}.c "$driver"/now_frame.c \
+        -o "$tmp/espnow"
+fi
 for dual in "" -DCONFIG_CEDARMAC_APSTA=1; do
     "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_ESPNOW=1 \
         ${dual:+"$dual"} tests/now_dma_test.c "$driver"/{now_frame,tx_dma,tx_control,wmm}.c \

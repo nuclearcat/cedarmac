@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include "esp_now.h"
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+#endif
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -9,8 +12,9 @@
 // and up to six vendor elements. The radio adds the FCS and optional CCMP.
 enum {
     NOW_HEADER = 24, NOW_ACTION = 8, NOW_IE = 7,
-    NOW_ELEMENTS = (ESP_NOW_MAX_DATA_LEN_V2 + ESP_NOW_MAX_IE_DATA_LEN - 1) / ESP_NOW_MAX_IE_DATA_LEN,
-    NOW_BODY = NOW_ACTION + NOW_IE * NOW_ELEMENTS + ESP_NOW_MAX_DATA_LEN_V2,
+    NOW_MAX_DATA = 1470, NOW_MAX_CHUNK = 250,
+    NOW_ELEMENTS = (NOW_MAX_DATA + NOW_MAX_CHUNK - 1) / NOW_MAX_CHUNK,
+    NOW_BODY = NOW_ACTION + NOW_IE * NOW_ELEMENTS + NOW_MAX_DATA,
     NOW_FRAME = NOW_HEADER + NOW_BODY,
 };
 
@@ -22,7 +26,7 @@ typedef struct {
     size_t len;
     uint8_t version;
 #ifdef CONFIG_CEDARMAC_NOW_ONLY
-    uint8_t data[ESP_NOW_MAX_DATA_LEN_V2];
+    uint8_t data[NOW_MAX_DATA];
 #else
     // Share scratch space between CCMP (whole AES blocks) and IE reassembly.
     _Alignas(4) uint8_t data[(NOW_BODY + 15) & ~15];

@@ -25,6 +25,8 @@
 #endif
 enum { PEERS = CONFIG_CEDARMAC_ESPNOW_MAX_PEERS, QUEUE_SIZE = 8, RECENT = 32 };
 _Static_assert(PEERS >= 1 && PEERS <= 256, "peer table size");
+_Static_assert(NOW_MAX_DATA == ESP_NOW_MAX_DATA_LEN_V2 && NOW_MAX_CHUNK == ESP_NOW_MAX_IE_DATA_LEN,
+               "ESP-NOW wire limits");
 _Static_assert(WMAC_DEFAULT_NOW == ESP_NOW_MAX_ENCRYPT_PEER_NUM, "encrypted peers");
 _Static_assert(WIFI_IF_STA == 0 && WIFI_IF_AP == 1, "interface numbering");
 

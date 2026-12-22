@@ -12,6 +12,13 @@ Two M5StickCs exchanged [all 5,880 test messages](cve-status.md#radio-tests)
 over the air between CedarMAC and stock ESP-IDF, covering every v2
 payload length in both directions with and without encryption.
 
+## Linux and OpenWrt
+
+The [standalone Linux tool](../tools/espnow/README.md) uses the same frame
+codec as the ESP32. Try the [sender and receiver examples](../tools/espnow/README.md#receiver-and-sender-examples)
+with two Linux radios, or [exchange messages with one ESP32](espnow-openwrt.md).
+The Linux tool supports cleartext unicast only.
+
 ## Two-board test
 
 Use two ESP32 boards you control. The commands below assume 4 MB flash,

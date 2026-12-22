@@ -6,7 +6,7 @@
 
 static const uint8_t local[] = {2, 0, 0, 0, 0, 1};
 static const uint8_t other[] = {2, 0, 0, 0, 0, 2};
-static uint8_t frame[NOW_FRAME + 1], data[ESP_NOW_MAX_DATA_LEN_V2];
+static uint8_t frame[NOW_FRAME + 1], data[NOW_MAX_DATA];
 static now_message_t msg;
 
 static void limits(void)

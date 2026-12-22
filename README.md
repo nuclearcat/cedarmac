@@ -37,6 +37,13 @@ Roaming, SmartConfig and saved Wi-Fi profiles may need changes.
 - Compare packet loss and latency on an [existing WPA2 access point](docs/sleep.md#existing-wpa2-ap-burst-test) with one USB-connected ESP32 and a wired Linux sender. Add `--timings run.csv` to record each request. The [OpenWrt results](docs/openwrt.md) cover CedarMAC, stock ESP-IDF and [recovery after a failed wake](docs/openwrt.md#recovery-after-a-failed-wake).
 - For [Classic Bluetooth](docs/integration.md#optional-classic-scheduler), the experimental scheduler uses ESP-IDF's proprietary `libcoexist.a`. It is off by default. One laptop L2CAP link passed both startup orders with a separate Wi-Fi AP. [Sustained traffic](docs/sleep.md#matched-channel-tests) can lose replies, and [Classic on both ESP32 boards](docs/integration.md#classic-on-both-esp32-boards) remains unreliable.
 
+### ESP-NOW on Linux and OpenWrt
+
+Use the [standalone sender and receiver](tools/espnow/README.md) on a Linux
+computer or OpenWrt router with a compatible 2.4 GHz Wi-Fi adapter. The
+Linux program needs no ESP-IDF or USB connection. You can also
+[ping an ESP32 from OpenWrt](docs/espnow-openwrt.md) while the AP stays up.
+
 ### Tested on ESP32 boards
 
 In the [SmartConfig test](docs/smartconfig.md#laptop-and-two-esp32-boards),
