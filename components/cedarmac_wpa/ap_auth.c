@@ -7,6 +7,7 @@
 struct hostapd_data;
 #include "ap/pmksa_cache_auth.h"
 #include "ap/vlan.h"
+#include "crypto/sha256.h"
 #include "ap_auth.h"
 #include "ap_owe.h"
 #include "frame_cipher.h"
@@ -137,7 +138,7 @@ struct ap_auth {
     uint32_t group_generation;
 #endif
     uint8_t pmk[32], mac[6], group_id, iface;
-    uint8_t password[63], password_len;
+    uint8_t password[63], password_len, token_key[32];
     uint8_t cached[WMAC_AP_CLIENTS][6], evict;
     bool ft, owe;
     peer_t peers[WMAC_AP_CLIENTS];
@@ -395,6 +396,10 @@ ap_auth_t *ap_auth_create(const ap_auth_config_t *cfg, ap_send_key_t send, void 
     a->ctx = ctx;
     memcpy(a->mac, mac, 6);
     if (cfg->pwe) {
+        if (os_get_random(a->token_key, sizeof(a->token_key))) {
+            free(a);
+            return NULL;
+        }
         a->password_len = strlen((const char *)cfg->password);
         memcpy(a->password, cfg->password, a->password_len);
     }
@@ -513,6 +518,11 @@ cedar_sae_t *ap_auth_sae_begin(ap_auth_t *a, const uint8_t mac[6],
                                const uint8_t *ssid, size_t ssid_len, bool h2e)
 {
     return cedar_sae_start(a->mac, mac, ssid, ssid_len, a->password, a->password_len, h2e);
+}
+
+bool ap_auth_sae_token(ap_auth_t *a, const uint8_t mac[6], uint8_t token[AP_SAE_TOKEN_LEN])
+{
+    return !hmac_sha256(a->token_key, sizeof(a->token_key), mac, 6, token);
 }
 
 static bool init_peer(ap_auth_t *a, peer_t *p, unsigned aid, const uint8_t mac[6])

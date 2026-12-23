@@ -31,6 +31,10 @@ void ap_auth_destroy(ap_auth_t *auth);
 const uint8_t *ap_auth_ie(ap_auth_t *auth, size_t *len);
 cedar_sae_t *ap_auth_sae_begin(ap_auth_t *auth, const uint8_t mac[6],
                                const uint8_t *ssid, size_t ssid_len, bool h2e);
+// Stateless proof that a peer received our reply at this address. Valid
+// for the lifetime of the AP.
+enum { AP_SAE_TOKEN_LEN = 32 };
+bool ap_auth_sae_token(ap_auth_t *auth, const uint8_t mac[6], uint8_t token[AP_SAE_TOKEN_LEN]);
 enum { AP_FT_IE_SPACE = 384, AP_FT_REASSOC_TU = 1000 };
 // Return an IEEE 802.11 status and complete reply IEs for FT authentication.
 uint16_t ap_auth_ft(ap_auth_t *auth, unsigned aid, const uint8_t mac[6], unsigned channel,

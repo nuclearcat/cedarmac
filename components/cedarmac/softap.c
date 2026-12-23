@@ -16,6 +16,8 @@
 enum {
     PS_POLL = 0xa4, ESS = 1, PRIVACY = 0x10, EAPOL = 0x888e,
     AUTH_US = 5000000, IDLE_US = 300000000,
+    JOIN_GRACE_US = 500000, HANDSHAKE_GRACE_US = 2000000, SAE_GRACE_US = 2000000,
+    SAE_TOKEN_EXT = 93,
     REASON_PREVIOUS_AUTH = 2, REASON_LEAVING = 3, REASON_INACTIVE = 4, REASON_KEY_TIMEOUT = 15,
 #ifdef CONFIG_CEDARMAC_MBO
     MBO_SPACE = MBO_AP_LEN,
@@ -90,7 +92,7 @@ typedef struct {
     ht_link_t ht;
     tx_rates_t rates;
     tx_feedback_t feedback;
-    int64_t last_rx;
+    int64_t last_rx, admitted;
     ft_exchange_t *ft;
 #ifdef CONFIG_CEDARMAC_AP_STATS
     cedarmac_ap_stats_t stats;
@@ -461,6 +463,34 @@ static sae_pending_t *pending_sae(softap_t *ap, const uint8_t mac[6], bool alloc
     return allocate ? empty : NULL;
 }
 
+// A new commit costs the AP two scalar multiplications. Ask for a token
+// once unproven exchanges fill half the table.
+static bool sae_crowded(const softap_t *ap)
+{
+    unsigned unproven = 0;
+    for (unsigned i = 0; i < ap->limit; ++i) {
+        const sae_pending_t *slot = &ap->pending_sae[i];
+        unproven += slot->exchange && !cedar_sae_keys(slot->exchange);
+    }
+    return unproven && 2 * unproven >= ap->limit;
+}
+
+// Anyone can send a commit. Replace the oldest one still waiting for its
+// confirm, but leave a slow client enough time to compute the reply.
+static sae_pending_t *reclaim_sae(softap_t *ap, int64_t now)
+{
+    sae_pending_t *oldest = NULL;
+    for (unsigned i = 0; i < ap->limit; ++i) {
+        sae_pending_t *slot = &ap->pending_sae[i];
+        if (slot->exchange && !cedar_sae_keys(slot->exchange) &&
+            slot->until - now <= AUTH_US - SAE_GRACE_US && (!oldest || slot->until < oldest->until)) {
+            oldest = slot;
+        }
+    }
+    clear_sae(oldest);
+    return oldest;
+}
+
 static void clear_exchange(client_t *c)
 {
     free(c->ft);
@@ -469,7 +499,9 @@ static void clear_exchange(client_t *c)
 
 static void retire_client(softap_t *ap, client_t *c, uint16_t reason)
 {
-    ++ap->epoch;
+    // Only an authentication reply can be in flight before association.
+    // An abandoned join must not cancel retries for the other clients.
+    ap->epoch += c->associated;
 #ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
     for (unsigned i = 0; i < WMAC_AP_BA_SLOTS; ++i) {
         if (ap->ba[i].aid == c->aid) {
@@ -480,7 +512,7 @@ static void retire_client(softap_t *ap, client_t *c, uint16_t reason)
     // Group frames queued under an old membership must not reach new peers.
     for (packet_t **at = &ap->queue; *at;) {
         packet_t *p = *at;
-        bool remove = p->aid == c->aid || (p->kind == AP_PAYLOAD && !p->aid);
+        bool remove = p->aid == c->aid || (c->online && p->kind == AP_PAYLOAD && !p->aid);
 #ifdef CONFIG_CEDARMAC_AP_RELAY
 #ifdef CONFIG_CEDARMAC_AP_STATS
         if (p->origin == c->aid && p->aid) {
@@ -1339,13 +1371,54 @@ static bool ft_repeat(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
     return (f[1] & RETRY) && x->seq == le16(f + SEQUENCE);
 }
 
-static client_t *admit(softap_t *ap, const uint8_t mac[6])
+static bool sae_proven(softap_t *ap, const client_t *c, int64_t now)
+{
+    const sae_pending_t *slot = ap->pwe ? pending_sae(ap, c->mac, false, now) : NULL;
+    return slot && cedar_sae_keys(slot->exchange);
+}
+
+// Anyone can start a join. When the AP is full, give up the oldest one
+// that did not reach association, then the oldest unfinished handshake.
+// Both get enough time for a real client to make progress.
+static void reclaim_client(softap_t *ap, int64_t now)
+{
+    client_t *oldest = NULL;
+    for (unsigned i = 0; i < ap->limit; ++i) {
+        client_t *c = &ap->clients[i];
+        if (!c->aid) {
+            return;
+        }
+        int64_t grace = c->associated ? HANDSHAKE_GRACE_US : JOIN_GRACE_US;
+        if (c->online || now - c->admitted < grace || sae_proven(ap, c, now)) {
+            continue;
+        }
+        if (!oldest || (c->associated == oldest->associated ? c->admitted < oldest->admitted :
+                                                              oldest->associated)) {
+            oldest = c;
+        }
+    }
+    if (oldest) {
+        forget(ap, oldest, REASON_KEY_TIMEOUT);
+    }
+}
+
+// Repeating an unfinished join must not renew its claim on the slot.
+static int64_t claim_time(const client_t *c, int64_t now)
+{
+    return c->online ? now : c->admitted;
+}
+
+static client_t *admit(softap_t *ap, const uint8_t mac[6], int64_t now)
 {
     client_t *c = find(ap, mac);
+    if (!c) {
+        reclaim_client(ap, now);
+    }
     for (unsigned i = 0; !c && i < ap->limit; ++i) {
         if (!ap->clients[i].aid) {
             c = &ap->clients[i];
             init_client(c, i + 1, mac);
+            c->admitted = now;
             notify(ap, c, AP_AUTHENTICATED);
         }
     }
@@ -1362,6 +1435,46 @@ static void sae_reject(softap_t *ap, const uint8_t mac[6], unsigned seq, unsigne
     put16(body + 4, status);
     put16(body + 6, group);
     enqueue(ap, 0, AP_CONTROL, reply, HEADER + (status == 77 ? 8 : 6));
+}
+
+static void sae_challenge(softap_t *ap, const uint8_t mac[6], bool h2e)
+{
+    uint8_t reply[HEADER + 8 + 3 + AP_SAE_TOKEN_LEN];
+    uint8_t *body = header(ap, reply, FC_AUTH, mac);
+    put16(body, 3);
+    put16(body + 2, 1);
+    put16(body + 4, CEDAR_SAE_TOKEN);
+    put16(body + 6, CEDAR_SAE_GROUP);
+    uint8_t *p = body + 8;
+    if (h2e) {
+        *p++ = 255; // Anti-Clogging Token Container element
+        *p++ = 1 + AP_SAE_TOKEN_LEN;
+        *p++ = SAE_TOKEN_EXT;
+    }
+    if (ap_auth_sae_token(ap->auth, mac, p)) {
+        enqueue(ap, 0, AP_CONTROL, reply, p + AP_SAE_TOKEN_LEN - reply);
+    }
+}
+
+// Separate a token of our own fixed size from the commit. It precedes the
+// scalar with hunting-and-pecking and follows the element with H2E.
+static const uint8_t *sae_split_token(const uint8_t *payload, size_t n, bool h2e,
+                                      uint8_t commit[CEDAR_SAE_COMMIT_LEN])
+{
+    if (n != CEDAR_SAE_COMMIT_LEN + AP_SAE_TOKEN_LEN + (h2e ? 3 : 0)) {
+        return NULL;
+    }
+    if (!h2e) {
+        memcpy(commit, payload, 2);
+        memcpy(commit + 2, payload + 2 + AP_SAE_TOKEN_LEN, CEDAR_SAE_COMMIT_LEN - 2);
+        return payload + 2;
+    }
+    const uint8_t *ie = payload + CEDAR_SAE_COMMIT_LEN;
+    if (ie[0] != 255 || ie[1] != 1 + AP_SAE_TOKEN_LEN || ie[2] != SAE_TOKEN_EXT) {
+        return NULL;
+    }
+    memcpy(commit, payload, CEDAR_SAE_COMMIT_LEN);
+    return ie + 3;
 }
 
 static void sae_authenticate(softap_t *ap, const uint8_t *f, size_t len, int64_t now)
@@ -1386,8 +1499,26 @@ static void sae_authenticate(softap_t *ap, const uint8_t *f, size_t len, int64_t
             sae_reject(ap, mac, seq, 77, le16(payload));
             return;
         }
+        uint8_t commit[CEDAR_SAE_COMMIT_LEN];
+        const uint8_t *token = NULL;
         if (n != CEDAR_SAE_COMMIT_LEN) {
-            return;
+            token = sae_split_token(payload, n, hash, commit);
+            if (!token) {
+                return;
+            }
+            payload = commit;
+            n = sizeof(commit);
+        }
+        if ((!slot || !slot->exchange) && sae_crowded(ap)) {
+            uint8_t expected[AP_SAE_TOKEN_LEN];
+            if (!token || !ap_auth_sae_token(ap->auth, mac, expected) ||
+                memcmp(token, expected, sizeof(expected))) {
+                sae_challenge(ap, mac, hash);
+                return;
+            }
+        }
+        if (!slot) {
+            slot = reclaim_sae(ap, now);
         }
         if (!slot) {
             sae_reject(ap, mac, seq, 17, 0);
@@ -1412,7 +1543,7 @@ static void sae_authenticate(softap_t *ap, const uint8_t *f, size_t len, int64_t
         if (!slot || !cedar_sae_confirm(slot->exchange, payload, n)) {
             return;
         }
-        client_t *c = admit(ap, mac);
+        client_t *c = admit(ap, mac, now);
         if (!c) {
             clear_sae(slot);
             sae_reject(ap, mac, seq, 17, 0);
@@ -1451,6 +1582,7 @@ static void authenticate(softap_t *ap, const uint8_t *f, size_t len, int64_t now
     // still requires a matching PMKID and a new four-way handshake.
     unsigned status = algorithm && !fast ? 13 : 0;
     client_t *c = find(ap, f + TA);
+    int64_t admitted = c ? claim_time(c, now) : now;
     if (!status) {
         if (!fast && c && c->associated && !(f[1] & RETRY) &&
             !ap_auth_uses_pmf(ap->auth, c->aid)) {
@@ -1461,7 +1593,10 @@ static void authenticate(softap_t *ap, const uint8_t *f, size_t len, int64_t now
             clear_sae(pending_sae(ap, f + TA, false, now));
         }
         if (!c) {
-            c = admit(ap, f + TA);
+            c = admit(ap, f + TA, now);
+            if (c) {
+                c->admitted = admitted;
+            }
         }
         if (!c) {
             status = 17; // No free association IDs.
@@ -1582,8 +1717,10 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
         };
         if (c->associated && !fast) {
             uint8_t aid = c->aid;
+            int64_t admitted = claim_time(c, now);
             forget(ap, c, REASON_PREVIOUS_AUTH);
             init_client(c, aid, f + TA);
+            c->admitted = admitted;
         }
         clear_exchange(c);
         if (ap->auth) {
@@ -1593,8 +1730,10 @@ static void associate(softap_t *ap, client_t *c, const uint8_t *f, size_t len, i
             // A returning station can still have an active entry. Retire
             // its old queues only after hostap accepted the new request.
             uint8_t aid = c->aid;
+            int64_t admitted = claim_time(c, now);
             retire_client(ap, c, REASON_PREVIOUS_AUTH);
             init_client(c, aid, f + TA);
+            c->admitted = admitted;
         }
         if (!status) {
             clear_sae(slot);

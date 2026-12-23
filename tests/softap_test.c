@@ -2220,6 +2220,143 @@ static void sae_client(softap_t *ap, station_t *s, bool h2e, bool mismatch,
     exchange(ap, s, 6000);
 }
 
+// A beacon can be due before the authentication reply.
+static size_t auth_reply(softap_t *ap, int64_t us)
+{
+    size_t n;
+    while ((n = next(ap, us)) && downlink[0] == FC_BEACON) {
+    }
+    assert(n && downlink[0] == FC_AUTH);
+    return n;
+}
+
+static unsigned open_auth(softap_t *ap, unsigned id, int64_t us)
+{
+    uint8_t f[HEADER + 6 + STA_FCS] = {FC_AUTH};
+    memcpy(f + RA, lab.mac, 6);
+    memcpy(f + TA, (const uint8_t[]){2, 9, 9, 9, 9, id}, 6);
+    memcpy(f + ADDR3, lab.mac, 6);
+    put16(f + HEADER + 2, 1);
+    softap_receive(ap, f, sizeof(f), 0, us);
+    auth_reply(ap, us);
+    assert(downlink[RA + 5] == id);
+    return le16(downlink + HEADER + 4);
+}
+
+static void abandoned_joins(void)
+{
+    enum { REAL = 200 };
+    softap_config_t cfg = lab;
+    cfg.max_clients = 4;
+    cfg.pmk = (uint8_t[32]){71};
+    softap_t *ap = softap_create(&cfg);
+    station_t s;
+    join(ap, &s, phone, 1000, cfg.pmk);
+    handshake(ap, &s, true);
+    softap_client_t client;
+    assert(softap_client(ap, s.aid, &client) && client.online);
+    int64_t start = 10000;
+    uint32_t epoch = softap_epoch(ap);
+    for (unsigned i = 0; i < 3; ++i) {
+        assert(!open_auth(ap, i, start + i));
+    }
+    // A join in progress keeps its slot for a while. Repeating it does not
+    // extend that time, and only the oldest entry gives way.
+    assert(open_auth(ap, REAL, start + 499999) == 17);
+    assert(!open_auth(ap, 0, start + 499999));
+    assert(!open_auth(ap, REAL, start + 500000));
+    assert(open_auth(ap, 10, start + 500000) == 17);
+    assert(!open_auth(ap, 1, start + 500000));
+    for (unsigned i = 0; i < 100; ++i) {
+        open_auth(ap, 20 + i, start + 600000 + i * 100000);
+    }
+    assert(softap_client(ap, s.aid, &client) && client.online && !memcmp(client.mac, phone, 6));
+    assert(softap_epoch(ap) == epoch);
+    while (next(ap, 12000000)) {
+        assert(downlink[0] == FC_BEACON);
+    }
+    exchange(ap, &s, 12000000);
+    sta_deinit(&s);
+    softap_destroy(ap);
+    puts("PASS  Abandoned joins give way to new clients without disturbing online ones");
+}
+
+static void sae_commit_from(softap_t *ap, unsigned id, bool h2e, int64_t us)
+{
+    const uint8_t mac[6] = {2, 9, 9, 9, 9, id};
+    cedar_sae_t *sae = cedar_sae_start(mac, lab.mac, (const uint8_t *)lab.ssid, strlen(lab.ssid),
+                                       (const uint8_t *)"wrong-password", 14, h2e);
+    memset(uplink, 0, HEADER);
+    uplink[0] = FC_AUTH;
+    memcpy(uplink + RA, lab.mac, 6);
+    memcpy(uplink + TA, mac, 6);
+    memcpy(uplink + ADDR3, lab.mac, 6);
+    size_t n = cedar_sae_write(sae, 1, uplink + HEADER, STA_MAX_TX - HEADER);
+    assert(n);
+    softap_receive(ap, uplink, HEADER + n + STA_FCS, 0, us);
+    size_t reply = auth_reply(ap, us);
+    assert(downlink[RA + 5] == id);
+    if (le16(downlink + HEADER + 4) == CEDAR_SAE_TOKEN) {
+        assert(cedar_sae_token(sae, downlink + HEADER + 6, reply - STA_FCS - HEADER - 6));
+        n = cedar_sae_write(sae, 1, uplink + HEADER, STA_MAX_TX - HEADER);
+        // A token is bound to the address it was sent to.
+        ++uplink[TA + 4];
+        softap_receive(ap, uplink, HEADER + n + STA_FCS, 0, us);
+        auth_reply(ap, us);
+        assert(le16(downlink + HEADER + 4) == CEDAR_SAE_TOKEN);
+        --uplink[TA + 4];
+        softap_receive(ap, uplink, HEADER + n + STA_FCS, 0, us);
+        auth_reply(ap, us);
+    }
+    cedar_sae_destroy(sae);
+}
+
+static void sae_flood(bool h2e)
+{
+    softap_config_t cfg = lab;
+    cfg.max_clients = 4;
+    cfg.password = lab_password;
+    cfg.pmf = CEDAR_PMF_REQUIRED;
+    cfg.pwe = h2e ? CEDAR_SAE_H2E : CEDAR_SAE_HUNT;
+    softap_t *ap = softap_create(&cfg);
+    assert(ap);
+    unsigned ok = h2e ? CEDAR_SAE_HASH : 0;
+    for (unsigned i = 0; i < 4; ++i) {
+        sae_commit_from(ap, i, h2e, 1000 + i);
+        assert(le16(downlink + HEADER + 4) == ok);
+    }
+    sae_commit_from(ap, 4, h2e, 1900000);
+    assert(le16(downlink + HEADER + 4) == 17);
+
+    // A station answers the challenge and takes over the oldest exchange.
+    station_t s;
+    sae_start(&s, phone, false, NULL, false);
+    int64_t us = 2100000;
+    size_t n = next(ap, us);
+    assert(n && downlink[0] == FC_BEACON && sta_receive(&s, downlink, n, 1) == STA_FOUND);
+    const unsigned expected[] = {CEDAR_SAE_TOKEN, ok, 0};
+    for (unsigned i = 0; i < 3; ++i) {
+        assert(sta_tick(&s, 2 + i) == STA_SEND_REQUEST);
+        n = sta_request(&s, uplink);
+        softap_receive(ap, uplink, n, 0, us + i);
+        n = auth_reply(ap, us + i);
+        assert(le16(downlink + HEADER + 4) == expected[i]);
+        assert(sta_receive(&s, downlink, n, 2 + i) == STA_IDLE);
+    }
+    softap_client_t client;
+    assert(s.phase == STA_ASSOCIATING && softap_client(ap, 1, &client));
+    assert(!memcmp(client.mac, phone, 6));
+    sta_deinit(&s);
+    softap_destroy(ap);
+}
+
+static void sae_floods(void)
+{
+    sae_flood(false);
+    sae_flood(true);
+    puts("PASS  SAE anti-clogging tokens and replacement of unconfirmed exchanges");
+}
+
 // Advance the hostap timer queue independently of simulated radio time.
 static unsigned timer_seconds;
 int __real_clock_gettime(clockid_t id, struct timespec *ts);
@@ -4037,6 +4174,7 @@ int main(void)
     country();
     clients();
     admission();
+    abandoned_joins();
     beacon_timing();
 #ifdef CONFIG_CEDARMAC_VIRTUAL_AP
     dual_networks();
@@ -4108,6 +4246,7 @@ int main(void)
     puts("PASS  SoftAP WDS full MTUs, management address, WPA2, source ownership and isolation");
 #endif
     sae_ap();
+    sae_floods();
     enhanced_open();
     pmf_policy();
     pmf_session();

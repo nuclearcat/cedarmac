@@ -668,7 +668,12 @@ To return to the existing station profile and build directory, run
   If the last client leaves, the AP renews the key immediately, before
   another client can join.
 - Authentication entries expire after 5 seconds without association.
-  The handshake has a 12-second timeout. An online client with no received
+  The handshake has a 12-second timeout. When all slots are taken, a new
+  client can replace the oldest entry without association after 500 ms,
+  or an unfinished handshake after 2 seconds. Online clients and WPA3
+  clients that have confirmed the password keep their slots. Once pending
+  SAE exchanges fill half the table, the AP requires an anti-clogging token
+  before it computes another one. An online client with no received
   traffic for five minutes releases its slot. The AP keeps its own radio
   awake. Station HT, aggregation, modem sleep and iPerf settings do not
   apply to the AP.
