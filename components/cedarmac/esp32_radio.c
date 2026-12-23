@@ -41,7 +41,7 @@ extern int read_hw_noisefloor(void);
 _Static_assert((WMAC_IRQ_MASK & (WMAC_IRQ_BB_WATCHDOG | WMAC_IRQ_DMA_FAULT)) ==
                (WMAC_IRQ_BB_WATCHDOG | WMAC_IRQ_DMA_FAULT), "PHY interrupts must be enabled");
 
-static bool wait_for(unsigned offset, uint32_t mask, uint32_t expected)
+bool esp32_radio_wait(unsigned offset, uint32_t mask, uint32_t expected)
 {
     int64_t deadline = esp_timer_get_time() + 10000;
     do {
@@ -62,7 +62,7 @@ bool esp32_radio_pause(void)
 {
     WMAC_REG(ESP32_WMAC, WMAC_CONTROL) |= WMAC_QUIESCE;
     esp_rom_delay_us(32);
-    return wait_for(WMAC_CONTROL, WMAC_BUSY, 0);
+    return esp32_radio_wait(WMAC_CONTROL, WMAC_BUSY, 0);
 }
 
 static void reset_mac(void)
@@ -110,7 +110,7 @@ esp_err_t esp32_radio_init(void)
     WMAC_REG(ESP32_WMAC, WMAC_RX_CONTROL) &= ~WMAC_RX_ENABLE;
     esp32_radio_resume();
     WMAC_REG(ESP32_WMAC, WMAC_READY) |= 2;
-    if (!wait_for(WMAC_READY, 1, 1)) {
+    if (!esp32_radio_wait(WMAC_READY, 1, 1)) {
         radio_phy_close();
         release_module();
         return ESP_ERR_TIMEOUT;
@@ -239,27 +239,5 @@ esp_err_t esp32_radio_tune(uint8_t primary, uint8_t secondary)
 #ifdef CONFIG_CEDARMAC_RX_INFO
     sample_noise();
 #endif
-    return ESP_OK;
-}
-
-esp_err_t esp32_radio_recycle(rx_queue_t *queue, unsigned count)
-{
-    if (rx_rearm(queue, count)) {
-        WMAC_REG(ESP32_WMAC, WMAC_RX_BASE) = (uintptr_t)queue->head;
-        return ESP_OK;
-    }
-
-    // The receiver can run off the old tail during the append. If it
-    // did, restart at the first descriptor it has not yet consumed.
-    WMAC_REG(ESP32_WMAC, WMAC_RX_CONTROL) |= WMAC_RX_REFRESH;
-    if (!wait_for(WMAC_RX_CONTROL, WMAC_RX_REFRESH, 0)) {
-        return ESP_ERR_TIMEOUT;
-    }
-    if (WMAC_REG(ESP32_WMAC, WMAC_RX_NEXT) == WMAC_NO_NEXT) {
-        mac_desc_t *next = rx_successor(queue, WMAC_REG(ESP32_WMAC, WMAC_RX_LAST));
-        if (next) {
-            WMAC_REG(ESP32_WMAC, WMAC_RX_BASE) = (uintptr_t)next;
-        }
-    }
     return ESP_OK;
 }

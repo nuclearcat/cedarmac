@@ -554,7 +554,8 @@ and checks each received A-MSDU before handing any subframes to lwIP. SoftAP sup
   The [hardware component](../components/cedarmac_hw)
   owns the register layout, filters, Block ACK responder and key slots.
 - [Receive DMA](../components/cedarmac/rx_dma.c) decodes packet metadata from bytes and
-  returns complete batches of descriptors to the radio. The
+  returns complete batches of descriptors to the radio. If the receiver
+  stalls, [recycling](../components/cedarmac/rx_recycle.c) restarts it. The
   [reorder window](../components/cedarmac/rx_window.c) releases data in sequence.
   [Transmit DMA](../components/cedarmac/tx_dma.c) uses separate control and data queues.
   [Transmit control](../components/cedarmac/tx_control.c) handles rates, retries and ACKs.
