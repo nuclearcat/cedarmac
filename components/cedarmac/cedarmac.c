@@ -1838,6 +1838,54 @@ esp_err_t cedarmac_start(void)
 #endif
 }
 
+// Undo a startup that failed before the radio task took ownership, so
+// the application can try again. Safe at any point after sta_init().
+static esp_err_t abandon_start(esp_err_t err)
+{
+#ifdef CONFIG_CEDARMAC_APSTA
+    softap_radio_abandon();
+#endif
+#ifdef CONFIG_CEDARMAC_BENCHMARK
+    esp_event_handler_unregister(CEDARMAC_REPORT, 0, print_report);
+#endif
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+    esp_event_handler_unregister(PS_REPORT, 0, print_ps);
+    esp_event_handler_unregister(IP_EVENT, ESP_EVENT_ANY_ID, ip_status);
+#endif
+#ifdef WITH_WAKE_TIMER
+    if (wake_timer) {
+        esp_timer_delete(wake_timer);
+        wake_timer = NULL;
+    }
+#endif
+    net_port_close(&port);
+    sta_deinit(&sta);
+    return err;
+}
+
+static esp_err_t prepare_start(void)
+{
+    ESP_RETURN_ON_ERROR(net_port_open(&port, NET_PORT_STA, sta.mac), CLIENT_TAG, "Create station interface");
+#ifdef WITH_WAKE_TIMER
+    const esp_timer_create_args_t alarm = {.callback = wake_radio, .name = "cedarmac"};
+    ESP_RETURN_ON_ERROR(esp_timer_create(&alarm, &wake_timer), CLIENT_TAG, "Create wake timer");
+#endif
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+    ESP_RETURN_ON_ERROR(esp_event_handler_register(IP_EVENT, ESP_EVENT_ANY_ID, ip_status, NULL),
+                        CLIENT_TAG, "Register station IP status");
+    ESP_RETURN_ON_ERROR(esp_event_handler_register(PS_REPORT, 0, print_ps, NULL),
+                        CLIENT_TAG, "Register modem sleep reporting");
+#endif
+#ifdef CONFIG_CEDARMAC_BENCHMARK
+    ESP_RETURN_ON_ERROR(esp_event_handler_register(CEDARMAC_REPORT, 0, print_report, NULL),
+                        CLIENT_TAG, "Register radio reporting");
+#endif
+#ifdef CONFIG_CEDARMAC_APSTA
+    ESP_RETURN_ON_ERROR(softap_radio_prepare(), CLIENT_TAG, "Prepare shared AP");
+#endif
+    return ESP_OK;
+}
+
 esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
 {
     if (port.worker || port.iface) {
@@ -1873,7 +1921,7 @@ esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
 #endif
 #ifdef CONFIG_CEDARMAC_APSTA_FIXED
     if (!sta_share_channel(&sta, channel)) {
-        return ESP_ERR_INVALID_ARG;
+        return abandon_start(ESP_ERR_INVALID_ARG);
     }
 #endif
     bind_station();
@@ -1893,41 +1941,25 @@ esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
 #endif
     if (!sta_saved(&sta, saved_networks, sizeof(saved_networks) / sizeof(saved_networks[0]),
                    fallback, apsta)) {
-        return ESP_ERR_INVALID_STATE;
+        return abandon_start(ESP_ERR_INVALID_STATE);
     }
 #elif defined(CEDARMAC_PRIVATE_PROFILE)
     if (!sta_secure(&sta, TEST_SECURITY, network_pmk, submit_protocol)) {
-        return ESP_ERR_NO_MEM;
+        return abandon_start(ESP_ERR_NO_MEM);
     }
 #endif
-    esp_err_t err = net_port_open(&port, NET_PORT_STA, sta.mac);
+    esp_err_t err = prepare_start();
     if (err != ESP_OK) {
-        sta_deinit(&sta);
-        return err;
+        return abandon_start(err);
     }
-#ifdef WITH_WAKE_TIMER
-    const esp_timer_create_args_t alarm = {.callback = wake_radio, .name = "cedarmac"};
-    ESP_RETURN_ON_ERROR(esp_timer_create(&alarm, &wake_timer), CLIENT_TAG, "Create wake timer");
-#endif
-#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
-    ESP_RETURN_ON_ERROR(esp_event_handler_register(IP_EVENT, ESP_EVENT_ANY_ID, ip_status, NULL),
-                        CLIENT_TAG, "Register station IP status");
-    ESP_RETURN_ON_ERROR(esp_event_handler_register(PS_REPORT, 0, print_ps, NULL),
-                        CLIENT_TAG, "Register modem sleep reporting");
-#endif
-#ifdef CONFIG_CEDARMAC_BENCHMARK
-    ESP_RETURN_ON_ERROR(esp_event_handler_register(CEDARMAC_REPORT, 0, print_report, NULL),
-                        CLIENT_TAG, "Register radio reporting");
-#endif
 #ifdef CONFIG_CEDARMAC_APSTA
-    ESP_RETURN_ON_ERROR(softap_radio_prepare(), CLIENT_TAG, "Prepare shared AP");
     const unsigned stack = 20480;
 #else
     const unsigned stack = 16384;
 #endif
     ESP_LOGI(CLIENT_TAG, "ESP32 station " MACSTR, MAC2STR(sta.mac));
     if (xTaskCreatePinnedToCore(radio_task, "cedarmac", stack, NULL, 22, &port.worker, 0) != pdPASS) {
-        return ESP_ERR_NO_MEM;
+        return abandon_start(ESP_ERR_NO_MEM);
     }
 #ifdef CONFIG_CEDARMAC_RX_INFO
     rx_services_init(notify_radio);
