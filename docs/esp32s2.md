@@ -41,7 +41,14 @@ apart, channel 6, 2026-12-30:
 - ESP-IDF API: the [lifecycle test](../tests/idf_lifecycle.c) passed 12
   cycles with constant free heap. Four further rounds ran station and AP
   mode, a scan of the AP's channel, 100 ESP-NOW broadcasts, the monitor and
-  CSI together. No other device joined, so AP+STA traffic is untested.
+  CSI together.
+- AP+STA: an ESP32-PICO-V3-02 with ESP-IDF's driver and the ESP32-S2 each
+  joined the other's access point on channel 6. In 40 seconds all 1,000
+  echoes from each side were intact, with ESP-NOW running both ways. The
+  ESP32-S2 heard 744 clear broadcasts and 747 encrypted messages, none
+  corrupted. TCP was slower than with ESP-IDF's driver on the same board:
+  1.0 to 1.1 Mbps from the ESP32-S2 against 1.4 to 1.5, and 1.0 to 1.8 Mbps
+  to it against 2.1 to 2.2. The cause is not known.
 
 TCP over the same link, 160 MHz CPU, no sleep, 5-second runs. The access
 point limits both drivers, so this is a comparison and not a maximum:
@@ -57,7 +64,7 @@ The ESP-IDF API runs used a checkout older than v6.1.1. Its missing
 `max_scan_ap_num` scan field was replaced with zero in the test copy.
 
 Not checked: more than one SoftAP client, other access points, WPA, WPA3, protected management frames,
-roaming, HT40, ESP-NOW reception by an application, encrypted ESP-NOW,
+roaming, HT40,
 longer runs, output power.
 
 ## USB console
