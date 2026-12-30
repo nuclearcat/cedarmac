@@ -39,6 +39,9 @@ apart, channel 6, 2026-12-30:
   A-MPDU both ways, with and without modem sleep on the client. Over seven
   minutes with the sleeping client, 6,510 verified echoes had no loss and
   30 TCP runs averaged 4.7 Mbps to the access point and 4.0 Mbps from it.
+- Two SoftAP clients: the ESP32 and an OpenWrt router (MT7620, Linux
+  mac80211) with simultaneous TCP and echoes. The router left and rejoined
+  eight times while the ESP32 completed 1,395 echoes without loss.
 - CSI: 67 to 69 legacy measurements per 7 seconds from ambient traffic on
   channel 11, as with ESP-IDF's driver on the same board. Both show 52
   active subcarriers and zeros at the center and band edges. As an HT20
@@ -82,7 +85,7 @@ CedarMAC ran without TX A-MPDU here. Enabling it gave 3.29 to 3.39 Mbps up.
 The ESP-IDF API runs used a checkout older than v6.1.1. Its missing
 `max_scan_ap_num` scan field was replaced with zero in the test copy.
 
-Not checked: more than one SoftAP client, other access points, WPA, WPA3,
+Not checked: more than two SoftAP clients, other access points, WPA, WPA3,
 protected management frames, roaming, HT40, longer runs, output power.
 
 ## USB console

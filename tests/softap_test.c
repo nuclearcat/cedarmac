@@ -537,6 +537,60 @@ static void power_save(softap_t *ap, station_t *s)
     puts("PASS  SoftAP TIM, buffered group delivery, PS-Poll AID and More Data handling");
 }
 
+static size_t reply(softap_t *ap, int64_t now)
+{
+    size_t n;
+    do {
+        n = next(ap, now);
+    } while (n && downlink[0] == FC_BEACON);
+    return n;
+}
+
+// An AP that restarted no longer knows its stations. Tell them.
+static void forgotten_station(void)
+{
+    softap_t *old = softap_create(&lab), *ap = softap_create(&lab);
+    station_t s;
+    assert(old && ap);
+    join(old, &s, phone, 1000, NULL);
+    softap_destroy(old);
+    static const uint8_t types[] = {FC_DATA, FC_QOS_DATA, FC_NULL, FC_QOS_NULL, 0xa4};
+    int64_t now = 1000000;
+    for (unsigned i = 0; i < sizeof(types); ++i, now += 100000) {
+        uint8_t f[64] = {0};
+        bool poll = types[i] == 0xa4;
+        dot11_start(&s, f, types[i], poll ? 0 : TO_DS, lab.mac);
+        size_t len = (poll ? 16 : 40) + STA_FCS;
+        softap_receive(ap, f, len, 0, now);
+        size_t n = reply(ap, now);
+        assert(n == HEADER + 2 + STA_FCS && downlink[0] == FC_DEAUTH && downlink[HEADER] == 7);
+        assert(!memcmp(downlink + RA, phone, 6));
+        // At most one answer per 100 ms, and none for other traffic.
+        softap_receive(ap, f, len, 0, now + 99999);
+        assert(!reply(ap, now + 99999));
+    }
+    uint8_t f[64] = {0};
+    dot11_start(&s, f, FC_DATA, FROM_DS, lab.mac);
+    softap_receive(ap, f, 40 + STA_FCS, 0, now);
+    dot11_start(&s, f, FC_DATA, TO_DS, lab.mac);
+    f[RA + 5] ^= 1;
+    softap_receive(ap, f, 40 + STA_FCS, 0, now);
+    assert(!reply(ap, now));
+    // The station acts on the answer and can join again.
+    f[RA + 5] ^= 1;
+    softap_receive(ap, f, 40 + STA_FCS, 0, now);
+    size_t n = reply(ap, now);
+    assert(n && sta_receive(&s, downlink, n, now / 1000) == STA_DISCONNECTED && s.reason == 7);
+    sta_deinit(&s);
+    join(ap, &s, phone, now + 1000, NULL);
+    assert(!reply(ap, now + 200000)); // Only a due beacon.
+    exchange(ap, &s, now + 200000);
+    assert(!reply(ap, now + 200000));
+    sta_deinit(&s);
+    softap_destroy(ap);
+    puts("PASS  An AP tells stations it does not know to join again, at a limited rate");
+}
+
 static void clients(void)
 {
     softap_t *ap = softap_create(&lab);
@@ -3857,6 +3911,7 @@ int main(void)
     pmf_policy();
     pmf_session();
     restarted_ap();
+    forgotten_station();
     association_comeback();
     busy_handshake();
     shared_station();

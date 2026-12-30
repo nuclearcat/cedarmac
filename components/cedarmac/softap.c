@@ -12,8 +12,8 @@
 
 enum {
     PS_POLL = 0xa4, ESS = 1, PRIVACY = 0x10, EAPOL = 0x888e,
-    AUTH_US = 5000000, IDLE_US = 300000000,
-    REASON_PREVIOUS_AUTH = 2, REASON_LEAVING = 3, REASON_INACTIVE = 4, REASON_KEY_TIMEOUT = 15,
+    AUTH_US = 5000000, IDLE_US = 300000000, REJECT_US = 100000,
+    REASON_PREVIOUS_AUTH = 2, REASON_LEAVING = 3, REASON_INACTIVE = 4, REASON_NOT_ASSOCIATED = 7, REASON_KEY_TIMEOUT = 15,
 #ifdef CONFIG_CEDARMAC_MBO
     MBO_SPACE = MBO_AP_LEN,
 #else
@@ -157,7 +157,7 @@ struct softap {
     int64_t tsf_origin;
 #endif
     uint8_t dtim_period, dtim_origin, target;
-    int64_t switch_at, inactive_us;
+    int64_t switch_at, inactive_us, next_reject;
     uint32_t epoch;
 #ifdef CONFIG_CEDARMAC_FRAGMENT_TX
     uint16_t fragment_threshold;
@@ -2108,6 +2108,23 @@ static void transition(softap_t *ap, client_t *c, const uint8_t *p, size_t len, 
     }
 }
 
+// A station can outlive its association here, for example when this AP
+// restarts. Without an answer it would keep sending until its own timeout.
+static void reject_stranger(softap_t *ap, const uint8_t *f, size_t len, int64_t now)
+{
+    unsigned direction = f[1] & (TO_DS | FROM_DS);
+    bool data = (f[0] == FC_DATA || f[0] == FC_QOS_DATA || f[0] == FC_NULL || f[0] == FC_QOS_NULL) &&
+        len >= HEADER && direction == TO_DS;
+    if (!same(f + RA, ap->mac) || !(data || (f[0] == PS_POLL && !direction)) || now < ap->next_reject) {
+        return;
+    }
+    uint8_t reply[HEADER + 2];
+    put16(header(ap, reply, FC_DEAUTH, f + TA), REASON_NOT_ASSOCIATED);
+    if (enqueue(ap, 0, AP_CONTROL, reply, sizeof(reply))) {
+        ap->next_reject = now + REJECT_US;
+    }
+}
+
 unsigned softap_receive_phy(softap_t *ap, const uint8_t *f, size_t len, size_t stripped,
                             rx_phy_t phy, int64_t now)
 {
@@ -2122,6 +2139,9 @@ unsigned softap_receive_phy(softap_t *ap, const uint8_t *f, size_t len, size_t s
     }
     len -= STA_FCS;
     client_t *c = find(ap, f + TA);
+    if (!c) {
+        reject_stranger(ap, f, len, now);
+    }
 #ifdef CONFIG_CEDARMAC_AP_RX_AMPDU
     if (f[0] == FC_BAR) {
         if (len == 20 && c && c->online && !(f[1] & (TO_DS | FROM_DS)) && same(f + RA, ap->mac)) {
