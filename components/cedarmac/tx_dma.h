@@ -42,6 +42,9 @@ typedef struct {
     uint32_t pmd;
     bool collision, timeout;
     uint32_t ba_info, ba_low, ba_high;
+    // cedarmac_time.h units. Valid only when timed is set.
+    uint64_t sent, acked;
+    bool timed;
 } tx_completion_t;
 
 // The radio task owns all state. A retry reuses the original payload,

@@ -216,6 +216,14 @@ combined builds, enable `CONFIG_CEDARMAC_ESPNOW`, call the usual CedarMAC
 start function, then call `esp_now_init()`. Send only after the selected
 network interface is active. Reception starts in continuous mode.
 
+With the ESP-IDF API, `esp_wifi_connect()` works while ESP-NOW is
+initialized. In station mode the search changes channels, so ESP-NOW
+pauses until the join succeeds or fails. During the pause nothing is
+received, `esp_now_send()` returns `ESP_ERR_ESPNOW_IF` and messages
+already queued report a failed send. After joining, ESP-NOW follows the
+AP's channel. In combined mode the station joins on the AP's channel and
+ESP-NOW continues. Finish a temporary channel visit before connecting.
+
 | Operation | CedarMAC behavior |
 | --- | --- |
 | Peers | Register 20 addresses by default. [Configure 1–256 entries](#peer-capacity) independently of the [CCMP key split](api.md#sharing-pairwise-keys). Enumeration skips broadcast. |
@@ -500,7 +508,9 @@ There is no periodic background search or flash write.
 Set a 16-byte PMK with `esp_now_set_pmk` before adding an encrypted
 peer. Provision the same PMK on both devices and a distinct 16-byte LMK
 per pair. CedarMAC requires an explicit PMK. Store and provision both
-keys privately. Encrypted broadcast is unsupported.
+keys privately. Encrypted broadcast is unsupported. As in ESP-IDF, a clear
+broadcast from an encrypted peer reaches the callback, so check `des_addr`
+before trusting it. That peer's clear unicast messages are dropped.
 
 The [key adapter](../components/cedarmac_wpa/now_key.c) uses hostap AES
 to encrypt the LMK under the shared PMK for the hardware key table.

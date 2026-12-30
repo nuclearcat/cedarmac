@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "cedarmac_time.h"
 #include "now_radio.h"
 #include "esp32_radio.h"
 #include "esp_attr.h"
@@ -37,6 +38,9 @@ static void clear_frame(void)
         bytes[i] = 0;
     }
 }
+
+// Times of the exchange being reported, on the radio task only.
+static const tx_completion_t *exchange;
 
 static void complete(bool sent)
 {
@@ -279,9 +283,21 @@ void now_radio_service(tx_sequences_t *station, tx_sequences_t *ap)
                 return;
             }
         }
+        exchange = r == TX_ACKED && status.timed && !(frame[4] & 1) ? &status : NULL;
         complete(r == TX_ACKED);
+        exchange = NULL;
     }
     start_next(station, ap);
+}
+
+bool cedarmac_tx_time(uint64_t *sent, uint64_t *acked)
+{
+    if (!exchange || !sent || !acked) {
+        return false;
+    }
+    *sent = exchange->sent;
+    *acked = exchange->acked;
+    return true;
 }
 
 void now_radio_receive(const uint8_t *b, size_t len, uint8_t channel, uint8_t secondary)

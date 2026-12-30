@@ -1110,6 +1110,45 @@ static esp_err_t connect_station(const uint8_t *selected)
     return connect_on(selected, profile_channel, true);
 }
 
+// One connection per boot. Report terminal events even on failure so the
+// host can compare the two drivers without assuming a disconnect reason.
+static esp_err_t retry_trial(uint8_t limit)
+{
+    wifi_config_t cfg = {0};
+    esp_err_t err = esp_wifi_get_config(WIFI_IF_STA, &cfg);
+    if (err == ESP_OK) {
+        cfg.sta.failure_retry_cnt = limit;
+        err = esp_wifi_set_config(WIFI_IF_STA, &cfg);
+    }
+    wipe(&cfg, sizeof(cfg));
+    if (err == ESP_OK) {
+        err = esp_wifi_get_config(WIFI_IF_STA, &cfg);
+    }
+    unsigned scan = cfg.sta.scan_method, retries = cfg.sta.failure_retry_cnt;
+    wipe(&cfg, sizeof(cfg));
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (retries != limit || scan != WIFI_FAST_SCAN) {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    reason = 0;
+    xEventGroupClearBits(events, GOT_IP | LINK_READY | LOST);
+    // Expose the stock driver's init -> auth transitions for this trial.
+    esp_log_level_set("wifi", ESP_LOG_INFO);
+    int64_t start_us = esp_timer_get_time();
+    err = esp_wifi_connect();
+    if (err == ESP_OK && !wait_for(GOT_IP | LOST, 65000)) {
+        err = ESP_ERR_TIMEOUT;
+    }
+    unsigned elapsed = (esp_timer_get_time() - start_us) / 1000;
+    esp_log_level_set("wifi", ESP_LOG_WARN);
+    if (err == ESP_OK) {
+        printf("WIRE RETRY %u %u %u %u %u %u\n", scan, retries, reason, associations, leases, elapsed);
+    }
+    return err;
+}
+
 static esp_err_t timed_join(uint8_t channel)
 {
     unsigned before = associations, initial = leases;
@@ -2787,6 +2826,10 @@ static esp_err_t command(char *line)
     }
     if (strlen(line) == 57 && strchr("STHABOK80ftijGgd12345679armopXqyFVe", line[0])) {
         return start(line);
+    }
+    if (running && mode == WIFI_MODE_STA && !strncmp(line, "RT", 2) &&
+        line[2] >= '0' && line[2] <= '2' && !line[3]) {
+        return retry_trial(line[2] - '0');
     }
     if (!strcmp(line, "Z")) {
         return esp_wifi_clear_fast_connect();

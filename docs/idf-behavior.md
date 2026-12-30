@@ -240,6 +240,14 @@ attempt when the passphrases matched. Both reported `WIFI_REASON_NO_AP_FOUND`
 The single-AP test does not establish how stock selects among multiple
 APs. See [CedarMAC's selection rules](scan.md#candidate-retries).
 
+The matching WPA2 control above stops at `WIFI_EVENT_STA_CONNECTED`.
+The [two-board test](scan.md#fast-scan-retries-on-two-boards) also
+requires DHCP and pings. In a separate emulator check of that test's
+serial commands, CedarMAC installed the WPA2 keys but lost the link
+before DHCP (reason 200) with both zero and two retries. The stock
+station obtained a lease with two retries. These results apply to the
+virtual AP.
+
 ### Transmit rate on hardware
 
 The [SDK reference](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_wifi/include/esp_wifi.h#L1600-L1628)

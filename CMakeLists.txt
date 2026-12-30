@@ -23,6 +23,7 @@ add_custom_command(TARGET ${firmware} POST_BUILD
                            "-DNOW_ONLY=${CONFIG_CEDARMAC_NOW_ONLY}"
                            "-DESPNOW=${CONFIG_CEDARMAC_ESPNOW}"
                            "-DCSI=${CONFIG_CEDARMAC_CSI}"
+                           "-DROM_CSI_FILTER=${CONFIG_IDF_TARGET_ESP32S2}"
                            "-DIDF_API=${CONFIG_CEDARMAC_IDF_API}"
                            "-DSTA_ONLY=${CONFIG_CEDARMAC_STA_ONLY}"
                            "-DNO_FT=${CONFIG_CEDARMAC_STA_NO_FT}"

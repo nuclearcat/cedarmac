@@ -16,11 +16,16 @@ enum {
 #else
     RX_POOL = 10,
 #endif
-    RX_PREFIX = 24, RX_MAX_PPDU = RX_PREFIX + 8192,
+#ifdef CONFIG_IDF_TARGET_ESP32S2
+    RX_PREFIX = 32, RX_CSI_LENGTH = 25,
+#else
+    RX_PREFIX = 24, RX_CSI_LENGTH = 21,
+#endif
+    RX_MAX_PPDU = RX_PREFIX + 8192,
 #ifdef CONFIG_CEDARMAC_WDS
     RX_BUFFER_SIZE = RX_PREFIX + 2 * 1560,
 #else
-    RX_BUFFER_SIZE = 3136,
+    RX_BUFFER_SIZE = RX_PREFIX + 3112,
 #endif
 };
 
@@ -55,6 +60,16 @@ typedef struct {
     // holds the part of a completion that wrapped to descriptor zero.
     _Alignas(4) uint8_t data[RX_ARENA_SIZE + RX_DMA_MAX - RX_BUFFER_SIZE];
 } rx_queue_t;
+
+// Signal power in dBm from the first byte of the receive vector.
+static inline int rx_dbm(const uint8_t *vector)
+{
+#ifdef CONFIG_IDF_TARGET_ESP32S2
+    return (int8_t)vector[0];
+#else
+    return (int)vector[0] - 96;
+#endif
+}
 
 void rx_queue_init(rx_queue_t *q);
 // Re-arm the completed prefix as one batch. True means DMA consumed the

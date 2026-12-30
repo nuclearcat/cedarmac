@@ -1722,9 +1722,13 @@ bool now_receive(wmac_t *mac, const uint8_t *f, size_t len, size_t stripped,
     listening |= p && p == ctx.search.peer;
 #endif
 #endif
-    if (!listening || info->channel != radio.channel || !addressed(f + 4, p) ||
+    // ESP-NOW broadcasts are always clear, even from an encrypted peer.
+    // Such a peer's unicast must be protected. Recovery only listens for
+    // protected messages, so clear ones still need a callback.
+    bool protect = p && p->slot < WMAC_NOW_KEYS && (secure || !(f[4] & 1));
+    if (!listening || (!secure && !cb) || info->channel != radio.channel || !addressed(f + 4, p) ||
         !memcmp(f + 10, radio.addr[0], 6) || !memcmp(f + 10, radio.addr[1], 6) ||
-        (p && available(p) != ESP_OK) || secure != (p && p->slot < WMAC_NOW_KEYS)) {
+        (p && available(p) != ESP_OK) || secure != protect) {
         unlock();
         return false;
     }

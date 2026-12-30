@@ -21,7 +21,7 @@ from espnow_checks import delivery as now_delivery, schedule as now_schedule, se
 from footprint.run import summary as footprint_summary, trial as footprint_trial
 from wifi_pair import (Board as WifiBoard, BLE, CLASSIC, LinuxClassic, ap_agreements, ap_burst_report,
                        ap_tx_agreements, bluetooth_link, burst_count, burst_report, check_agreements, check_sleep_steps, coexist,
-                       ht_bursts, roam, scan_join, sleep_snapshot, station_history, window_timing)
+                       fast_retries, ht_bursts, roam, scan_join, sleep_snapshot, station_history, window_timing)
 from wpa3_station import results as sae_results, send_profile
 from radio_pair import Radio, rates as check_radio_rates, run as run_radio
 
@@ -1346,6 +1346,65 @@ for direct in (False, True):
     fixture = ap.command.call_args_list[0].args[1]
     assert fixture == station.command.call_args_list[0].args[1] and fixture.decode() not in output.getvalue()
 print("PASS  Paired hidden-AP checks distinguish multi-name discovery from a direct scan join")
+
+
+def check_fast_retries():
+    for name, auth, again in (("cedar", "cedarmac: Authentication attempt 1", "cedarmac: Authentication attempt 2"),
+                              ("idf", "wifi:state: init -> auth (0xb0)", "wifi:state: auth -> assoc (0x0)")):
+        for limit in range(3):
+            reason = 202 if name == "idf" and limit == 1 else 204
+            report = f"WIRE RETRY 0 {limit} {reason} 0 0 12500"
+            result = f"WIRE RESULT 0 {reason} 0 0 0 0"
+            events = [auth, again] * (limit + 1)
+            port = Console([*events, report, result])
+            text = WifiBoard(port, name).retry_trial(limit, "failure")
+            assert port.received == f"RT{limit}\n".encode() and f"attempts {limit + 1}," in text
+            for invalid in ([*events[1:], report], [*events, auth, report],
+                            [*events, report.replace("RETRY 0", "RETRY 1")],
+                            [*events, f"WIRE RETRY 0 {limit + 1} {reason} 0 0 100"],
+                            [*events, f"WIRE RETRY 0 {limit} 201 0 0 100"],
+                            [*events, f"WIRE RETRY 0 {limit} 200 1 0 100"],
+                            [*events, "WIRE READY cedar"], [*events, "Guru Meditation"]):
+                try:
+                    WifiBoard(Console([*invalid, result]), name).retry_trial(limit, "failure")
+                except RuntimeError:
+                    pass
+                else:
+                    raise AssertionError("Invalid retry trace passed")
+        success = [auth, "WIRE RETRY 0 2 0 1 1 300", "WIRE RESULT 0 0 0 0 0 0"]
+        missing = ["WIRE RETRY 0 2 201 0 0 1400", "WIRE RESULT 0 201 0 0 0 0"]
+        WifiBoard(Console(success), name).retry_trial(2, "success")
+        WifiBoard(Console(missing), name).retry_trial(2, "missing")
+        for scenario, trace in (("missing", [auth, *missing]),
+                                ("success", [auth, "WIRE RETRY 0 2 200 1 0 6600", "WIRE RESULT 0 200 0 0 0 0"])):
+            try:
+                WifiBoard(Console(trace), name).retry_trial(2, scenario)
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("Invalid control passed")
+
+    ap, station = Mock(), Mock()
+    ap.command.return_value = (1, 0, 0, 0)
+    output = StringIO()
+    fixtures = [bytes([char]) * 56 for char in b"12345678"]
+    with redirect_stdout(output), patch("wifi_pair.profiles", side_effect=fixtures):
+        fast_retries(ap, station)
+    assert ap.boot.call_count == station.boot.call_count == 5
+    assert [c.args for c in station.retry_trial.call_args_list] == [
+        (2, "success"), (2, "missing"), (0, "failure"), (1, "failure"), (2, "failure")]
+    assert [c.args[0] for c in station.command.call_args_list] == ["S", "U", "Q"] + ["S", "Q"] * 4
+    assert [c.args[0] for c in ap.command.call_args_list] == ["A", "L", "P", "Q"] + ["A", "Q"] * 3
+    aps = [c.args[1] for c in ap.command.call_args_list if c.args[0] == "A"]
+    clients = [c.args[1] for c in station.command.call_args_list if c.args[0] == "S"]
+    assert aps[0] == clients[0] and len({p[:8] for p in clients}) == 5
+    for a, s in zip(aps[1:], clients[2:]):
+        assert a[:8] == s[:8] and a[8:32] != s[8:32] and a[32:] != s[32:]
+    assert all(p.decode() not in output.getvalue() for p in aps + clients)
+
+
+check_fast_retries()
+print("PASS  Paired fast-scan tests count new authentications, isolate each trial and require DHCP on success")
 
 
 summary = ("cedarmac: PS status cycles 5, off 2980 ms of 5340 ms, buffered 1, local 2, "

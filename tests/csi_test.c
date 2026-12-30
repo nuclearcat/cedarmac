@@ -8,6 +8,16 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifdef CONFIG_IDF_TARGET_ESP32S2
+// The library adds a sample format selection and no first-word repair.
+enum { FORMAT = 0xa4, OPTIONS = 0x108, FORMAT_ON = 0x08d00002, FORMAT_OFF = 0x08500002,
+       RSSI = 0xd5, LENGTH = 25, DAMAGE = 0 };
+#define phy_chan_filt_set rom_phy_chan_filt_set
+#else
+enum { FORMAT = 0x9c, OPTIONS = 0xf8, FORMAT_ON = 0x08900002, FORMAT_OFF = 0x08100002,
+       RSSI = 53, LENGTH = 21, DAMAGE = 1 };
+#endif
+
 static wmac_t mac;
 static unsigned updates, applied, delivered, observed;
 static bool manual, filter, merge, legacy, ht, stbc;
@@ -82,25 +92,25 @@ static void configure(void)
     assert(esp_wifi_set_csi_config(&c) == ESP_OK);
     assert(esp_wifi_set_csi_rx_cb(on_csi, &observed) == ESP_OK);
     assert(!updates && !applied);
-    WMAC_REG(&mac, 0x9c) = 0x08100002;
-    WMAC_REG(&mac, 0xf8) = 0x0500ff00;
-    WMAC_REG(&mac, 0xfc) = 0x05000018;
-    WMAC_REG(&mac, 0x104) = 0x11122233;
+    WMAC_REG(&mac, FORMAT) = 0x08100002;
+    WMAC_REG(&mac, OPTIONS) = 0x0500ff00;
+    WMAC_REG(&mac, OPTIONS + 4) = 0x05000018;
+    WMAC_REG(&mac, OPTIONS + 12) = 0x11122233;
     assert(esp_wifi_set_csi(true) == ESP_OK && esp_wifi_set_csi(true) == ESP_OK);
     assert(updates == 1 && !applied && rx_services_active());
     rx_services_sync(&mac);
     rx_services_sync(&mac);
     assert(applied == 1 && manual && shift == 15 && !legacy && ht && stbc && !filter && !merge);
-    assert(WMAC_REG(&mac, 0x9c) == 0x08900002 && WMAC_REG(&mac, 0xf8) == 0x2500ff00 &&
-           WMAC_REG(&mac, 0xfc) == 0x25000018 && WMAC_REG(&mac, 0x104) == 0x11122233);
+    assert(WMAC_REG(&mac, FORMAT) == FORMAT_ON && WMAC_REG(&mac, OPTIONS) == 0x2500ff00 &&
+           WMAC_REG(&mac, OPTIONS + 4) == 0x25000018 && WMAC_REG(&mac, OPTIONS + 12) == 0x11122233);
     csi_retune();
     rx_services_sync(&mac);
     assert(applied == 2);
     assert(esp_wifi_set_csi(false) == ESP_OK);
     rx_services_sync(&mac);
     assert(!rx_services_active() && applied == 3 && filter && merge && !manual);
-    assert(WMAC_REG(&mac, 0x9c) == 0x08100002 && WMAC_REG(&mac, 0xf8) == 0x0500ff00 &&
-           WMAC_REG(&mac, 0xfc) == 0x05000018 && WMAC_REG(&mac, 0x104) == 0x11122233);
+    assert(WMAC_REG(&mac, FORMAT) == FORMAT_OFF && WMAC_REG(&mac, OPTIONS) == 0x0500ff00 &&
+           WMAC_REG(&mac, OPTIONS + 4) == 0x05000018 && WMAC_REG(&mac, OPTIONS + 12) == 0x11122233);
     c = (wifi_csi_config_t){.lltf_en=true, .htltf_en=true, .stbc_htltf2_en=true};
     assert(esp_wifi_set_csi_config(&c) == ESP_OK && esp_wifi_set_csi(true) == ESP_OK);
     rx_services_sync(&mac);
@@ -135,17 +145,17 @@ static void record(uint8_t *word, unsigned wire, unsigned removed, uint8_t type)
 static size_t make(unsigned size, bool damaged, unsigned removed)
 {
     memset(raw, 0, sizeof(raw));
-    raw[0] = 53;
+    raw[0] = RSSI;
     raw[1] = (size > 128 ? 0x40 : 0) | 11;
     raw[3] = 0x10;
-    raw[21] = size;
-    raw[22] = size >> 8;
+    raw[LENGTH] = size;
+    raw[LENGTH + 1] = size >> 8;
     uint8_t *samples = raw + RX_PREFIX;
     memset(samples, 0x75, size);
     unsigned padded = (size + 3) & ~3u;
     unsigned wire = 59 + removed;
     record(samples + padded, wire, removed, 0x08);
-    if (damaged) {
+    if (damaged && DAMAGE) {
         status(samples, wire, removed);
         samples[padded + 1] &= 15;
         samples[padded + 2] = 0;
@@ -167,7 +177,7 @@ static void singles(void)
     const unsigned lengths[] = {124,126,128,242,252,256,376,380,384,612};
     for (size_t i = 0; i < sizeof(lengths)/sizeof(*lengths); ++i) {
         for (unsigned flags = 0; flags < 4; ++flags) {
-            bool damaged = flags & 1;
+            bool damaged = DAMAGE && (flags & 1);
             unsigned removed = flags & 2 ? 8 : 0;
             unsigned size = lengths[i];
             size_t n = make(size, damaged, removed);
@@ -290,8 +300,8 @@ static void malformed(void)
             continue;
         }
         memcpy(raw, original, end);
-        raw[21] = i;
-        raw[22] = i >> 8;
+        raw[LENGTH] = i;
+        raw[LENGTH + 1] = i >> 8;
         uint8_t *p = raw;
         size_t n = end;
         rx_services_read(&p, &n, 6, 0);
@@ -303,7 +313,7 @@ static void malformed(void)
     rx_services_read(&p, &n, 6, 0);
     assert(!p && !n && observed == before);
     n = make(128, true, 0);
-    raw[RX_PREFIX + 3] = 1;
+    raw[RX_PREFIX + (DAMAGE ? 0 : 128) + 3] = 1;
     p = raw;
     rx_services_read(&p, &n, 6, 0);
     assert(observed == before && !rx_unpack(p, n, deliver));

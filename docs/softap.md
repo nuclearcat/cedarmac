@@ -698,6 +698,19 @@ For a client missing packets after sleep, enable the [per-peer delivery
 counters](api.md#per-peer-delivery-counters) in a Wi-Fi API build to
 follow its queue, beacon indications, PS-Polls and acknowledgments.
 
+### Stations the AP does not know
+
+After an AP restart, stations may still believe they are connected. When
+one sends data, the AP answers with a deauthentication (reason 7, at most
+one per 100 ms) so it can join again. An idle station finds out when it
+next sends.
+
+ESP-IDF's station can stay stuck without this helping. If the AP returns
+about 6 to 8 seconds after its last beacon, while the station is probing
+for it, the station goes silent and does not reconnect. The same happens
+with ESP-IDF's own AP. An application can restart Wi-Fi when its traffic
+stops.
+
 ### Traffic priorities
 
 The AP advertises [WMM parameters](../components/cedarmac/wmm.c) in beacons and probe
