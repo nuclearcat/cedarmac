@@ -229,6 +229,13 @@ which ones to add to the numbered roadmap.
 - [x] Verify [protected traffic on two ESP32 boards](docs/cve-status.md#radio-tests),
   including key renewal, roaming, fragmentation, aggregation and every
   supported ESP-NOW v2 payload length. See the [verification limits](docs/cve-status.md#more-evidence-needed).
+- [ ] Report to Espressif that ESP-IDF's station gets stuck after a short AP
+  outage, without `WIFI_EVENT_STA_DISCONNECTED`. With ESP-IDF on both
+  boards, an ESP32 station got stuck in all 12 outages of 5.0 to 8.1 seconds
+  and recovered in all 6 of 8.6 to 10.1 seconds (v6.1.1 and v6.1-829). An
+  ESP32-S2 station got stuck in the only one tried, 1.4 seconds. First
+  test 1 to 5 seconds, ESP-IDF `master` and with PMF off, using the
+  ESP32 as the AP because the S2's USB console restarts disturb the timing.
 - [ ] Find why TCP is slower than with ESP-IDF's driver in AP+STA mode with
   ESP-NOW active. In the [ESP32-S2 comparison](docs/esp32s2.md#hardware-results)
   the board sent 1.0 to 1.1 Mbps against 1.4 to 1.5, and received 1.0 to 1.8

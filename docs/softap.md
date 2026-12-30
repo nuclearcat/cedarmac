@@ -705,11 +705,12 @@ one sends data, the AP answers with a deauthentication (reason 7, at most
 one per 100 ms) so it can join again. An idle station finds out when it
 next sends.
 
-ESP-IDF's station can stay stuck without this helping. If the AP returns
-about 6 to 8 seconds after its last beacon, while the station is probing
-for it, the station goes silent and does not reconnect. The same happens
-with ESP-IDF's own AP. An application can restart Wi-Fi when its traffic
-stops.
+ESP-IDF's station can stay stuck without this helping, also with
+ESP-IDF's own AP. After the AP was gone for 5 to 8 seconds, the station
+stopped receiving replies and reported no disconnect. After 8.6 seconds
+or more it recovered. The cause and the shortest affected outage are
+[not known yet](../TODO.md#-hardware-validation). An application can
+restart Wi-Fi when its traffic stops.
 
 ### Traffic priorities
 
