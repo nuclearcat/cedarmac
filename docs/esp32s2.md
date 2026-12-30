@@ -1,16 +1,18 @@
 # ESP32-S2 (experimental)
 
 The [passive monitor](monitor.md) and [standalone ESP-NOW](espnow.md) run
-on the ESP32-S2, with [precise frame times](ranging.md). Station, SoftAP
-and the ESP-IDF API are not enabled for this chip yet. The build stops if
-you select them.
+on the ESP32-S2, with [precise frame times](ranging.md). So does the
+station, on its own or through the ESP-IDF API with
+`CONFIG_CEDARMAC_STA_ONLY=y`. SoftAP, IBSS, CSI, light sleep and the full
+ESP-IDF API are not supported yet. The build stops if you select them.
 
 ```sh
 idf.py -B build-s2 -D IDF_TARGET=esp32s2 -D SDKCONFIG=build-s2/sdkconfig \
     -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.monitor.defaults;sdkconfig.s2.defaults" build
 ```
 
-Use `sdkconfig.espnow.defaults` in place of the monitor file for ESP-NOW.
+Use `sdkconfig.espnow.defaults` in place of the monitor file for ESP-NOW,
+or leave it out for the station.
 The radio still uses ESP-IDF's `libphy.a`.
 
 ## What was checked
@@ -21,9 +23,29 @@ apart, channel 6, 2026-12-30:
 - Monitor: 2,499 of 2,500 broadcast frames at 6 Mbps in 25 seconds.
 - ESP-NOW transmit: 2,499 of 2,499 clear unicast frames acknowledged at
   1, 6 and 24 Mbps. The responder ran ESP-IDF's driver.
+- Station: WPA2-CCMP, DHCP, HT20 and Block ACK in both directions with an
+  ESP-IDF access point on the ESP32. Verified UDP echoes of 32 to 1,472
+  bytes had no loss or corruption with TX A-MPDU (1,650), with modem sleep
+  (780) and through the ESP-IDF API with both (480).
+- Modem sleep: radio off 75% of the time with one echo per second, one
+  missed beacon in 45 seconds.
 
-Not checked: ESP-NOW reception by an application, encryption, HT rates,
-aggregation, CSI, sleep, channel changes under load, output power.
+TCP over the same link, 160 MHz CPU, no sleep, 5-second runs. The access
+point limits both drivers, so this is a comparison and not a maximum:
+
+| | CedarMAC | ESP-IDF |
+| --- | --- | --- |
+| Up | 3.43-3.46 Mbps | 3.21-3.24 Mbps |
+| Down | 4.52-4.86 Mbps | 4.30-4.32 Mbps |
+
+CedarMAC ran without TX A-MPDU here. Enabling it gave 3.29 to 3.39 Mbps up.
+
+The ESP-IDF API run used a checkout older than v6.1.1. Its missing
+`max_scan_ap_num` scan field was replaced with zero in the test copy.
+
+Not checked: other access points, WPA, WPA3, protected management frames,
+roaming, HT40, ESP-NOW reception by an application, encrypted ESP-NOW,
+long runs, output power.
 
 ## Differences from the original ESP32
 

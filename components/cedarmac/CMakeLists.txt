@@ -110,12 +110,17 @@ idf_component_register(SRCS ${role} INCLUDE_DIRS "include" PRIV_REQUIRES ${deps}
                        LDFRAGMENTS "linker.lf")
 
 if(CONFIG_IDF_TARGET_ESP32S2)
-    if(NOT CONFIG_CEDARMAC_MONITOR AND NOT CONFIG_CEDARMAC_NOW_ONLY)
-        message(FATAL_ERROR "CedarMAC on the ESP32-S2 supports the monitor and standalone ESP-NOW so far. "
-                            "Enable CONFIG_CEDARMAC_MONITOR or CONFIG_CEDARMAC_NOW_ONLY.")
+    if(CONFIG_CEDARMAC_FULL_API)
+        message(FATAL_ERROR "On the ESP32-S2 the ESP-IDF API supports the station only so far. "
+                            "Enable CONFIG_CEDARMAC_STA_ONLY.")
     endif()
+    foreach(feature CSI BT_COEX SOFTAP APSTA LIGHT_SLEEP IBSS WDS VIRTUAL_AP)
+        if(CONFIG_CEDARMAC_${feature})
+            message(FATAL_ERROR "CONFIG_CEDARMAC_${feature} is not supported on the ESP32-S2 yet. See docs/esp32s2.md.")
+        endif()
+    endforeach()
 elseif(NOT CONFIG_IDF_TARGET_ESP32)
-    message(FATAL_ERROR "CedarMAC requires the original ESP32 or, for the monitor, the ESP32-S2.")
+    message(FATAL_ERROR "CedarMAC requires the original ESP32 or the ESP32-S2.")
 endif()
 
 if(CONFIG_APP_NO_BLOBS)

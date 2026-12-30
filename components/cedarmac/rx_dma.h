@@ -25,7 +25,7 @@ enum {
 #ifdef CONFIG_CEDARMAC_WDS
     RX_BUFFER_SIZE = RX_PREFIX + 2 * 1560,
 #else
-    RX_BUFFER_SIZE = 3136,
+    RX_BUFFER_SIZE = RX_PREFIX + 3112,
 #endif
 };
 
