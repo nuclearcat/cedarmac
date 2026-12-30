@@ -109,14 +109,14 @@ endif()
 idf_component_register(SRCS ${role} INCLUDE_DIRS "include" PRIV_REQUIRES ${deps}
                        LDFRAGMENTS "linker.lf")
 
-if(CONFIG_IDF_TARGET_ESP32S2)
+if(CONFIG_IDF_TARGET_ESP32S2 OR CONFIG_IDF_TARGET_ESP32S3 OR CONFIG_IDF_TARGET_ESP32C3)
     foreach(feature BT_COEX IBSS WDS VIRTUAL_AP)
         if(CONFIG_CEDARMAC_${feature})
-            message(FATAL_ERROR "CONFIG_CEDARMAC_${feature} is not supported on the ESP32-S2 yet. See docs/esp32s2.md.")
+            message(FATAL_ERROR "CONFIG_CEDARMAC_${feature} is only supported on the original ESP32.")
         endif()
     endforeach()
 elseif(NOT CONFIG_IDF_TARGET_ESP32)
-    message(FATAL_ERROR "CedarMAC requires the original ESP32 or the ESP32-S2.")
+    message(FATAL_ERROR "CedarMAC supports the original ESP32, ESP32-S2, ESP32-S3 and ESP32-C3.")
 endif()
 
 if(CONFIG_APP_NO_BLOBS)

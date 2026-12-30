@@ -897,6 +897,12 @@ CedarMAC station and 104 of 144 with the stock station. These
 are [association counters](api.md#diagnostics). Individual retries can
 complete delivery when a member or acknowledgement is lost.
 
+On the ESP32-S3 and ESP32-C3 this case is too light to be a reliable test.
+Pairs form only when two packets are already waiting, and one of four runs
+on the ESP32-S3 passed. Under a steady stream of 1,000-byte datagrams an
+ESP-IDF station answered 100 of 100 pairs from the ESP32-S3 and 81 of 100
+from the ESP32-C3.
+
 A repeat with mixed packet sizes, AP airtime accounting and
 multicast conversion enabled delivered all 1,536 datagrams in six
 runs. The AP confirmed 102 of 108 aggregate members with CedarMAC

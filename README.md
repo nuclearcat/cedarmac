@@ -38,6 +38,7 @@ Roaming, SmartConfig and saved Wi-Fi profiles may need changes.
 - For [Classic Bluetooth](docs/integration.md#optional-classic-scheduler), the experimental scheduler uses ESP-IDF's proprietary `libcoexist.a`. It is off by default. One laptop L2CAP link passed both startup orders with a separate Wi-Fi AP. [Sustained traffic](docs/sleep.md#matched-channel-tests) can lose replies, and [Classic on both ESP32 boards](docs/integration.md#classic-on-both-esp32-boards) remains unreliable.
 
 - Try the experimental [ESP32-S2 port](docs/esp32s2.md): station, SoftAP, ESP-NOW, monitor, CSI and the ESP-IDF API, with [nanosecond frame times](docs/ranging.md).
+- The [ESP32-S3 and ESP32-C3 port](docs/esp32s3-c3.md) covers the same roles and is also experimental.
 
 ### ESP-NOW on Linux and OpenWrt
 

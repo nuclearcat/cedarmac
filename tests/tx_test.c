@@ -90,15 +90,15 @@ int main(void)
     ht_link_t link = {.mcs = 255, .secondary = 3};
     tx_member_t first = tx_member_layout(94, 4095, 0x15, &link, false);
     tx_member_t last = tx_member_layout(94, 4096, 0x15, &link, true);
-    assert(first.span + last.span == 198 && first.prefix == 0xff00005e && last.prefix == 94);
+    assert(first.span + last.span == 198 && first.prefix[0] == 0xff00005e && last.prefix[0] == 94);
     assert(!tx_member_layout(94, 1, 9, &link, false).span);
     assert(!tx_member_layout(26, 1, 0x10, &link, false).span);
     assert(!tx_member_layout(2041, 1, 0x10, &link, true).span);
     link.ampdu_params = 7 << 2;
     first = tx_member_layout(94, 256, 0x1f, &link, false); // 16 us at 150 Mbps
     last = tx_member_layout(94, 257, 0x1f, &link, true);
-    assert(first.span + last.span == 398 && first.prefix == (50 << 12) + 94);
-    assert(last.prefix == 0x0100005e && last.span == 98);
+    assert(first.span + last.span == 398 && first.prefix[0] == (50 << 12) + 94);
+    assert(last.prefix[0] == 0x0100005e && last.span == 98);
     for (unsigned len = 30; len <= 1556; ++len) {
         for (unsigned density = 0; density < 8; ++density) {
             link.ampdu_params = density << 2;
@@ -107,10 +107,10 @@ int main(void)
             unsigned start = first.span;
             assert(start >= len + 4 && start >= bytes && !(start & 3));
             assert(start < len + 8 || start < bytes + 4);
-            assert((first.prefix & 4095) == len && start + 1560 <= 4095);
-            assert(start == 4 * ((len + 3) / 4 + 1 + ((first.prefix >> 12) & 127)));
+            assert((first.prefix[0] & 4095) == len && start + 1560 <= 4095);
+            assert(start == 4 * ((len + 3) / 4 + 1 + ((first.prefix[0] >> 12) & 127)));
             last = tx_member_layout(len, 512, 0x1f, &link, true);
-            assert(last.span == 4 + len && last.prefix == len);
+            assert(last.span == 4 + len && last.prefix[0] == len);
         }
     }
     assert(tx_ht_duration(0x16, false) == 0x002c002c);

@@ -14,6 +14,8 @@ void now_attach(const uint8_t *station, const uint8_t *ap, void (*wake)(void));
 bool now_detach(void);
 void now_home(uint8_t channel, bool station, bool ap);
 bool now_active(void);
+// Nothing queued, in flight or visiting another channel.
+bool now_idle(void);
 // The interval belongs to the station. The receive window lasts only
 // for one esp_now_init session. All settings wake the radio task.
 esp_err_t now_set_interval(uint16_t ms);

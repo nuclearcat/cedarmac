@@ -156,7 +156,7 @@ static void ap_aggregate(void)
     tx_frame_t members[2];
     ht_link_t link = {.mcs = 0xff};
     for (unsigned i = 0; i < 2; ++i) {
-        uint8_t *p = storage[i] + TX_DELIMITER;
+        uint8_t *p = storage[i] + TX_PREFIX;
         p[0] = 0x88;
         p[1] = 0x42;
         memcpy(p + 4, peer, 6);

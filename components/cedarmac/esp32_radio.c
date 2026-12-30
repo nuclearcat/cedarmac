@@ -27,7 +27,25 @@
 // sleep. All station and wake deadlines here already use esp_timer.
 wifi_mac_time_update_cb_t s_wifi_mac_time_update_cb = NULL;
 
-#ifdef CONFIG_IDF_TARGET_ESP32S2
+#ifdef WMAC_LAYOUT_S3
+// ESP32-S3 and ESP32-C3 entry points absent from the public IDF headers.
+extern int phy_change_channel(uint16_t mhz, int reserved, int offset, int8_t side);
+extern void phy_disable_low_rate(void);
+extern void noise_check_loop(int enable, int update);
+extern int read_hw_noisefloor(void);
+
+static void tune(uint8_t center, uint8_t side)
+{
+    phy_change_channel(center == 14 ? 2484 : 2407 + 5 * center, 1, 0, side);
+}
+
+// As on the ESP32-S2, ESP-IDF's PHY component tracks power by itself. Its
+// driver also leaves the gain control to the channel change.
+static void disable_wifi_agc(void) {}
+static void enable_wifi_agc(void) {}
+static void bb_wdt_int_enable(uint8_t enable) { (void)enable; }
+static void bb_wdt_timeout_clear(void) {}
+#elif defined(CONFIG_IDF_TARGET_ESP32S2)
 // ESP32-S2 libphy and ROM entry points absent from the public IDF headers.
 extern int phy_change_channel(uint16_t mhz, int reserved, int offset, int8_t side);
 extern void disable_wifi_agc(void);
@@ -94,7 +112,7 @@ bool esp32_radio_pause(void)
 static void reset_mac(void)
 {
     periph_module_reset(PERIPH_WIFI_MODULE);
-#ifndef CONFIG_IDF_TARGET_ESP32S2
+#ifdef WMAC_LAYOUT_ESP32
     // Gating the Wi-Fi clock just after reset can stall an active
     // Classic link. Restore Bluetooth priority first, as at startup.
     coex_bt_high_prio();
@@ -211,7 +229,7 @@ void esp32_radio_handle_irq(uint32_t cause)
 
 bool esp32_radio_tx_complete(void)
 {
-#ifdef CONFIG_IDF_TARGET_ESP32S2
+#ifndef WMAC_LAYOUT_ESP32
     return false;
 #else
     // Match the measured ESP32 PHY cadence even if several DMA slots

@@ -21,9 +21,13 @@ void wmac_csi(wmac_t *mac, bool enabled, bool ack);
 enum {
     WMAC_RX_REFRESH = 1,
     WMAC_IRQ_BB_WATCHDOG = 1u << 11,
+#ifdef WMAC_LAYOUT_S3
+    WMAC_IRQ_DMA_FAULT   = 1u << 21,
+    WMAC_IRQ_MASK   = 0x19a879e0,
+#else
     WMAC_IRQ_DMA_FAULT   = (1u << 21) | (1u << 22),
     WMAC_IRQ_MASK   = 0x01e839e0,
-    WMAC_NO_NEXT    = 0x3ff00000,
+#endif
 };
 #define WMAC_RX_ENABLE (1u << 31)
 

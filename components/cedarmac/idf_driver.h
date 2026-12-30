@@ -324,9 +324,11 @@ void idf_radio_stats(idf_stats_t *snapshot);
 void idf_ap_stats(idf_stats_t *snapshot);
 #ifdef CONFIG_CEDARMAC_STA_ONLY
 static inline bool idf_now_busy(void) { return false; }
+static inline bool idf_now_idle(void) { return true; }
 static inline bool idf_now_detach(void) { return true; }
 #else
 bool idf_now_busy(void);
+bool idf_now_idle(void);
 // Whether ESP-NOW may use the radio on its tuned channel.
 bool idf_now_ready(uint8_t tuned);
 bool idf_now_detach(void);

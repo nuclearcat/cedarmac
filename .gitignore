@@ -1,9 +1,12 @@
 /build/
 /build-*/
+/tests/ranging/build-*/
+/tests/ranging/base.defaults
 /backups/
 /sdkconfig
 /sdkconfig.*
 !/sdkconfig.defaults
+!/sdkconfig.usb-jtag.defaults
 !/sdkconfig.dfs.defaults
 !/sdkconfig.light-sleep.defaults
 !/sdkconfig.softap.defaults

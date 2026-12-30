@@ -243,6 +243,15 @@ done
     tests/csi_test.c "$driver"/{csi,rx_services,rx_info,rx_dma}.c \
     "$hardware"/{wmac,keys}.c -pthread -o "$tmp/csi_s2"
 "$tmp/csi_s2"
+for chip in S3 C3; do
+    "$cc" "${flags[@]}" "${s2[@]}" -Wall -Wextra -DCONFIG_IDF_TARGET_ESP32$chip=1 tests/s3_test.c \
+        "$driver"/{rx_info,rx_dma,tx_dma,tx_control,wmm}.c "$hardware"/{wmac,keys}.c -o "$tmp/s3_test"
+    "$tmp/s3_test"
+done
+"$cc" "${flags[@]}" "${s2[@]}" -Wall -Wextra -DCONFIG_IDF_TARGET_ESP32S3=1 -DCONFIG_CEDARMAC_CSI=1 \
+    tests/csi_test.c "$driver"/{csi,rx_services,rx_info,rx_dma}.c \
+    "$hardware"/{wmac,keys}.c -pthread -o "$tmp/csi_s3"
+"$tmp/csi_s3"
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_CSI=1 \
     tests/csi_test.c "$driver"/{csi,rx_services,rx_info,rx_dma}.c \
     "$hardware"/{wmac,keys}.c -pthread -o "$tmp/csi"

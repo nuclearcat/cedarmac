@@ -26,6 +26,13 @@ bool cedarmac_rx_time(uint64_t *time);
 // Returns false for 802.11b rates and on the original ESP32.
 bool cedarmac_tx_time(uint64_t *sent, uint64_t *acked);
 
+// Departure of the ACK this chip sent for the frame being delivered. With
+// cedarmac_rx_time() it gives the exact turnaround. Call only from inside
+// the promiscuous receive callback. Waits about 50 us for the hardware.
+// Returns false if no ACK was sent, for 802.11b rates, while CSI is
+// enabled, and on chips other than the ESP32-S3 and ESP32-C3.
+bool cedarmac_rx_ack_time(uint64_t *time);
+
 // Later minus earlier, across a wrap. Valid for spans under 35 minutes.
 static inline int64_t cedarmac_time_diff(uint64_t later, uint64_t earlier)
 {

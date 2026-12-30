@@ -5,6 +5,17 @@
 
 static int8_t noise_floor;
 
+// The last byte of the word with the antenna and the fine time correction.
+enum {
+#if defined(WMAC_LAYOUT_S3)
+    ANTENNA = 31,
+#elif defined(CONFIG_IDF_TARGET_ESP32S2)
+    ANTENNA = 27,
+#else
+    ANTENNA = 23,
+#endif
+};
+
 void rx_info_set_noise(int dbm)
 {
     noise_floor = dbm;
@@ -14,8 +25,8 @@ void rx_info(wifi_pkt_rx_ctrl_t *info, const uint8_t *v, uint8_t channel,
              uint8_t secondary, unsigned members)
 {
     memset(info, 0, sizeof(*info));
-    // The original ESP32 reports signal power with a 96 dB bias, the S2
-    // in dBm. The noise floor is a separate, changing PHY measurement.
+    // The original ESP32 reports signal power with a 96 dB bias, later
+    // chips in dBm. The noise floor is a separate, changing PHY measurement.
     info->rssi = rx_dbm(v);
     info->rate = v[1] & 31;
     info->sig_mode = v[1] >> 6;
@@ -36,16 +47,12 @@ void rx_info(wifi_pkt_rx_ctrl_t *info, const uint8_t *v, uint8_t channel,
     info->secondary_channel = secondary == 3 ? WIFI_SECOND_CHAN_BELOW :
                               secondary == 1 ? WIFI_SECOND_CHAN_ABOVE : WIFI_SECOND_CHAN_NONE;
     info->timestamp = v[12] | (v[13] << 8) | (v[14] << 16) | ((uint32_t)v[15] << 24);
-#ifdef CONFIG_IDF_TARGET_ESP32S2
-    info->ant = v[27] >> 7;
-#else
-    info->ant = v[23] >> 7;
-#endif
+    info->ant = v[ANTENNA] >> 7;
 }
 
 bool rx_time(const uint8_t *v, uint64_t *time)
 {
-#ifdef CONFIG_IDF_TARGET_ESP32S2
+#ifndef WMAC_LAYOUT_ESP32
     // DSSS and CCK frames leave stale or random values in these fields.
     bool ofdm = v[1] >> 6 || (v[1] & 31) >= 8;
     unsigned tick = v[11] & 127;
@@ -54,7 +61,7 @@ bool rx_time(const uint8_t *v, uint64_t *time)
     }
     uint32_t us = v[12] | (v[13] << 8) | (v[14] << 16) | ((uint32_t)v[15] << 24);
     // A signed 11-bit correction, of which the magnitude is added.
-    unsigned fine = (v[26] >> 4) | ((v[27] & 127) << 4);
+    unsigned fine = (v[ANTENNA - 1] >> 4) | ((v[ANTENNA] & 127) << 4);
     if (fine > 1023) {
         fine = 2048 - fine;
     }
@@ -62,6 +69,28 @@ bool rx_time(const uint8_t *v, uint64_t *time)
     const uint64_t span = (uint64_t)CEDARMAC_TIME_PER_US << 32, preamble = 13312;
     uint64_t t = (uint64_t)us * CEDARMAC_TIME_PER_US + tick * 8 + fine;
     *time = (t + span - preamble) % span;
+    return true;
+#else
+    (void)v;
+    (void)time;
+    return false;
+#endif
+}
+
+bool rx_ack_time(const volatile uint8_t *v, uint64_t *time)
+{
+#ifdef WMAC_LAYOUT_S3
+    bool ofdm = v[1] >> 6 || (v[1] & 31) >= 8;
+    uint32_t us = v[36] | (v[37] << 8) | (v[38] << 16) | ((uint32_t)v[39] << 24);
+    uint32_t start = v[12] | (v[13] << 8) | (v[14] << 16) | ((uint32_t)v[15] << 24);
+    unsigned tick = v[40] & 127;
+    // The words keep old values when the frame needed no response. An ACK
+    // leaves within one frame of the longest airtime (5.5 ms).
+    if (!ofdm || tick >= 80 || us - start - 1 >= 6000) {
+        return false;
+    }
+    const uint64_t span = CEDARMAC_TIME_SPAN;
+    *time = ((uint64_t)us * CEDARMAC_TIME_PER_US + tick * 8 + span - 5120) % span;
     return true;
 #else
     (void)v;

@@ -79,10 +79,10 @@ static WORD_ALIGNED_ATTR rx_queue_t rx;
 #endif
 static DMA_ATTR tx_dma_t tx;
 enum { AP_TX_BYTES = 1600 };
-_Static_assert(AP_TX_BYTES >= TX_DELIMITER + STA_MAX_TX + TX_TAILROOM, "AP TX tailroom");
+_Static_assert(AP_TX_BYTES >= TX_PREFIX + STA_MAX_TX + TX_TAILROOM, "AP TX tailroom");
 #ifdef CONFIG_CEDARMAC_AP_TX_AMPDU
 static WORD_ALIGNED_ATTR uint8_t buffers[2][AP_TX_BYTES];
-static uint8_t *const frame = buffers[0] + TX_DELIMITER;
+static uint8_t *const frame = buffers[0] + TX_PREFIX;
 static DMA_ATTR mac_desc_t tail;
 static struct {
     tx_ampdu_t state;
@@ -373,7 +373,7 @@ static void retry_members(void)
 static bool send_pair(int64_t now)
 {
     ht_link_t link;
-    uint8_t *member = buffers[1] + TX_DELIMITER;
+    uint8_t *member = buffers[1] + TX_PREFIX;
     size_t n = softap_next_member(tx_owner(), &meta, now, member, &pair.meta[1], &link);
     if (!n) {
         return false;

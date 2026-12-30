@@ -7,6 +7,7 @@
 #endif
 #include "mac_dma.h"
 #include "rx_window.h"
+#include "wmac_layout.h"
 
 // Two full MTUs fit in a slot. Only a station-only build can opt
 // into fewer slots. The largest accepted frame stays the same.
@@ -16,7 +17,9 @@ enum {
 #else
     RX_POOL = 10,
 #endif
-#ifdef CONFIG_IDF_TARGET_ESP32S2
+#if defined(WMAC_LAYOUT_S3)
+    RX_PREFIX = 44, RX_CSI_LENGTH = 29,
+#elif defined(CONFIG_IDF_TARGET_ESP32S2)
     RX_PREFIX = 32, RX_CSI_LENGTH = 25,
 #else
     RX_PREFIX = 24, RX_CSI_LENGTH = 21,
@@ -64,7 +67,7 @@ typedef struct {
 // Signal power in dBm from the first byte of the receive vector.
 static inline int rx_dbm(const uint8_t *vector)
 {
-#ifdef CONFIG_IDF_TARGET_ESP32S2
+#ifndef WMAC_LAYOUT_ESP32
     return (int8_t)vector[0];
 #else
     return (int)vector[0] - 96;

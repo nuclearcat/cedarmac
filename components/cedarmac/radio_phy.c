@@ -2,10 +2,25 @@
 #include "radio_phy.h"
 #include "esp_phy_init.h"
 
-// The ESP32-S2 libphy has no such entry point.
-#if (defined(CONFIG_CEDARMAC_MODEM_SLEEP) || defined(CONFIG_CEDARMAC_NOW_ONLY)) && \
-    !defined(CONFIG_IDF_TARGET_ESP32S2)
+// The ESP32-S2 libphy has no such entry point. On the ESP32-S3 and ESP32-C3
+// it connects the baseband to the MAC, and nothing is received without it.
+#if defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32C3) || \
+    ((defined(CONFIG_CEDARMAC_MODEM_SLEEP) || defined(CONFIG_CEDARMAC_NOW_ONLY)) && \
+     !defined(CONFIG_IDF_TARGET_ESP32S2))
 #define WIFI_ENABLE_HINT
+#endif
+
+// These chips lose PHY registers whenever the radio powers down. ESP-IDF
+// saves and restores them only while this memory is held. Without it the
+// ESP32-C3 wakes about 50 dB less sensitive. Releasing it makes the next
+// start on the ESP32-C3 initialize the PHY again.
+#if defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32C3)
+#include "esp_private/sleep_modem.h"
+static void retention_open(void) { esp_phy_modem_init(SLEEP_MODEM_WIFI); }
+static void retention_close(void) { esp_phy_modem_deinit(SLEEP_MODEM_WIFI); }
+#else
+static void retention_open(void) {}
+static void retention_close(void) {}
 #endif
 
 #ifdef CONFIG_CEDARMAC_IDF_API
@@ -150,6 +165,7 @@ esp_err_t radio_phy_open(void)
     if (err != ESP_OK) {
         return err;
     }
+    retention_open();
     err = radio_phy_wake();
 #ifdef CONFIG_CEDARMAC_LIGHT_SLEEP
     if (err == ESP_OK) {
@@ -160,11 +176,13 @@ esp_err_t radio_phy_open(void)
     }
 #endif
     if (err != ESP_OK) {
+        retention_close();
         ESP_ERROR_CHECK(esp_pm_lock_delete(apb));
         apb = NULL;
     }
     return err;
 #else
+    retention_open();
     return radio_phy_wake();
 #endif
 }
@@ -175,6 +193,7 @@ void radio_phy_close(void)
     light_sleep_close();
 #endif
     radio_phy_sleep();
+    retention_close();
 #ifdef CONFIG_PM_ENABLE
     ESP_ERROR_CHECK(esp_pm_lock_delete(apb));
     apb = NULL;
