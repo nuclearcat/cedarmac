@@ -1687,8 +1687,7 @@ static void radio_step(void)
     ap_seq = softap_radio_sequences();
 #endif
 #ifdef CONFIG_CEDARMAC_IDF_API
-    bool home = !paused && !idf.roaming && !idf.ap_target && !idf.connecting &&
-                !idf_visit_busy() && tuned_channel == idf.home;
+    bool home = !paused && idf_now_ready(tuned_channel);
     now_home(home ? tuned_channel : 0, home && idf_station(), home && idf_ap());
 #else
     bool home = !paused && !sta.roam.phase && !sta.btm.phase && (link_up || ap_seq);
@@ -2416,6 +2415,17 @@ bool idf_radio_btm(const idf_btm_query_t *query)
     return sta.btm.supported && (!query || sta_btm_query(&sta, query->reason, &query->candidates, now_ms()));
 }
 
+#ifdef CONFIG_CEDARMAC_ESPNOW
+// Withdraw the channel before a retune. This stops retries, so at most
+// one attempt remains on the air. The radio loop restores the channel.
+static bool suspend_peers(void)
+{
+    now_home(0, false, false);
+    idf_radio_drain_aux();
+    return now_radio_idle();
+}
+#endif
+
 esp_err_t idf_radio_join(const idf_seen_t *target)
 {
     idf_profile_t *p = &idf.profiles[WIFI_IF_STA];
@@ -2430,6 +2440,12 @@ esp_err_t idf_radio_join(const idf_seen_t *target)
     if (channel && !sta_in_channels(idf.channels, channel)) {
         return ESP_ERR_INVALID_ARG;
     }
+#ifdef CONFIG_CEDARMAC_ESPNOW
+    // A join on the AP's own 20 MHz channel does not retune.
+    if ((!idf_ap() || tuned_secondary) && !suspend_peers()) {
+        return ESP_ERR_WIFI_STATE;
+    }
+#endif
     if (!sta_init(&sta, idf.mac[WIFI_IF_STA], p->ssid, channel)) {
         return ESP_ERR_INVALID_ARG;
     }

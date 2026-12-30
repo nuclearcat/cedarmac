@@ -49,6 +49,17 @@ apart, channel 6, 2026-12-30:
   corrupted. TCP was slower than with ESP-IDF's driver on the same board:
   1.0 to 1.1 Mbps from the ESP32-S2 against 1.4 to 1.5, and 1.0 to 1.8 Mbps
   to it against 2.1 to 2.2. The cause is not known.
+- Reconnecting with ESP-NOW active: with its AP absent, the AP+STA node made
+  17 failed attempts without losing one of 100 broadcasts, then joined. A
+  station searching all channels rejoined after each of four deliberate
+  disconnections, with 1,000 echoes intact and encrypted ESP-NOW working
+  again each time. An original ESP32 did the same over eight joins and
+  2,000 echoes. With CedarMAC on both boards in AP+STA mode, all 2,750
+  echoes were intact.
+
+A station can miss an access point that restarts within about a second. It
+then stays associated without traffic. This was seen with CedarMAC on the
+ESP32, before and after the reconnect change, and once with ESP-IDF's driver.
 
 TCP over the same link, 160 MHz CPU, no sleep, 5-second runs. The access
 point limits both drivers, so this is a comparison and not a maximum:
@@ -63,9 +74,8 @@ CedarMAC ran without TX A-MPDU here. Enabling it gave 3.29 to 3.39 Mbps up.
 The ESP-IDF API runs used a checkout older than v6.1.1. Its missing
 `max_scan_ap_num` scan field was replaced with zero in the test copy.
 
-Not checked: more than one SoftAP client, other access points, WPA, WPA3, protected management frames,
-roaming, HT40,
-longer runs, output power.
+Not checked: more than one SoftAP client, other access points, WPA, WPA3,
+protected management frames, roaming, HT40, longer runs, output power.
 
 ## USB console
 

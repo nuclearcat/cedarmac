@@ -806,6 +806,15 @@ void idf_disconnected(unsigned reason)
     leave_station(reason, false);
 }
 
+#ifndef CONFIG_CEDARMAC_STA_ONLY
+bool idf_now_ready(uint8_t tuned)
+{
+    // A station searches other channels unless it shares its AP's channel.
+    return !idf.roaming && !idf.ap_target && (!idf.connecting || idf_ap()) &&
+           !idf_visit_busy() && tuned == idf.home;
+}
+#endif
+
 bool idf_join_tick(const station_t *sta, int64_t now)
 {
 #ifdef CONFIG_CEDARMAC_SCAN_CONNECT
@@ -1459,7 +1468,9 @@ static esp_err_t station_command(idf_command_t *cmd)
         return idf_wds_queue(cmd->input, cmd->value);
 #endif
     case IDF_CONNECT: {
-        if (idf.connected || idf.connecting || idf.scanning || channel_reserved()) {
+        // Joining only suspends ESP-NOW. Applications may reconnect while
+        // it is initialized, but must finish a temporary channel first.
+        if (idf.connected || idf.connecting || idf.scanning || idf.transmitting || idf_visit_busy()) {
             return ESP_ERR_WIFI_STATE;
         }
         if (!idf.profiles[WIFI_IF_STA].ssid[0]) {

@@ -321,5 +321,7 @@ static inline bool idf_now_busy(void) { return false; }
 static inline bool idf_now_detach(void) { return true; }
 #else
 bool idf_now_busy(void);
+// Whether ESP-NOW may use the radio on its tuned channel.
+bool idf_now_ready(uint8_t tuned);
 bool idf_now_detach(void);
 #endif
