@@ -108,6 +108,11 @@ static void gateway(void)
     assert(cedarmac_now_set_responder(plain, true) == ESP_ERR_ESPNOW_ARG);
     assert(cedarmac_now_set_responder(hub, true) == ESP_OK);
     assert(!receive(hub, q, false));
+    // No callback is registered. A clear broadcast must not reach one.
+    uint8_t clear[NOW_MAX_WIRE];
+    size_t n = now_encode(clear, NOW_FRAME, hub, now_broadcast, now_oui, 1, q, SIZE);
+    wifi_pkt_rx_ctrl_t info = {.channel = channel};
+    assert(n && !now_receive(&mac, clear, n, 0, &info));
     assert(receive(hub, q, true));
     now_tx_t tx = take(reply);
     q[TYPE] = 2;
