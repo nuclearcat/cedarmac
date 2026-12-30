@@ -223,6 +223,11 @@ which ones to add to the numbered roadmap.
 
 ### 🧪 Hardware validation
 
+- [ ] Find why TCP is slower than with ESP-IDF's driver in AP+STA mode with
+  ESP-NOW active. In the [ESP32-S2 comparison](docs/esp32s2.md#hardware-results)
+  the board sent 1.0 to 1.1 Mbps against 1.4 to 1.5, and received 1.0 to 1.8
+  against 2.1 to 2.2. Station-only TCP matches ESP-IDF on both chips. Repeat
+  without ESP-NOW and with one direction at a time to separate the causes.
 - [ ] Reproduce the intermittent [OpenWrt join failures](docs/openwrt.md#test-setup)
   with Bluetooth off. Record the connection phase and disconnect reason
   on cold starts with each driver. Count failures before DHCP separately
