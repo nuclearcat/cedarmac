@@ -6,8 +6,12 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef CONFIG_CEDARMAC_CSI
+#include "csi.h"
+#endif
 #ifdef ESP_PLATFORM
 #include "esp_rom_crc.h"
+#include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
 static portMUX_TYPE guard = portMUX_INITIALIZER_UNLOCKED;
 static void lock(void) { portENTER_CRITICAL(&guard); }
@@ -210,6 +214,28 @@ esp_err_t esp_wifi_set_promiscuous_ctrl_filter(const wifi_promiscuous_filter_t *
     atomic_store(&controls, filter->filter_mask);
     update();
     return ESP_OK;
+}
+
+bool cedarmac_rx_ack_time(uint64_t *time)
+{
+#ifdef WMAC_LAYOUT_S3
+#ifdef CONFIG_CEDARMAC_CSI
+    // The samples follow the vector, whose copy misses the late words.
+    if (csi_enabled()) {
+        return false;
+    }
+#endif
+    if (!current || !time) {
+        return false;
+    }
+#ifdef ESP_PLATFORM
+    esp_rom_delay_us(50);
+#endif
+    return rx_ack_time(current, time);
+#else
+    (void)time;
+    return false;
+#endif
 }
 
 bool cedarmac_rx_time(uint64_t *time)

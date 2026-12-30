@@ -13,10 +13,16 @@
 enum {
     TX_ERROR_CLEAR = WMAC_TX_ERROR_CLEAR, TX_ERROR = WMAC_TX_ERROR,
     TX_DONE_CLEAR = WMAC_TX_DONE_CLEAR, TX_DONE = WMAC_TX_DONE,
-    ACCESS = WMAC_TX_ACCESS, COMMAND = WMAC_TX_COMMAND, PHY = 0x1258,
+    ACCESS = WMAC_TX_ACCESS, COMMAND = WMAC_TX_COMMAND, PHY = WMAC_TX_PHY,
+#ifdef WMAC_LAYOUT_S3
+    RATE = 0, PRIORITY = 4, HT_SIG = 8, HT_LENGTH = 24, RESPONSE = 28, DURATION = 32,
+    PMD = 40, BA_HIGH = 44, BA_LOW = 48, BA_INFO = 60,
+    SENT_US = 64, SENT_TICK = 68, ACKED = 72,
+#else
     RATE = 0, ANTENNA = 4, HT_SIG = 8, HT_LENGTH = 12, DURATION = 16,
     PMD = 24, BA_HIGH = 28, BA_LOW = 32, BA_INFO = 44,
     SENT_US = 48, SENT_TICK = 52, ACKED = 56,
+#endif
 };
 
 // Slots 0/2 are station control/data. AP traffic uses slot 0 alone,
@@ -40,21 +46,34 @@ static bool valid(const tx_frame_t *f)
            (f->payload[0] != 0x88 || f->len >= data_header_size(f->payload) + 4);
 }
 
-static void describe(mac_desc_t *desc, const tx_frame_t *frame, mac_desc_t *next, uint32_t prefix)
+static void describe(mac_desc_t *desc, const tx_frame_t *frame, mac_desc_t *next, const uint32_t *prefix)
 {
     unsigned length = frame->len;
     uint8_t *data = frame->payload;
     uint32_t flags = DMA_OWNED | (next ? 0 : DMA_END);
     if (prefix) {
         flags |= DMA_MEMBER_START;
-        data -= TX_DELIMITER;
-        length += TX_DELIMITER;
-        memcpy(data, &prefix, TX_DELIMITER);
+        data -= TX_PREFIX;
+        length += TX_PREFIX;
+        memcpy(data, prefix, TX_PREFIX);
     }
     desc->buffer = data;
     desc->next = next;
     desc->control = flags | dma_counts(length + TX_TAILROOM, length);
 }
+
+#ifdef WMAC_LAYOUT_S3
+// The rate for control frames around this one: the same DSSS or CCK rate,
+// or the highest mandatory OFDM rate that is no faster.
+static uint32_t response_rate(uint32_t rate)
+{
+    enum { OFDM_6M = 11, OFDM_24M = 9 };
+    if (rate < 8) {
+        return rate;
+    }
+    return rate >= TX_HT && (rate & 7) > 2 ? OFDM_24M : OFDM_6M;
+}
+#endif
 
 static void launch(wmac_t *r, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *f,
                    uint32_t access, bool wide, uint32_t length, unsigned slot_id, unsigned iface,
@@ -66,7 +85,7 @@ static void launch(wmac_t *r, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *f,
     bool ht = rate >= TX_HT;
     unsigned command = COMMAND - 8 * slot[q];
     unsigned cfg = ACCESS - 8 * slot[q];
-    unsigned phy = PHY - 60 * slot[q];
+    unsigned phy = PHY - WMAC_TX_PHY_STRIDE * slot[q];
 
     // The first address is the wireless receiver. A multicast Ethernet
     // destination still needs the AP's ACK on a To-DS transmission.
@@ -96,7 +115,15 @@ static void launch(wmac_t *r, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *f,
     WMAC_REG(r, cfg) = (WMAC_REG(r, cfg) & ~0x0f3fffffu) | access;
     WMAC_REG(r, command) = pointer | ack;
     WMAC_REG(r, phy + RATE) = settings;
+#ifdef WMAC_LAYOUT_S3
+    // One stream in both length words, for legacy frames too. Bit 5 selects
+    // the default antenna. Nothing competes with Wi-Fi for the radio.
+    WMAC_REG(r, phy + PRIORITY) = 0;
+    WMAC_REG(r, phy + RESPONSE) = (1u << 22) | (response_rate(rate) << 6) | 0x20;
+    WMAC_REG(r, phy + HT_LENGTH) = ((rate & 7) << 28) | (1u << 22) | length;
+#else
     WMAC_REG(r, phy + ANTENNA) = 0x20;
+#endif
     WMAC_REG(r, phy + DURATION) = ht ? tx_ht_duration(rate, aggregate) : 0;
     if (ht) {
         // One stream, mixed format, no sounding. SGI is encoded in rate bit 3.
@@ -105,7 +132,9 @@ static void launch(wmac_t *r, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *f,
         sig |= (uint32_t)aggregate << 27;
         sig |= (rate & 8) << 28;
         WMAC_REG(r, phy + HT_SIG) = sig;
+#ifndef WMAC_LAYOUT_S3
         WMAC_REG(r, phy + HT_LENGTH) = 0x50000u | length;
+#endif
     }
 #ifdef CONFIG_CEDARMAC_BT_COEX
     if (q == TXQ_CTRL || q == TXQ_DATA) {
@@ -138,7 +167,7 @@ bool tx_dma_start(wmac_t *mac, tx_dma_t *tx, tx_queue_t q, const tx_frame_t *fra
     if (attempt || q != TXQ_DATA || !continuation(frame->payload)) {
         tx_sequence(frame->payload, &tx->seq, attempt);
     }
-    describe(&tx->head[q], frame, NULL, 0);
+    describe(&tx->head[q], frame, NULL, NULL);
     wmm_ac_t ac = WMM_BEST_EFFORT;
     if (q == TXQ_DATA && frame->payload[0] == 0x88) {
         ac = wmm_class(frame->payload[data_address_end(frame->payload)] & 15);
@@ -208,7 +237,7 @@ bool tx_dma_ap(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f,
     }
     uint32_t access = qos ? wmm_access(f->payload[data_address_end(f->payload)] & 7, attempt, random)
                           : tx_access(NULL, attempt, random);
-    describe(&tx->head[TXQ_AP], f, NULL, 0);
+    describe(&tx->head[TXQ_AP], f, NULL, NULL);
     launch(mac, tx, TXQ_AP, f, access, wide && f->rate >= TX_HT, f->len,
            wmac_ap_index(iface, key_slot), iface, false);
     return true;
@@ -224,10 +253,9 @@ bool tx_dma_room(tx_packing_t *p, const tx_frame_t *last, const ht_link_t *link,
         return false;
     }
     tx_member_t member = tx_member_layout(last->len, 0, last->rate, link, false);
-    size_t used = TX_DELIMITER + ((last->len + 3) & ~(size_t)3) + TX_TAILROOM;
-    size_t next = TX_DELIMITER + max_frame;
-    if (!member.span || p->used > capacity || used + next + TX_TAILROOM > capacity - p->used ||
-        p->wire + member.span + next > DMA_CAPACITY_MASK) {
+    size_t used = TX_PREFIX + ((last->len + 3) & ~(size_t)3) + TX_TAILROOM;
+    if (!member.span || p->used > capacity || used + TX_PREFIX + max_frame + TX_TAILROOM > capacity - p->used ||
+        p->wire + member.span + TX_DELIMITER + max_frame > DMA_CAPACITY_MASK) {
         return false;
     }
     p->used += used;
@@ -248,7 +276,7 @@ static bool aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_fram
     if (!tail || !frames || !link || tx->busy[queue] || count < 2 || count > TX_BA_LIMIT) {
         return false;
     }
-    uint32_t prefix[TX_BA_LIMIT];
+    uint32_t prefix[TX_BA_LIMIT][TX_PREFIX / 4];
     uint16_t first = 0;
     uint8_t tid = 0;
     unsigned length = 0;
@@ -283,7 +311,7 @@ static bool aggregate(wmac_t *mac, tx_dma_t *tx, mac_desc_t *tail, const tx_fram
         if (!member.span || length + member.span > DMA_CAPACITY_MASK) {
             return false;
         }
-        prefix[i] = member.prefix;
+        memcpy(prefix[i], member.prefix, TX_PREFIX);
         length += member.span;
     }
     // Assign sequence numbers only after the entire chain is valid.
@@ -344,7 +372,7 @@ bool tx_dma_raw(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f, unsigned iface,
     if (system_sequence || attempt) {
         tx_sequence(f->payload, &tx->seq, attempt);
     }
-    describe(&tx->head[TXQ_NOW], f, NULL, 0);
+    describe(&tx->head[TXQ_NOW], f, NULL, NULL);
     launch(mac, tx, TXQ_NOW, f, tx_access(NULL, attempt, random), false, f->len, 0, iface, no_ack);
     return true;
 }
@@ -372,7 +400,7 @@ bool tx_dma_now(wmac_t *mac, tx_dma_t *tx, const tx_frame_t *f, unsigned iface,
         return false;
     }
     tx_sequence(f->payload, &tx->seq, attempt);
-    describe(&tx->head[TXQ_NOW], f, NULL, 0);
+    describe(&tx->head[TXQ_NOW], f, NULL, NULL);
     // Preserve the initial access time. A unicast retry needs a fresh,
     // growing contention window instead of repeating a 0–3 slot burst.
     uint32_t access = attempt ? tx_contention(2, 4, 10, attempt, random) :
@@ -388,7 +416,7 @@ tx_events_t tx_dma_now_events(wmac_t *mac)
 }
 #endif
 
-#ifdef CONFIG_IDF_TARGET_ESP32S2
+#ifndef WMAC_LAYOUT_ESP32
 // The queue keeps these times until its next transmission.
 static void read_times(wmac_t *r, unsigned phy, tx_completion_t *out)
 {
@@ -427,14 +455,14 @@ bool tx_dma_finish(wmac_t *r, tx_dma_t *tx, tx_queue_t q, tx_events_t e, tx_comp
     }
     *out = (tx_completion_t){.collision = errors & bit, .timeout = errors & (bit << 16)};
     if (e.done & bit) {
-        unsigned phy = PHY - 60 * slot[q];
+        unsigned phy = PHY - WMAC_TX_PHY_STRIDE * slot[q];
         if (tx->head[q].next) {
             out->ba_info = WMAC_REG(r, phy + BA_INFO);
             out->ba_low = WMAC_REG(r, phy + BA_LOW);
             out->ba_high = WMAC_REG(r, phy + BA_HIGH);
         }
         out->pmd = WMAC_REG(r, phy + PMD);
-#ifdef CONFIG_IDF_TARGET_ESP32S2
+#ifndef WMAC_LAYOUT_ESP32
         read_times(r, phy, out);
 #endif
         WMAC_REG(r, TX_DONE_CLEAR) = bit;

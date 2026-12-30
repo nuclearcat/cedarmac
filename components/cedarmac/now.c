@@ -289,6 +289,16 @@ bool now_active(void)
     return atomic_load(&active);
 }
 
+bool now_idle(void)
+{
+    if (!acquire()) {
+        return true;
+    }
+    bool idle = !ctx.visit.id && !ctx.count;
+    unlock();
+    return idle;
+}
+
 esp_err_t esp_now_init(void)
 {
     if (!atomic_load(&ready)) {

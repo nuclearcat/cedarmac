@@ -458,14 +458,14 @@ static void pair(void)
 
 static void aggregate(void)
 {
-    enum { MAX_FRAME = 1556, CAPACITY = 2 * (1600 + TX_DELIMITER) };
+    enum { MAX_FRAME = 1556, CAPACITY = 2 * (1600 + TX_PREFIX) };
     _Alignas(4) uint8_t buf[CAPACITY] = {0};
     ht_link_t link = {.mcs = 255, .secondary = 1, .short40 = true, .ampdu_params = 7 << 2};
     tx_frame_t frames[TX_BA_LIMIT];
     mac_desc_t tail[TX_BA_LIMIT - 1];
     tx_packing_t p = {0};
     for (unsigned i = 0; i < TX_BA_LIMIT; ++i) {
-        frames[i] = (tx_frame_t){buf + p.used + TX_DELIMITER, 91 + i, 31};
+        frames[i] = (tx_frame_t){buf + p.used + TX_PREFIX, 91 + i, 31};
         frames[i].payload[0] = 0x88;
         frames[i].payload[1] = 0x41;
         frames[i].payload[26] = 23 + i;
@@ -489,11 +489,11 @@ static void aggregate(void)
     assert(!tx_dma_aggregate(&r, &tx, tail, NULL, 8, &link, false, 0));
     // Each MPDU is legal in isolation, but three full MPDUs overflow
     // the aggregate length field. Reject before modifying any member.
-    _Alignas(4) uint8_t large[3][TX_DELIMITER + MAX_FRAME + TX_TAILROOM] = {0};
+    _Alignas(4) uint8_t large[3][TX_PREFIX + MAX_FRAME + TX_TAILROOM] = {0};
     tx_frame_t oversized[3];
     for (unsigned i = 0; i < 3; ++i) {
-        large[i][TX_DELIMITER] = 0x88;
-        oversized[i] = (tx_frame_t){large[i] + TX_DELIMITER, MAX_FRAME, 31};
+        large[i][TX_PREFIX] = 0x88;
+        oversized[i] = (tx_frame_t){large[i] + TX_PREFIX, MAX_FRAME, 31};
     }
     assert(!tx_dma_aggregate(&r, &tx, tail, oversized, 3, &link, false, 0));
     assert(!large[0][0] && !oversized[0].payload[22] && !tx.busy[TXQ_DATA]);
@@ -506,7 +506,7 @@ static void aggregate(void)
     mac_desc_t *d = &tx.head[TXQ_DATA];
     for (unsigned i = 0; i < TX_BA_LIMIT; ++i) {
         unsigned seq = (4093 + i) & 4095;
-        assert(d && d->buffer == frames[i].payload - TX_DELIMITER && !((uintptr_t)d->buffer & 3));
+        assert(d && d->buffer == frames[i].payload - TX_PREFIX && !((uintptr_t)d->buffer & 3));
         assert(d->buffer[3] == (uint8_t)seq);
         assert(frames[i].payload[22] == (uint8_t)(seq << 4) && frames[i].payload[23] == seq >> 4);
         assert(d->control & DMA_MEMBER_START);
@@ -568,7 +568,7 @@ static void aggregate(void)
     p = (tx_packing_t){0};
     tx_frame_t full = {.len = MAX_FRAME, .rate = 31};
     assert(tx_dma_room(&p, &full, &link, CAPACITY, MAX_FRAME));
-    assert(p.used == MAX_FRAME + TX_DELIMITER + TX_TAILROOM);
+    assert(p.used == MAX_FRAME + TX_PREFIX + TX_TAILROOM);
     assert(!tx_dma_room(&p, &full, &link, CAPACITY, MAX_FRAME));
     p = (tx_packing_t){.wire = 4095 - 300 - 4 - MAX_FRAME};
     assert(tx_dma_room(&p, &frames[0], &link, CAPACITY, MAX_FRAME));
@@ -576,7 +576,7 @@ static void aggregate(void)
     assert(p.wire == 4095 - 4 - MAX_FRAME);
     // An exact fit reserves the final tailroom. A single missing byte
     // must prevent dequeue, with both offsets unchanged.
-    size_t two = 2 * (TX_DELIMITER + MAX_FRAME + TX_TAILROOM);
+    size_t two = 2 * (TX_PREFIX + MAX_FRAME + TX_TAILROOM);
     p = (tx_packing_t){0};
     assert(!tx_dma_room(&p, &full, &link, two - 1, MAX_FRAME) && !p.wire && !p.used);
     assert(tx_dma_room(&p, &full, &link, two, MAX_FRAME));

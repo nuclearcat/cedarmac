@@ -1919,7 +1919,9 @@ static esp_err_t sample_signal(void)
         esp_wifi_set_promiscuous_rx_cb(NULL);
         return err;
     }
-    for (unsigned i = 0; i < 80 && samples < POWER_SAMPLES; ++i) {
+    // ESP-IDF's driver on an associated ESP32-C3 passes on only about one
+    // beacon in ten, whichever driver the access point runs.
+    for (unsigned i = 0; i < 340 && samples < POWER_SAMPLES; ++i) {
         vTaskDelay(pdMS_TO_TICKS(50));
     }
     err = rate_check(false);

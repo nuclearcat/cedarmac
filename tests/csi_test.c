@@ -8,7 +8,10 @@
 #include <stdio.h>
 #include <string.h>
 
-#ifdef CONFIG_IDF_TARGET_ESP32S2
+#if defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32C3)
+enum { FORMAT = 0x9c, OPTIONS = 0x100, FORMAT_ON = 0x08900002, FORMAT_OFF = 0x08100002,
+       RSSI = 0xd5, LENGTH = 29, DAMAGE = 0 };
+#elif defined(CONFIG_IDF_TARGET_ESP32S2)
 // The library adds a sample format selection and no first-word repair.
 enum { FORMAT = 0xa4, OPTIONS = 0x108, FORMAT_ON = 0x08d00002, FORMAT_OFF = 0x08500002,
        RSSI = 0xd5, LENGTH = 25, DAMAGE = 0 };

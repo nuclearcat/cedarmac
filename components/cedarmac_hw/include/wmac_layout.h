@@ -3,12 +3,39 @@
 
 // Where each supported chip keeps its MAC registers. Offsets are in bytes
 // from WMAC_ADDRESS. Host tests use the original ESP32's layout.
-// docs/esp32s2.md records how the ESP32-S2 values were established.
+// docs/esp32s2.md and docs/esp32s3-c3.md record how the others were established.
 #ifdef ESP_PLATFORM
 #include "sdkconfig.h"
 #endif
 
-#ifdef CONFIG_IDF_TARGET_ESP32S2
+#if defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32C3)
+// Both chips have the same MAC. Only their DMA windows differ.
+#define WMAC_LAYOUT_S3
+#define WMAC_ADDRESS 0x60033000u
+enum {
+    WMAC_RX_CONTROL = 0x084, WMAC_RX_BASE = 0x088, WMAC_RX_NEXT = 0x08c, WMAC_RX_LAST = 0x090,
+    WMAC_IRQ_ENABLE = 0xc34, WMAC_IRQ_STATUS = 0xc3c, WMAC_IRQ_CLEAR = 0xc40,
+    WMAC_CONTROL = 0xca0, WMAC_READY = 0xd14,
+    WMAC_QUIESCE = 0xff1000, WMAC_BUSY = 0x6000,
+
+    WMAC_RX_FORMAT = 0x09c, WMAC_RX_POLICY = 0x0d8, WMAC_RX_OPTIONS = 0x100,
+    WMAC_RX_LIMITS = 0x118, WMAC_DMA_UPPER = 0xc5c, WMAC_DMA_LOWER = 0xc60, WMAC_DMA_REGION = 0xc64,
+    WMAC_BA_BASE = 0x274, WMAC_BA_STRIDE = 0x24,
+    // Both clocks load from one pair of registers, selected by the load bit.
+    WMAC_TSF_LOAD = 0x200c, WMAC_TSF0_CONTROL = 0x2028, WMAC_TSF0_LOW = 0x2010, WMAC_TSF0_HIGH = 0x2014,
+    WMAC_TSF_CONTROL = 0x2034, WMAC_TSF_LOW = 0x2010, WMAC_TSF_HIGH = 0x2014,
+    WMAC_TSF_LOAD_AP = 1 << 5, WMAC_TSF_LOAD_STA = 1 << 4,
+
+    WMAC_TX_ERROR_CLEAR = 0xca4, WMAC_TX_ERROR = 0xca8,
+    WMAC_TX_DONE_CLEAR = 0xcac, WMAC_TX_DONE = 0xcb0,
+    WMAC_TX_ACCESS = 0xd04, WMAC_TX_COMMAND = 0xd08,
+    WMAC_TX_PHY = 0x12f8, WMAC_TX_PHY_STRIDE = 76,
+};
+#define WMAC_TSF_RUN 0xc0000000u
+// Descriptor registers hold 20 address bits, and zero after the last one.
+#define WMAC_NO_NEXT 0u
+#define WMAC_DMA_ADDRESS(value) (0x3fc00000u | ((value) & 0xfffffu))
+#elif defined(CONFIG_IDF_TARGET_ESP32S2)
 #define WMAC_ADDRESS 0x60033000u
 enum {
     WMAC_RX_CONTROL = 0x088, WMAC_RX_BASE = 0x090, WMAC_RX_NEXT = 0x094, WMAC_RX_LAST = 0x098,
@@ -25,8 +52,11 @@ enum {
     WMAC_TX_ERROR_CLEAR = 0xc9c, WMAC_TX_ERROR = 0xca0,
     WMAC_TX_DONE_CLEAR = 0xca4, WMAC_TX_DONE = 0xca8,
     WMAC_TX_ACCESS = 0xcfc, WMAC_TX_COMMAND = 0xd00,
+    WMAC_TX_PHY = 0x1258, WMAC_TX_PHY_STRIDE = 60,
+    WMAC_TSF_LOAD_AP = 1 << 7, WMAC_TSF_LOAD_STA = 1 << 6,
 };
 #else
+#define WMAC_LAYOUT_ESP32
 #define WMAC_ADDRESS 0x3ff73000u
 enum {
     WMAC_RX_CONTROL = 0x084, WMAC_RX_BASE = 0x088, WMAC_RX_NEXT = 0x08c, WMAC_RX_LAST = 0x090,
@@ -43,5 +73,13 @@ enum {
     WMAC_TX_ERROR_CLEAR = 0xcbc, WMAC_TX_ERROR = 0xcc0,
     WMAC_TX_DONE_CLEAR = 0xcc4, WMAC_TX_DONE = 0xcc8,
     WMAC_TX_ACCESS = 0xd1c, WMAC_TX_COMMAND = 0xd20,
+    WMAC_TX_PHY = 0x1258, WMAC_TX_PHY_STRIDE = 60,
+    WMAC_TSF_LOAD_AP = 1 << 7, WMAC_TSF_LOAD_STA = 1 << 6,
 };
+#endif
+
+#ifndef WMAC_LAYOUT_S3
+#define WMAC_TSF_RUN 0xc2000000u
+#define WMAC_NO_NEXT 0x3ff00000u
+#define WMAC_DMA_ADDRESS(value) (value)
 #endif

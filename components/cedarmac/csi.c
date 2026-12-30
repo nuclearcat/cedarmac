@@ -255,8 +255,8 @@ void csi_receive(uint8_t **bytes, size_t *len, uint8_t channel, uint8_t secondar
     uint8_t *status = samples + size;
     // On ESP32-PICO-D4 the MAC can write the status over the first
     // four bytes and leave only the wire length in the usual position.
-    // ESP-IDF has no such workaround for the ESP32-S2.
-#ifdef CONFIG_IDF_TARGET_ESP32S2
+    // ESP-IDF has no such workaround for later chips.
+#ifndef WMAC_LAYOUT_ESP32
     bool damaged = false;
     (void)first;
 #else

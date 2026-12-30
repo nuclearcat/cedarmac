@@ -19,6 +19,10 @@ void rx_info(wifi_pkt_rx_ctrl_t *info, const uint8_t *vector, uint8_t channel,
 // the modulation provides no precise time.
 bool rx_time(const uint8_t *vector, uint64_t *time);
 
+// Departure of the automatic response to this frame. The MAC writes it to
+// the receive buffer about 50 us after the frame itself.
+bool rx_ack_time(const volatile uint8_t *vector, uint64_t *time);
+
 typedef struct {
     uint16_t offsets[64];
     unsigned count;

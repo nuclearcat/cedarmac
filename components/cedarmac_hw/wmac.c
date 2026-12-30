@@ -104,6 +104,29 @@ bool wmac_ap_block_ack(wmac_t *r, unsigned iface, unsigned slot, const uint8_t *
 
 // The caller has already reset the Wi-Fi peripheral and stopped RX.
 // See docs/radio.md for the reset and startup snapshots used here.
+#ifndef WMAC_LAYOUT_ESP32
+static void update(wmac_t *r, unsigned offset, uint32_t clear, uint32_t set)
+{
+    WMAC_REG(r, offset) = (WMAC_REG(r, offset) & ~clear) | set;
+}
+#endif
+
+#ifdef WMAC_LAYOUT_S3
+static void prepare_dma(wmac_t *r)
+{
+    // ESP-IDF's limits for the internal data memory of each chip, as
+    // offsets into one 1 MB region.
+#ifdef CONFIG_IDF_TARGET_ESP32C3
+    const uint32_t lower = 0x80000, upper = 0xe0000;
+#else
+    const uint32_t lower = 0x84000, upper = 0xf8000;
+#endif
+    WMAC_REG(r, WMAC_RX_BASE) = 0;
+    update(r, WMAC_DMA_UPPER, 0xfffff, upper);
+    update(r, WMAC_DMA_LOWER, 0xfffff, lower);
+    update(r, WMAC_DMA_REGION, 0xfff00000u, WMAC_DMA_ADDRESS(0));
+}
+#else
 static void prepare_dma(wmac_t *r)
 {
     // ESP32 soc/soc.h names these boundaries SOC_DMA_LOW and
@@ -114,12 +137,13 @@ static void prepare_dma(wmac_t *r)
         WMAC_REG(r, limit + 4) = lower;
         WMAC_REG(r, limit) = upper;
     }
-#ifndef CONFIG_IDF_TARGET_ESP32S2
+#ifdef WMAC_LAYOUT_ESP32
     WMAC_REG(r, 0x148) |= 0x900;
     WMAC_REG(r, 0x14c) = 0x3000;
     WMAC_REG(r, 0x164) = 12;
 #endif
 }
+#endif
 
 static void prepare_receiver(wmac_t *r)
 {
@@ -129,7 +153,7 @@ static void prepare_receiver(wmac_t *r)
         WMAC_REG(r, BSSID + 0x24 + 8 * n) &= ~FILTER_ENABLE;
     }
     WMAC_REG(r, 0x080) &= ~0x200000ffu;
-#ifdef CONFIG_IDF_TARGET_ESP32S2
+#ifndef WMAC_LAYOUT_ESP32
     WMAC_REG(r, WMAC_RX_FORMAT) = (WMAC_REG(r, WMAC_RX_FORMAT) & ~(0xffffu | (1u << 23))) | 0x08100201u;
 #else
     WMAC_REG(r, WMAC_RX_FORMAT) = (WMAC_REG(r, WMAC_RX_FORMAT) & ~(0xffu | (1u << 23))) | 0x08000002u;
@@ -147,12 +171,35 @@ static void prepare_receiver(wmac_t *r)
     }
 }
 
-#ifdef CONFIG_IDF_TARGET_ESP32S2
-static void update(wmac_t *r, unsigned offset, uint32_t clear, uint32_t set)
+#if defined(WMAC_LAYOUT_S3)
+static void prepare_timing(wmac_t *r)
 {
-    WMAC_REG(r, offset) = (WMAC_REG(r, offset) & ~clear) | set;
+    // Every field ESP-IDF programs at startup, as for the ESP32-S2.
+    update(r, 0xc6c, 0, 0x9080a300u);
+    update(r, 0xc74, 0, 8);
+    update(r, 0x114, 0xf0, 0);
+    update(r, 0xc78, 0, 3);
+    update(r, 0xc10, 0xfff, 0xc00000f0u);
+    update(r, 0xc14, 0xfff, 0xf0);
+    update(r, 0xc18, 0xfff, 0xf0);
+    update(r, 0xc94, 0xf0, 0x40);
+    update(r, 0xc54, 0, 0xffff0000u);
+    update(r, 0xc88, 0x0f000000u, 0);
+    update(r, 0x2b8, 0, 2);
+    update(r, 0xc00, 0xf0, 0);
+    // Default antenna for responses, and the coexistence arbiter.
+    update(r, 0x2a8, 7, 0x20);
+    update(r, 0x2084, 0, 2);
 }
 
+static void prepare_responses(wmac_t *r)
+{
+    WMAC_REG(r, 0x418) = 0;
+    WMAC_REG(r, 0x40c) = 0x19191919;
+    WMAC_REG(r, 0x410) = WMAC_REG(r, 0x404) = 0x00090a0b;
+    WMAC_REG(r, 0x414) = WMAC_REG(r, 0x408) = 0x00050100;
+}
+#elif defined(CONFIG_IDF_TARGET_ESP32S2)
 static void prepare_timing(wmac_t *r)
 {
     // Unlike on the original ESP32, set every field ESP-IDF programs
@@ -235,11 +282,11 @@ static void prepare_responses(wmac_t *r)
 
 static void start_tsf(wmac_t *r)
 {
-    const uint32_t run = 0xc2000000u;
+    const uint32_t run = WMAC_TSF_RUN;
     WMAC_REG(r, WMAC_TSF_CONTROL) &= ~run;
     WMAC_REG(r, WMAC_TSF_LOW) = 0;
     WMAC_REG(r, WMAC_TSF_HIGH) = 0;
-    WMAC_REG(r, WMAC_TSF_LOAD) |= 1u << 7;
+    WMAC_REG(r, WMAC_TSF_LOAD) |= WMAC_TSF_LOAD_AP;
     WMAC_REG(r, WMAC_TSF_CONTROL) |= run;
 }
 
@@ -252,7 +299,7 @@ void wmac_pair_tsf(wmac_t *r, uint32_t half_period_us)
     WMAC_REG(r, WMAC_TSF0_CONTROL) |= 1u << 31;
     WMAC_REG(r, WMAC_TSF0_LOW) = half_period_us;
     WMAC_REG(r, WMAC_TSF0_HIGH) = 0;
-    WMAC_REG(r, WMAC_TSF_LOAD) |= 1u << 6;
+    WMAC_REG(r, WMAC_TSF_LOAD) |= WMAC_TSF_LOAD_STA;
 }
 
 void wmac_csi(wmac_t *r, bool enabled, bool ack)
@@ -286,5 +333,8 @@ void wmac_configure(wmac_t *r)
     WMAC_REG(r, KEY_POLICY + 8) = 0;
     WMAC_REG(r, KEY_POLICY + 12) = 0;
     WMAC_REG(r, KEY_POLICY + 16) = 0;
+#ifdef WMAC_LAYOUT_S3
+    WMAC_REG(r, KEY_POLICY + 0x40) |= 0x19;
+#endif
     start_tsf(r);
 }

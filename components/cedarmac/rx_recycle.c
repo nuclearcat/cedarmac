@@ -42,7 +42,7 @@ esp_err_t esp32_radio_recycle(rx_queue_t *queue, unsigned count)
     }
     restarts = 0;
     if (WMAC_REG(ESP32_WMAC, WMAC_RX_NEXT) == WMAC_NO_NEXT) {
-        mac_desc_t *next = rx_successor(queue, WMAC_REG(ESP32_WMAC, WMAC_RX_LAST));
+        mac_desc_t *next = rx_successor(queue, WMAC_DMA_ADDRESS(WMAC_REG(ESP32_WMAC, WMAC_RX_LAST)));
         if (next) {
             WMAC_REG(ESP32_WMAC, WMAC_RX_BASE) = (uintptr_t)next;
         }

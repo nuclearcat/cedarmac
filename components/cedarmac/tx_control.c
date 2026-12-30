@@ -81,9 +81,14 @@ tx_member_t tx_member_layout(uint16_t length, uint16_t seq, uint8_t code,
         length < 30 || length > 2040) {
         return (tx_member_t){0};
     }
+    // Only the low eight sequence number bits belong here.
+#ifdef TX_WIDE_PREFIX
+    uint32_t prefix = length | ((uint32_t)(seq & 0xff) << 16);
+#else
     uint32_t prefix = length | ((uint32_t)seq << 24);
+#endif
     if (last) {
-        return (tx_member_t){.prefix = prefix, .span = 4 + length};
+        return (tx_member_t){.prefix = {prefix}, .span = 4 + length};
     }
     // Round the peer's minimum MPDU start spacing up to whole delimiters.
     unsigned density = (link->ampdu_params >> 2) & 7;
@@ -93,7 +98,12 @@ tx_member_t tx_member_layout(uint16_t length, uint16_t seq, uint8_t code,
     unsigned min_words = (numerator + divisor - 1) / divisor;
     unsigned words = 1 + (length + 3) / 4;
     unsigned empty = min_words > words ? min_words - words : 0;
-    return (tx_member_t){.prefix = prefix | (empty << 12), .span = 4 * (words + empty)};
+    uint16_t span = 4 * (words + empty);
+#ifdef TX_WIDE_PREFIX
+    return (tx_member_t){.prefix = {prefix, empty}, .span = span};
+#else
+    return (tx_member_t){.prefix = {prefix | (empty << 12)}, .span = span};
+#endif
 }
 
 uint32_t tx_ht_duration(uint8_t code, bool block_ack)

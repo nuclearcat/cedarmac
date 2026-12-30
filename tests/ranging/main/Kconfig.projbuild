@@ -1,0 +1,12 @@
+config CEDARMAC_EXAMPLES
+    bool
+    default y
+
+config RANGING_BASE
+    bool "Answer pings instead of measuring"
+    default n
+
+config RANGING_DROP_TEST
+    bool "Fall silent once to test recovery"
+    depends on !RANGING_BASE
+    default n

@@ -16,7 +16,8 @@ typedef enum {
 } tx_queue_t;
 
 // Payloads are word aligned and include four bytes for hardware FCS.
-// Reserve 32 spare bytes at the end, and four bytes before each A-MPDU member.
+// Reserve 32 spare bytes at the end, and TX_PREFIX bytes before each A-MPDU
+// member. The MAC sends a 4-byte delimiter in its place.
 enum { TX_TAILROOM = 32, TX_DELIMITER = 4 };
 typedef struct {
     uint8_t *payload;

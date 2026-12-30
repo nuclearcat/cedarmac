@@ -44,8 +44,16 @@ uint32_t tx_plcp0_flags(uint8_t code, bool unicast);
 bool tx_ba_acked(uint8_t tid, uint16_t seq, uint32_t info, uint32_t low, uint32_t high);
 // The pending mask has one bit per member of the in-flight aggregate.
 enum { TX_BA_LIMIT = 8, TX_AMPDU_SLOW_DOWN = 3, TX_AMPDU_STOP = 8 };
+// Each aggregate member starts with metadata that the MAC replaces by a
+// delimiter on air. The ESP32-S3 and ESP32-C3 read a second word.
+#if defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32C3)
+#define TX_WIDE_PREFIX
+enum { TX_PREFIX = 8 };
+#else
+enum { TX_PREFIX = 4 };
+#endif
 typedef struct {
-    uint32_t prefix; // ESP32 metadata, replaced by a delimiter on air
+    uint32_t prefix[TX_PREFIX / 4];
     uint16_t span;   // Member, delimiter and any required spacing
 } tx_member_t;
 tx_member_t tx_member_layout(uint16_t length, uint16_t seq, uint8_t code,

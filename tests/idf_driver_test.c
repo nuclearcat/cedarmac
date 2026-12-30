@@ -353,6 +353,7 @@ void idf_radio_leave(void)
 }
 
 bool idf_now_busy(void) { return busy || now_active(); }
+bool idf_now_idle(void) { return !busy && now_idle(); }
 bool idf_now_detach(void) { return !busy && now_detach(); }
 
 esp_err_t idf_now_channel(const now_channel_request_t *request)
@@ -2131,6 +2132,16 @@ static void connect_with_peers(void)
         idf_disconnected(WIFI_REASON_NO_AP_FOUND);
         assert(idf_now_ready(idf.home) && !idf_now_ready(idf.home + 1));
     }
+    // The channel may change with ESP-NOW active, but not under a message.
+    wifi_second_chan_t none = WIFI_SECOND_CHAN_NONE;
+    uint8_t home = idf.home;
+    esp_now_peer_info_t follower = {.peer_addr = {2, 9, 9, 9, 9, 9}};
+    assert(esp_now_add_peer(&follower) == ESP_OK);
+    assert(call(IDF_SET_CHANNEL, .value = 1, .input = &none) == ESP_OK && channel == 1 && now_idle());
+    assert(esp_now_send(follower.peer_addr, (const uint8_t *)"x", 1) == ESP_OK && !now_idle());
+    assert(call(IDF_SET_CHANNEL, .value = 11, .input = &none) == ESP_ERR_WIFI_STATE && channel == 1);
+    assert(esp_now_deinit() == ESP_OK && esp_now_init() == ESP_OK && now_idle());
+    assert(call(IDF_SET_CHANNEL, .value = home, .input = &none) == ESP_OK && channel == home);
     esp_now_remain_on_channel_t r = {.type = WIFI_ROC_REQ, .channel = 6, .wait_time_ms = 100};
     assert(esp_now_remain_on_channel(&r) == ESP_OK && !idf_now_ready(idf.home));
     assert(call(IDF_CONNECT) == ESP_ERR_WIFI_STATE && !idf.connecting);

@@ -87,7 +87,7 @@ static _Atomic(TaskHandle_t) radio_worker;
 #define DMA_BUFFER_SIZE 1600
 #define TX_WAIT_MS 50
 
-_Static_assert(TX_DELIMITER + STA_MAX_TX + TX_TAILROOM <= DMA_BUFFER_SIZE, "TX slot is too small");
+_Static_assert(TX_PREFIX + STA_MAX_TX + TX_TAILROOM <= DMA_BUFFER_SIZE, "TX slot is too small");
 _Static_assert(RX_PREFIX + 2 * STA_MAX_TX <= RX_BUFFER_SIZE, "two frames must fit one RX slot");
 _Static_assert(RX_PREFIX + 4 + 32 + CEDARMAC_MAX_AMSDU + 16 + 3 <= RX_MAX_PPDU,
                "RX completion must fit one A-MSDU");
@@ -111,13 +111,13 @@ static WORD_ALIGNED_ATTR uint8_t control_buf[DMA_BUFFER_SIZE];
 #ifdef CONFIG_CEDARMAC_TX_AMPDU
 // Two full slots also accommodate up to eight small frames. The
 // descriptors and payloads stay valid until all retries have finished.
-static WORD_ALIGNED_ATTR uint8_t data_buf[2 * (TX_DELIMITER + DMA_BUFFER_SIZE)];
+static WORD_ALIGNED_ATTR uint8_t data_buf[2 * (TX_PREFIX + DMA_BUFFER_SIZE)];
 static WORD_ALIGNED_ATTR mac_desc_t data_tail[TX_BA_LIMIT - 1];
 static tx_frame_t members[TX_BA_LIMIT];
 static tx_ampdu_t aggregate;
 static uint8_t eligible_tids;
 #else
-static WORD_ALIGNED_ATTR uint8_t data_buf[TX_DELIMITER + DMA_BUFFER_SIZE];
+static WORD_ALIGNED_ATTR uint8_t data_buf[TX_PREFIX + DMA_BUFFER_SIZE];
 #endif
 static tx_frame_t control_frame, data_frame;
 static tx_rates_t data_rates;
@@ -528,19 +528,19 @@ static bool next_data(tx_frame_t *frame, uint8_t *buf, int tid)
         net_packet_t *second = tid < 0 ? traffic_peek(&port.traffic) : NULL;
         if (second) {
             len = sta_amsdu_pair(&sta, packet->bytes, packet->length,
-                                 second->bytes, second->length, buf + TX_DELIMITER);
+                                 second->bytes, second->length, buf + TX_PREFIX);
             if (len) {
                 net_port_consume_staged(&port);
             }
         }
 #endif
         if (!len) {
-            len = sta_encapsulate(&sta, packet->bytes, packet->length, buf + TX_DELIMITER);
+            len = sta_encapsulate(&sta, packet->bytes, packet->length, buf + TX_PREFIX);
         }
         free(packet);
         if (len) {
             *frame = (tx_frame_t){
-                .payload = buf + TX_DELIMITER, .len = len,
+                .payload = buf + TX_PREFIX, .len = len,
                 .rate = data_rates.rate[0],
             };
             return true;
@@ -1983,6 +1983,11 @@ net_port_t *idf_sta_port(void)
 bool idf_now_busy(void)
 {
     return now_active();
+}
+
+bool idf_now_idle(void)
+{
+    return now_idle() && now_radio_idle();
 }
 
 esp_err_t idf_radio_send(const idf_tx_t *request)

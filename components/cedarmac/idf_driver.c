@@ -2172,12 +2172,19 @@ esp_err_t idf_dispatch(idf_command_t *cmd)
         if (*(const wifi_second_chan_t *)cmd->input != WIFI_SECOND_CHAN_NONE) {
             return ESP_ERR_NOT_SUPPORTED;
         }
-        if (idf.connecting || idf.connected || idf.scanning || idf_ap() || channel_reserved()) {
+        // As with ESP-IDF, ESP-NOW peers follow the channel. Never retune
+        // under a queued message.
+        if (idf.connecting || idf.connected || idf.scanning || idf_ap() || idf.transmitting ||
+            idf_visit_busy() || !idf_now_idle()) {
             return ESP_ERR_WIFI_STATE;
         }
         esp_err_t err = idf_radio_tune(cmd->value);
         if (err == ESP_OK) {
             idf.home = idf.current = cmd->value;
+#ifndef CONFIG_CEDARMAC_STA_ONLY
+            // The caller may send before the radio loop runs again.
+            now_home(idf.home, idf_station(), false);
+#endif
             announce_home(idf.home, WIFI_SECOND_CHAN_NONE);
         }
         return err;
