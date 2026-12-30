@@ -110,7 +110,7 @@ idf_component_register(SRCS ${role} INCLUDE_DIRS "include" PRIV_REQUIRES ${deps}
                        LDFRAGMENTS "linker.lf")
 
 if(CONFIG_IDF_TARGET_ESP32S2)
-    foreach(feature BT_COEX LIGHT_SLEEP IBSS WDS VIRTUAL_AP)
+    foreach(feature BT_COEX IBSS WDS VIRTUAL_AP)
         if(CONFIG_CEDARMAC_${feature})
             message(FATAL_ERROR "CONFIG_CEDARMAC_${feature} is not supported on the ESP32-S2 yet. See docs/esp32s2.md.")
         endif()

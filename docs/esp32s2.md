@@ -3,8 +3,9 @@
 The [passive monitor](monitor.md) and [standalone ESP-NOW](espnow.md) run
 on the ESP32-S2, with [precise frame times](ranging.md). So does the
 station, SoftAP, [CSI](csi.md) and the [ESP-IDF API](api.md), including
-simultaneous station and AP. IBSS, WDS, virtual APs, Bluetooth
-coexistence and light sleep are not supported yet. The build stops if you select them.
+simultaneous station and AP, and [automatic light sleep](sleep.md#automatic-light-sleep).
+IBSS, WDS, virtual APs and Bluetooth coexistence are not supported. The
+build stops if you select them.
 
 ```sh
 idf.py -B build-s2 -D IDF_TARGET=esp32s2 -D SDKCONFIG=build-s2/sdkconfig \
@@ -30,14 +31,19 @@ apart, channel 6, 2026-12-30:
   (780) and through the ESP-IDF API with both (480).
 - Modem sleep: radio off 75% of the time with one echo per second, one
   missed beacon in 45 seconds.
+- Light sleep: in 30-second windows with spaced and back-to-back echoes, the
+  CPU slept 75% of the time at minimum modem sleep and 88% at maximum. All
+  130 echoes returned in each window, as with light sleep blocked. Current
+  was not measured.
 - SoftAP: one ESP-IDF station on the ESP32 with WPA2-CCMP, DHCP, HT20 and
   A-MPDU both ways, with and without modem sleep on the client. Over seven
   minutes with the sleeping client, 6,510 verified echoes had no loss and
   30 TCP runs averaged 4.7 Mbps to the access point and 4.0 Mbps from it.
 - CSI: 67 to 69 legacy measurements per 7 seconds from ambient traffic on
   channel 11, as with ESP-IDF's driver on the same board. Both show 52
-  active subcarriers and zeros at the center and band edges. HT samples
-  were not seen with CedarMAC.
+  active subcarriers and zeros at the center and band edges. As an HT20
+  station it delivered 2,321 HT measurements in about 30 seconds, none
+  malformed, with the same length and subcarrier shape as ESP-IDF's driver.
 - ESP-IDF API: the [lifecycle test](../tests/idf_lifecycle.c) passed 12
   cycles with constant free heap. Four further rounds ran station and AP
   mode, a scan of the AP's channel, 100 ESP-NOW broadcasts, the monitor and
@@ -84,6 +90,10 @@ protected management frames, roaming, HT40, longer runs, output power.
 ESP-IDF's USB console restarts the chip on certain RTS and DTR changes.
 A serial program that raises them on opening the port can hold or reset
 the board, which looks like a crash. Clear both before opening the port.
+
+The USB console stops during light sleep, and the board can then no longer
+be flashed over USB without its buttons. Hold an `ESP_PM_NO_LIGHT_SLEEP`
+lock for some time after each boot, or while USB power is present.
 
 ## Differences from the original ESP32
 
