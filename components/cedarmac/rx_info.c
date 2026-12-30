@@ -14,9 +14,9 @@ void rx_info(wifi_pkt_rx_ctrl_t *info, const uint8_t *v, uint8_t channel,
              uint8_t secondary, unsigned members)
 {
     memset(info, 0, sizeof(*info));
-    // On the original ESP32 the MAC reports signal power with a 96 dB
-    // bias. The noise floor is a separate, changing PHY measurement.
-    info->rssi = (int)v[0] - 96;
+    // The original ESP32 reports signal power with a 96 dB bias, the S2
+    // in dBm. The noise floor is a separate, changing PHY measurement.
+    info->rssi = rx_rssi(v);
     info->rate = v[1] & 31;
     info->sig_mode = v[1] >> 6;
     if (info->sig_mode == 1) {
@@ -36,7 +36,38 @@ void rx_info(wifi_pkt_rx_ctrl_t *info, const uint8_t *v, uint8_t channel,
     info->secondary_channel = secondary == 3 ? WIFI_SECOND_CHAN_BELOW :
                               secondary == 1 ? WIFI_SECOND_CHAN_ABOVE : WIFI_SECOND_CHAN_NONE;
     info->timestamp = v[12] | (v[13] << 8) | (v[14] << 16) | ((uint32_t)v[15] << 24);
+#ifdef CONFIG_IDF_TARGET_ESP32S2
+    info->ant = v[27] >> 7;
+#else
     info->ant = v[23] >> 7;
+#endif
+}
+
+bool rx_time(const uint8_t *v, uint64_t *time)
+{
+#ifdef CONFIG_IDF_TARGET_ESP32S2
+    // DSSS and CCK frames leave stale or random values in these fields.
+    bool ofdm = v[1] >> 6 || (v[1] & 31) >= 8;
+    unsigned tick = v[11] & 127;
+    if (!ofdm || tick >= 80) {
+        return false;
+    }
+    uint32_t us = v[12] | (v[13] << 8) | (v[14] << 16) | ((uint32_t)v[15] << 24);
+    // A signed 11-bit correction, of which the magnitude is added.
+    unsigned fine = (v[26] >> 4) | ((v[27] & 127) << 4);
+    if (fine > 1023) {
+        fine = 2048 - fine;
+    }
+    // ESP-IDF subtracts 20.8 us, close to the 20 us legacy preamble.
+    const uint64_t span = (uint64_t)CEDARMAC_TIME_PER_US << 32, preamble = 13312;
+    uint64_t t = (uint64_t)us * CEDARMAC_TIME_PER_US + tick * 8 + fine;
+    *time = (t + span - preamble) % span;
+    return true;
+#else
+    (void)v;
+    (void)time;
+    return false;
+#endif
 }
 
 unsigned rx_wire_length(const uint8_t *word)

@@ -10,6 +10,7 @@
 !/sdkconfig.apsta.defaults
 !/sdkconfig.monitor.defaults
 !/sdkconfig.espnow.defaults
+!/sdkconfig.s2.defaults
 !/sdkconfig.csi.defaults
 !/sdkconfig.api.defaults
 !/sdkconfig.smartconfig.defaults

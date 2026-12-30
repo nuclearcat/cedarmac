@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "cedarmac_time.h"
 #include "esp_wifi_types.h"
 
 // The radio task refreshes this on channel changes and periodic PHY checks.
@@ -13,6 +14,10 @@ void rx_info_set_noise(int dbm);
 // application-visible structures. The radio task supplies the tuned channel.
 void rx_info(wifi_pkt_rx_ctrl_t *info, const uint8_t *vector, uint8_t channel,
              uint8_t secondary, unsigned members);
+
+// Start of an OFDM frame in cedarmac_time.h units. False when the chip or
+// the modulation provides no precise time.
+bool rx_time(const uint8_t *vector, uint64_t *time);
 
 typedef struct {
     uint16_t offsets[64];

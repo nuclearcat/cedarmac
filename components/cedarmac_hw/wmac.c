@@ -2,12 +2,9 @@
 #include "wmac.h"
 
 enum {
-    BSSID = 0, RECEIVER = 0x040, RX_POLICY = 0x0d8, RX_OPTIONS = 0x0f8,
-    BA_BASE = 0x250, BA_STRIDE = 0x20, BA_PEER_HI = 4, BA_PEER_LO = 8,
-    BA_WINDOW = 12, BA_LOW = 16, BA_HIGH = 20,
+    BSSID = 0, RECEIVER = 0x040,
+    BA_PEER_HI = 4, BA_PEER_LO = 8, BA_WINDOW = 12, BA_LOW = 16, BA_HIGH = 20,
     ACK_RATES = 0x400, KEY_POLICY = 0x800,
-    TSF_LOAD = 0x2010, TSF0_CONTROL = 0x2020, TSF0_LOW = 0x2024, TSF0_HIGH = 0x2028,
-    TSF_CONTROL = 0x205c, TSF_LOW = 0x2060, TSF_HIGH = 0x2064,
     FILTER_ENABLE = 1u << 16, SCAN_BITS = 0x110,
 };
 
@@ -33,7 +30,7 @@ static void filter(wmac_t *r, unsigned iface, const uint8_t *local, const uint8_
 {
     // Disable auto-ACK until both halves of both addresses are coherent.
     unsigned rx = RECEIVER + 8 * iface, bssid = BSSID + 8 * iface;
-    unsigned policy = RX_POLICY + 4 * iface;
+    unsigned policy = WMAC_RX_POLICY + 4 * iface;
     WMAC_REG(r, rx + 0x24) &= ~FILTER_ENABLE;
     WMAC_REG(r, bssid + 0x24) &= ~FILTER_ENABLE;
     if (!local) {
@@ -60,8 +57,8 @@ void wmac_monitor(wmac_t *r, bool enabled, uint32_t control_types)
 {
     // Keep both associations' receive and auto-ACK filters untouched.
     // ESP-IDF uses the fourth receive bank for its passive listener.
-    WMAC_REG(r, RX_OPTIONS + 12) = enabled ? control_types & 0xff800000u : 0;
-    WMAC_REG(r, RX_POLICY + 12) = enabled ? 0xf0e0 : 0x700f;
+    WMAC_REG(r, WMAC_RX_OPTIONS + 12) = enabled ? control_types & 0xff800000u : 0;
+    WMAC_REG(r, WMAC_RX_POLICY + 12) = enabled ? 0xf0e0 : 0x700f;
 }
 
 static bool block_ack(wmac_t *r, unsigned iface, unsigned slot, const uint8_t *peer,
@@ -72,7 +69,7 @@ static bool block_ack(wmac_t *r, unsigned iface, unsigned slot, const uint8_t *p
     }
     // ESP-IDF v6.1.1 uses 0x250 and 0x230 for the station and
     // 0x210, 0x1f0 and 0x1d0 for AP clients. Keep the roles disjoint.
-    unsigned base = BA_BASE - slot * BA_STRIDE;
+    unsigned base = WMAC_BA_BASE - slot * WMAC_BA_STRIDE;
     // Invalidate before reusing the bitmap for a new sequence space.
     WMAC_REG(r, base) &= ~(1u << 31);
     WMAC_REG(r, base + BA_LOW) = 0;
@@ -113,13 +110,15 @@ static void prepare_dma(wmac_t *r)
     // SOC_DIRAM_IRAM_LOW. The MAC has two identical pairs of limits.
     const uint32_t lower = 0x3ffae000u, upper = 0x400a0000u;
     WMAC_REG(r, WMAC_RX_BASE) = 0;
-    for (unsigned limit = 0x118; limit <= 0x120; limit += 8) {
+    for (unsigned limit = WMAC_DMA_LIMITS; limit <= WMAC_DMA_LIMITS + 8; limit += 8) {
         WMAC_REG(r, limit + 4) = lower;
         WMAC_REG(r, limit) = upper;
     }
+#ifndef CONFIG_IDF_TARGET_ESP32S2
     WMAC_REG(r, 0x148) |= 0x900;
     WMAC_REG(r, 0x14c) = 0x3000;
     WMAC_REG(r, 0x164) = 12;
+#endif
 }
 
 static void prepare_receiver(wmac_t *r)
@@ -130,20 +129,69 @@ static void prepare_receiver(wmac_t *r)
         WMAC_REG(r, BSSID + 0x24 + 8 * n) &= ~FILTER_ENABLE;
     }
     WMAC_REG(r, 0x080) &= ~0x200000ffu;
-    WMAC_REG(r, 0x09c) = (WMAC_REG(r, 0x09c) & ~(0xffu | (1u << 23))) | 0x08000002u;
+#ifdef CONFIG_IDF_TARGET_ESP32S2
+    WMAC_REG(r, WMAC_RX_FORMAT) = (WMAC_REG(r, WMAC_RX_FORMAT) & ~(0xffffu | (1u << 23))) | 0x08100201u;
+#else
+    WMAC_REG(r, WMAC_RX_FORMAT) = (WMAC_REG(r, WMAC_RX_FORMAT) & ~(0xffu | (1u << 23))) | 0x08000002u;
+#endif
     // Keep CedarMAC's receive setting (20 in bits 20..27).
-    WMAC_REG(r, 0x114) = (WMAC_REG(r, 0x114) & ~(0xffu << 20)) | (1u << 31) | (20u << 20);
+    WMAC_REG(r, WMAC_RX_LIMITS) = (WMAC_REG(r, WMAC_RX_LIMITS) & ~(0xffu << 20)) | (1u << 31) | (20u << 20);
 
     const uint32_t bar = 1u << 24, ps_poll = 1u << 26;
     for (unsigned n = 0; n < 4; ++n) {
-        unsigned policy = RX_POLICY + 4 * n;
-        unsigned control = RX_OPTIONS + 4 * n;
+        unsigned policy = WMAC_RX_POLICY + 4 * n;
+        unsigned control = WMAC_RX_OPTIONS + 4 * n;
         uint32_t keep = ~(0x920u | (n < 2 ? SCAN_BITS : 0));
         WMAC_REG(r, policy) = (WMAC_REG(r, policy) & keep) | 0x45;
         WMAC_REG(r, control) = (WMAC_REG(r, control) & 0xffff) | (n < 2 ? bar | ps_poll : 0);
     }
 }
 
+#ifdef CONFIG_IDF_TARGET_ESP32S2
+static void update(wmac_t *r, unsigned offset, uint32_t clear, uint32_t set)
+{
+    WMAC_REG(r, offset) = (WMAC_REG(r, offset) & ~clear) | set;
+}
+
+static void prepare_timing(wmac_t *r)
+{
+    // Unlike on the original ESP32, set every field ESP-IDF programs
+    // instead of relying on this chip's reset values.
+    update(r, 0xc64, 0, 0x9080a100u);
+    update(r, 0xc6c, 0, 8);
+    update(r, 0x11c, 0xf0, 0);
+    update(r, 0xc70, 0, 3);
+    update(r, 0xd4c, 0xf0, 0);
+    update(r, 0xc4c, 0xffff, 0x0404);
+    update(r, 0xc10, 0xfff, 0xc00000f0u);
+    update(r, 0xc14, 0xfff, 0xf0);
+    update(r, 0xc18, 0xfff, 0xf0);
+    update(r, 0xc8c, 0xf0, 0x40);
+    update(r, 0xdf0, 0xff, 0xffd0);
+    update(r, 0xc54, 0, 0xffff0000u);
+    update(r, 0xc80, 0x0f000000u, 0);
+    update(r, 0x2e0, 0, 2);
+    update(r, 0xc00, 0xf0, 1u << 16);
+}
+
+static void prepare_responses(wmac_t *r)
+{
+    // Word 0x418 has no documented use and keeps its reset value. The
+    // second half repeats the first for another receive format.
+    static const struct {
+        uint16_t offset;
+        uint32_t codes;
+    } rates[] = {
+        { 0x400, 0 }, { 0x404, 0 }, { 0x408, 0x07060500 }, { 0x40c, 0x03020100 },
+        { 0x410, 0x0b0b0b0b }, { 0x414, 0x0b0b0b0b }, { 0x41c, 0x09090909 }, { 0x420, 0x090b0b0b },
+        { 0x424, 0x19191919 }, { 0x428, 0x19191919 }, { 0x42c, 0x07060500 }, { 0x430, 0x03020100 },
+        { 0x434, 0x0b0b0b0b }, { 0x438, 0x0b0b0b0b }, { 0x440, 0x09090909 }, { 0x444, 0x090b0b0b },
+    };
+    for (unsigned i = 0; i < sizeof(rates) / sizeof(rates[0]); ++i) {
+        WMAC_REG(r, rates[i].offset) = rates[i].codes;
+    }
+}
+#else
 static void prepare_timing(wmac_t *r)
 {
     // Apply the changes observed between peripheral reset and station
@@ -183,15 +231,16 @@ static void prepare_responses(wmac_t *r)
         WMAC_REG(r, ACK_RATES + first) = rates;
     }
 }
+#endif
 
 static void start_tsf(wmac_t *r)
 {
     const uint32_t run = 0xc2000000u;
-    WMAC_REG(r, TSF_CONTROL) &= ~run;
-    WMAC_REG(r, TSF_LOW) = 0;
-    WMAC_REG(r, TSF_HIGH) = 0;
-    WMAC_REG(r, TSF_LOAD) |= 1u << 7;
-    WMAC_REG(r, TSF_CONTROL) |= run;
+    WMAC_REG(r, WMAC_TSF_CONTROL) &= ~run;
+    WMAC_REG(r, WMAC_TSF_LOW) = 0;
+    WMAC_REG(r, WMAC_TSF_HIGH) = 0;
+    WMAC_REG(r, WMAC_TSF_LOAD) |= 1u << 7;
+    WMAC_REG(r, WMAC_TSF_CONTROL) |= run;
 }
 
 void wmac_pair_tsf(wmac_t *r, uint32_t half_period_us)
@@ -200,20 +249,20 @@ void wmac_pair_tsf(wmac_t *r, uint32_t half_period_us)
     // AP. Bank 0 must be running before loading its nonzero offset,
     // otherwise enabling the counter starts it at zero.
     start_tsf(r);
-    WMAC_REG(r, TSF0_CONTROL) |= 1u << 31;
-    WMAC_REG(r, TSF0_LOW) = half_period_us;
-    WMAC_REG(r, TSF0_HIGH) = 0;
-    WMAC_REG(r, TSF_LOAD) |= 1u << 6;
+    WMAC_REG(r, WMAC_TSF0_CONTROL) |= 1u << 31;
+    WMAC_REG(r, WMAC_TSF0_LOW) = half_period_us;
+    WMAC_REG(r, WMAC_TSF0_HIGH) = 0;
+    WMAC_REG(r, WMAC_TSF_LOAD) |= 1u << 6;
 }
 
 void wmac_csi(wmac_t *r, bool enabled, bool ack)
 {
     const uint32_t estimates = 1u << 23, ack_type = 1u << 29;
     for (unsigned i = 0; i < 2; ++i) {
-        unsigned reg = RX_OPTIONS + 4 * i;
+        unsigned reg = WMAC_RX_OPTIONS + 4 * i;
         WMAC_REG(r, reg) = (WMAC_REG(r, reg) & ~ack_type) | (enabled && ack ? ack_type : 0);
     }
-    WMAC_REG(r, 0x09c) = (WMAC_REG(r, 0x09c) & ~estimates) | (enabled ? estimates : 0);
+    WMAC_REG(r, WMAC_RX_FORMAT) = (WMAC_REG(r, WMAC_RX_FORMAT) & ~estimates) | (enabled ? estimates : 0);
 }
 
 void wmac_configure(wmac_t *r)

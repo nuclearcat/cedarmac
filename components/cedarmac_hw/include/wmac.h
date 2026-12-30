@@ -3,17 +3,15 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-#ifdef ESP_PLATFORM
-#include "sdkconfig.h"
-#endif
+#include "wmac_layout.h"
 
-// Original ESP32 only. All offsets are in bytes from the Wi-Fi MAC base.
+// All offsets are in bytes from the Wi-Fi MAC base.
 // The caller supplies the register bank so the same C code can run on a host.
 typedef struct {
-    volatile uint32_t words[0x2068 / 4];
+    volatile uint32_t words[0x2200 / 4];
 } wmac_t;
 
-#define ESP32_WMAC ((wmac_t *)0x3ff73000u)
+#define ESP32_WMAC ((wmac_t *)WMAC_ADDRESS)
 #define WMAC_REG(r, offset) ((r)->words[(offset) / 4u])
 
 // Enable channel estimates and optionally receive ACKs on the two
@@ -21,19 +19,7 @@ typedef struct {
 void wmac_csi(wmac_t *mac, bool enabled, bool ack);
 
 enum {
-    WMAC_RX_CONTROL = 0x084,
-    WMAC_RX_BASE    = 0x088,
-    WMAC_RX_NEXT    = 0x08c,
-    WMAC_RX_LAST    = 0x090,
-    WMAC_IRQ_ENABLE = 0xc40,
-    WMAC_IRQ_STATUS = 0xc48,
-    WMAC_IRQ_CLEAR  = 0xc4c,
-    WMAC_CONTROL    = 0xcb8,
-    WMAC_READY      = 0xd24,
-
     WMAC_RX_REFRESH = 1,
-    WMAC_QUIESCE    = 0x17ff,
-    WMAC_BUSY       = 0x2000,
     WMAC_IRQ_BB_WATCHDOG = 1u << 11,
     WMAC_IRQ_DMA_FAULT   = (1u << 21) | (1u << 22),
     WMAC_IRQ_MASK   = 0x01e839e0,

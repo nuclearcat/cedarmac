@@ -27,6 +27,26 @@
 // sleep. All station and wake deadlines here already use esp_timer.
 wifi_mac_time_update_cb_t s_wifi_mac_time_update_cb = NULL;
 
+#ifdef CONFIG_IDF_TARGET_ESP32S2
+// ESP32-S2 libphy and ROM entry points absent from the public IDF headers.
+extern int phy_change_channel(uint16_t mhz, int reserved, int offset, int8_t side);
+extern void disable_wifi_agc(void);
+extern void enable_wifi_agc(void);
+extern void noise_check_loop(int enable, int update);
+extern int rom_read_hw_noisefloor(void);
+
+static void tune(uint8_t center, uint8_t side)
+{
+    phy_change_channel(center == 14 ? 2484 : 2407 + 5 * center, 1, 0, side);
+}
+
+// This chip's PHY has no baseband watchdog or low-rate switch. ESP-IDF's
+// PHY component tracks power and the PLL from its own timer.
+static int read_hw_noisefloor(void) { return rom_read_hw_noisefloor(); }
+static void phy_disable_low_rate(void) {}
+static void bb_wdt_int_enable(uint8_t enable) { (void)enable; }
+static void bb_wdt_timeout_clear(void) {}
+#else
 // Classic ESP32 libphy entry points absent from the public IDF headers.
 extern void chip_v7_set_chan_nomac(uint8_t center, uint8_t side);
 extern void disable_wifi_agc(void);
@@ -37,6 +57,12 @@ extern void bb_wdt_timeout_clear(void);
 extern void tx_pwctrl_background(int enable, int update);
 extern void noise_check_loop(int enable, int update);
 extern int read_hw_noisefloor(void);
+
+static void tune(uint8_t center, uint8_t side)
+{
+    chip_v7_set_chan_nomac(center, side);
+}
+#endif
 
 _Static_assert((WMAC_IRQ_MASK & (WMAC_IRQ_BB_WATCHDOG | WMAC_IRQ_DMA_FAULT)) ==
                (WMAC_IRQ_BB_WATCHDOG | WMAC_IRQ_DMA_FAULT), "PHY interrupts must be enabled");
@@ -68,9 +94,11 @@ bool esp32_radio_pause(void)
 static void reset_mac(void)
 {
     periph_module_reset(PERIPH_WIFI_MODULE);
+#ifndef CONFIG_IDF_TARGET_ESP32S2
     // Gating the Wi-Fi clock just after reset can stall an active
     // Classic link. Restore Bluetooth priority first, as at startup.
     coex_bt_high_prio();
+#endif
 }
 
 static void release_module(void)
@@ -183,6 +211,9 @@ void esp32_radio_handle_irq(uint32_t cause)
 
 bool esp32_radio_tx_complete(void)
 {
+#ifdef CONFIG_IDF_TARGET_ESP32S2
+    return false;
+#else
     // Match the measured ESP32 PHY cadence even if several DMA slots
     // completed together. Keep this independent of wrapping TX statistics.
     enum { CHECK_INTERVAL = 5 };
@@ -193,6 +224,7 @@ bool esp32_radio_tx_complete(void)
     remaining = CHECK_INTERVAL;
     tx_pwctrl_background(1, 0);
     return true;
+#endif
 }
 
 static int sample_noise(void)
@@ -229,7 +261,7 @@ esp_err_t esp32_radio_tune(uint8_t primary, uint8_t secondary)
         esp32_radio_resume();
         return ESP_ERR_TIMEOUT;
     }
-    chip_v7_set_chan_nomac(ht_center(primary, secondary), ht_phy_mode(secondary));
+    tune(ht_center(primary, secondary), ht_phy_mode(secondary));
     disable_wifi_agc();
     esp32_radio_resume();
     enable_wifi_agc();

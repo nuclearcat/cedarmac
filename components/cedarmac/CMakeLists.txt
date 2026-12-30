@@ -109,8 +109,13 @@ endif()
 idf_component_register(SRCS ${role} INCLUDE_DIRS "include" PRIV_REQUIRES ${deps}
                        LDFRAGMENTS "linker.lf")
 
-if(NOT CONFIG_IDF_TARGET_ESP32)
-    message(FATAL_ERROR "CedarMAC requires the original ESP32. Run idf.py set-target esp32.")
+if(CONFIG_IDF_TARGET_ESP32S2)
+    if(NOT CONFIG_CEDARMAC_MONITOR AND NOT CONFIG_CEDARMAC_NOW_ONLY)
+        message(FATAL_ERROR "CedarMAC on the ESP32-S2 supports the monitor and standalone ESP-NOW so far. "
+                            "Enable CONFIG_CEDARMAC_MONITOR or CONFIG_CEDARMAC_NOW_ONLY.")
+    endif()
+elseif(NOT CONFIG_IDF_TARGET_ESP32)
+    message(FATAL_ERROR "CedarMAC requires the original ESP32 or, for the monitor, the ESP32-S2.")
 endif()
 
 if(CONFIG_APP_NO_BLOBS)

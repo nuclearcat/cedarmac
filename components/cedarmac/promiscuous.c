@@ -33,6 +33,8 @@ static _Atomic(wifi_promiscuous_cb_t) callback;
 static atomic_uint frames, controls;
 static _Atomic(void (*)(void)) wake;
 static bool actions;
+// Receive vector of the frame in the callback, on the radio task only.
+static const uint8_t *current;
 
 void promiscuous_init(void (*notify)(void))
 {
@@ -210,6 +212,11 @@ esp_err_t esp_wifi_set_promiscuous_ctrl_filter(const wifi_promiscuous_filter_t *
     return ESP_OK;
 }
 
+bool cedarmac_rx_time(uint64_t *time)
+{
+    return current && time && rx_time(current, time);
+}
+
 static bool selected(wifi_promiscuous_pkt_type_t type, unsigned subtype, bool aggregate)
 {
     uint32_t mask = atomic_load(&frames);
@@ -230,7 +237,7 @@ static bool selected(wifi_promiscuous_pkt_type_t type, unsigned subtype, bool ag
 // Copy one complete frame. The receiver has already checked and removed
 // its FCS. Recreate those four bytes for the ESP-IDF callback contract.
 // Do not expose a decrypted frame or claim an unavailable MIC was received.
-static void publish(const wifi_pkt_rx_ctrl_t *info, const uint8_t *f, size_t wire, bool stripped)
+static void publish(const uint8_t *vector, const wifi_pkt_rx_ctrl_t *info, const uint8_t *f, size_t wire, bool stripped)
 {
     wifi_promiscuous_cb_t cb = atomic_load(&callback);
     wifi_promiscuous_pkt_type_t type = (f[0] >> 2) & 3;
@@ -257,7 +264,9 @@ static void publish(const wifi_pkt_rx_ctrl_t *info, const uint8_t *f, size_t wir
         }
         storage->packet.rx_ctrl.sig_len = wire;
     }
+    current = vector;
     cb(&storage->packet, type);
+    current = NULL;
 }
 
 void promiscuous_receive(const uint8_t *bytes, size_t len, uint8_t channel, uint8_t secondary)
@@ -271,7 +280,7 @@ void promiscuous_receive(const uint8_t *bytes, size_t len, uint8_t channel, uint
     for (unsigned i = 0; i < layout.count; ++i) {
         const uint8_t *word = bytes + RX_PREFIX + layout.offsets[i];
         if (!word[3] && (!info.aggregation || word[4] == 0x88)) {
-            publish(&info, word + 4, rx_wire_length(word), layout.stripped && (word[5] & 0x40));
+            publish(bytes, &info, word + 4, rx_wire_length(word), layout.stripped && (word[5] & 0x40));
         }
     }
 }

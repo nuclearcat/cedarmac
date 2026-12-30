@@ -3,6 +3,7 @@
 #ifdef CONFIG_CEDARMAC_BT_COEX
 #include "idf_coex.h"
 #endif
+#include "cedarmac_time.h"
 #include "data_header.h"
 #include "wmm.h"
 
@@ -10,11 +11,12 @@
 #include <string.h>
 
 enum {
-    TX_ERROR_CLEAR = 0xcbc, TX_ERROR = 0xcc0,
-    TX_DONE_CLEAR = 0xcc4, TX_DONE = 0xcc8,
-    ACCESS = 0xd1c, COMMAND = 0xd20, PHY = 0x1258,
+    TX_ERROR_CLEAR = WMAC_TX_ERROR_CLEAR, TX_ERROR = WMAC_TX_ERROR,
+    TX_DONE_CLEAR = WMAC_TX_DONE_CLEAR, TX_DONE = WMAC_TX_DONE,
+    ACCESS = WMAC_TX_ACCESS, COMMAND = WMAC_TX_COMMAND, PHY = 0x1258,
     RATE = 0, ANTENNA = 4, HT_SIG = 8, HT_LENGTH = 12, DURATION = 16,
     PMD = 24, BA_HIGH = 28, BA_LOW = 32, BA_INFO = 44,
+    SENT_US = 48, SENT_TICK = 52, ACKED = 56,
 };
 
 // Slots 0/2 are station control/data. AP traffic uses slot 0 alone,
@@ -380,6 +382,33 @@ tx_events_t tx_dma_now_events(wmac_t *mac)
 }
 #endif
 
+#ifdef CONFIG_IDF_TARGET_ESP32S2
+// The queue keeps these times until its next transmission.
+static void read_times(wmac_t *r, unsigned phy, tx_completion_t *out)
+{
+    uint32_t settings = WMAC_REG(r, phy + RATE);
+    uint32_t us = WMAC_REG(r, phy + SENT_US);
+    uint32_t split = WMAC_REG(r, phy + SENT_TICK);
+    uint32_t ack = WMAC_REG(r, phy + ACKED);
+    unsigned tick = split & 127, ack_tick = ack & 127, fine = (ack >> 7) & 0x7ff;
+    // DSSS and CCK exchanges leave meaningless fractions. PMD bits 12-15
+    // are zero only after a response.
+    bool ofdm = (settings & (1u << 25)) || ((settings >> 12) & 31) >= 8;
+    if (!ofdm || (out->pmd & 0xf000) || out->collision || out->timeout || tick >= 80 || ack_tick >= 80) {
+        return;
+    }
+    if (fine > 1023) {
+        fine = 2048 - fine;
+    }
+    // The ACK time's upper 18 bits share a register with the departure tick.
+    uint32_t ack_us = (split & ~0x3fffu) | (ack >> 18);
+    const uint64_t span = CEDARMAC_TIME_SPAN;
+    out->sent = ((uint64_t)us * CEDARMAC_TIME_PER_US + tick * 8 + span - 5120) % span;
+    out->acked = ((uint64_t)ack_us * CEDARMAC_TIME_PER_US + ack_tick * 8 + fine + span - 13312) % span;
+    out->timed = true;
+}
+#endif
+
 bool tx_dma_finish(wmac_t *r, tx_dma_t *tx, tx_queue_t q, tx_events_t e, tx_completion_t *out)
 {
     if ((unsigned)q >= TXQ_COUNT) {
@@ -399,6 +428,9 @@ bool tx_dma_finish(wmac_t *r, tx_dma_t *tx, tx_queue_t q, tx_events_t e, tx_comp
             out->ba_high = WMAC_REG(r, phy + BA_HIGH);
         }
         out->pmd = WMAC_REG(r, phy + PMD);
+#ifdef CONFIG_IDF_TARGET_ESP32S2
+        read_times(r, phy, out);
+#endif
         WMAC_REG(r, TX_DONE_CLEAR) = bit;
     }
     if (errors) {

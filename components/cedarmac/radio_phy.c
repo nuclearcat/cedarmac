@@ -2,6 +2,12 @@
 #include "radio_phy.h"
 #include "esp_phy_init.h"
 
+// The ESP32-S2 libphy has no such entry point.
+#if (defined(CONFIG_CEDARMAC_MODEM_SLEEP) || defined(CONFIG_CEDARMAC_NOW_ONLY)) && \
+    !defined(CONFIG_IDF_TARGET_ESP32S2)
+#define WIFI_ENABLE_HINT
+#endif
+
 #ifdef CONFIG_CEDARMAC_IDF_API
 // Original ESP32 libphy entry points. The calibrated steps vary across
 // chips and boots, so always read back the PHY's actual selection.
@@ -117,7 +123,7 @@ esp_err_t radio_phy_wake(void)
     }
 #endif
     esp_phy_enable(PHY_MODEM_WIFI);
-#if defined(CONFIG_CEDARMAC_MODEM_SLEEP) || defined(CONFIG_CEDARMAC_NOW_ONLY)
+#ifdef WIFI_ENABLE_HINT
     phy_wifi_enable_set(1);
 #endif
     return ESP_OK;
@@ -125,7 +131,7 @@ esp_err_t radio_phy_wake(void)
 
 void radio_phy_sleep(void)
 {
-#if defined(CONFIG_CEDARMAC_MODEM_SLEEP) || defined(CONFIG_CEDARMAC_NOW_ONLY)
+#ifdef WIFI_ENABLE_HINT
     phy_wifi_enable_set(0);
 #endif
     esp_phy_disable(PHY_MODEM_WIFI);
