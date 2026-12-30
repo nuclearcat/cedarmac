@@ -869,6 +869,18 @@ static softap_config_t make_profile(const idf_profile_t *p)
 }
 #endif
 
+#ifndef CONFIG_CEDARMAC_IDF_API
+void softap_radio_abandon(void)
+{
+    esp_event_handler_unregister(IP_EVENT, IP_EVENT_ASSIGNED_IP_TO_CLIENT, lease);
+    if (beacon_alarm) {
+        esp_timer_delete(beacon_alarm);
+        beacon_alarm = NULL;
+    }
+    net_port_close(&port);
+}
+#endif
+
 esp_err_t softap_radio_prepare(void)
 {
 #ifdef CONFIG_CEDARMAC_IDF_API
@@ -1148,9 +1160,18 @@ static void radio(void *arg)
 
 esp_err_t cedarmac_softap_start(void)
 {
-    ESP_RETURN_ON_ERROR(softap_radio_prepare(), TAG, "Prepare SoftAP");
-    if (xTaskCreatePinnedToCore(radio, "cedarmac-ap", 16384, NULL, 22, &port.worker, 0) != pdPASS) {
-        return ESP_ERR_NO_MEM;
+    if (port.worker) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_err_t err = softap_radio_prepare();
+    if (err == ESP_OK &&
+        xTaskCreatePinnedToCore(radio, "cedarmac-ap", 16384, NULL, 22, &port.worker, 0) != pdPASS) {
+        err = ESP_ERR_NO_MEM;
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "SoftAP startup failed: %s", esp_err_to_name(err));
+        softap_radio_abandon();
+        return err;
     }
 #ifdef CONFIG_CEDARMAC_RX_INFO
     rx_services_init(notify_radio);

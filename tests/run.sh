@@ -235,13 +235,31 @@ EOF
     -DCONFIG_CEDARMAC_APSTA=1 tests/promiscuous_test.c "$driver"/{promiscuous,rx_info,rx_dma}.c \
     "$hardware"/{wmac,keys}.c -pthread -Wl,--wrap=calloc -lz -o "$tmp/promiscuous"
 "$tmp/promiscuous"
+s2=()
+for flag in "${wifi[@]}"; do
+    [[ $flag == -DCONFIG_IDF_TARGET_ESP32=* ]] || s2+=("$flag")
+done
+"$cc" "${flags[@]}" "${s2[@]}" -Wall -Wextra -DCONFIG_IDF_TARGET_ESP32S2=1 tests/s2_test.c \
+    "$driver"/{rx_info,rx_dma,tx_dma,tx_control,wmm}.c "$hardware"/{wmac,keys}.c -o "$tmp/s2_test"
+"$tmp/s2_test"
+"$cc" "${flags[@]}" "${s2[@]}" -Wall -Wextra -DCONFIG_IDF_TARGET_ESP32S2=1 -DCONFIG_CEDARMAC_CSI=1 \
+    tests/csi_test.c "$driver"/{csi,rx_services,rx_info,rx_dma}.c \
+    "$hardware"/{wmac,keys}.c -pthread -o "$tmp/csi_s2"
+"$tmp/csi_s2"
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_CSI=1 \
     tests/csi_test.c "$driver"/{csi,rx_services,rx_info,rx_dma}.c \
     "$hardware"/{wmac,keys}.c -pthread -o "$tmp/csi"
 "$tmp/csi"
-"$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra tests/now_frame_test.c "$driver"/now_frame.c \
+"$cc" "${flags[@]}" -Wall -Wextra tests/now_frame_test.c "$driver"/now_frame.c \
     -o "$tmp/now_frame"
 "$tmp/now_frame"
+"$cc" "${flags[@]}" -Wall -Wextra -Itools/espnow tests/espnow_monitor_test.c \
+    tools/espnow/monitor.c "$driver"/now_frame.c -o "$tmp/espnow_monitor"
+"$tmp/espnow_monitor"
+if [[ $(uname -s) == Linux ]]; then
+    "$cc" "${flags[@]}" -Wall -Wextra tools/espnow/{espnow,monitor}.c "$driver"/now_frame.c \
+        -o "$tmp/espnow"
+fi
 for dual in "" -DCONFIG_CEDARMAC_APSTA=1; do
     "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_ESPNOW=1 \
         ${dual:+"$dual"} tests/now_dma_test.c "$driver"/{now_frame,tx_dma,tx_control,wmm}.c \
@@ -282,6 +300,10 @@ EOF
     -DCONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=1 -I"$tmp/driver" \
     -include "$tmp/driver/mmio.h" tests/radio_wait_test.c "$driver"/radio_wait.c -o "$tmp/radio_wait"
 "$tmp/radio_wait"
+echo '#define ESP_LOGW(tag, ...) ((void)(tag), (void)printf(__VA_ARGS__), (void)puts(""))' > "$tmp/driver/esp_log.h"
+"$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -I"$tmp/driver" -include stdio.h \
+    -include "$tmp/driver/mmio.h" tests/rx_recycle_test.c "$driver"/{rx_recycle,rx_dma}.c -o "$tmp/rx_recycle"
+"$tmp/rx_recycle"
 (
     cd "$tmp"
     "$cc" "${flags[@]}" "${upstream[@]}" -c "$base/now_key.c" "$src"/crypto/{aes-wrap,aes-encblock}.c

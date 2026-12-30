@@ -62,6 +62,17 @@ if(CONFIG_CEDARMAC_STICKC_QUIET)
     target_sources(${COMPONENT_LIB} PRIVATE "m5stickc.c")
 endif()
 
+if(CEDARMAC_NOW_PING_PEER)
+    string(TOLOWER "${CEDARMAC_NOW_PING_PEER}" ping_mac)
+    string(REPLACE ":" "" ping_mac "${ping_mac}")
+    string(LENGTH "${ping_mac}" ping_length)
+    if(NOT CONFIG_CEDARMAC_NOW_ONLY OR NOT ping_length EQUAL 12 OR
+       NOT ping_mac MATCHES "^[0-9a-f][02468ace][0-9a-f]+$" OR ping_mac STREQUAL "000000000000")
+        message(FATAL_ERROR "CEDARMAC_NOW_PING_PEER requires standalone ESP-NOW and a unicast MAC")
+    endif()
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE CEDARMAC_NOW_PING_PEER="${ping_mac}")
+endif()
+
 if(CEDARMAC_NOW_CHECKS)
     if(NOT CONFIG_CEDARMAC_NOW_ONLY OR NOT CONFIG_CEDARMAC_ESPNOW_RECOVERY
        OR NOT CONFIG_CEDARMAC_ESPNOW_STATS OR NOT CONFIG_CEDARMAC_ESPNOW_TX_POLICY

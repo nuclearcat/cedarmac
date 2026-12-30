@@ -1687,8 +1687,7 @@ static void radio_step(void)
     ap_seq = softap_radio_sequences();
 #endif
 #ifdef CONFIG_CEDARMAC_IDF_API
-    bool home = !paused && !idf.roaming && !idf.ap_target && !idf.connecting &&
-                !idf_visit_busy() && tuned_channel == idf.home;
+    bool home = !paused && idf_now_ready(tuned_channel);
     now_home(home ? tuned_channel : 0, home && idf_station(), home && idf_ap());
 #else
     bool home = !paused && !sta.roam.phase && !sta.btm.phase && (link_up || ap_seq);
@@ -1838,6 +1837,54 @@ esp_err_t cedarmac_start(void)
 #endif
 }
 
+// Undo a startup that failed before the radio task took ownership, so
+// the application can try again. Safe at any point after sta_init().
+static esp_err_t abandon_start(esp_err_t err)
+{
+#ifdef CONFIG_CEDARMAC_APSTA
+    softap_radio_abandon();
+#endif
+#ifdef CONFIG_CEDARMAC_BENCHMARK
+    esp_event_handler_unregister(CEDARMAC_REPORT, 0, print_report);
+#endif
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+    esp_event_handler_unregister(PS_REPORT, 0, print_ps);
+    esp_event_handler_unregister(IP_EVENT, ESP_EVENT_ANY_ID, ip_status);
+#endif
+#ifdef WITH_WAKE_TIMER
+    if (wake_timer) {
+        esp_timer_delete(wake_timer);
+        wake_timer = NULL;
+    }
+#endif
+    net_port_close(&port);
+    sta_deinit(&sta);
+    return err;
+}
+
+static esp_err_t prepare_start(void)
+{
+    ESP_RETURN_ON_ERROR(net_port_open(&port, NET_PORT_STA, sta.mac), CLIENT_TAG, "Create station interface");
+#ifdef WITH_WAKE_TIMER
+    const esp_timer_create_args_t alarm = {.callback = wake_radio, .name = "cedarmac"};
+    ESP_RETURN_ON_ERROR(esp_timer_create(&alarm, &wake_timer), CLIENT_TAG, "Create wake timer");
+#endif
+#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
+    ESP_RETURN_ON_ERROR(esp_event_handler_register(IP_EVENT, ESP_EVENT_ANY_ID, ip_status, NULL),
+                        CLIENT_TAG, "Register station IP status");
+    ESP_RETURN_ON_ERROR(esp_event_handler_register(PS_REPORT, 0, print_ps, NULL),
+                        CLIENT_TAG, "Register modem sleep reporting");
+#endif
+#ifdef CONFIG_CEDARMAC_BENCHMARK
+    ESP_RETURN_ON_ERROR(esp_event_handler_register(CEDARMAC_REPORT, 0, print_report, NULL),
+                        CLIENT_TAG, "Register radio reporting");
+#endif
+#ifdef CONFIG_CEDARMAC_APSTA
+    ESP_RETURN_ON_ERROR(softap_radio_prepare(), CLIENT_TAG, "Prepare shared AP");
+#endif
+    return ESP_OK;
+}
+
 esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
 {
     if (port.worker || port.iface) {
@@ -1873,7 +1920,7 @@ esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
 #endif
 #ifdef CONFIG_CEDARMAC_APSTA_FIXED
     if (!sta_share_channel(&sta, channel)) {
-        return ESP_ERR_INVALID_ARG;
+        return abandon_start(ESP_ERR_INVALID_ARG);
     }
 #endif
     bind_station();
@@ -1893,41 +1940,25 @@ esp_err_t cedarmac_start_with_listen_interval(unsigned beacons)
 #endif
     if (!sta_saved(&sta, saved_networks, sizeof(saved_networks) / sizeof(saved_networks[0]),
                    fallback, apsta)) {
-        return ESP_ERR_INVALID_STATE;
+        return abandon_start(ESP_ERR_INVALID_STATE);
     }
 #elif defined(CEDARMAC_PRIVATE_PROFILE)
     if (!sta_secure(&sta, TEST_SECURITY, network_pmk, submit_protocol)) {
-        return ESP_ERR_NO_MEM;
+        return abandon_start(ESP_ERR_NO_MEM);
     }
 #endif
-    esp_err_t err = net_port_open(&port, NET_PORT_STA, sta.mac);
+    esp_err_t err = prepare_start();
     if (err != ESP_OK) {
-        sta_deinit(&sta);
-        return err;
+        return abandon_start(err);
     }
-#ifdef WITH_WAKE_TIMER
-    const esp_timer_create_args_t alarm = {.callback = wake_radio, .name = "cedarmac"};
-    ESP_RETURN_ON_ERROR(esp_timer_create(&alarm, &wake_timer), CLIENT_TAG, "Create wake timer");
-#endif
-#ifdef CONFIG_CEDARMAC_MODEM_SLEEP
-    ESP_RETURN_ON_ERROR(esp_event_handler_register(IP_EVENT, ESP_EVENT_ANY_ID, ip_status, NULL),
-                        CLIENT_TAG, "Register station IP status");
-    ESP_RETURN_ON_ERROR(esp_event_handler_register(PS_REPORT, 0, print_ps, NULL),
-                        CLIENT_TAG, "Register modem sleep reporting");
-#endif
-#ifdef CONFIG_CEDARMAC_BENCHMARK
-    ESP_RETURN_ON_ERROR(esp_event_handler_register(CEDARMAC_REPORT, 0, print_report, NULL),
-                        CLIENT_TAG, "Register radio reporting");
-#endif
 #ifdef CONFIG_CEDARMAC_APSTA
-    ESP_RETURN_ON_ERROR(softap_radio_prepare(), CLIENT_TAG, "Prepare shared AP");
     const unsigned stack = 20480;
 #else
     const unsigned stack = 16384;
 #endif
     ESP_LOGI(CLIENT_TAG, "ESP32 station " MACSTR, MAC2STR(sta.mac));
     if (xTaskCreatePinnedToCore(radio_task, "cedarmac", stack, NULL, 22, &port.worker, 0) != pdPASS) {
-        return ESP_ERR_NO_MEM;
+        return abandon_start(ESP_ERR_NO_MEM);
     }
 #ifdef CONFIG_CEDARMAC_RX_INFO
     rx_services_init(notify_radio);
@@ -2416,6 +2447,17 @@ bool idf_radio_btm(const idf_btm_query_t *query)
     return sta.btm.supported && (!query || sta_btm_query(&sta, query->reason, &query->candidates, now_ms()));
 }
 
+#ifdef CONFIG_CEDARMAC_ESPNOW
+// Withdraw the channel before a retune. This stops retries, so at most
+// one attempt remains on the air. The radio loop restores the channel.
+static bool suspend_peers(void)
+{
+    now_home(0, false, false);
+    idf_radio_drain_aux();
+    return now_radio_idle();
+}
+#endif
+
 esp_err_t idf_radio_join(const idf_seen_t *target)
 {
     idf_profile_t *p = &idf.profiles[WIFI_IF_STA];
@@ -2430,6 +2472,12 @@ esp_err_t idf_radio_join(const idf_seen_t *target)
     if (channel && !sta_in_channels(idf.channels, channel)) {
         return ESP_ERR_INVALID_ARG;
     }
+#ifdef CONFIG_CEDARMAC_ESPNOW
+    // A join on the AP's own 20 MHz channel does not retune.
+    if ((!idf_ap() || tuned_secondary) && !suspend_peers()) {
+        return ESP_ERR_WIFI_STATE;
+    }
+#endif
     if (!sta_init(&sta, idf.mac[WIFI_IF_STA], p->ssid, channel)) {
         return ESP_ERR_INVALID_ARG;
     }

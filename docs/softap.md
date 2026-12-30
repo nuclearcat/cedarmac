@@ -672,7 +672,12 @@ To return to the existing station profile and build directory, run
   If the last client leaves, the AP renews the key immediately, before
   another client can join.
 - Authentication entries expire after 5 seconds without association.
-  The handshake has a 12-second timeout. An online client with no received
+  The handshake has a 12-second timeout. When all slots are taken, a new
+  client can replace the oldest entry without association after 500 ms,
+  or an unfinished handshake after 2 seconds. Online clients and WPA3
+  clients that have confirmed the password keep their slots. Once pending
+  SAE exchanges fill half the table, the AP requires an anti-clogging token
+  before it computes another one. An online client with no received
   traffic for five minutes releases its slot. The AP keeps its own radio
   awake. Station HT, aggregation, modem sleep and iPerf settings do not
   apply to the AP.
@@ -696,6 +701,20 @@ cmake -DSOFTAP=ON -DMAP=build-softap/esp32-wifi-test.map -P cmake/verify_wifi.cm
 For a client missing packets after sleep, enable the [per-peer delivery
 counters](api.md#per-peer-delivery-counters) in a Wi-Fi API build to
 follow its queue, beacon indications, PS-Polls and acknowledgments.
+
+### Stations the AP does not know
+
+After an AP restart, stations may still believe they are connected. When
+one sends data, the AP answers with a deauthentication (reason 7, at most
+one per 100 ms) so it can join again. An idle station finds out when it
+next sends.
+
+ESP-IDF's station can stay stuck without this helping, also with
+ESP-IDF's own AP. After the AP was gone for 5 to 8 seconds, the station
+stopped receiving replies and reported no disconnect. After 8.6 seconds
+or more it recovered. The cause and the shortest affected outage are
+[not known yet](../TODO.md#-hardware-validation). An application can
+restart Wi-Fi when its traffic stops.
 
 ### Traffic priorities
 

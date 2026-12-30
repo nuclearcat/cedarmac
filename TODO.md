@@ -229,6 +229,18 @@ which ones to add to the numbered roadmap.
 - [x] Verify [protected traffic on two ESP32 boards](docs/cve-status.md#radio-tests),
   including key renewal, roaming, fragmentation, aggregation and every
   supported ESP-NOW v2 payload length. See the [verification limits](docs/cve-status.md#more-evidence-needed).
+- [ ] Report to Espressif that ESP-IDF's station gets stuck after a short AP
+  outage, without `WIFI_EVENT_STA_DISCONNECTED`. With ESP-IDF on both
+  boards, an ESP32 station got stuck in all 12 outages of 5.0 to 8.1 seconds
+  and recovered in all 6 of 8.6 to 10.1 seconds (v6.1.1 and v6.1-829). An
+  ESP32-S2 station got stuck in the only one tried, 1.4 seconds. First
+  test 1 to 5 seconds, ESP-IDF `master` and with PMF off, using the
+  ESP32 as the AP because the S2's USB console restarts disturb the timing.
+- [ ] Find why TCP is slower than with ESP-IDF's driver in AP+STA mode with
+  ESP-NOW active. In the [ESP32-S2 comparison](docs/esp32s2.md#hardware-results)
+  the board sent 1.0 to 1.1 Mbps against 1.4 to 1.5, and received 1.0 to 1.8
+  against 2.1 to 2.2. Station-only TCP matches ESP-IDF on both chips. Repeat
+  without ESP-NOW and with one direction at a time to separate the causes.
 - [ ] Reproduce the intermittent [OpenWrt join failures](docs/openwrt.md#test-setup)
   with Bluetooth off. Record the connection phase and disconnect reason
   on cold starts with each driver. Count failures before DHCP separately
@@ -330,6 +342,9 @@ application checks separately.
 - [x] Support [fast-scan retries](docs/scan.md#candidate-retries). Preserve
   the count in NVS and [compare failed joins](docs/idf-behavior.md#connection-retries)
   with ESP-IDF in both scan modes.
+- [ ] Run the [fast-scan retry test on two boards](docs/scan.md#fast-scan-retries-on-two-boards).
+  Record authentication starts, disconnect reasons and elapsed times
+  with both drivers as the station. Check DHCP and pings on success.
 - [ ] Address SAE options, Transition Disable and AP BSS Max Idle
   separately. Keep the [profile expectations](tests/idf_profiles/esp32.csv)
   aligned with each verified change.

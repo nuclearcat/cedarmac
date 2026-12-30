@@ -372,6 +372,16 @@ static void receive(void)
     receive_with_pmf(&p);
 #endif
     receive_lengths();
+    // An encrypted peer's broadcast is clear. Its clear unicast is refused.
+    unsigned before = received;
+    n = now_encode(frame, NOW_FRAME, secure, sta, now_oui, 9, payload, sizeof(payload));
+    assert(!now_receive(&test_mac, frame, n, 0, &ctrl) && received == before);
+    n = now_encode(frame, NOW_FRAME, secure, now_broadcast, now_oui, 9, payload, sizeof(payload));
+    frame[1] = 0x40;
+    assert(!now_receive(&test_mac, frame, n, 0, &ctrl) && !now_receive(&test_mac, frame, n, 8, &ctrl));
+    frame[1] = 0;
+    assert(now_receive(&test_mac, frame, n, 0, &ctrl) && received == before + 1);
+    assert(!now_receive(&test_mac, frame, n, 0, &ctrl) && received == before + 1);
     assert(esp_now_unregister_recv_cb() == ESP_OK);
     assert(esp_now_unregister_send_cb() == ESP_OK);
     assert(esp_now_deinit() == ESP_OK);

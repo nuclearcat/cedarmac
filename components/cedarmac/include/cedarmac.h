@@ -34,7 +34,8 @@ typedef enum {
 #ifndef CONFIG_CEDARMAC_IDF_API
 // Start a station after ESP-NETIF and the default event loop are ready.
 // CONFIG_CEDARMAC_APSTA also starts a local AP on the same channel.
-// Network profiles are selected at build time.
+// Network profiles are selected at build time. A failed start releases
+// its resources and can be repeated.
 esp_err_t cedarmac_start(void);
 // As above, overriding the configured listen interval for this station.
 // The AP learns this value (1..65535 beacon periods) at association.

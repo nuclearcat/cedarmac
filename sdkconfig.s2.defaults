@@ -1,0 +1,2 @@
+# ESP32-S2 boards with native USB. Combine with the monitor or ESP-NOW defaults.
+CONFIG_ESP_CONSOLE_USB_CDC=y

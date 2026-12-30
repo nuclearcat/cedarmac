@@ -7,7 +7,8 @@ entries:
         rx_window (noflash_text)
         if CEDARMAC_RX_INFO = y:
             rx_services:rx_services_read (noflash_text)
-        esp32_radio:esp32_radio_recycle (noflash_text)
+        esp32_radio:esp32_radio_wait (noflash_text)
+        rx_recycle:esp32_radio_recycle (noflash_text)
         station:sta_receive_hw (noflash_text)
         station:release_mpdu (noflash_text)
         dot11:dot11_data (noflash_text)

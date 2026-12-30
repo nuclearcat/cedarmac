@@ -142,6 +142,33 @@ or timeout and up to 255 retries on the first fast-scan match. The
 [software comparison with stock ESP-IDF](idf-behavior.md#connection-retries)
 counts authentication attempts against a virtual WPA2 AP.
 
+### Fast-scan retries on two boards
+
+Flash the [CedarMAC and stock test images](api.md#two-board-wi-fi-test)
+on two original ESP32s. Keep the default info-level logging enabled.
+Run the [paired test](../tests/wifi_pair.py) with the matching ports.
+
+```sh
+python tests/wifi_pair.py --case fast-retry --cedar /dev/ttyACM0 --reference /dev/ttyACM1
+```
+
+Each board takes a turn as the station. Each trial resets both boards,
+uses a fresh RAM-only profile and calls `esp_wifi_connect()` once.
+The [firmware](../tests/wifi_pair.c) reads back the scan method and
+retry count, then reports the disconnect reason, associations, leases
+and elapsed milliseconds. The runner counts entries into authentication
+in the station log. Multiple requests within one attempt count once.
+
+| Trial | Extra retries | Expected result |
+| --- | ---: | --- |
+| Matching WPA2 profiles | 2 | One authentication, one association, a DHCP lease and five ping replies in each direction |
+| Missing AP | 2 | No authentication and `WIFI_REASON_NO_AP_FOUND` (201) |
+| Different temporary test passphrases | 0, 1, 2 | One, two and three authentication starts respectively, then a disconnect without a lease |
+
+The failure trials record the hardware reason and timing independently
+of the [emulator results](idf-behavior.md#connection-retries). Hardware
+verification is pending.
+
 ### Two APs sharing a name
 
 Use the same paired images and a spare, disconnected Linux Wi-Fi

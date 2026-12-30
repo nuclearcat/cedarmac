@@ -69,7 +69,11 @@ if(ESPNOW)
     list(APPEND required now_receive now_take tx_dma_now wmac_set_now_key)
 endif()
 if(CSI)
-    list(APPEND required csi_receive csi_sync wmac_csi phy_chan_dump_cfg phy_chan_filt_set)
+    list(APPEND required csi_receive csi_sync wmac_csi phy_chan_dump_cfg)
+    # The ESP32-S2 has the filter control in ROM.
+    if(NOT ROM_CSI_FILTER)
+        list(APPEND required phy_chan_filt_set)
+    endif()
 endif()
 if(SOFTAP OR APSTA OR (IDF_API AND NOT STA_ONLY))
     list(APPEND required softap_create softap_receive_phy softap_next_tx

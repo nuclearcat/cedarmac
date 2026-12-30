@@ -2108,6 +2108,53 @@ static void peer_visits(void)
     puts("PASS  ESP-NOW off-channel payload copy, DMA drain, independent TX and visit results");
 }
 
+static void set_profile(wifi_interface_t role, wifi_config_t config)
+{
+    idf_profile_t p;
+    assert(idf_profile_prepare(role, &config, &p) == ESP_OK);
+    assert(call(IDF_SET_CONFIG, .role = role, .input = &p,
+                .profile_generation = idf_profile_generation()) == ESP_OK);
+    idf_profile_clear(&p);
+}
+
+static void connect_with_peers(void)
+{
+    assert(call(IDF_INIT) == ESP_OK && call(IDF_START) == ESP_OK);
+    set_profile(WIFI_IF_STA, (wifi_config_t){.sta = {.ssid = "test"}});
+    now_attach(idf.mac[0], NULL, now_wake);
+    now_home(idf.home, true, false);
+    assert(esp_now_init() == ESP_OK && idf_now_busy() && idf_now_ready(idf.home));
+    // A lost link must be recoverable without deinitializing ESP-NOW.
+    for (unsigned i = 0; i < 3; ++i) {
+        assert(call(IDF_CONNECT) == ESP_OK && idf.connecting);
+        assert(!idf_now_ready(idf.home) && call(IDF_CONNECT) == ESP_ERR_WIFI_STATE);
+        idf_disconnected(WIFI_REASON_NO_AP_FOUND);
+        assert(idf_now_ready(idf.home) && !idf_now_ready(idf.home + 1));
+    }
+    esp_now_remain_on_channel_t r = {.type = WIFI_ROC_REQ, .channel = 6, .wait_time_ms = 100};
+    assert(esp_now_remain_on_channel(&r) == ESP_OK && !idf_now_ready(idf.home));
+    assert(call(IDF_CONNECT) == ESP_ERR_WIFI_STATE && !idf.connecting);
+    r.type = WIFI_ROC_CANCEL;
+    assert(esp_now_remain_on_channel(&r) == ESP_OK);
+    idf_visit_tick(true, false);
+    assert(!idf_visit_busy() && call(IDF_CONNECT) == ESP_OK);
+    assert(call(IDF_DISCONNECT) == ESP_OK && esp_now_deinit() == ESP_OK);
+    assert(call(IDF_STOP) == ESP_OK && call(IDF_DEINIT) == ESP_OK);
+
+    // A station that shares its AP's channel never leaves it to join.
+    assert(call(IDF_INIT) == ESP_OK && call(IDF_SET_MODE, .value = WIFI_MODE_APSTA) == ESP_OK);
+    set_profile(WIFI_IF_AP, (wifi_config_t){.ap = {.ssid = "test", .channel = 6}});
+    set_profile(WIFI_IF_STA, (wifi_config_t){.sta = {.ssid = "test"}});
+    assert(call(IDF_START) == ESP_OK);
+    now_attach(idf.mac[0], idf.mac[1], now_wake);
+    now_home(6, true, true);
+    assert(esp_now_init() == ESP_OK && call(IDF_CONNECT) == ESP_OK);
+    assert(idf.connecting && idf_now_ready(6) && !idf_now_ready(1));
+    assert(call(IDF_DISCONNECT) == ESP_OK && esp_now_deinit() == ESP_OK);
+    assert(call(IDF_STOP) == ESP_OK && call(IDF_DEINIT) == ESP_OK);
+    puts("PASS  Connecting with ESP-NOW active pauses it only while a station searches channels");
+}
+
 #ifdef CONFIG_CEDARMAC_KEY_SPLIT
 static void key_allocations(void)
 {
@@ -2770,6 +2817,7 @@ int main(void)
     raw_frames();
     visits();
     peer_visits();
+    connect_with_peers();
 #ifdef CONFIG_CEDARMAC_WDS
     wds_commands();
 #endif

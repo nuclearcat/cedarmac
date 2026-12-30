@@ -25,6 +25,8 @@
 #endif
 enum { PEERS = CONFIG_CEDARMAC_ESPNOW_MAX_PEERS, QUEUE_SIZE = 8, RECENT = 32 };
 _Static_assert(PEERS >= 1 && PEERS <= 256, "peer table size");
+_Static_assert(NOW_MAX_DATA == ESP_NOW_MAX_DATA_LEN_V2 && NOW_MAX_CHUNK == ESP_NOW_MAX_IE_DATA_LEN,
+               "ESP-NOW wire limits");
 _Static_assert(WMAC_DEFAULT_NOW == ESP_NOW_MAX_ENCRYPT_PEER_NUM, "encrypted peers");
 _Static_assert(WIFI_IF_STA == 0 && WIFI_IF_AP == 1, "interface numbering");
 
@@ -1720,9 +1722,13 @@ bool now_receive(wmac_t *mac, const uint8_t *f, size_t len, size_t stripped,
     listening |= p && p == ctx.search.peer;
 #endif
 #endif
-    if (!listening || info->channel != radio.channel || !addressed(f + 4, p) ||
+    // ESP-NOW broadcasts are always clear, even from an encrypted peer.
+    // Such a peer's unicast must be protected. Recovery only listens for
+    // protected messages, so clear ones still need a callback.
+    bool protect = p && p->slot < WMAC_NOW_KEYS && (secure || !(f[4] & 1));
+    if (!listening || (!secure && !cb) || info->channel != radio.channel || !addressed(f + 4, p) ||
         !memcmp(f + 10, radio.addr[0], 6) || !memcmp(f + 10, radio.addr[1], 6) ||
-        (p && available(p) != ESP_OK) || secure != (p && p->slot < WMAC_NOW_KEYS)) {
+        (p && available(p) != ESP_OK) || secure != protect) {
         unlock();
         return false;
     }

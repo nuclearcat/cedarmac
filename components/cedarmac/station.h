@@ -192,6 +192,8 @@ typedef struct {
     int64_t deadline_ms, retry_after_ms;
     personal_t *security;
     sa_query_t sa_query;
+    uint64_t ap_clock; // Timestamp of the last validated beacon
+    int64_t ap_check_ms; // Without PMF, data must arrive by then to keep the link
     sta_key_reply_t key_reply;
     sta_submit_t submit;
     sta_deliver_t deliver;

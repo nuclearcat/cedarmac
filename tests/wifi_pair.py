@@ -128,6 +128,40 @@ class Board:
             raise RuntimeError(f"invalid {self.name} measurement for {op!r}")
         return int(result[1])
 
+    def retry_trial(self, limit, scenario):
+        op = f"RT{limit}"
+        self.port.write(op.encode() + b"\n")
+        self.port.flush()
+        # Count new authentication exchanges, not individual retransmissions.
+        marker = (rb"wifi:state: init -> auth " if self.name == "idf" else
+                  rb"cedarmac: Authentication attempt 1\b")
+        attempts = 0
+        end = time.monotonic() + 70
+        while time.monotonic() < end:
+            line = self.read_line()
+            if re.search(marker, line):
+                attempts += 1
+            if b"WIRE " not in line:
+                continue
+            report = re.fullmatch(rb"RETRY (\d+) (\d+) (\d+) (\d+) (\d+) (\d+)",
+                                  line.partition(b"WIRE ")[2].strip())
+            if not report:
+                raise RuntimeError(f"{self.name} missing retry report for {op}")
+            self.result(op)
+            scan, count, reason, joins, leases, ms = map(int, report.groups())
+            details = (f"{self.name} fast scan {scenario}, retries {count}, attempts {attempts}, "
+                       f"reason {reason}, associations {joins}, leases {leases}, {ms} ms")
+            if scenario == "success":
+                valid = (attempts, reason, joins, leases) == (1, 0, 1, 1)
+            elif scenario == "missing":
+                valid = (attempts, reason, joins, leases) == (0, 201, 0, 0)
+            else:
+                valid = attempts == limit + 1 and reason not in (0, 201) and not joins and not leases
+            if scan != 0 or count != limit or not valid:
+                raise RuntimeError(f"Unexpected {details}, requested fast scan with {limit} retries")
+            return details
+        raise RuntimeError(f"{self.name} timed out waiting for {op}")
+
     def vendor_report(self, expected):
         self.port.write(b"W\n")
         self.port.flush()
@@ -255,6 +289,30 @@ def live_roles(cedar, reference):
     reference.command("Q")
     print("PASS  Live mode events, AP client retained, busy removal refused, STA reuse, DHCP and pings",
           flush=True)
+
+
+def fast_retries(ap, station):
+    for scenario, limit in (("success", 2), ("missing", 2), ("failure", 0), ("failure", 1), ("failure", 2)):
+        ap.boot()
+        station.boot()
+        profile = profiles()
+        if scenario != "missing":
+            ap.command("A", profile)
+        if scenario == "failure":
+            # Keep the throwaway SSID and use a single different test
+            # passphrase throughout this connection, just as in the emulator.
+            profile = profile[:8] + profiles()[8:]
+        station.command("S", profile)
+        details = station.retry_trial(limit, scenario)
+        if scenario == "success":
+            if ap.command("L")[:2] != (1, 0):
+                raise RuntimeError(f"{ap.name} did not report exactly one client")
+            station.command("U")
+            ap.command("P")
+        station.command("Q")
+        if scenario != "missing":
+            ap.command("Q")
+        print(f"PASS  {details}", flush=True)
 
 
 def security_selection(ap, station, interface):
@@ -1990,6 +2048,10 @@ def run(cedar, reference, case, country_code=None, wifi_device=None, rx_window=N
         history=False, listen_interval=10, channel=6, requests=120, classic_client=None):
     initiator = {"station": cedar, "ap": reference, None: None}[classic_client]
     try:
+        if case == "fast-retry":
+            fast_retries(reference, cedar)
+            fast_retries(cedar, reference)
+            return
         cedar.boot()
         reference.boot()
         print("Both Wi-Fi test applications are ready", flush=True)
@@ -2166,7 +2228,7 @@ def main():
                                            "ap-ampdu-both", "ap-ampdu-both-idf",
                                            "ap-ht40", "ap-ht40-idf", "ap-ht40-mixed", "ap-ht40-narrow",
                                            "ap-limit", "ap-multicast", "ap-timing", "key-split", "ibss",
-                                           "multi-scan", "scan-connect", "ofdm", "strongest", "security-sort",
+                                           "multi-scan", "scan-connect", "ofdm", "strongest", "security-sort", "fast-retry",
                                            "timer", "timer-idf", "ble", "ble-first", "ble-burst",
                                            "classic", "classic-first", "classic-burst", "classic-stop", "classic-idle",
                                            "classic-idf", "classic-first-idf", "classic-burst-idf", "classic-stop-idf",

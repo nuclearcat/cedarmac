@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "esp_now.h"
 #include "now_frame.h"
 #include "now_window.h"
 #include "cedarmac_now.h"
