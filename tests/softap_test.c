@@ -2557,6 +2557,63 @@ static void pmf_session(void)
     puts("PASS  PMF rejects unsigned teardown, authenticates SA Query and protects both departures");
 }
 
+static sta_event_t clock_beacon(softap_t *ap, station_t *s, uint8_t timestamp, int64_t now)
+{
+    size_t n = next(ap, now * 1000);
+    assert(n && downlink[0] == FC_BEACON);
+    memset(downlink + HEADER, 0, 8);
+    downlink[HEADER + 2] = timestamp;
+    up = 0;
+    return sta_receive(s, downlink, n, now);
+}
+
+static void restarted_ap(void)
+{
+    for (unsigned mode = 0; mode < 3; ++mode) {
+        bool secure = mode > 0, pmf = mode == 2;
+        softap_config_t cfg = lab;
+        cfg.pmf = pmf ? CEDAR_PMF_REQUIRED : CEDAR_PMF_OFF;
+        cfg.pmk = secure ? (const uint8_t[32]){13, 17, 19} : NULL;
+        softap_t *ap = softap_create(&cfg);
+        assert(ap);
+        station_t s;
+        join(ap, &s, phone, 1000, cfg.pmk);
+        if (secure) {
+            handshake(ap, &s, true);
+        }
+        assert(personal_uses_pmf(s.security) == pmf);
+        assert(clock_beacon(ap, &s, 9, 200) == STA_IDLE && !up);
+        assert(clock_beacon(ap, &s, 10, 400) == STA_IDLE && !up);
+        // The clock ran backwards. An AP that still has the keys answers.
+        assert(clock_beacon(ap, &s, 1, 600) == STA_IDLE && !!up == pmf);
+        assert(!!s.sa_query.until_ms == pmf);
+        if (pmf) {
+            softap_receive(ap, uplink, up, 0, 601000);
+            size_t n = next(ap, 602000);
+            assert(n && downlink[0] == FC_ACTION);
+            assert(sta_receive(&s, downlink, n, 602) == STA_IDLE && !s.sa_query.until_ms);
+            assert(clock_beacon(ap, &s, 2, 800) == STA_IDLE && !up);
+            // This time nobody answers. Later beacons do not extend the wait.
+            assert(clock_beacon(ap, &s, 0, 1000) == STA_IDLE && up);
+            assert(clock_beacon(ap, &s, 1, 1200) == STA_IDLE);
+            assert(s.sa_query.until_ms == 1000 + SA_QUERY_MS);
+            assert(sta_tick(&s, 1000 + SA_QUERY_MS) == STA_DISCONNECTED && s.reason == 2);
+            assert(!s.ap_clock);
+        } else {
+            // Data from the AP keeps the link. Silence ends it.
+            assert(s.ap_check_ms == 3600);
+            exchange(ap, &s, 601000);
+            assert(!s.ap_check_ms && sta_tick(&s, 3600) == STA_IDLE);
+            assert(clock_beacon(ap, &s, 0, 3700) == STA_IDLE && s.ap_check_ms == 6700);
+            assert(sta_tick(&s, 6699) == STA_IDLE);
+            assert(sta_tick(&s, 6700) == STA_DISCONNECTED && s.reason == 2 && !s.ap_check_ms);
+        }
+        sta_deinit(&s);
+        softap_destroy(ap);
+    }
+    puts("PASS  A backward AP clock checks for lost keys or association and drops a link the AP has forgotten");
+}
+
 static void association_comeback(void)
 {
     softap_config_t cfg = lab;
@@ -3799,6 +3856,7 @@ int main(void)
     enhanced_open();
     pmf_policy();
     pmf_session();
+    restarted_ap();
     association_comeback();
     busy_handshake();
     shared_station();

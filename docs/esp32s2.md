@@ -57,9 +57,11 @@ apart, channel 6, 2026-12-30:
   2,000 echoes. With CedarMAC on both boards in AP+STA mode, all 2,750
   echoes were intact.
 
-A station can miss an access point that restarts within about a second. It
-then stays associated without traffic. This was seen with CedarMAC on the
-ESP32, before and after the reconnect change, and once with ESP-IDF's driver.
+An access point that restarted within about a second used to go unnoticed,
+and the station stayed associated without traffic. The station now checks
+the link when the timestamp in the access point's beacons runs backward. An original
+ESP32 noticed about a dozen restarts in a minute, both with and without
+protected management frames, and reconnected by itself each time.
 
 TCP over the same link, 160 MHz CPU, no sleep, 5-second runs. The access
 point limits both drivers, so this is a comparison and not a maximum:

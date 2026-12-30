@@ -13,6 +13,7 @@ enum {
     KEY_MS = 12000, REJECT_MS = 2000, KEY_RETRY_MS = 5000,
     SCAN_MIN_MS = 1000, SCAN_MAX_MS = 8000,
     HT_COOLDOWN_MS = 60000,
+    AP_CHECK_MS = 3000,
 };
 
 static bool release_mpdu(void *ctx, const rx_mpdu_t *frame, int64_t now);
@@ -293,6 +294,8 @@ static void retire_peer(station_t *s, bool keep_candidates)
     s->mbo.capable = false;
 #endif
     s->sa_query = (sa_query_t){0};
+    s->ap_clock = 0;
+    s->ap_check_ms = 0;
     sta_btm_reset(s);
     // An initial join and a roaming survey share the shortlist. Only
     // the initial join can continue using it across a failed attempt.
@@ -655,6 +658,9 @@ sta_event_t sta_tick(station_t *s, int64_t now)
         }
     }
     if (s->phase == STA_ASSOCIATED) {
+        if (s->ap_check_ms && now >= s->ap_check_ms) {
+            return leave(s, STA_DISCONNECTED, 2, now);
+        }
         if (s->csa.verify_ms && now >= s->csa.verify_ms) {
             return leave(s, STA_DISCONNECTED, 0, now);
         }
@@ -908,6 +914,19 @@ static sta_event_t handle_offer(station_t *s, const uint8_t *f, size_t len, int6
             for (unsigned i = 0; i < 8; ++i) {
                 timestamp |= (uint64_t)f[HEADER + i] << (i * 8);
             }
+            // A restarted AP counts from zero and has no keys for this
+            // link. It can return before any beacon counts as missed.
+            // Beacons are unsigned, so let the AP prove it kept them.
+            // Without SA Query, only its data can show that.
+            if (timestamp < s->ap_clock) {
+                if (personal_uses_pmf(s->security)) {
+                    sa_query_start(&s->sa_query, now);
+                    query_action(s, now, NULL, 0);
+                } else if (!s->ap_check_ms) {
+                    s->ap_check_ms = now + AP_CHECK_MS;
+                }
+            }
+            s->ap_clock = timestamp;
             if (s->sync_clock) {
                 s->sync_clock(timestamp, rssi);
             }
@@ -1011,6 +1030,11 @@ static sta_event_t deliver_frame(station_t *s, const rx_mpdu_t *mpdu, int64_t no
     }
     if (result == STA_DATA) {
         s->deadline_ms = now + s->inactive_ms;
+        // A restarted open AP can send broadcasts, but it does not
+        // address a station it has forgotten.
+        if (s->security || !(mpdu->bytes[RA] & 1)) {
+            s->ap_check_ms = 0;
+        }
         if (s->observe) {
             s->observe(mpdu->bytes, mpdu->phy);
         }

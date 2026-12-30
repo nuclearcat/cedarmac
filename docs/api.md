@@ -603,6 +603,11 @@ including Block Ack, neighbor reports and BSS transitions. The station
 also checks the integrity key and replay counter on broadcast management
 frames. PMF does not authenticate ordinary discovery beacons.
 
+If the timestamp in the AP's beacons runs backward, the AP has probably
+restarted and lost its keys. With PMF the station starts an SA Query.
+Without PMF it waits three seconds for data from the AP. If neither
+succeeds it disconnects with reason 2, so the application can reconnect.
+
 ### Scans and joining
 
 - Station scans accept active or passive mode, SSID and BSSID filters,
