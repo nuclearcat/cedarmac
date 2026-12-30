@@ -3,8 +3,8 @@
 The [passive monitor](monitor.md) and [standalone ESP-NOW](espnow.md) run
 on the ESP32-S2, with [precise frame times](ranging.md). So does the
 station, on its own or through the ESP-IDF API with
-`CONFIG_CEDARMAC_STA_ONLY=y`. SoftAP, IBSS, CSI, light sleep and the full
-ESP-IDF API are not supported yet. The build stops if you select them.
+`CONFIG_CEDARMAC_STA_ONLY=y`, and the standalone SoftAP. AP+STA, IBSS,
+CSI, light sleep and the full ESP-IDF API are not supported yet. The build stops if you select them.
 
 ```sh
 idf.py -B build-s2 -D IDF_TARGET=esp32s2 -D SDKCONFIG=build-s2/sdkconfig \
@@ -12,7 +12,8 @@ idf.py -B build-s2 -D IDF_TARGET=esp32s2 -D SDKCONFIG=build-s2/sdkconfig \
 ```
 
 Use `sdkconfig.espnow.defaults` in place of the monitor file for ESP-NOW,
-or leave it out for the station.
+`sdkconfig.softap.defaults` for the access point, or leave it out for the
+station.
 The radio still uses ESP-IDF's `libphy.a`.
 
 ## What was checked
@@ -29,6 +30,10 @@ apart, channel 6, 2026-12-30:
   (780) and through the ESP-IDF API with both (480).
 - Modem sleep: radio off 75% of the time with one echo per second, one
   missed beacon in 45 seconds.
+- SoftAP: one ESP-IDF station on the ESP32 with WPA2-CCMP, DHCP, HT20 and
+  A-MPDU both ways, with and without modem sleep on the client. Over seven
+  minutes with the sleeping client, 6,510 verified echoes had no loss and
+  30 TCP runs averaged 4.7 Mbps to the access point and 4.0 Mbps from it.
 
 TCP over the same link, 160 MHz CPU, no sleep, 5-second runs. The access
 point limits both drivers, so this is a comparison and not a maximum:
@@ -43,9 +48,15 @@ CedarMAC ran without TX A-MPDU here. Enabling it gave 3.29 to 3.39 Mbps up.
 The ESP-IDF API run used a checkout older than v6.1.1. Its missing
 `max_scan_ap_num` scan field was replaced with zero in the test copy.
 
-Not checked: other access points, WPA, WPA3, protected management frames,
+Not checked: more than one SoftAP client, other access points, WPA, WPA3, protected management frames,
 roaming, HT40, ESP-NOW reception by an application, encrypted ESP-NOW,
-long runs, output power.
+longer runs, output power.
+
+## USB console
+
+ESP-IDF's USB console restarts the chip on certain RTS and DTR changes.
+A serial program that raises them on opening the port can hold or reset
+the board, which looks like a crash. Clear both before opening the port.
 
 ## Differences from the original ESP32
 
