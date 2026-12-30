@@ -16,7 +16,7 @@ void rx_info(wifi_pkt_rx_ctrl_t *info, const uint8_t *v, uint8_t channel,
     memset(info, 0, sizeof(*info));
     // The original ESP32 reports signal power with a 96 dB bias, the S2
     // in dBm. The noise floor is a separate, changing PHY measurement.
-    info->rssi = rx_rssi(v);
+    info->rssi = rx_dbm(v);
     info->rate = v[1] & 31;
     info->sig_mode = v[1] >> 6;
     if (info->sig_mode == 1) {

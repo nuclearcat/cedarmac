@@ -20,7 +20,12 @@ static void unlock(void) { pthread_mutex_unlock(&guard); }
 
 // The ESP32 PHY exports these alongside its channel and noise controls.
 extern void phy_chan_dump_cfg(int manual, int shift, int legacy, int ht, int stbc);
+#ifdef CONFIG_IDF_TARGET_ESP32S2
+extern void rom_phy_chan_filt_set(int filter, int merge);
+#define phy_chan_filt_set rom_phy_chan_filt_set
+#else
 extern void phy_chan_filt_set(int filter, int merge);
+#endif
 
 static const wifi_csi_config_t defaults = {
     .lltf_en = true, .htltf_en = true, .stbc_htltf2_en = true,
@@ -224,14 +229,14 @@ static void report(const uint8_t *b, size_t n, int8_t *values, size_t size, bool
 
 void csi_receive(uint8_t **bytes, size_t *len, uint8_t channel, uint8_t secondary)
 {
-    // With channel estimates enabled the DMA order is a 24-byte vector,
+    // With channel estimates enabled the DMA order is the metadata vector,
     // word-aligned samples and then the regular MPDU records. A completion
     // queued just before disable still has this layout.
     uint8_t *v = *bytes;
     if (!v || *len < RX_PREFIX || *len > RX_DMA_MAX) {
         goto drop;
     }
-    unsigned raw = v[21] | ((v[22] & 3u) << 8);
+    unsigned raw = v[RX_CSI_LENGTH] | ((v[RX_CSI_LENGTH + 1] & 3u) << 8);
     if (!raw) {
         if (*len > RX_MAX_PPDU) {
             goto drop;
@@ -250,7 +255,13 @@ void csi_receive(uint8_t **bytes, size_t *len, uint8_t channel, uint8_t secondar
     uint8_t *status = samples + size;
     // On ESP32-PICO-D4 the MAC can write the status over the first
     // four bytes and leave only the wire length in the usual position.
+    // ESP-IDF has no such workaround for the ESP32-S2.
+#ifdef CONFIG_IDF_TARGET_ESP32S2
+    bool damaged = false;
+    (void)first;
+#else
     bool damaged = first && rx_wire_length(status) == rx_wire_length(samples);
+#endif
     if (damaged) {
         memcpy(status, samples, 4);
     } else if (!status_word(status)) {
@@ -270,8 +281,8 @@ void csi_receive(uint8_t **bytes, size_t *len, uint8_t channel, uint8_t secondar
     memcpy(v + size, v, RX_PREFIX);
     *bytes = v + size;
     *len -= size;
-    (*bytes)[21] = 0;
-    (*bytes)[22] &= ~3u;
+    (*bytes)[RX_CSI_LENGTH] = 0;
+    (*bytes)[RX_CSI_LENGTH + 1] &= ~3u;
     if (publish) {
         report(*bytes, *len, values, size, damaged, channel, secondary);
     }

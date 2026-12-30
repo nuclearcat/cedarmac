@@ -2,9 +2,9 @@
 
 The [passive monitor](monitor.md) and [standalone ESP-NOW](espnow.md) run
 on the ESP32-S2, with [precise frame times](ranging.md). So does the
-station, on its own or through the ESP-IDF API with
-`CONFIG_CEDARMAC_STA_ONLY=y`, and the standalone SoftAP. AP+STA, IBSS,
-CSI, light sleep and the full ESP-IDF API are not supported yet. The build stops if you select them.
+station, SoftAP, [CSI](csi.md) and the [ESP-IDF API](api.md), including
+simultaneous station and AP. IBSS, WDS, virtual APs, Bluetooth
+coexistence and light sleep are not supported yet. The build stops if you select them.
 
 ```sh
 idf.py -B build-s2 -D IDF_TARGET=esp32s2 -D SDKCONFIG=build-s2/sdkconfig \
@@ -34,6 +34,14 @@ apart, channel 6, 2026-12-30:
   A-MPDU both ways, with and without modem sleep on the client. Over seven
   minutes with the sleeping client, 6,510 verified echoes had no loss and
   30 TCP runs averaged 4.7 Mbps to the access point and 4.0 Mbps from it.
+- CSI: 67 to 69 legacy measurements per 7 seconds from ambient traffic on
+  channel 11, as with ESP-IDF's driver on the same board. Both show 52
+  active subcarriers and zeros at the center and band edges. HT samples
+  were not seen with CedarMAC.
+- ESP-IDF API: the [lifecycle test](../tests/idf_lifecycle.c) passed 12
+  cycles with constant free heap. Four further rounds ran station and AP
+  mode, a scan of the AP's channel, 100 ESP-NOW broadcasts, the monitor and
+  CSI together. No other device joined, so AP+STA traffic is untested.
 
 TCP over the same link, 160 MHz CPU, no sleep, 5-second runs. The access
 point limits both drivers, so this is a comparison and not a maximum:
@@ -45,7 +53,7 @@ point limits both drivers, so this is a comparison and not a maximum:
 
 CedarMAC ran without TX A-MPDU here. Enabling it gave 3.29 to 3.39 Mbps up.
 
-The ESP-IDF API run used a checkout older than v6.1.1. Its missing
+The ESP-IDF API runs used a checkout older than v6.1.1. Its missing
 `max_scan_ap_num` scan field was replaced with zero in the test copy.
 
 Not checked: more than one SoftAP client, other access points, WPA, WPA3, protected management frames,
@@ -71,6 +79,9 @@ parameters and the key table keep their offsets. Other blocks moved.
 | Block ACK entry spacing | `0x20` | `0x24` |
 | Pause request / busy bits | `0x17ff` / `0x2000` | `0xff1000` / `0x6000` |
 | Automatic response rates | 8 words at `0x400` | also `0x41c` to `0x444`, skipping `0x418` |
+| CSI length in the receive vector | byte 21 | byte 25 |
+| CSI enable | bit 23 | also clears bit 21 and sets bit 22 |
+| CSI channel filter control | in libphy | in ROM |
 | Baseband watchdog, low-rate switch | in libphy | absent |
 
 The layout came from comparing which registers same-named functions use in

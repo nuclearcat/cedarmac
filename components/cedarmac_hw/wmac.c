@@ -262,6 +262,12 @@ void wmac_csi(wmac_t *r, bool enabled, bool ack)
         unsigned reg = WMAC_RX_OPTIONS + 4 * i;
         WMAC_REG(r, reg) = (WMAC_REG(r, reg) & ~ack_type) | (enabled && ack ? ack_type : 0);
     }
+#ifdef CONFIG_IDF_TARGET_ESP32S2
+    // ESP-IDF selects the sample format here and leaves it on disable.
+    if (enabled) {
+        WMAC_REG(r, WMAC_RX_FORMAT) = (WMAC_REG(r, WMAC_RX_FORMAT) & ~(1u << 21)) | (1u << 22);
+    }
+#endif
     WMAC_REG(r, WMAC_RX_FORMAT) = (WMAC_REG(r, WMAC_RX_FORMAT) & ~estimates) | (enabled ? estimates : 0);
 }
 

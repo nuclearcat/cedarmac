@@ -17,9 +17,9 @@ enum {
     RX_POOL = 10,
 #endif
 #ifdef CONFIG_IDF_TARGET_ESP32S2
-    RX_PREFIX = 32,
+    RX_PREFIX = 32, RX_CSI_LENGTH = 25,
 #else
-    RX_PREFIX = 24,
+    RX_PREFIX = 24, RX_CSI_LENGTH = 21,
 #endif
     RX_MAX_PPDU = RX_PREFIX + 8192,
 #ifdef CONFIG_CEDARMAC_WDS
@@ -62,7 +62,7 @@ typedef struct {
 } rx_queue_t;
 
 // Signal power in dBm from the first byte of the receive vector.
-static inline int rx_rssi(const uint8_t *vector)
+static inline int rx_dbm(const uint8_t *vector)
 {
 #ifdef CONFIG_IDF_TARGET_ESP32S2
     return (int8_t)vector[0];

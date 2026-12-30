@@ -144,7 +144,7 @@ bool rx_unpack(const uint8_t *bytes, size_t len, rx_member_t deliver)
 #endif
     }
     rx_phy_t phy = {
-        .rssi = rx_rssi(bytes),
+        .rssi = rx_dbm(bytes),
         .interfaces = (bytes[3] >> 4) & enabled,
 #ifdef CONFIG_CEDARMAC_LINK_QUALITY
         .legacy_rate = bytes[1] & 31,

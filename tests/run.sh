@@ -211,6 +211,10 @@ done
 "$cc" "${flags[@]}" "${s2[@]}" -Wall -Wextra -DCONFIG_IDF_TARGET_ESP32S2=1 tests/s2_test.c \
     "$driver"/{rx_info,rx_dma,tx_dma,tx_control,wmm}.c "$hardware"/{wmac,keys}.c -o "$tmp/s2_test"
 "$tmp/s2_test"
+"$cc" "${flags[@]}" "${s2[@]}" -Wall -Wextra -DCONFIG_IDF_TARGET_ESP32S2=1 -DCONFIG_CEDARMAC_CSI=1 \
+    tests/csi_test.c "$driver"/{csi,rx_services,rx_info,rx_dma}.c \
+    "$hardware"/{wmac,keys}.c -pthread -o "$tmp/csi_s2"
+"$tmp/csi_s2"
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -DCONFIG_CEDARMAC_CSI=1 \
     tests/csi_test.c "$driver"/{csi,rx_services,rx_info,rx_dma}.c \
     "$hardware"/{wmac,keys}.c -pthread -o "$tmp/csi"

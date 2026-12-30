@@ -110,11 +110,7 @@ idf_component_register(SRCS ${role} INCLUDE_DIRS "include" PRIV_REQUIRES ${deps}
                        LDFRAGMENTS "linker.lf")
 
 if(CONFIG_IDF_TARGET_ESP32S2)
-    if(CONFIG_CEDARMAC_FULL_API)
-        message(FATAL_ERROR "On the ESP32-S2 the ESP-IDF API supports the station only so far. "
-                            "Enable CONFIG_CEDARMAC_STA_ONLY.")
-    endif()
-    foreach(feature CSI BT_COEX APSTA LIGHT_SLEEP IBSS WDS VIRTUAL_AP)
+    foreach(feature BT_COEX LIGHT_SLEEP IBSS WDS VIRTUAL_AP)
         if(CONFIG_CEDARMAC_${feature})
             message(FATAL_ERROR "CONFIG_CEDARMAC_${feature} is not supported on the ESP32-S2 yet. See docs/esp32s2.md.")
         endif()

@@ -187,7 +187,9 @@ static void exercise(unsigned iteration)
     ESP_ERROR_CHECK(esp_wifi_get_max_tx_power(&limited));
     check(limited == power);
     check(esp_wifi_config_11b_rate(WIFI_IF_STA, false) == ESP_ERR_WIFI_NOT_STOPPED);
+#ifdef CONFIG_IDF_TARGET_ESP32 // ESP-IDF takes no ADC2 lock on the ESP32-S2
     check(adc_lock_try_acquire(ADC_UNIT_2) == ESP_ERR_TIMEOUT);
+#endif
     ESP_ERROR_CHECK(esp_wifi_force_wakeup_acquire());
     check(esp_wifi_stop() == ESP_ERR_WIFI_STATE);
     ESP_ERROR_CHECK(esp_wifi_force_wakeup_release());
