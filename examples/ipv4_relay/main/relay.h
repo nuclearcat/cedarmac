@@ -30,6 +30,7 @@ typedef enum {
     RELAY_TO_LAN,    // send rewritten Ethernet through the station
     RELAY_TO_IP,     // resolve the IPv4 next hop with the station's lwIP ARP table
     RELAY_PROXY,     // send a 42-byte ARP reply through the station
+    RELAY_DISCOVERY_TO_LAN, // send the selected UDP broadcast through the station
     RELAY_BROADCAST, // send the selected UDP broadcast to the client and local stack
 } relay_action_t;
 

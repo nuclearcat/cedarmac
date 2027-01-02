@@ -5,3 +5,8 @@
 /managed_components/
 /dependencies.lock
 /*relay.local.h*
+/.relay-private*/
+/managed/build*/
+/managed/managed_components/
+/managed/sdkconfig
+/managed/sdkconfig.old

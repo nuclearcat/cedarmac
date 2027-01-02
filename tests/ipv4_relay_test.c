@@ -275,7 +275,7 @@ static void data(void)
     put16(ip + 10, 0);
     put16(ip + 10, checksum(ip, 20, 0));
     assert(pass(&s, true, n, 265) == RELAY_DROP);
-    assert(pass(&s, true, message(true, CLIENT, BCAST, 50123), 270) == RELAY_TO_LAN);
+    assert(pass(&s, true, message(true, CLIENT, BCAST, 50123), 270) == RELAY_DISCOVERY_TO_LAN);
     assert(pass(&s, false, message(false, HOST, UINT32_MAX, 50123), 280) == RELAY_BROADCAST);
     assert(pass(&s, false, message(false, HOST, BCAST, 50124), 285) == RELAY_LOCAL);
     assert(pass(&s, true, message(true, CLIENT, BCAST, 50124), 290) == RELAY_DROP);

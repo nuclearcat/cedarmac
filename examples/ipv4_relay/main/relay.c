@@ -330,7 +330,7 @@ relay_action_t relay_frame(const relay_link_t *l, relay_lease_t *s, bool client,
         }
         memcpy(eth, broadcast, 6);
         memcpy(eth + 6, l->station, 6);
-        return RELAY_TO_LAN;
+        return RELAY_DISCOVERY_TO_LAN;
     }
     if (src == s->address) {
         return RELAY_LOCAL;

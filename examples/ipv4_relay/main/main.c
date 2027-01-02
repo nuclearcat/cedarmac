@@ -15,6 +15,10 @@
 #include "lwip/tcpip.h"
 #include "profile.h"
 #include "relay.h"
+#ifdef RELAY_MANAGED
+#include "admin.h"
+#include "update.h"
+#endif
 #ifdef CONFIG_RELAY_STICKC_QUIET
 #include "../../../main/m5stickc.h"
 #endif
@@ -31,6 +35,10 @@ static portMUX_TYPE guard = portMUX_INITIALIZER_UNLOCKED;
 static relay_link_t link_info;
 static relay_lease_t lease;
 static unsigned generation;
+#ifdef RELAY_MANAGED
+static relay_counters_t traffic;
+static int64_t connected_at;
+#endif
 
 static int64_t now_ms(void)
 {
@@ -45,6 +53,62 @@ static void clear_binding(void)
     ++generation;
 }
 
+#ifdef RELAY_MANAGED
+void relay_snapshot(relay_snapshot_t *out)
+{
+    int64_t now = now_ms();
+    portENTER_CRITICAL(&guard);
+    relay_link_t link = link_info;
+    relay_lease_t active = lease;
+    int64_t since = connected_at;
+    out->traffic = traffic;
+    portEXIT_CRITICAL(&guard);
+    out->local = link.local;
+    out->mask = link.mask;
+    out->gateway = link.gateway;
+    out->port = link.discovery_port;
+    out->connected_seconds = link.local && now >= since ? (now - since) / 1000 : 0;
+    out->joined = memcmp(link.client, (uint8_t[6]){0}, 6) != 0;
+    out->client = relay_bound(&active, now) ? active.address : 0;
+    out->lease_seconds = out->client ? (active.expires - now) / 1000 : 0;
+    out->confirmed = out->client && active.confirmed;
+}
+
+void relay_reset_counters(void)
+{
+    portENTER_CRITICAL(&guard);
+    traffic = (relay_counters_t){0};
+    portEXIT_CRITICAL(&guard);
+}
+
+void relay_set_discovery(uint16_t port)
+{
+    portENTER_CRITICAL(&guard);
+    link_info.discovery_port = port;
+    portEXIT_CRITICAL(&guard);
+}
+
+void relay_reconnect(void)
+{
+    xEventGroupSetBits(events, LOST);
+}
+
+static void record_tx(bool upstream, size_t bytes, bool ok)
+{
+    portENTER_CRITICAL(&guard);
+    if (!ok) {
+        ++traffic.errors;
+    } else if (upstream) {
+        ++traffic.up_packets;
+        traffic.up_bytes += bytes;
+    } else {
+        ++traffic.down_packets;
+        traffic.down_bytes += bytes;
+    }
+    portEXIT_CRITICAL(&guard);
+}
+#endif
+
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
@@ -55,6 +119,9 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         portENTER_CRITICAL(&guard);
         if (local != link_info.local || gateway != link_info.gateway || mask != link_info.mask) {
             clear_binding();
+#ifdef RELAY_MANAGED
+            connected_at = now_ms();
+#endif
             link_info.local = local;
             link_info.gateway = gateway;
             link_info.mask = mask;
@@ -65,6 +132,11 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     } else if ((base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) ||
                (base == IP_EVENT && id == IP_EVENT_STA_LOST_IP)) {
         portENTER_CRITICAL(&guard);
+#ifdef RELAY_MANAGED
+        if (link_info.local) {
+            ++traffic.disconnects;
+        }
+#endif
         link_info.local = 0;
         clear_binding();
         portEXIT_CRITICAL(&guard);
@@ -76,6 +148,9 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         portENTER_CRITICAL(&guard);
         clear_binding();
         memcpy(link_info.client, e->mac, 6);
+#ifdef RELAY_MANAGED
+        ++traffic.joins;
+#endif
         portEXIT_CRITICAL(&guard);
     } else if (base == WIFI_EVENT &&
                (id == WIFI_EVENT_AP_STADISCONNECTED || id == WIFI_EVENT_AP_STOP)) {
@@ -104,7 +179,12 @@ static void send_ip(void *arg)
     bool current = out->generation == generation;
     portEXIT_CRITICAL(&guard);
     if (current && now_ms() < out->deadline && net && netif_is_up(net) && netif_is_link_up(net)) {
+#ifdef RELAY_MANAGED
+        size_t size = out->ip->tot_len + 14;
+        record_tx(true, size, net->output(net, out->ip, &out->destination) == ERR_OK);
+#else
         net->output(net, out->ip, &out->destination);
+#endif
     }
     pbuf_free(out->ip);
     free(out);
@@ -157,6 +237,18 @@ static esp_err_t receive(esp_netif_t *net, void *data, size_t len, void *allocat
 
     portENTER_CRITICAL(&guard);
     if (generation == epoch) {
+#ifdef RELAY_MANAGED
+        if (state.address && lease.pending && !state.pending) {
+            ++traffic.leases;
+        }
+        if (action == RELAY_PROXY) {
+            ++traffic.proxy;
+        } else if (action == RELAY_BROADCAST || action == RELAY_DISCOVERY_TO_LAN) {
+            ++traffic.broadcasts;
+        } else if (action == RELAY_DROP) {
+            ++traffic.filtered;
+        }
+#endif
         if (lease.address != state.address) {
             epoch = ++generation;
         }
@@ -172,6 +264,7 @@ static esp_err_t receive(esp_netif_t *net, void *data, size_t len, void *allocat
         err = esp_netif_transmit(ap, eth, len);
         break;
     case RELAY_TO_LAN:
+    case RELAY_DISCOVERY_TO_LAN:
         err = esp_netif_transmit(station, eth, len);
         break;
     case RELAY_PROXY:
@@ -181,12 +274,20 @@ static esp_err_t receive(esp_netif_t *net, void *data, size_t len, void *allocat
         err = queue_ip(eth + 14, epoch, deadline);
         break;
     case RELAY_BROADCAST:
-        esp_netif_transmit(ap, eth, len);
+        err = esp_netif_transmit(ap, eth, len);
+#ifdef RELAY_MANAGED
+        record_tx(false, len, err == ESP_OK);
+#endif
         memcpy(eth, original, sizeof(original));
         return esp_netif_receive(net, data, len, allocation);
     default:
         break;
     }
+#ifdef RELAY_MANAGED
+    if (action != RELAY_DROP && (action != RELAY_TO_IP || err != ESP_OK)) {
+        record_tx(net == ap || action == RELAY_PROXY, action == RELAY_PROXY ? 42 : len, err == ESP_OK);
+    }
+#endif
     esp_netif_free_rx_buffer(net, allocation);
     return err;
 }
@@ -222,12 +323,18 @@ static void configure(void)
 void app_main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
+#ifdef RELAY_MANAGED
+    update_boot();
+#endif
 #ifdef CONFIG_RELAY_STICKC_QUIET
     ESP_ERROR_CHECK(stick_quiet(NULL));
 #endif
     events = xEventGroupCreate();
     ESP_ERROR_CHECK(events ? ESP_OK : ESP_ERR_NO_MEM);
     configure();
+#ifdef RELAY_MANAGED
+    admin_start(station);
+#endif
     unsigned backoff = 1;
     for (;;) {
         xEventGroupClearBits(events, UP | LOST | STOPPED);

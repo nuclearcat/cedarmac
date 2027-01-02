@@ -5,7 +5,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
-#ifdef RELAY_SAVED_PROFILE
+#ifdef RELAY_MANAGED
+#include "admin.h"
+#elif defined(RELAY_SAVED_PROFILE)
 #include "../relay.local.h"
 #endif
 
@@ -47,7 +49,14 @@ static bool parse(const char *line, wifi_config_t *sta, wifi_config_t *ap, uint1
 
 void relay_profile(wifi_config_t *sta, wifi_config_t *ap, uint16_t *discovery_port)
 {
-#ifdef RELAY_SAVED_PROFILE
+#ifdef RELAY_MANAGED
+    char wire[LIMIT + 1] = {0};
+    admin_profile(wire, sizeof(wire));
+    bool valid = parse(wire, sta, ap, discovery_port);
+    explicit_bzero(wire, sizeof(wire));
+    ESP_ERROR_CHECK(valid ? ESP_OK : ESP_ERR_INVALID_ARG);
+    admin_override_port(discovery_port);
+#elif defined(RELAY_SAVED_PROFILE)
     ESP_ERROR_CHECK(parse(saved_profile, sta, ap, discovery_port) ? ESP_OK : ESP_ERR_INVALID_ARG);
 #else
     for (;;) {
