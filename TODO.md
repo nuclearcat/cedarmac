@@ -245,6 +245,8 @@ which ones to add to the numbered roadmap.
   with Bluetooth off. Record the connection phase and disconnect reason
   on cold starts with each driver. Count failures before DHCP separately
   from losses during traffic.
+- [ ] Compare [weak-signal station links](#weak-signal-station-links) on
+  a normal 2.4 GHz router with ESP-IDF, CedarMAC and both PHYs.
 - [ ] Investigate [unconfirmed short frames](docs/idf-behavior.md#short-frame-confirmations) on one M5StickC.
   - [x] Run `--case confirmations --report FILE` on channels 1, 6 and 11.
     Count peer receipt, duplicate copies and TX confirmations separately
@@ -447,6 +449,53 @@ driver on the same board before tuning it.
   help more teams choose ESP32. Offer to maintain CedarMAC extensions and
   share interoperability tests. Invite collaboration on documentation,
   development hardware and sponsorship.
+
+## Weak-signal station links
+
+In the [OpenWrt burst trials](docs/openwrt-ht20.csv) with sleep and
+Bluetooth off, both drivers returned over 99.9% of requests. The AP
+recorded 10.6 retries per 100 TX packets with ESP-IDF and 23.3 with
+CedarMAC. Signal levels were strong, and the [runs](docs/openwrt.md#test-setup)
+differed in timing and receive Block ACK windows. Weak-signal performance
+remains unmeasured.
+
+- [ ] **Establish a baseline.** Alternate ESP-IDF v6.1.1 and CedarMAC
+  on the same ESP32 with the Espressif PHY, a fixed router and a wired
+  peer. Use HT20, WMM and matched Block ACK windows. Start with Bluetooth,
+  power save and dynamic carrier sense off. Repeat at fixed positions or
+  attenuation steps from a strong link through the first failures.
+  Count failed joins, DHCP failures and disconnects across all boots.
+  Measure delivery in each direction, consecutive losses, p95 latency,
+  AP retries and [station counters](docs/api.md#live-link-quality).
+- [ ] **Step down sooner on upload retries.** Test lowering the starting
+  MCS one step when the first eight originals in a
+  [rate control](components/cedarmac/tx_control.c) window all succeed
+  only after retries. In a 128-frame host replay where only MCS0 and
+  legacy rates up to 6 Mbps worked, retries fell from 160 to 56.
+  Check the extra airtime seen during brief fades and on 1 Mbps-only
+  links. Test legacy station rate adaptation separately.
+- [ ] **Check the retry chain.** With 12 or 24 Mbps as the lowest basic
+  rate, test one long-guard HT20 MCS0 retry when negotiated. Keep the
+  retry limit and final basic rate. Compare with routers allowing 1 or
+  6 Mbps. Check single frames and missed Block ACKs separately.
+- [ ] **Confirm the AP is gone before leaving an idle link.** Compare
+  [station timeout handling](components/cedarmac/station.c) with
+  [ESP-IDF's five probes](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-guides/wifi-driver/station-scenarios.html#wi-fi-beacon-timeout).
+  Test bounded probes on the home channel only after inactivity. Check
+  the associated BSSID and preserve explicit disconnects and channel
+  changes. Compare six- and ten-second timers during short fades and
+  measure detection delay when the AP actually disappears.
+- [ ] **Isolate CedarPHY.** Hold each MAC fixed and swap only the PHY.
+  Compare fresh boots with dynamic carrier sense off, enabling then
+  disabling it, and retuning. Check whether a `-99` reset reapplies
+  thresholds after a noise floor update differently from `0`. Measure
+  packet error rate at known input levels, TX power, EVM and spectral
+  mask on a controlled bench before claiming a sensitivity gain.
+
+The separate `esp32-weak-signal` lab has six builds and a procedure in
+`LAB.md`. The `early` and `mcs0` prototypes passed host checks. Keep
+each change opt-in until repeated board tests show better delivery or
+lower airtime without delaying recovery or hurting strong links.
 
 ## Implementing community wishes
 
