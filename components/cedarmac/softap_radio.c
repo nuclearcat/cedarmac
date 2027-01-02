@@ -299,31 +299,31 @@ static void drain_rx(void)
 }
 #endif
 
+typedef struct {
+    softap_t *bss;
+    net_port_t *net;
+} offer_t;
+
+static ap_offer_t offer_frame(void *ctx, const net_packet_t *packet)
+{
+    const offer_t *to = ctx;
+#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
+    if (second && !local_frame(to->net, packet->bytes, packet->length, false)) {
+        ++dropped;
+        return AP_OFFER_DONE;
+    }
+#endif
+    softap_tx_result_t result = softap_ethernet(to->bss, packet->bytes, packet->length);
+    if (result == SOFTAP_TX_DROPPED) {
+        ++dropped;
+    }
+    return result == SOFTAP_TX_DEFERRED ? AP_OFFER_WAIT : AP_OFFER_DONE;
+}
+
 static void drain_net(softap_t *bss, net_port_t *net)
 {
-    for (unsigned i = 0; i < NET_PORT_AP_DEPTH; ++i) {
-        // Only this task consumes the queue. Leave the head in place
-        // until the destination can accept it, without another copy.
-        net_packet_t *packet;
-        if (xQueuePeek(net->queue, &packet, 0) != pdPASS) {
-            break;
-        }
-#ifdef CONFIG_CEDARMAC_VIRTUAL_AP
-        if (second && !local_frame(net, packet->bytes, packet->length, false)) {
-            ++dropped;
-            free(net_port_take(net));
-            continue;
-        }
-#endif
-        softap_tx_result_t result = softap_ethernet(bss, packet->bytes, packet->length);
-        if (result == SOFTAP_TX_DEFERRED) {
-            break;
-        }
-        if (result == SOFTAP_TX_DROPPED) {
-            ++dropped;
-        }
-        free(net_port_take(net));
-    }
+    offer_t to = {.bss = bss, .net = net};
+    net_port_offer(net, offer_frame, &to);
 }
 
 // Keep the owner of an in-flight frame through retries and completion.
@@ -730,7 +730,7 @@ esp_err_t idf_ap_peer_limit(unsigned aid, const idf_ap_limit_t *limit)
 
 void idf_ap_stats(idf_stats_t *s)
 {
-    s->ap_queue = uxQueueMessagesWaiting(port.queue);
+    s->ap_queue = net_port_depth(&port);
     s->ap_drops = atomic_load(&port.drops);
     s->ap_rx = received;
     s->ap_tx_done = completions;

@@ -313,6 +313,8 @@ echo '#define ESP_LOGW(tag, ...) ((void)(tag), (void)printf(__VA_ARGS__), (void)
 "$cc" "${flags[@]}" "${wifi[@]}" -Wall -Wextra -I"$tmp/driver" -include stdio.h \
     -include "$tmp/driver/mmio.h" tests/rx_recycle_test.c "$driver"/{rx_recycle,rx_dma}.c -o "$tmp/rx_recycle"
 "$tmp/rx_recycle"
+"$cc" "${flags[@]}" -Wall -Wextra tests/ap_backlog_test.c "$driver"/ap_backlog.c -o "$tmp/ap_backlog"
+"$tmp/ap_backlog"
 (
     cd "$tmp"
     "$cc" "${flags[@]}" "${upstream[@]}" -c "$base/now_key.c" "$src"/crypto/{aes-wrap,aes-encblock}.c

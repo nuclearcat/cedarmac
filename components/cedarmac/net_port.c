@@ -8,6 +8,29 @@
 #include <stdlib.h>
 #include <string.h>
 
+// Senders run on other tasks. The radio task releases each share.
+static portMUX_TYPE backlog_guard = portMUX_INITIALIZER_UNLOCKED;
+
+static bool admit(net_port_t *port, const uint8_t *dest)
+{
+    if (!port->backlog) {
+        return true;
+    }
+    portENTER_CRITICAL(&backlog_guard);
+    bool room = ap_backlog_admit(port->backlog, dest);
+    portEXIT_CRITICAL(&backlog_guard);
+    return room;
+}
+
+static void release(net_port_t *port, const uint8_t *dest)
+{
+    if (port->backlog) {
+        portENTER_CRITICAL(&backlog_guard);
+        ap_backlog_release(port->backlog, dest);
+        portEXIT_CRITICAL(&backlog_guard);
+    }
+}
+
 static bool submit_packet(net_port_t *port, net_packet_t *packet, TickType_t wait)
 {
 #ifdef CONFIG_CEDARMAC_STA_WMM
@@ -58,6 +81,10 @@ esp_err_t net_port_send(net_port_t *port, const void *data, size_t length)
         return ESP_ERR_INVALID_STATE;
     }
 
+    if (!admit(port, data)) {
+        atomic_fetch_add_explicit(&port->drops, 1, memory_order_relaxed);
+        return ESP_ERR_NO_MEM;
+    }
     // wlanif may free or reuse the pbuf immediately after this call.
     net_packet_t *packet = malloc(sizeof(*packet) + length);
     if (packet) {
@@ -71,6 +98,7 @@ esp_err_t net_port_send(net_port_t *port, const void *data, size_t length)
     } else {
         atomic_fetch_add_explicit(&port->no_memory, 1, memory_order_relaxed);
     }
+    release(port, data);
     atomic_fetch_add_explicit(&port->drops, 1, memory_order_relaxed);
     return ESP_ERR_NO_MEM;
 }
@@ -144,9 +172,40 @@ void net_port_consume_staged(net_port_t *port)
 }
 #endif
 
+static void collect(net_port_t *port)
+{
+    // Admission bounds the queued and held frames together.
+    ap_backlog_t *b = port->backlog;
+    while (b->count < AP_BACKLOG_TOTAL && xQueueReceive(port->queue, &b->held[b->count], 0) == pdPASS) {
+        ++b->count;
+    }
+}
+
+void net_port_offer(net_port_t *port, ap_offer_fn offer, void *ctx)
+{
+    net_packet_t *done[AP_BACKLOG_TOTAL];
+    collect(port);
+    unsigned n = ap_backlog_offer(port->backlog, offer, ctx, done);
+    for (unsigned i = 0; i < n; ++i) {
+        release(port, done[i]->bytes);
+        free(done[i]);
+    }
+}
+
 net_packet_t *net_port_take(net_port_t *port)
 {
-    return net_port_take_data(port, NULL, -1);
+    ap_backlog_t *b = port->backlog;
+    if (!b) {
+        return net_port_take_data(port, NULL, -1);
+    }
+    collect(port);
+    if (!b->count) {
+        return NULL;
+    }
+    net_packet_t *packet = b->held[0];
+    memmove(b->held, b->held + 1, --b->count * sizeof(b->held[0]));
+    release(port, packet->bytes);
+    return packet;
 }
 
 void net_port_flush(net_port_t *port)
@@ -160,6 +219,9 @@ void net_port_flush(net_port_t *port)
 unsigned net_port_depth(const net_port_t *port)
 {
     unsigned depth = uxQueueMessagesWaiting(port->queue);
+    if (port->backlog) {
+        depth += port->backlog->count;
+    }
 #ifdef CONFIG_CEDARMAC_STA_WMM
     depth += port->traffic.count;
 #endif
@@ -189,6 +251,8 @@ void net_port_close(net_port_t *port)
         vQueueDelete(port->queue);
         port->queue = NULL;
     }
+    free(port->backlog);
+    port->backlog = NULL;
 #ifdef CONFIG_CEDARMAC_STA_WMM
     if (port->slots) {
         vSemaphoreDelete(port->slots);
@@ -253,6 +317,13 @@ esp_err_t net_port_attach(net_port_t *port, net_role_t role, esp_netif_t *iface,
     port->queue = xQueueCreate(depth, sizeof(net_packet_t *));
     if (!port->queue) {
         return ESP_ERR_NO_MEM;
+    }
+    if (role == NET_PORT_AP) {
+        port->backlog = calloc(1, sizeof(*port->backlog));
+        if (!port->backlog) {
+            net_port_close(port);
+            return ESP_ERR_NO_MEM;
+        }
     }
 #ifdef CONFIG_CEDARMAC_STA_WMM
     if (role == NET_PORT_STA) {

@@ -10,6 +10,7 @@
 #include "freertos/task.h"
 #include "esp_netif.h"
 #include "traffic.h"
+#include "ap_backlog.h"
 #include "freertos/semphr.h"
 
 // Hold two default receive windows of replies. A larger RX agreement
@@ -17,7 +18,7 @@
 // A sleeping peer can receive a whole train of requests at wake.
 // Make room for replies while the radio is retrying the previous
 // transmission. Only the submitting task can wait for the radio.
-enum { NET_PORT_STA_DEPTH = 16, NET_PORT_STA_WAIT_MS = 150, NET_PORT_AP_DEPTH = 12 };
+enum { NET_PORT_STA_DEPTH = 16, NET_PORT_STA_WAIT_MS = 150, NET_PORT_AP_DEPTH = AP_BACKLOG_TOTAL };
 
 typedef enum { NET_PORT_STA, NET_PORT_AP } net_role_t;
 typedef struct net_port net_port_t;
@@ -38,6 +39,7 @@ struct net_port {
     esp_netif_t *iface;
     TaskHandle_t worker;
     QueueHandle_t queue;
+    ap_backlog_t *backlog;  // SoftAP ports only.
 #ifdef CONFIG_CEDARMAC_STA_WMM
     SemaphoreHandle_t slots;
     traffic_t traffic;
@@ -105,6 +107,9 @@ unsigned net_port_depth(const net_port_t *port);
 // concurrent ESP-NETIF submissions in the handoff queue.
 void net_port_consume_staged(net_port_t *port);
 #endif
+// SoftAP ports. Offer every waiting frame to the radio. A frame that must
+// wait stays here and holds back only its own destination.
+void net_port_offer(net_port_t *port, ap_offer_fn offer, void *ctx);
 // Queue a copy. Never waits for a free slot when called by the radio task.
 esp_err_t net_port_send(net_port_t *port, const void *data, size_t length);
 bool net_port_pending(const net_port_t *port);
